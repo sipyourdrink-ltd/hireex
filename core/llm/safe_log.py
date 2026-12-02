@@ -12,7 +12,7 @@ cheaper than a false negative on a real key.
 
 Token shapes covered:
 
-* ``sk-or-v1-…``               — OpenRouter user / management keys.
+* ``sk-or-v1-…``               — OpenRouter API keys.
 * ``re_<hex>``                 — Resend API keys.
 * ``Bearer <token>``           — generic Authorization header value.
 * ``"key":"…"`` / ``"hash":…`` — JSON shapes inside provider response
@@ -99,4 +99,22 @@ def hash_email(email: str | None) -> str:
     return sha256(email.strip().lower().encode("utf-8")).hexdigest()[:12]
 
 
-__all__ = ["hash_email", "redact"]
+def recipient_log_ref(address: str | None) -> str:
+    """Return a log-safe reference to an email recipient.
+
+    Only the domain and a short SHA-256 prefix of the whole address (see
+    :func:`hash_email`) are logged, never the raw address:
+    ``to_domain=example.com to_h=<12 hex>``. The operator can recompute
+    the hash from ``users.email`` to correlate a log line with a user.
+
+    Args:
+        address: Raw recipient address; whitespace and case are normalised.
+
+    Returns:
+        The reference string; ``to_domain=-`` when there is no domain.
+    """
+    _, sep, domain = (address or "").strip().lower().rpartition("@")
+    return f"to_domain={domain if sep and domain else '-'} to_h={hash_email(address)}"
+
+
+__all__ = ["hash_email", "recipient_log_ref", "redact"]
