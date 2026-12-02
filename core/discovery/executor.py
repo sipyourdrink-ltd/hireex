@@ -429,9 +429,80 @@ async def _finalize_attempt(
                     final_reason,
                     occurred_at=finished_at,
                 )
+                await _emit_discovery_alerts(
+                    session,
+                    user_id=attempt.user_id,
+                    final_phase=final_phase,
+                    final_reason=final_reason,
+                    progress=progress,
+                    now=finished_at,
+                )
             await session.commit()
             await session.refresh(attempt)
         return attempt
+
+
+async def _emit_discovery_alerts(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    final_phase: str,
+    final_reason: str,
+    progress: _AttemptProgress,
+    now: datetime,
+) -> None:
+    """Produce calm opt-in alerts at the end of a discovery attempt (best-effort)."""
+    try:
+        from core.alerts.service import (
+            FitPostingHighlight,
+            record_discovery_issue,
+            record_good_postings_summary,
+        )
+
+        async with session.begin_nested():
+            if (
+                final_phase == AttemptPhase.COMPLETED.value
+                and progress.postings_new > 0
+                and progress.collected_listings
+            ):
+                highlights: list[FitPostingHighlight] = []
+                for idx, item in enumerate(progress.collected_listings[:10], start=1):
+                    pid = int(getattr(item, "id", None) or idx)
+                    role = str(
+                        getattr(item, "role_title", None)
+                        or getattr(item, "title", None)
+                        or "New posting"
+                    )
+                    company = str(
+                        getattr(item, "company_title", None)
+                        or getattr(item, "company", None)
+                        or "Source board"
+                    )
+                    score = getattr(item, "unified_score", None)
+                    highlights.append(
+                        FitPostingHighlight(
+                            posting_id=pid,
+                            role_title=role,
+                            company_title=company,
+                            fit_score=float(score) if score is not None else None,
+                        )
+                    )
+                await record_good_postings_summary(
+                    session,
+                    user_id,
+                    highlights,
+                    now=now,
+                )
+            elif final_phase == AttemptPhase.FAILED.value:
+                await record_discovery_issue(
+                    session,
+                    user_id,
+                    problem_key="discovery_attempt_failed",
+                    action_hint=f"Last attempt ended with: {final_reason} Review Sources and run again.",
+                    now=now,
+                )
+    except Exception as exc:
+        logger.debug("discovery.alerts_emit_skipped err=%s", exc)
 
 
 async def execute_attempt(

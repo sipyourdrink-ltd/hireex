@@ -1,8 +1,8 @@
 """Create user_alert_preferences, user_alert_entries, and mail_delivery_attempts tables.
 
-Revision ID: 2026_12_02_0002
-Revises:    2026_12_02_0001
-Create Date: 2026-12-02
+Revision ID: 2026_12_03_0002
+Revises:    2026_12_03_0001
+Create Date: 2026-12-03
 """
 
 from __future__ import annotations
@@ -11,8 +11,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "2026_12_02_0002"
-down_revision: str | None = "2026_12_02_0001"
+revision: str = "2026_12_03_0002"
+down_revision: str | None = "2026_12_03_0001"
 branch_labels = None
 depends_on = None
 
@@ -115,6 +115,7 @@ def upgrade() -> None:
             server_default=sa.text("'/'"),
         ),
         sa.Column("done_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("emailed_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
@@ -135,12 +136,19 @@ def upgrade() -> None:
         "idx_user_alert_entries_user_dedup",
         "user_alert_entries",
         ["user_id", "dedup_key"],
+        unique=True,
+        postgresql_where=sa.text("dedup_key IS NOT NULL AND done_at IS NULL"),
     )
 
     op.create_table(
         "mail_delivery_attempts",
         sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
-        sa.Column("user_id", postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column(
+            "user_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("users.id", ondelete="CASCADE"),
+            nullable=True,
+        ),
         sa.Column("ok", sa.Boolean(), nullable=False),
         sa.Column("summary_message", sa.String(length=500), nullable=False),
         sa.Column(
@@ -156,8 +164,39 @@ def upgrade() -> None:
         [sa.text("attempted_at DESC")],
     )
 
+    for table in ("user_alert_preferences", "user_alert_entries"):
+        op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
+        op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
+        op.execute(
+            f"""
+            CREATE POLICY {table}_tenant_select ON {table}
+              FOR SELECT
+              USING (
+                current_setting('app.current_user_is_admin', true) = 'true'
+                OR user_id::text = current_setting('app.current_user_id', true)
+              )
+            """
+        )
+        op.execute(
+            f"""
+            CREATE POLICY {table}_tenant_modify ON {table}
+              FOR ALL
+              USING (
+                current_setting('app.current_user_is_admin', true) = 'true'
+                OR user_id::text = current_setting('app.current_user_id', true)
+              )
+              WITH CHECK (
+                current_setting('app.current_user_is_admin', true) = 'true'
+                OR user_id::text = current_setting('app.current_user_id', true)
+              )
+            """
+        )
+
 
 def downgrade() -> None:
+    for table in ("user_alert_entries", "user_alert_preferences"):
+        op.execute(f"DROP POLICY IF EXISTS {table}_tenant_modify ON {table}")
+        op.execute(f"DROP POLICY IF EXISTS {table}_tenant_select ON {table}")
     op.drop_index(
         "idx_mail_delivery_attempts_attempted_at",
         table_name="mail_delivery_attempts",

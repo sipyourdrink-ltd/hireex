@@ -485,11 +485,252 @@ def test_alerts_migration_chains_from_discovery_migration() -> None:
         / "db"
         / "migrations"
         / "versions"
-        / "2026_12_02_0002_user_alerts.py"
+        / "2026_12_03_0002_user_alerts.py"
     )
     spec = importlib.util.spec_from_file_location("mig_alerts", mig_path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    assert mod.revision == "2026_12_02_0002"
-    assert mod.down_revision == "2026_12_02_0001"
+    assert mod.revision == "2026_12_03_0002"
+    assert mod.down_revision == "2026_12_03_0001"
+    src = mig_path.read_text(encoding="utf-8")
+    assert "emailed_at" in src
+    assert "ENABLE ROW LEVEL SECURITY" in src
+    assert "unique=True" in src
+
+
+def _init_wired_alert_db(sync_conn: Any) -> None:
+    from core.discovery.models import (
+        DiscoveryAttempt,
+        DiscoveryAttemptEvent,
+        DiscoverySchedule,
+    )
+
+    _create_sqlite_tables(sync_conn)
+    sync_conn.execute(
+        text(
+            "CREATE TABLE IF NOT EXISTS user_job_actions ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "user_id CHAR(32) NOT NULL, "
+            "job_id INTEGER NOT NULL, "
+            "action VARCHAR(32) NOT NULL)"
+        )
+    )
+    SQLModel.metadata.create_all(
+        sync_conn,
+        tables=[
+            DiscoverySchedule.__table__,  # type: ignore[list-item]
+            DiscoveryAttempt.__table__,  # type: ignore[list-item]
+            DiscoveryAttemptEvent.__table__,  # type: ignore[list-item]
+        ],
+    )
+
+
+@pytest.mark.asyncio
+async def test_b8_1_wired_producers_and_scheduled_summary_sender_with_fake_mail(
+    tmp_path: Path,
+) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from core.alerts.models import AlertKind
+    from core.alerts.service import (
+        list_alerts,
+        notify_tracked_posting_closed,
+        run_due_email_summaries,
+    )
+    from core.discovery.executor import execute_attempt
+    from core.discovery.periodic import load_periodic_tasks
+    from core.discovery.service import enqueue_attempt
+
+    assert "alert_email_summaries" in {t["task_id"] for t in load_periodic_tasks()}
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'alerts_wired.sqlite3'}")
+    async with engine.begin() as conn:
+        await conn.run_sync(_init_wired_alert_db)
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+
+    try:
+        opted_in = await _insert_user(maker, email="wired-on@example.com")
+        opted_out = await _insert_user(maker, email="wired-off@example.com")
+
+        async with maker() as s:
+            await update_preferences(
+                s,
+                opted_in.id,
+                enabled=True,
+                email_frequency=EmailFrequency.DAILY.value,
+                quiet_start_hour=22,
+                quiet_end_hour=8,
+                timezone="UTC",
+            )
+            a_ok, _ = await enqueue_attempt(s, opted_in.id)
+            a_off, _ = await enqueue_attempt(s, opted_out.id)
+            await s.execute(
+                text(
+                    "INSERT INTO user_job_actions (user_id, job_id, action) "
+                    "VALUES (:uid, 777, 'applied')"
+                ),
+                {"uid": opted_in.id.hex},
+            )
+            await s.commit()
+
+        class _SingleJobAdapter:
+            source_name = "remoteok"
+            display_label = "Remote OK"
+
+            async def search_jobs(self, **_kw: Any) -> list[dict[str, Any]]:
+                return [{"id": 101, "role_title": "Staff Python Engineer", "company_title": "Kestrel Labs"}]
+
+            def parse_job_listing(self, raw: dict[str, Any]) -> Any:
+                return SimpleNamespace(**raw)
+
+        for aid in (a_ok.id, a_off.id):
+            await execute_attempt(
+                maker,
+                aid,
+                adapter_loader=lambda _u: [_SingleJobAdapter()],
+                posting_saver=lambda _s, jobs: asyncio.sleep(0, result=len(jobs)),
+            )
+
+        async with maker() as s:
+            a_fail, _ = await enqueue_attempt(s, opted_in.id)
+            await s.commit()
+
+        await execute_attempt(
+            maker,
+            a_fail.id,
+            adapter_loader=lambda _u: (_ for _ in ()).throw(RuntimeError("boom")),
+            posting_saver=lambda _s, _j: asyncio.sleep(0, result=0),
+        )
+
+        async with maker() as s:
+            assert (
+                await notify_tracked_posting_closed(
+                    s,
+                    job_id=777,
+                    role_title="Principal Data Engineer",
+                    company_title="Bramble Systems",
+                )
+                == 1
+            )
+            await s.commit()
+
+            in_alerts, in_total = await list_alerts(s, opted_in.id)
+            off_alerts, off_total = await list_alerts(s, opted_out.id)
+            assert in_total == 3
+            assert {a.kind for a in in_alerts} == {
+                AlertKind.GOOD_POSTINGS_SUMMARY.value,
+                AlertKind.DISCOVERY_ISSUE.value,
+                AlertKind.TRACKED_CLOSED.value,
+            }
+            assert off_total == 0 and off_alerts == []
+
+        cfg = OperatorMailConfig(host="smtp.example.com", from_address="alerts@example.com")
+        sent_messages: list[Any] = []
+        async with maker() as s:
+            assert (
+                await run_due_email_summaries(
+                    s,
+                    mail_config=cfg,
+                    signing_secret="test-secret-123",
+                    public_origin="http://localhost:3000",
+                    transport=lambda _c, msg: sent_messages.append(msg),
+                    now=datetime(2026, 12, 2, 23, 0, tzinfo=UTC),
+                )
+                == 0
+            )
+            assert (
+                await run_due_email_summaries(
+                    s,
+                    mail_config=cfg,
+                    signing_secret="test-secret-123",
+                    public_origin="http://localhost:3000",
+                    transport=lambda _c, msg: sent_messages.append(msg),
+                    now=datetime(2026, 12, 2, 11, 0, tzinfo=UTC),
+                )
+                == 1
+            )
+            await s.commit()
+            assert len(sent_messages) == 1
+            assert sent_messages[0]["To"] == "wired-on@example.com"
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_f8_1_and_f8_2_no_repeat_summary_exact_count_and_recurrence_after_done(
+    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+) -> None:
+    from core.alerts.service import mark_alert_done
+
+    _, maker = db_env
+    user = await _insert_user(maker, email="dedup-count@example.com")
+    t0 = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+
+    async with maker() as s:
+        await update_preferences(
+            s,
+            user.id,
+            enabled=True,
+            email_frequency=EmailFrequency.DAILY.value,
+            quiet_start_hour=22,
+            quiet_end_hour=8,
+            timezone="UTC",
+        )
+        # F8-1: Create 12 pending alerts -> summary must report exact "7 more items".
+        for idx in range(12):
+            await record_good_postings_summary(
+                s,
+                user.id,
+                [FitPostingHighlight(idx + 1, f"Role {idx + 1}", "Kestrel Labs", 85.0)],
+                now=t0 + timedelta(minutes=idx),
+            )
+        await s.commit()
+
+        cfg = OperatorMailConfig(host="smtp.example.com", from_address="alerts@example.com")
+        sent: list[Any] = []
+        r1 = await send_due_email_summary(
+            s,
+            user_id=user.id,
+            to_address=user.email,
+            signing_secret="secret-f8",
+            public_origin="http://localhost:3000",
+            mail_config=cfg,
+            transport=lambda _c, m: sent.append(m),
+            now=t0 + timedelta(hours=1),
+        )
+        assert r1.sent is True
+        assert "7 more items" in sent[0].get_content()
+
+        # Next day with NO new alerts: already-emailed items must NOT repeat!
+        r2 = await send_due_email_summary(
+            s,
+            user_id=user.id,
+            to_address=user.email,
+            signing_secret="secret-f8",
+            public_origin="http://localhost:3000",
+            mail_config=cfg,
+            transport=lambda _c, m: sent.append(m),
+            now=t0 + timedelta(days=2),
+        )
+        assert r2.sent is False
+        assert len(sent) == 1
+
+        # F8-2: Discovery issue deduplicates while pending, then recurs after marked done.
+        d1 = await record_discovery_issue(
+            s, user.id, problem_key="board_down", action_hint="Check Sources."
+        )
+        d_dup = await record_discovery_issue(
+            s, user.id, problem_key="board_down", action_hint="Check Sources."
+        )
+        assert d1 is not None
+        assert d_dup is None
+
+        await mark_alert_done(s, user.id, d1.id)
+        d_recur = await record_discovery_issue(
+            s, user.id, problem_key="board_down", action_hint="Board failed again."
+        )
+        assert d_recur is not None
+        assert d_recur.id != d1.id
+        await s.commit()

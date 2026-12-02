@@ -240,6 +240,27 @@ async def _mark_archived(job_id: int, reason: str) -> None:
             _UPDATE_ARCHIVED_SQL,
             {"job_id": job_id},
         )
+        try:
+            async with session.begin_nested():
+                meta = (
+                    await session.execute(
+                        text(
+                            "SELECT role_title, company_title FROM job_listings WHERE id = :job_id"
+                        ),
+                        {"job_id": job_id},
+                    )
+                ).first()
+                if meta is not None:
+                    from core.alerts.service import notify_tracked_posting_closed
+
+                    await notify_tracked_posting_closed(
+                        session,
+                        job_id=job_id,
+                        role_title=str(meta[0] or "Tracked role"),
+                        company_title=str(meta[1] or "Company"),
+                    )
+        except Exception as exc:
+            logger.debug("verify_jobs.closed_alert_skipped job_id=%s err=%s", job_id, exc)
         await session.commit()
 
 

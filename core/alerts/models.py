@@ -7,7 +7,7 @@ from enum import StrEnum
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
-from sqlalchemy import CheckConstraint, Index
+from sqlalchemy import CheckConstraint, Index, text
 from sqlmodel import Column, Field, SQLModel
 
 
@@ -92,6 +92,9 @@ class AlertEntry(SQLModel, table=True):
             "idx_user_alert_entries_user_dedup",
             "user_id",
             "dedup_key",
+            unique=True,
+            postgresql_where=text("dedup_key IS NOT NULL AND done_at IS NULL"),
+            sqlite_where=text("dedup_key IS NOT NULL AND done_at IS NULL"),
         ),
         CheckConstraint(
             "kind IN ('good_postings_summary', 'discovery_issue', 'tracked_closed')",
@@ -125,6 +128,10 @@ class AlertEntry(SQLModel, table=True):
         default=None,
         sa_column=Column(sa.DateTime(timezone=True), nullable=True),
     )
+    emailed_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(sa.DateTime(timezone=True), nullable=True),
+    )
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),
         sa_column=Column(sa.DateTime(timezone=True), nullable=False),
@@ -145,7 +152,11 @@ class MailDeliveryAttempt(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     user_id: UUID | None = Field(
         default=None,
-        sa_column=Column(sa.Uuid(), nullable=True),
+        sa_column=Column(
+            sa.Uuid(),
+            sa.ForeignKey("users.id", ondelete="CASCADE"),
+            nullable=True,
+        ),
     )
     ok: bool = Field(nullable=False)
     summary_message: str = Field(sa_column=Column(sa.String(500), nullable=False))

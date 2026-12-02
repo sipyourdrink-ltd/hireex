@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+import logging
+import os
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import desc, func, select, update
+from sqlalchemy import desc, func, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.alerts.mailer import (
@@ -25,6 +28,9 @@ from core.alerts.models import (
     MailDeliveryAttempt,
 )
 from core.alerts.tokens import mint_stop_email_token, verify_stop_email_token
+from core.db.models import User
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,6 +223,7 @@ async def record_discovery_issue(
             select(AlertEntry).where(
                 AlertEntry.user_id == user_id,
                 AlertEntry.dedup_key == dedup_key,
+                AlertEntry.done_at.is_(None),
             )
         )
     ).scalar_one_or_none()
@@ -233,8 +240,12 @@ async def record_discovery_issue(
         target_path="/discovery",
         created_at=_ensure_utc(now) or datetime.now(UTC),
     )
-    session.add(entry)
-    await session.flush()
+    try:
+        async with session.begin_nested():
+            session.add(entry)
+            await session.flush()
+    except IntegrityError:
+        return None
     return entry
 
 
@@ -258,6 +269,7 @@ async def record_tracked_posting_closed(
             select(AlertEntry).where(
                 AlertEntry.user_id == user_id,
                 AlertEntry.dedup_key == dedup_key,
+                AlertEntry.done_at.is_(None),
             )
         )
     ).scalar_one_or_none()
@@ -276,8 +288,12 @@ async def record_tracked_posting_closed(
         target_path="/applications",
         created_at=_ensure_utc(now) or datetime.now(UTC),
     )
-    session.add(entry)
-    await session.flush()
+    try:
+        async with session.begin_nested():
+            session.add(entry)
+            await session.flush()
+    except IntegrityError:
+        return None
     return entry
 
 
@@ -397,19 +413,37 @@ async def send_due_email_summary(
             reason="Summary already sent for the current period.",
         )
 
-    pending_items, _ = await list_alerts(
-        session,
-        user_id,
-        include_done=False,
-        limit=10,
-        offset=0,
+    unemailed_filter = (
+        AlertEntry.user_id == user_id,
+        AlertEntry.done_at.is_(None),
+        AlertEntry.emailed_at.is_(None),
     )
-    if not pending_items:
+    total_unemailed = int(
+        (
+            await session.execute(
+                select(func.count()).select_from(AlertEntry).where(*unemailed_filter)
+            )
+        ).scalar_one()
+    )
+    if total_unemailed == 0:
         return MailSendResult(
             sent=False,
             configured=True,
             reason="Nothing new to summarise.",
         )
+
+    preview_items = list(
+        (
+            await session.execute(
+                select(AlertEntry)
+                .where(*unemailed_filter)
+                .order_by(desc(AlertEntry.created_at), desc(AlertEntry.id))
+                .limit(5)
+            )
+        )
+        .scalars()
+        .all()
+    )
 
     token = mint_stop_email_token(user_id, signing_secret)
     stop_link = f"{public_origin.rstrip('/')}/notifications/stopped?token={token}"
@@ -417,12 +451,11 @@ async def send_due_email_summary(
     lines = [
         "Here is your Hireex summary.",
         "",
-        *[f"- {item.title}: {item.body}" for item in pending_items[:5]],
+        *[f"- {item.title}: {item.body}" for item in preview_items],
     ]
-    if len(pending_items) > 5:
-        lines.append(
-            f"There are {len(pending_items) - 5} more items in Hireex."
-        )
+    remaining_count = total_unemailed - len(preview_items)
+    if remaining_count > 0:
+        lines.append(f"There are {remaining_count} more items in Hireex.")
     lines.extend(
         [
             "",
@@ -449,12 +482,117 @@ async def send_due_email_summary(
         )
     )
     if result.sent:
+        await session.execute(
+            update(AlertEntry).where(*unemailed_filter).values(emailed_at=ts)
+        )
         prefs_row = await session.get(AlertPreferences, user_id)
         if prefs_row is not None:
             prefs_row.last_email_summary_at = ts
             prefs_row.updated_at = ts
     await session.flush()
     return result
+
+
+async def run_due_email_summaries(
+    session: AsyncSession,
+    *,
+    mail_config: OperatorMailConfig | None = None,
+    signing_secret: str | None = None,
+    public_origin: str | None = None,
+    transport: MailTransport | None = None,
+    now: datetime | None = None,
+) -> int:
+    """Periodic worker task: send due email summaries for opted-in users."""
+    cfg = mail_config or OperatorMailConfig.from_env()
+    if not cfg.is_configured:
+        return 0
+
+    secret = signing_secret
+    if not secret:
+        from core.config import get_settings
+
+        secret = (get_settings().auth.jwt_secret or "").strip()
+    if not secret:
+        logger.debug("alerts.summary_skipped_no_signing_secret")
+        return 0
+
+    origin = (
+        public_origin
+        or os.environ.get("HIREEX_PUBLIC_ORIGIN", "").strip()
+        or "http://localhost:3000"
+    )
+    ts = _ensure_utc(now) or datetime.now(UTC)
+
+    stmt = (
+        select(AlertPreferences.user_id, User.email)
+        .join(User, User.id == AlertPreferences.user_id)
+        .where(
+            AlertPreferences.enabled.is_(True),
+            AlertPreferences.email_frequency != EmailFrequency.NEVER.value,
+        )
+    )
+    rows = (await session.execute(stmt)).all()
+    sent_count = 0
+    for uid, email in rows:
+        if not email:
+            continue
+        res = await send_due_email_summary(
+            session,
+            user_id=uid,
+            to_address=str(email),
+            signing_secret=secret,
+            public_origin=origin,
+            mail_config=cfg,
+            transport=transport,
+            now=ts,
+        )
+        if res.sent:
+            sent_count += 1
+    return sent_count
+
+
+async def notify_tracked_posting_closed(
+    session: AsyncSession,
+    *,
+    job_id: int,
+    role_title: str,
+    company_title: str,
+    now: datetime | None = None,
+) -> int:
+    """Create ``tracked_closed`` alerts for opted-in users tracking ``job_id``."""
+    tracked_users: set[UUID] = set()
+    for sql in (
+        "SELECT DISTINCT user_id FROM job_scores "
+        "WHERE job_id = :job_id AND user_action IN ('next', 'applied', 'interview', 'offer')",
+        "SELECT DISTINCT user_id FROM user_job_actions "
+        "WHERE job_id = :job_id AND action IN ('next', 'applied', 'interview', 'offer')",
+    ):
+        try:
+            async with session.begin_nested():
+                res = await session.execute(text(sql), {"job_id": job_id})
+                for row in res.all():
+                    raw_uid = row[0]
+                    if raw_uid is None:
+                        continue
+                    tracked_users.add(
+                        raw_uid if isinstance(raw_uid, UUID) else UUID(str(raw_uid))
+                    )
+        except Exception as exc:
+            logger.debug("alerts.tracked_query_skipped err=%s", exc)
+
+    created = 0
+    for uid in tracked_users:
+        entry = await record_tracked_posting_closed(
+            session,
+            uid,
+            posting_id=job_id,
+            role_title=role_title,
+            company_title=company_title,
+            now=now,
+        )
+        if entry is not None:
+            created += 1
+    return created
 
 
 async def stop_email_with_token(
