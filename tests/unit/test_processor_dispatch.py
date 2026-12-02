@@ -262,6 +262,26 @@ async def test_dispatch_refund_issued_subscription_drops_plan(
 
 
 @pytest.mark.asyncio
+async def test_dispatch_refund_of_legacy_topup_keeps_plan(
+    patched_inbox: dict[str, Any],
+    patched_lock_scope: None,
+) -> None:
+    """Review m1: refunding a legacy top-up order must not downgrade the plan."""
+    session = _FakeSession()
+    user_id = uuid4()
+    session.add_user(user_id)
+    event = _FakeEvent(
+        kind="refund_issued",
+        hireex_slug="topup_10",
+        amount_cents=-1000,
+        metadata={"user_id": str(user_id)},
+    )
+    out = await pd.dispatch_normalised_event(session, event, "lemonsqueezy")
+    assert out == {"kind": "refund_issued", "noop": True, "legacy_topup": True}
+    assert not [c for c in session.executed if "UPDATE users" in c["sql"]]
+
+
+@pytest.mark.asyncio
 async def test_dispatch_payment_failed_is_noop(
     patched_inbox: dict[str, Any],
     patched_lock_scope: None,

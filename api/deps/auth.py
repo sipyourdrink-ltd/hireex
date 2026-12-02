@@ -43,7 +43,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 import logging
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import Cookie, Depends, Header, HTTPException, Request, status
 from jose import JWTError, jwt
@@ -56,6 +56,8 @@ from core.auth.sessions import is_revoked, record_session
 from core.config import Settings, get_settings
 from core.db.models import User
 from core.db.rls import set_session_user
+from core.llm.errors import LLMBlockedDuringImpersonationError
+from core.llm.impersonation import set_admin_tool_actor, set_impersonation_actor
 
 logger = logging.getLogger(__name__)
 
@@ -170,6 +172,10 @@ async def get_current_user(
             token.
     """
     if settings.auth.local_single_user:
+        # No impersonation in a lite install: the request runs as its one
+        # local user, so no stale impersonation marker may stay set.
+        set_impersonation_actor(None)
+        set_admin_tool_actor(None)
         return await _local_single_user(session, settings)
     # MT-188: prefer the prefixed name when present (host-only deploy);
     # fall back to the legacy name during the rollout window so
@@ -380,6 +386,10 @@ async def get_current_user(
                 status.HTTP_500_INTERNAL_SERVER_ERROR,
                 "Impersonation request could not be authorised.",
             ) from exc
+        # Model calls in this request would spend the target's own key:
+        # the backend layer refuses them while this marker is set.
+        set_impersonation_actor(real_actor.id)
+        set_admin_tool_actor(None)
         return target_row
 
     if invalid_impersonate_cookie:
@@ -417,6 +427,8 @@ async def get_current_user(
     # them before the connection returns to the pool so a fresh
     # checkout never inherits the previous user's identity.
     await set_session_user(session, user.id, is_admin=bool(user.is_admin))
+    set_impersonation_actor(None)
+    set_admin_tool_actor(None)
     return user
 
 
@@ -459,10 +471,32 @@ async def require_admin(
     """
     real_actor = getattr(user, "_real_user", None)
     if real_actor is not None and getattr(real_actor, "is_admin", False):
+        mark_admin_tool(real_actor)
         return user
     if not user.is_admin:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Admin only.")
+    mark_admin_tool(user)
     return user
+
+
+def admin_identities(actor: Any) -> tuple[str, ...]:
+    """Return the acting admin's own account identifiers (id, e-mail)."""
+    return tuple(
+        str(value)
+        for value in (getattr(actor, "id", None), getattr(actor, "email", None))
+        if value
+    )
+
+
+def mark_admin_tool(actor: Any) -> None:
+    """Mark this request as an admin tool acting for ``actor`` only.
+
+    From here on, model work in the request (and anything it spawns in
+    the same context) may run only for the admin's own account; the
+    backend refuses any other user's key with
+    :class:`core.llm.errors.LLMBlockedForAdminToolError`.
+    """
+    set_admin_tool_actor(admin_identities(actor))
 
 
 async def require_engine_room_writes(
@@ -494,6 +528,28 @@ async def require_engine_room_writes(
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             "Engine-room writes are admin-only.",
+        )
+    return user
+
+
+async def forbid_llm_during_impersonation(
+    user: Annotated[User, Depends(get_current_user)],
+) -> User:
+    """403 on routes that call or queue a model while an admin impersonates.
+
+    Every model call for a user runs on that user's own provider key, so
+    an impersonating admin must not trigger one. ``_real_user`` is set by
+    :func:`get_current_user` only after the impersonation cookie passed the
+    ultra-admin gate. The error maps to 403
+    ``{"kind": "llm_blocked_during_impersonation"}`` in ``api.main``.
+    Routes that queue background work rely on this check: the queued job
+    runs outside the request and cannot see the request marker.
+    """
+    real_actor = getattr(user, "_real_user", None)
+    if real_actor is not None:
+        raise LLMBlockedDuringImpersonationError(
+            user_id=user.id,
+            actor_id=getattr(real_actor, "id", None),
         )
     return user
 

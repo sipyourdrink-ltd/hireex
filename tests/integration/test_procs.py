@@ -71,7 +71,7 @@ class _FakeManager:
     def status(self, _name: str) -> _FakeProcStatus:
         return _FakeProcStatus()
 
-    def start(self, _name: str, _args: Any) -> _FakeProcStatus:
+    def start(self, _name: str, _args: Any, **_kwargs: Any) -> _FakeProcStatus:
         s = _FakeProcStatus()
         s.state = "running"
         s.pid = 99999

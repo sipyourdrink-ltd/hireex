@@ -1800,7 +1800,20 @@ def eval_command(
 
 
 def main() -> None:
-    """Main entry point with proper error handling."""
+    """Main entry point with proper error handling.
+
+    The CLI is an operator tool: model work here may run only for the
+    operator's own account (``HIREEX_AUTH__DEFAULT_USER``), or, in a process
+    an admin route started, for that admin's account (the inherited
+    ``HIREEX_LLM_ADMIN_TOOL_ACTOR`` marker). A backend built for any other
+    user is refused: a user's key is spent only by that user's own actions.
+    ``web`` is exempt: it serves the API, whose requests carry their own
+    markers.
+    """
+    from core.llm.impersonation import ADMIN_TOOL_ENV, set_admin_tool_actor
+
+    if os.environ.get(ADMIN_TOOL_ENV) is None and sys.argv[1:2] != ["web"]:
+        set_admin_tool_actor([_default_user_id()])
     try:
         app()
     except KeyboardInterrupt:

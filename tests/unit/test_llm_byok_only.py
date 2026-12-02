@@ -10,6 +10,7 @@ and ``test_byok_revocation_propagates.py``.
 
 from __future__ import annotations
 
+import contextvars
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -120,3 +121,160 @@ async def test_score_run_without_user_key_returns_400(
     assert resp.status_code == 400, resp.text
     assert resp.json()["detail"]["kind"] == "llm_key_missing"
     flow.assert_not_called()
+
+
+# --------------------------------------------------------------------------- #
+# Review m4: the 400 path on the other LLM routes.
+# --------------------------------------------------------------------------- #
+
+
+def _no_key_session(*, owned_ids: list[int] | None = None) -> Any:
+    """Session stub: the caller owns ``owned_ids`` and has no stored key."""
+    result = MagicMock()
+    result.first.return_value = None  # require_user_llm_key: no key
+    result.scalar.return_value = 1  # rescore-one: the job is in the pivot
+    result.mappings.return_value = [{"job_id": i} for i in (owned_ids or [])]
+    session = MagicMock()
+    session.execute = AsyncMock(return_value=result)
+    return session
+
+
+async def _post(path: str, session: Any, **kwargs: Any) -> httpx.Response:
+    from api.dependencies import get_db
+    from api.main import app
+
+    async def _gen():  # type: ignore[no-untyped-def]
+        yield session
+
+    app.dependency_overrides[get_db] = _gen
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+            return await c.post(path, **kwargs)
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+
+@pytest.mark.asyncio
+async def test_rescore_one_without_user_key_returns_400(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from api.routes import score as score_route
+
+    queued = AsyncMock()
+    monkeypatch.setattr(score_route, "_run_rescore_one", queued)
+    resp = await _post(
+        "/score/rescore-one",
+        _no_key_session(),
+        json={"job_id": 7, "model": "vendor/model"},
+    )
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["detail"]["kind"] == "llm_key_missing"
+    queued.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_rescore_without_user_key_returns_400(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from api.routes import rescore as rescore_route
+
+    queued = AsyncMock()
+    monkeypatch.setattr(rescore_route, "_run_rescore", queued)
+    resp = await _post("/rescore", _no_key_session(owned_ids=[3]), json={"ids": [3]})
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["detail"]["kind"] == "llm_key_missing"
+    queued.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_settings_generate_without_user_key_returns_400(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    """A synchronous LLM route: the backend constructor raises, mapped to 400."""
+    from api.routes import settings as settings_route
+    from core.llm.backends import openrouter as ormod
+
+    profile = tmp_path / "candidate_profile.toml"
+    profile.write_text('[candidateProfile]\nname = "x"\n', encoding="utf-8")
+    monkeypatch.setattr(settings_route, "_resolve_profile_path", lambda _uid: profile)
+    monkeypatch.setattr(settings_route, "get_settings_for_user", lambda _e: _settings())
+    monkeypatch.setattr(
+        ormod, "load_user_settings", lambda *a, **k: {"openrouter_api_key": None}
+    )
+    resp = await _post("/settings/generate/search_queries", _no_key_session())
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["detail"]["kind"] == "llm_key_missing"
+
+
+# --------------------------------------------------------------------------- #
+# Review m3: the rescore-one model id is bounded and echoed as used.
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model", ["x" * 129, "vendor/model name", "model\n<script>"])
+async def test_rescore_one_rejects_odd_model_ids(
+    monkeypatch: pytest.MonkeyPatch,
+    model: str,
+) -> None:
+    from api.routes import score as score_route
+
+    queued = AsyncMock()
+    monkeypatch.setattr(score_route, "_run_rescore_one", queued)
+    session = _no_key_session()
+    resp = await _post(
+        "/score/rescore-one", session, json={"job_id": 7, "model": model}
+    )
+    assert resp.status_code == 400, resp.text
+    session.execute.assert_not_called()
+    queued.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_rescore_one_echoes_the_stripped_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from api.routes import score as score_route
+
+    monkeypatch.setattr(score_route, "_run_rescore_one", AsyncMock())
+    monkeypatch.setattr(score_route, "require_user_llm_key", AsyncMock())
+    resp = await _post(
+        "/score/rescore-one",
+        _no_key_session(),
+        json={"job_id": 7, "model": "  vendor/model:free  "},
+    )
+    assert resp.status_code == 202, resp.text
+    assert resp.json()["model"] == "vendor/model:free"
+
+
+# --------------------------------------------------------------------------- #
+# Review m2: usage is stamped with the model that answered.
+# --------------------------------------------------------------------------- #
+
+
+def test_pop_last_call_model_reports_the_answering_tier(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core.llm.backends import openrouter as ormod
+
+    monkeypatch.setattr(
+        ormod, "load_user_settings", lambda *a, **k: {"openrouter_api_key": "sk-or-own"}
+    )
+    backend = ormod.OpenRouterBackend(_settings(), user_id=uuid4())
+
+    def _in_one_call() -> list[Any]:
+        seen = [backend.pop_last_call_model()]
+        ormod._capture_last_call_meta(
+            {"id": "gen-1", "model": "model/fallback"},
+            {"prompt_tokens": 3, "completion_tokens": 2},
+        )
+        seen.append(backend.pop_last_call_model())
+        seen.append(backend.pop_last_call_model())
+        backend.pop_last_call_meta()
+        return seen
+
+    # A copied context keeps the per-task slots out of other tests.
+    seen = contextvars.copy_context().run(_in_one_call)
+    assert seen == [None, "model/fallback", None]

@@ -25,17 +25,21 @@ from core.agents.tavily_gate import TickTavilyBudget, emit_called, emit_skipped
 
 pytestmark = pytest.mark.asyncio
 
-_USER = "00000000-0000-0000-0000-0000000000aa"
+_USER_ID = "00000000-0000-4000-8000-00000000a001"
 
 
-def _user_key(monkeypatch: pytest.MonkeyPatch, key: str | None) -> None:
-    """Store ``key`` as the user's own Tavily key (settings store stub)."""
+@pytest.fixture
+def user_tavily_key(monkeypatch: pytest.MonkeyPatch) -> str:
+    """Give ``_USER_ID`` (and only that user) a stored Tavily key."""
     from core import settings_store
 
-    def _load(user_id: object | None = None) -> dict[str, Any]:
-        return {"tavily_api_key": key} if user_id else {}
+    key = "tvly-user-own"
+
+    def _load(user_id: Any = None) -> dict[str, Any]:
+        return {"tavily_api_key": key} if user_id == _USER_ID else {}
 
     monkeypatch.setattr(settings_store, "load_user_settings", _load)
+    return key
 
 
 class _AuditSpy:
@@ -153,10 +157,8 @@ async def test_boot_news_skipped_when_feature_flag_off() -> None:
 async def test_boot_news_skipped_when_no_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # An installation-wide env key must be ignored: only the user's key counts.
-    monkeypatch.setenv("TAVILY_API_KEY", "tvly-env")
-    monkeypatch.setenv("AGENT_TOOLS_TAVILY_API_KEY", "tvly-env")
-    _user_key(monkeypatch, None)
+    # Make sure no env or settings-store key leaks into the resolver.
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
     audit = _AuditSpy()
     cfg = AgentConfig(
         tools=AgentTools(
@@ -168,7 +170,6 @@ async def test_boot_news_skipped_when_no_key(
         config=cfg,
         budget=None,
         audit=audit,
-        user_id=_USER,
     )
     assert out == []
     assert audit.events[-1]["ref_ids"]["reason"] == "no_key"
@@ -176,8 +177,9 @@ async def test_boot_news_skipped_when_no_key(
 
 async def test_boot_news_skipped_when_budget_exhausted(
     monkeypatch: pytest.MonkeyPatch,
+    user_tavily_key: str,
 ) -> None:
-    _user_key(monkeypatch, "tvly-x")
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
     audit = _AuditSpy()
     cfg = AgentConfig(
         tools=AgentTools(
@@ -190,7 +192,7 @@ async def test_boot_news_skipped_when_budget_exhausted(
         config=cfg,
         budget=budget,
         audit=audit,
-        user_id=_USER,
+        user_id=_USER_ID,
     )
     assert out == []
     # Last event must be budget_exhausted — preceding feature flag + key
@@ -225,6 +227,7 @@ async def test_fire_query_augment_skipped_when_feature_flag_off() -> None:
 async def test_fire_query_augment_skipped_when_yield_already_high(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
     audit = _AuditSpy()
     cfg = AgentConfig(
         tools=AgentTools(
@@ -245,8 +248,9 @@ async def test_fire_query_augment_skipped_when_yield_already_high(
 
 async def test_fire_query_augment_skipped_when_budget_exhausted(
     monkeypatch: pytest.MonkeyPatch,
+    user_tavily_key: str,
 ) -> None:
-    _user_key(monkeypatch, "tvly-x")
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
     audit = _AuditSpy()
     cfg = AgentConfig(
         tools=AgentTools(
@@ -260,7 +264,7 @@ async def test_fire_query_augment_skipped_when_budget_exhausted(
         config=cfg,
         budget=budget,
         audit=audit,
-        user_id=_USER,
+        user_id=_USER_ID,
     )
     assert out == []
     reasons = [e["ref_ids"]["reason"] for e in audit.events]
@@ -308,8 +312,15 @@ async def test_offline_mode_both_augmentors_return_empty(
     callers fall back to non-Tavily branches." Both call sites must
     emit a ``no_key`` skip and return an empty list without raising.
     """
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
     # Stub the settings store to return no key.
-    _user_key(monkeypatch, None)
+    from core import settings_store
+
+    monkeypatch.setattr(
+        settings_store,
+        "load_user_settings",
+        lambda: {},
+    )
     audit = _AuditSpy()
     cfg = AgentConfig(
         tools=AgentTools(

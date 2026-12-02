@@ -60,6 +60,7 @@ from api.routes import (
 from api.routes.admin import build_admin_router
 from core.config import get_settings
 from core.llm.backends.openrouter import UserApiKeyMissingError
+from core.llm.errors import LLMBlockedDuringImpersonationError
 from core.observability.auth_log_handler import install as install_auth_log_handler
 from core.observability.json_logging import configure_json_logging
 from core.observability.sentry import init_sentry
@@ -185,6 +186,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # probe is intentionally non-blocking — see ``_run_resend_boot_probe``.
     await _run_resend_boot_probe(app, settings_now)
 
+    # Review n1: profile files written before the trait sanitiser may still
+    # hold trait sections on disk. Rewrite those (only those) once per boot;
+    # idempotent, counts-only logging, never blocks or fails boot.
+    from core.profile.disk_strip import strip_trait_sections_on_disk
+
+    await asyncio.to_thread(strip_trait_sections_on_disk)
+
     registry: supervisor.SupervisorRegistry | None = None
     watchdog_task: asyncio.Task[None] | None = None
     if supervisor.is_enabled():
@@ -280,6 +288,9 @@ def _register_auth_error_handlers(app: FastAPI) -> None:
     * :class:`UserApiKeyMissingError` -> 400 with
       ``{"detail": {"kind": "llm_key_missing", "detail": str}}`` when a
       language-model call is made for a user with no key on file.
+    * :class:`LLMBlockedDuringImpersonationError` -> 403 with
+      ``{"detail": {"kind": "llm_blocked_during_impersonation", ...}}``
+      when a model call is attempted while an admin impersonates the user.
 
     Args:
         app: The :class:`FastAPI` instance under construction.
@@ -347,7 +358,28 @@ def _register_auth_error_handlers(app: FastAPI) -> None:
 
     app.add_exception_handler(AuthRateLimitedError, _rate_limited)
     app.add_exception_handler(RequestValidationError, _validation_error)
+    async def _llm_blocked_during_impersonation(
+        _request: Request,
+        exc: LLMBlockedDuringImpersonationError,
+    ) -> JSONResponse:
+        # A model call would run on the impersonated user's own key, or an
+        # admin tool would start model work on another user's key
+        # (``LLMBlockedForAdminToolError``, a subclass with its own kind).
+        return JSONResponse(
+            {
+                "detail": {
+                    "kind": exc.kind,
+                    "detail": str(exc),
+                }
+            },
+            status_code=403,
+        )
+
     app.add_exception_handler(UserApiKeyMissingError, _user_api_key_missing)
+    app.add_exception_handler(
+        LLMBlockedDuringImpersonationError,
+        _llm_blocked_during_impersonation,
+    )
 
 
 def create_app() -> FastAPI:

@@ -592,7 +592,7 @@ async def score_and_persist(
             fire. ``None`` disables the gate.
         has_byok: ``True`` when the user has a non-empty
             ``user_settings.openrouter_api_key``. Pro+BYOK forces the
-            LLM path so the user's OR sub-key is exercised.
+            LLM path so the user's own key is exercised.
         is_admin: ``True`` when ``users.is_admin`` OR
             ``users.is_ultra_admin`` is set. Forces the LLM path so
             admin debug runs always exercise the live model.

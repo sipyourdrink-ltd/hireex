@@ -11,8 +11,13 @@ Route family:
 - ``GET /settings/keys`` + ``PUT /settings/keys/{service}`` — per-service
   status for every keyed service (OpenRouter, Tavily). Each runs only on
   the key the user enters here; without it the feature is off.
+- ``GET /api/local-models/status`` + ``POST /api/local-models/test`` — the
+  stable contract for an external UI client: the saved mode and whether it
+  is usable now, and a test of a local model. They reuse the helpers above
+  and serve the same in the normal API and the single image.
 
-The two ``/local`` endpoints fetch a user-supplied URL. They accept only
+The ``/local`` and ``/api/local-models`` endpoints fetch a user-supplied
+URL (status only in local mode). They accept only
 ``http``/``https`` without credentials, never follow redirects and time
 out within seconds (:mod:`core.llm.local`). On a self-hosted or lite
 install they are expected to reach the user's own machine.
@@ -22,10 +27,11 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
-from api.deps.auth import CurrentUser
+from api.deps.auth import CurrentUser, forbid_llm_during_impersonation
+from core.agents.config import user_tavily_key
 from core.llm.local import (
     BACKEND_FOR_MODE,
     MODE_LOCAL,
@@ -141,6 +147,34 @@ class ServiceKeyUpdate(BaseModel):
     )
 
 
+class LocalModelsStatus(BaseModel):
+    """``GET /api/local-models/status`` response."""
+
+    mode: LLMMode
+    available: bool = Field(description="AI features can run in the saved mode now")
+    base_url: str | None = Field(description="Saved Ollama address; null = none saved")
+    model: str | None = Field(description="Saved local model; null = none chosen")
+    reachable: bool | None = Field(
+        description="Ollama answered /v1/models; null when the mode is not local",
+    )
+    message: str
+
+
+class LocalModelsTestRequest(BaseModel):
+    """``POST /api/local-models/test`` request; null fields use saved values."""
+
+    base_url: str | None = None
+    model: str | None = None
+
+
+class LocalModelsTestResult(BaseModel):
+    """``POST /api/local-models/test`` response."""
+
+    ok: bool
+    message: str
+    models: list[str]
+
+
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
@@ -165,7 +199,7 @@ def _llm_view(user: dict[str, Any]) -> LLMSettings:
 
 def _keys_view(user: dict[str, Any]) -> ServiceKeys:
     or_set = _has(user.get("openrouter_api_key"))
-    tv_set = _has(user.get("tavily_api_key"))
+    tv_set = user_tavily_key(user) is not None
     return ServiceKeys(
         openrouter=ServiceKeyStatus(
             key_set=or_set,
@@ -186,6 +220,23 @@ def _bad_request(message: str, kind: str = "invalid_settings") -> HTTPException:
         status.HTTP_422_UNPROCESSABLE_ENTITY,
         detail={"kind": kind, "detail": message},
     )
+
+
+def _stored(user: dict[str, Any], field: str) -> str | None:
+    return (user.get(field) or "").strip() or None
+
+
+def _validated_base_url(base_url: str) -> str:
+    """Return ``base_url`` normalised; 422 ``invalid_base_url`` when invalid."""
+    try:
+        return normalize_base_url(base_url)
+    except LocalModelError as exc:
+        raise _bad_request(str(exc), "invalid_base_url") from exc
+
+
+def _listed(model: str, models: list[str]) -> bool:
+    """Whether ``model`` is on the server; a bare name matches its ``:latest``."""
+    return model in models or (":" not in model and f"{model}:latest" in models)
 
 
 # ---------------------------------------------------------------------------
@@ -250,10 +301,7 @@ async def read_local_models(
         load_user_settings(current_user.id).get("llm_local_base_url")
         or default_local_base_url()
     )
-    try:
-        normalize_base_url(target)
-    except LocalModelError as exc:
-        raise _bad_request(str(exc), "invalid_base_url") from exc
+    _validated_base_url(target)
     try:
         models = await list_local_models(target)
     except LocalModelError as exc:
@@ -264,7 +312,12 @@ async def read_local_models(
     return LocalModels(models=models)
 
 
-@router.post("/settings/llm/local/test", response_model=LocalModelTestResult)
+@router.post(
+    "/settings/llm/local/test",
+    response_model=LocalModelTestResult,
+    # Runs a model for the user: refused while an admin impersonates.
+    dependencies=[Depends(forbid_llm_during_impersonation)],
+)
 async def run_local_model_test(
     body: LocalModelTest,
     current_user: CurrentUser,
@@ -291,6 +344,109 @@ async def write_service_key(
     save_user_settings(current_user.id, {column: body.key.strip()})
     view = _keys_view(load_user_settings(current_user.id))
     return getattr(view, service)
+
+
+# ---------------------------------------------------------------------------
+# integration contract for an external UI client
+# ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/api/local-models/status",
+    response_model=LocalModelsStatus,
+    tags=["local-models"],
+)
+async def local_models_status(current_user: CurrentUser) -> LocalModelsStatus:
+    """Return the saved LLM mode and whether AI features can run now.
+
+    No network call unless the mode is ``local``; then one probe of
+    ``<base_url>/v1/models`` with the short probe timeout. In local mode
+    ``base_url`` is the address probed (saved, else the default); in the
+    other modes it is the saved address or null. Never fails because the
+    model server is down: ``available`` is false and ``message`` says why.
+    """
+    user = load_user_settings(current_user.id)
+    mode = llm_mode(user)
+    base_url = _stored(user, "llm_local_base_url")
+    model = _stored(user, "llm_local_model")
+    if mode != MODE_LOCAL:
+        own_key = mode == MODE_OWN_KEY
+        return LocalModelsStatus(
+            mode=mode,
+            available=own_key,
+            base_url=base_url,
+            model=model,
+            reachable=None,
+            message=(
+                "AI features run on your own provider key."
+                if own_key
+                else "AI features are off: choose a local model or add your own key."
+            ),
+        )
+    target = base_url or default_local_base_url()
+    try:
+        models = await list_local_models(target)
+    except LocalModelError as exc:
+        return LocalModelsStatus(
+            mode=mode,
+            available=False,
+            base_url=target,
+            model=model,
+            reachable=False,
+            message=str(exc),
+        )
+    if model is None:
+        available, message = False, "Ollama is reachable. Choose a model."
+    elif _listed(model, models):
+        available, message = True, f"{model} is ready."
+    else:
+        available = False
+        message = f"{model} is not on this Ollama server. Pull it or choose another."
+    return LocalModelsStatus(
+        mode=mode,
+        available=available,
+        base_url=target,
+        model=model,
+        reachable=True,
+        message=message,
+    )
+
+
+@router.post(
+    "/api/local-models/test",
+    response_model=LocalModelsTestResult,
+    tags=["local-models"],
+    # Runs a model for the user: refused while an admin impersonates.
+    dependencies=[Depends(forbid_llm_during_impersonation)],
+)
+async def local_models_test(
+    body: LocalModelsTestRequest,
+    current_user: CurrentUser,
+) -> LocalModelsTestResult:
+    """List the server's models, then send a one-line prompt to ``model``.
+
+    Null ``base_url``/``model`` use the saved values (the address falls back
+    to the default). An invalid address answers 422 ``invalid_base_url``
+    like ``GET /settings/llm/local/models``; an unreachable server or a
+    failed prompt answers 200 with ``ok: false``.
+    """
+    user = load_user_settings(current_user.id)
+    target = _validated_base_url(
+        (body.base_url or "").strip()
+        or _stored(user, "llm_local_base_url")
+        or default_local_base_url(),
+    )
+    model = (body.model or "").strip() or _stored(user, "llm_local_model")
+    try:
+        models = await list_local_models(target)
+    except LocalModelError as exc:
+        return LocalModelsTestResult(ok=False, message=str(exc), models=[])
+    if model is None:
+        return LocalModelsTestResult(
+            ok=False, message="Choose a model first.", models=models
+        )
+    ok, message = await check_local_model(target, model)
+    return LocalModelsTestResult(ok=ok, message=message, models=models)
 
 
 __all__ = ["TAVILY_NOTICE", "router"]

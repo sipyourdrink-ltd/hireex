@@ -46,6 +46,7 @@ from tenacity import retry, stop_after_attempt, wait_fixed
 
 from core.cache import proc_metrics
 from core.config import (
+    AuthSettings,
     _default_user_id,
     get_candidate_profile,  # noqa: F401  # legacy fallback inside helpers
     get_candidate_profile_for_user,
@@ -148,6 +149,37 @@ async def _user_is_admin(user_id: str) -> bool:
     if row is None:
         return False
     return bool(row[0]) or bool(row[1])
+
+
+async def _is_lite_owner(user_id: Any) -> bool:
+    """Return ``True`` when ``user_id`` is the one local user of a lite install.
+
+    In lite mode (``HIREEX_AUTH__LOCAL_SINGLE_USER``) that user is the
+    admin of their own instance *and* its only tenant, so the MT-806 admin
+    skip does not apply: their scoring is their own action and runs on
+    their own local model or key. Any other admin is still skipped.
+    Email-shaped ids are compared directly; UUID-shaped ids are resolved
+    to the row's e-mail. A DB blip answers ``False`` (the skip stays).
+    """
+    auth = AuthSettings()
+    if not auth.local_single_user:
+        return False
+    owner = auth.local_user_email.strip().lower()
+    try:
+        UUID(str(user_id))
+    except (TypeError, ValueError):
+        return str(user_id).strip().lower() == owner
+    try:
+        async with get_session() as session:
+            result = await session.execute(
+                text("SELECT email FROM users WHERE id = CAST(:uid AS uuid) LIMIT 1"),
+                {"uid": str(user_id)},
+            )
+            row = result.first()
+    except Exception:
+        logger.warning("flows.score.lite_owner_check_failed — keeping the admin skip")
+        return False
+    return row is not None and str(row[0] or "").strip().lower() == owner
 
 
 async def _resolve_user_uuid_and_plan(
@@ -873,7 +905,9 @@ async def score_jobs(
     """
     user = user_id or _default_user_id()
     run_logger = get_run_logger()
-    if await _user_is_admin(user):
+    # The lite install's one local user is its admin and its only tenant:
+    # their own scoring is not skipped (see :func:`_is_lite_owner`).
+    if await _user_is_admin(user) and not await _is_lite_owner(user):
         run_logger.info(
             "flows.score.admin_skip user_id=%r — admins are control "
             "personas, not tenants; skipping LLM scoring against the "
@@ -1093,11 +1127,16 @@ async def score_jobs(
                             )
                             if not origin.startswith("copied_from_user_"):
                                 pt, ct, _gen_id = backend.pop_last_call_meta()
+                                # The tier that answered, not the default.
+                                pop_model = getattr(
+                                    backend, "pop_last_call_model", None
+                                )
+                                answered = pop_model() if callable(pop_model) else None
                                 await _stamp_job_score_usage(
                                     session,
                                     user_id=user_uuid_str,
                                     job_id=int(job_id),
-                                    model=backend._default,
+                                    model=answered or backend._default,
                                     prompt_tokens=pt,
                                     completion_tokens=ct,
                                 )

@@ -27,6 +27,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from core.llm.impersonation import refuse_llm_during_impersonation
+
 LLMMode = Literal["local", "own_key", "none"]
 
 MODE_LOCAL: Final = "local"
@@ -157,7 +159,12 @@ async def check_local_model(
 
     Returns:
         ``(ok, message)``; never raises for server-side failures.
+
+    Raises:
+        LLMBlockedDuringImpersonationError: an admin is impersonating the
+            user in the current request (the test runs a model for them).
     """
+    refuse_llm_during_impersonation()
     try:
         url = openai_base(base_url) + "/chat/completions"
     except LocalModelError as exc:
