@@ -150,6 +150,11 @@ def mock_llm_nvidia_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     from core.llm.backends.openrouter import OpenRouterBackend
 
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-unused")
+    # Calls made for a user need that user's own key (no operator fallback).
+    monkeypatch.setattr(
+        "core.llm.backends.openrouter.load_user_settings",
+        lambda *_a, **_kw: {"openrouter_api_key": "sk-user-test-unused"},
+    )
 
     payload = {
         "candidateProfile": {
@@ -273,6 +278,11 @@ async def test_auto_profile_falls_through_when_salvage_cannot_parse(
     from core.llm.backends.openrouter import OpenRouterBackend
 
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-unused")
+    # Calls made for a user need that user's own key (no operator fallback).
+    monkeypatch.setattr(
+        "core.llm.backends.openrouter.load_user_settings",
+        lambda *_a, **_kw: {"openrouter_api_key": "sk-user-test-unused"},
+    )
 
     async def _bad_chain(
         self: object,

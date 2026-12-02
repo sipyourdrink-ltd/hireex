@@ -48,7 +48,7 @@ def _stub_user(
         backend_mod,
         "load_user_settings",
         lambda *_a, **_kw: {
-            "openrouter_api_key": "",
+            "openrouter_api_key": "sk-user-own",
             "model_default": model_default,
             "model_fallback": "openai/gpt-oss-120b:free",
             "base_url": "https://openrouter.ai/api/v1",

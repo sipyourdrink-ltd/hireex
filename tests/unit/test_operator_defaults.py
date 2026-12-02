@@ -78,7 +78,7 @@ def _backend(monkeypatch: pytest.MonkeyPatch) -> OpenRouterBackend:
     monkeypatch.setattr(
         backend_mod,
         "load_user_settings",
-        lambda *_a, **_kw: {"openrouter_api_key": ""},
+        lambda *_a, **_kw: {"openrouter_api_key": "sk-user-own"},
     )
     return OpenRouterBackend(Settings(), user_id="u-1")
 

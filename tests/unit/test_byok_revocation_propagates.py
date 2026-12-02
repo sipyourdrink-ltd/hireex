@@ -14,8 +14,8 @@ These tests pin the contract:
 
 * The default httpx client headers do NOT carry ``Authorization`` —
   every wire call must inject it.
-* BYOK→master transition fires when the user_settings row clears the
-  BYOK key.
+* Clearing the BYOK key in the user_settings row makes the next call
+  raise ``UserApiKeyMissingError``; it never falls back to the master key.
 * A plan change does NOT clear the BYOK: the key is honoured on
   every plan.
 * The TTL is honoured — a refresh inside 30s reuses the cached value.
@@ -34,6 +34,7 @@ from core.llm.backends import openrouter as backend_mod
 from core.llm.backends.openrouter import (
     _BYOK_BEARER_TTL_S,
     OpenRouterBackend,
+    UserApiKeyMissingError,
 )
 
 
@@ -87,11 +88,12 @@ async def test_default_client_headers_drop_authorization(
 async def test_byok_revocation_propagates_after_ttl(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """User clears BYOK; next ``_resolve_bearer`` after TTL falls back to master.
+    """User clears BYOK; the next refresh after TTL raises, never uses master.
 
-    Simulates the prod incident: a Pro user clicks "Disconnect BYOK",
-    the row is nulled, a long-running scoring subprocess must fall
-    back to the master key on its next call (within TTL).
+    Simulates the prod incident: a user clicks "Disconnect BYOK", the
+    row is nulled, and a long-running scoring subprocess must stop using
+    the old key on its next call (within TTL) without switching to the
+    master key.
     """
     user_id = uuid4()
     _patch_ctor_state(monkeypatch, byok_key="sk-or-pro-byok", plan="pro")
@@ -105,11 +107,10 @@ async def test_byok_revocation_propagates_after_ttl(
         _patch_ctor_state(monkeypatch, byok_key=None, plan="pro")
         # Force the TTL window to expire.
         backend._bearer_cached_at = time.monotonic() - _BYOK_BEARER_TTL_S - 1
-        bearer = await backend._resolve_bearer()
-        assert bearer == "sk-master-key", (
-            f"BYOK revocation must fall back to master after TTL; got {bearer!r}"
-        )
-        assert backend._bearer_kind_cached == "master"
+        with pytest.raises(UserApiKeyMissingError):
+            await backend._resolve_bearer()
+        assert backend._bearer_kind_cached == "none"
+        assert backend._bearer_cached == ""
     finally:
         await backend.aclose()
 
@@ -169,6 +170,50 @@ async def test_ttl_reuses_cached_bearer_on_hot_path(
         assert call_counter["settings"] == ctor_settings, (
             "load_user_settings must not be re-called inside the TTL window"
         )
+    finally:
+        await backend.aclose()
+
+
+@pytest.mark.asyncio
+async def test_settings_lookup_error_keeps_users_last_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A settings lookup error keeps the user's last key, not the master key."""
+    _patch_ctor_state(monkeypatch, byok_key="sk-or-pro-byok", plan="pro")
+    backend = OpenRouterBackend(Settings(), user_id=uuid4())
+    try:
+
+        def _explode(*_a: Any, **_kw: Any) -> dict[str, Any]:
+            raise RuntimeError("settings store down")
+
+        monkeypatch.setattr(backend_mod, "load_user_settings", _explode)
+        backend._bearer_cached_at = time.monotonic() - _BYOK_BEARER_TTL_S - 1
+        assert await backend._resolve_bearer() == "sk-or-pro-byok"
+        assert backend._bearer_kind_cached == "byok"
+    finally:
+        await backend.aclose()
+
+
+@pytest.mark.asyncio
+async def test_settings_lookup_error_after_key_removal_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No cached user key and a lookup error → raise, never the master key."""
+    _patch_ctor_state(monkeypatch, byok_key="sk-or-pro-byok", plan="pro")
+    backend = OpenRouterBackend(Settings(), user_id=uuid4())
+    try:
+        _patch_ctor_state(monkeypatch, byok_key=None, plan="pro")
+        backend._bearer_cached_at = time.monotonic() - _BYOK_BEARER_TTL_S - 1
+        with pytest.raises(UserApiKeyMissingError):
+            await backend._resolve_bearer()
+
+        def _explode(*_a: Any, **_kw: Any) -> dict[str, Any]:
+            raise RuntimeError("settings store down")
+
+        monkeypatch.setattr(backend_mod, "load_user_settings", _explode)
+        with pytest.raises(UserApiKeyMissingError) as excinfo:
+            await backend._resolve_bearer()
+        assert excinfo.value.lookup_failed is True
     finally:
         await backend.aclose()
 

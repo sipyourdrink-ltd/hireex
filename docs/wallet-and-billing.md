@@ -91,7 +91,7 @@ Per-user API key provisioning and cost lookup (core/billing/openrouter.py):
 
 - **Key provisioning** (`provision_user_key()`, line 115–): Each user gets a sub-key labeled `"hireex-u-{uid_hex}"` (label_for_user(), line 91–102)
 - **Cost lookup**: Calls OpenRouter `/api/models` endpoint to fetch rack rates; cache not yet implemented (MT-031 for dynamic model discovery)
-- **BYOK fallback**: If user provides their own OpenRouter key, system uses it; else falls back to master key
+- **User keys only**: A call made for a user uses that user's own OpenRouter key. Without one the call raises `UserApiKeyMissingError` (HTTP 400, `llm_key_missing`); the master key is never used in its place. The master key serves only operator-level jobs that run without a user.
 - **MT-892 ContextVar**: `or_generation_id` set at runtime to correlate user calls with OpenRouter logs (for cost reconciliation and quota tracking)
 - **Redacted errors** (`OpenRouterManagementError`, line 43–53): Error messages strip bearer tokens to prevent accidental leaks in logs
 

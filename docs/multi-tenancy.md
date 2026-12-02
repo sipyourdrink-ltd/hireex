@@ -70,9 +70,10 @@ check.
 itself enforces per-user spend limits as a defence-in-depth on top of the wallet
 debit. Sub-keys are revoked on user deletion.
 
-BYOK (bring-your-own-key) is supported: when the user provides their own OpenRouter
-key, the runtime client uses it and skips the master sub-key path. Wallet debit is
-zero on BYOK calls — the user is paying OpenRouter directly.
+BYOK (bring-your-own-key) is required for language-model calls made for a user:
+the runtime client uses the user's own OpenRouter key and never falls back to the
+operator's key. Wallet debit is zero on BYOK calls — the user is paying OpenRouter
+directly.
 
 ## Per-user signal channels
 

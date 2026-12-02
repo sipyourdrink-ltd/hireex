@@ -82,6 +82,35 @@ class OpenRouterPayloadError(Exception):
     """
 
 
+class UserApiKeyMissingError(RuntimeError):
+    """An LLM call was made for a user who has no model-provider key on file.
+
+    Calls made for a user run only on that user's own key; the operator's
+    ``OPENROUTER_API_KEY`` is never used in its place. Raised when a
+    backend is built for a user without a key, and on a call after the
+    user's key was removed. Not retryable: the user has to add a key in
+    settings first.
+    """
+
+    def __init__(
+        self, user_id: Any | None = None, *, lookup_failed: bool = False
+    ) -> None:
+        if lookup_failed:
+            message = (
+                "Could not load this user's model-provider API key, and the "
+                "operator key is not used in its place. If none is set, add "
+                "your model-provider API key in settings."
+            )
+        else:
+            message = (
+                "No model-provider API key on file for this user: add your "
+                "model-provider API key in settings."
+            )
+        super().__init__(message)
+        self.user_id = user_id
+        self.lookup_failed = lookup_failed
+
+
 class AllTiersExhausted(Exception):
     """Raised by ``OpenRouterBackend.complete_chain`` when every tier fails.
 
@@ -315,6 +344,34 @@ _DEFAULT_MODEL_PAID_WARNED: set[str] = set()
 _BYOK_BEARER_TTL_S: float = 30.0
 
 
+def _initial_bearer(
+    user_id: Any | None,
+    *,
+    user_key: str,
+    operator_key: str,
+    lookup_failed: bool,
+) -> tuple[str, str]:
+    """Return ``(bearer, kind)`` for a new backend.
+
+    A backend built for a user runs only on that user's key and raises
+    :class:`UserApiKeyMissingError` without one. An operator-level backend
+    (no user: daemons, boot probes) uses the admin-default key, then the
+    operator's ``OPENROUTER_API_KEY``.
+    """
+    if user_id is not None:
+        if not user_key:
+            raise UserApiKeyMissingError(user_id, lookup_failed=lookup_failed)
+        return user_key, "byok"
+    if user_key:
+        return user_key, "byok"
+    if not operator_key:
+        raise RuntimeError(
+            "OpenRouter API key not set. Set OPENROUTER_API_KEY in the "
+            "environment for operator-level jobs.",
+        )
+    return operator_key, "master"
+
+
 class OpenRouterBackend:
     """OpenRouter-backed ``ScoringBackend`` with model-level fallback."""
 
@@ -342,16 +399,18 @@ class OpenRouterBackend:
         # MT-159: hold the actor id so the failed-tier audit row can be
         # attributed to the right tenant (cost canary keys on user_id).
         self._user_id: Any | None = user_id
-        # MT-898: keep the master OR API key for the fallback path AND
-        # for refreshes when a BYOK key gets revoked / swapped. The bearer
-        # is resolved per-call (not baked into ``self._client.headers``)
-        # so revocation / rotation propagates within ``_BYOK_BEARER_TTL_S``
-        # instead of the flow lifetime (which can be hours / unbounded
-        # for daemon-mode scoring).
+        # MT-898: the bearer is resolved per-call (not baked into
+        # ``self._client.headers``) so revocation / rotation of a user's
+        # key propagates within ``_BYOK_BEARER_TTL_S`` instead of the
+        # flow lifetime (which can be hours / unbounded for daemon-mode
+        # scoring). The operator (master) key is used only by backends
+        # built without a user (daemons, boot probes); a backend built for
+        # a user never falls back to it.
         self._master_api_key: str = ""
         self._bearer_cached: str = ""
         self._bearer_cached_at: float = 0.0
-        self._bearer_kind_cached: str = "master"  # "master" | "byok"
+        # "master" | "byok" | "none" (user-scoped, no key on file)
+        self._bearer_kind_cached: str = "master"
         s = settings.openrouter
 
         # MT-90: prefer the actor's user_settings row (MT-50). Zero-arg
@@ -360,6 +419,7 @@ class OpenRouterBackend:
         # actor. Routes always pass ``user_id`` so wallet attribution
         # lands on the right tenant. MT-111: emit a structured warning on
         # zero-arg construction so unscoped sites are grep-able.
+        settings_lookup_failed = False
         try:
             if user_id is None:
                 slog.warning(
@@ -372,35 +432,36 @@ class OpenRouterBackend:
             else:
                 user = load_user_settings(user_id)
         except Exception as exc:
-            log.warning("user_settings load failed (%s); falling back to env", exc)
+            log.warning("user_settings load failed (%s)", exc)
+            settings_lookup_failed = True
             user = {}
 
-        # Bring-your-own-key: when the user has pasted their own
-        # OpenRouter key into ``user_settings.openrouter_api_key`` it is
-        # used as the bearer on every plan. Calls on a user's own key are
-        # billed by OpenRouter to that user, not to the deployment's
-        # master key.
+        # Bring-your-own-key: the key the user pasted into
+        # ``user_settings.openrouter_api_key`` is the bearer for every call
+        # made for that user, on every plan, and OpenRouter bills it to the
+        # user. A backend built for a user never falls back to the
+        # operator's key: building one for a user without a key raises
+        # :class:`UserApiKeyMissingError`, and so does a call after the key
+        # is removed (see :meth:`_resolve_bearer`).
         user_byok_key = (user.get("openrouter_api_key") or "").strip()
         if user_byok_key:
             slog.info(
                 "openrouter.byok_in_use",
                 user_id=str(user_id) if user_id is not None else None,
             )
-        api_key = user_byok_key or s.api_key
-        if not api_key:
-            raise RuntimeError(
-                "OpenRouter API key not set. Set OPENROUTER_API_KEY in the "
-                "environment, or open /settings in the dashboard and paste "
-                "it there.",
-            )
+        api_key, self._bearer_kind_cached = _initial_bearer(
+            user_id,
+            user_key=user_byok_key,
+            operator_key=s.api_key,
+            lookup_failed=settings_lookup_failed,
+        )
+        if user_id is None:
+            self._master_api_key = api_key
 
-        # MT-898: stash the master key + the initial bearer so per-call
-        # refresh can fall back when BYOK gets revoked. ``_bearer_cached``
-        # is the value injected on the next wire call (TTL-gated below).
-        self._master_api_key = s.api_key or api_key
+        # MT-898: ``_bearer_cached`` is the value injected on the next wire
+        # call (TTL-gated in :meth:`_resolve_bearer`).
         self._bearer_cached = api_key
         self._bearer_cached_at = time.monotonic()
-        self._bearer_kind_cached = "byok" if user_byok_key else "master"
 
         self._base = (base_url or user.get("base_url") or s.base_url).rstrip("/")
         self._default = model_default or user.get("model_default") or s.model_default
@@ -500,10 +561,15 @@ class OpenRouterBackend:
         """Return the bearer token for the next wire call (MT-898).
 
         Uses a 30-second TTL cache so a long-lived flow does NOT round-trip
-        the DB on every score, but a revoked / rotated BYOK key still
-        propagates within half a minute. Fail-closed: any settings lookup
-        error falls back to the master key. BYOK is honoured on every
-        plan; only the presence of the user's key decides the bearer.
+        the DB on every score, but a revoked / rotated user key still
+        propagates within half a minute. A backend built for a user only
+        ever uses that user's key: when none is on file the call raises
+        :class:`UserApiKeyMissingError`; a settings lookup error keeps the
+        user's last known key, or raises when there is none.
+
+        Raises:
+            UserApiKeyMissingError: the backend is user-scoped and the user has
+                no model-provider key on file.
         """
         # Hot path: still inside TTL — return cached bearer unchanged.
         now = time.monotonic()
@@ -522,25 +588,27 @@ class OpenRouterBackend:
         try:
             user = load_user_settings(self._user_id)
         except Exception as exc:
+            if self._bearer_cached:
+                log.warning(
+                    "openrouter.bearer_refresh_failed user_id=%s err=%s — "
+                    "keeping the user's last known key",
+                    self._user_id,
+                    exc,
+                )
+                self._bearer_cached_at = now
+                return self._bearer_cached
             log.warning(
                 "openrouter.bearer_refresh_failed user_id=%s err=%s — "
-                "falling back to master",
+                "no user key on file",
                 self._user_id,
                 exc,
             )
-            self._bearer_cached = self._master_api_key
-            self._bearer_cached_at = now
-            self._bearer_kind_cached = "master"
-            return self._bearer_cached
+            raise UserApiKeyMissingError(self._user_id, lookup_failed=True) from exc
 
         byok_key = (user.get("openrouter_api_key") or "").strip()
-        next_bearer = self._master_api_key
-        next_kind = "master"
-        if byok_key:
-            # BYOK is honoured on every plan; a removed or rotated key
-            # propagates within the TTL window.
-            next_bearer = byok_key
-            next_kind = "byok"
+        # A removed or rotated user key propagates within the TTL window.
+        next_bearer = byok_key
+        next_kind = "byok" if byok_key else "none"
 
         if next_kind != self._bearer_kind_cached:
             slog.info(
@@ -553,6 +621,8 @@ class OpenRouterBackend:
         self._bearer_cached = next_bearer
         self._bearer_cached_at = now
         self._bearer_kind_cached = next_kind
+        if not next_bearer:
+            raise UserApiKeyMissingError(self._user_id)
         return next_bearer
 
     async def _auth_header(self) -> dict[str, str]:

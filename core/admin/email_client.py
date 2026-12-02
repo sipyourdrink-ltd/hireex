@@ -437,6 +437,18 @@ def _build_payload(
     return payload
 
 
+def _recipient_log_ref(address: str) -> str:
+    """Return a log-safe reference to a recipient address.
+
+    Only the domain and a short SHA-256 prefix (see
+    :func:`core.llm.safe_log.hash_email`) are logged, never the raw
+    address. The operator can recompute the hash from ``users.email``
+    to correlate a log line with a user.
+    """
+    _, sep, domain = (address or "").strip().lower().rpartition("@")
+    return f"to_domain={domain if sep and domain else '-'} to_h={hash_email(address)}"
+
+
 async def post_resend(
     settings: Settings,
     *,
@@ -458,8 +470,8 @@ async def post_resend(
     cfg = settings.resend
     if not cfg.api_key:
         logger.warning(
-            "resend.api_key_missing - skipping mail to=%s subject=%s",
-            to,
+            "resend.api_key_missing - skipping mail %s subject=%s",
+            _recipient_log_ref(to),
             subject,
         )
         return SendResult(
@@ -473,8 +485,8 @@ async def post_resend(
         # send rather than fall back to an address on someone else's
         # domain.
         logger.warning(
-            "resend.from_address_missing - skipping mail to=%s subject=%s",
-            to,
+            "resend.from_address_missing - skipping mail %s subject=%s",
+            _recipient_log_ref(to),
             subject,
         )
         return SendResult(

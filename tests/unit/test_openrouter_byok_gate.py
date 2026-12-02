@@ -1,18 +1,22 @@
-"""Bring-your-own-key is honoured on every plan.
+"""Bring-your-own-key is honoured on every plan and is the only user key.
 
 A user who pastes their own OpenRouter key into ``/settings`` gets that
 key as the bearer for their calls, whatever their plan. There is no plan
-lookup on the BYOK path; an empty key falls back to the deployment's
-master key.
+lookup on the BYOK path. A user without a key never runs on the
+deployment's master key: building the backend, or a call after the key
+is removed, raises ``UserApiKeyMissingError``. Only a backend built
+without a user (daemons, boot probes) uses the master key.
 """
 
 from __future__ import annotations
 
+from pydantic import BaseModel
 import pytest
+import respx
 
 from core.config import Settings
 from core.llm.backends import openrouter as backend_mod
-from core.llm.backends.openrouter import OpenRouterBackend
+from core.llm.backends.openrouter import OpenRouterBackend, UserApiKeyMissingError
 
 
 @pytest.fixture(autouse=True)
@@ -54,12 +58,81 @@ def test_no_plan_lookup_helper_remains() -> None:
     assert not hasattr(backend_mod, "BYOKNotAllowed")
 
 
-def test_empty_byok_uses_master_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No pasted key → the master key is the bearer."""
+def test_keyless_user_backend_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No pasted key → building the backend asks for the user's key."""
     _patch_user(monkeypatch, byok_key="")
-    backend = OpenRouterBackend(Settings(), user_id="erin")
-    assert backend._bearer_cached == "sk-master"
-    assert backend._bearer_kind_cached == "master"
+    with pytest.raises(UserApiKeyMissingError) as excinfo:
+        OpenRouterBackend(Settings(), user_id="user-without-key")
+    assert "add your model-provider API key in settings" in str(excinfo.value)
+    assert excinfo.value.user_id == "user-without-key"
+    assert excinfo.value.lookup_failed is False
+
+
+def test_settings_lookup_failure_does_not_use_master_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed settings lookup for a user raises instead of using the master key."""
+
+    def _explode(*_a: object, **_kw: object) -> dict[str, str]:
+        raise RuntimeError("settings store down")
+
+    monkeypatch.setattr(backend_mod, "load_user_settings", _explode)
+    with pytest.raises(UserApiKeyMissingError) as excinfo:
+        OpenRouterBackend(Settings(), user_id="user-lookup-fails")
+    assert excinfo.value.lookup_failed is True
+    assert "add your model-provider API key in settings" in str(excinfo.value)
+
+
+class _Reply(BaseModel):
+    ok: bool
+
+
+async def test_llm_call_after_key_removal_fails_before_the_wire(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An LLM call after the user removed their key raises and sends nothing."""
+    _patch_user(monkeypatch, byok_key="sk-user-own")
+    backend = OpenRouterBackend(Settings(), user_id="user-removes-key")
+    try:
+        _patch_user(monkeypatch, byok_key="")
+        backend._bearer_cached_at = 0.0  # force the cold path
+        with respx.mock(assert_all_called=False) as router:
+            route = router.post(url__regex=r".*/chat/completions")
+            with pytest.raises(UserApiKeyMissingError):
+                await backend.complete(prompt="p-unique-keyless", response_model=_Reply)
+            assert route.call_count == 0
+    finally:
+        await backend.aclose()
+
+
+async def test_removed_user_key_does_not_fall_back_to_master(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A key removed after construction raises on the next refresh."""
+    _patch_user(monkeypatch, byok_key="sk-user-own")
+    backend = OpenRouterBackend(Settings(), user_id="user-removes-key")
+    try:
+        assert await backend._resolve_bearer() == "sk-user-own"
+        _patch_user(monkeypatch, byok_key="")
+        backend._bearer_cached_at = 0.0  # force the cold path
+        with pytest.raises(UserApiKeyMissingError):
+            await backend._resolve_bearer()
+        assert backend._bearer_kind_cached == "none"
+    finally:
+        await backend.aclose()
+
+
+async def test_operator_backend_without_user_uses_master_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A backend built without a user (daemon, boot probe) runs on the master key."""
+    _patch_user(monkeypatch, byok_key="")
+    backend = OpenRouterBackend(Settings(), user_id=None)
+    try:
+        assert await backend._resolve_bearer() == "sk-master"
+        assert backend._bearer_kind_cached == "master"
+    finally:
+        await backend.aclose()
 
 
 async def test_bearer_refresh_keeps_byok_without_plan_check(

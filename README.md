@@ -22,7 +22,7 @@ Sip Your Drink is the studio name of Alex Chernysh. It is not a registered compa
 ## Requirements
 
 - Docker with Compose, or Python 3.11+ with [uv](https://docs.astral.sh/uv/) and Node 20+ with pnpm.
-- An API key for a language-model provider (OpenRouter by default). Every user brings their own key.
+- An API key for a language-model provider (OpenRouter by default). Every user brings their own key and enters it in settings; a language-model call made for a user runs only on that user's key and fails with a request to add one when it is missing. The operator's `OPENROUTER_API_KEY` is used only by background jobs that run without a user, such as the free-model pool refresh.
 
 ## Quick start
 

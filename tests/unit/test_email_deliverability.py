@@ -229,6 +229,48 @@ async def test_post_resend_refuses_without_sender() -> None:
     assert result.error == "from_address_missing"
 
 
+@pytest.mark.parametrize(
+    ("api_key", "from_address", "expected_error"),
+    [
+        ("", "noreply@example.com", "api_key_missing"),
+        ("test-key", "", "from_address_missing"),
+    ],
+)
+async def test_post_resend_skip_logs_do_not_carry_raw_recipient(
+    caplog: pytest.LogCaptureFixture,
+    api_key: str,
+    from_address: str,
+    expected_error: str,
+) -> None:
+    """A skipped send logs the recipient domain and hash, never the address."""
+    from core.admin.email_client import post_resend
+    from core.llm.safe_log import hash_email
+
+    recipient = "first.last@example.com"
+    settings = Settings()
+    settings.resend.api_key = api_key
+    settings.resend.from_address = from_address
+    with caplog.at_level("DEBUG", logger="core.admin.email_client"):
+        result = await post_resend(
+            settings,
+            to=recipient,
+            subject="s",
+            html="<p>x</p>",
+            text_body="x",
+        )
+    assert result.error == expected_error
+    records = [r for r in caplog.records if r.name == "core.admin.email_client"]
+    assert records, "expected a skip warning"
+    for record in records:
+        rendered = record.getMessage()
+        assert recipient not in rendered
+        assert "first.last" not in rendered
+        assert all(recipient not in str(arg) for arg in record.args or ())
+    rendered_all = " ".join(r.getMessage() for r in records)
+    assert "to_domain=example.com" in rendered_all
+    assert f"to_h={hash_email(recipient)}" in rendered_all
+
+
 # ----------------------------------------------------------------------------
 # email_outbox worker — retry on 5xx, drain on 200, dead-letter on 4xx
 # ----------------------------------------------------------------------------
