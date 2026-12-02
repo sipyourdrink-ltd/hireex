@@ -72,7 +72,7 @@ async def boot_decomposition_fresh_news(
     Gate order:
 
     1. Feature flag (:attr:`AgentTools.tavily_boot_decomp`).
-    2. Tavily key resolver (:meth:`AgentTools.resolved_tavily_key`).
+    2. The user's own Tavily key (:meth:`AgentTools.tavily_key_for_user`).
     3. Fresh-news lookback — if a boot-decomp probe fired within the
        last 14 d for this domain, skip as ``cache_hit``.
     4. Per-tick cap (:class:`TickTavilyBudget`).
@@ -100,7 +100,7 @@ async def boot_decomposition_fresh_news(
         )
         return []
 
-    key = config.tools.resolved_tavily_key
+    key = config.tools.tavily_key_for_user(user_id)
     if not key:
         await emit_skipped(
             audit,
@@ -214,7 +214,7 @@ async def fire_query_augment_seed(
         )
         return []
 
-    key = config.tools.resolved_tavily_key
+    key = config.tools.tavily_key_for_user(user_id)
     if not key:
         await emit_skipped(
             audit,

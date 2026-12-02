@@ -26,7 +26,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.dependencies import DBDep
-from api.deps.auth import CurrentUser, get_current_user
+from api.deps.auth import (
+    CurrentUser,
+    forbid_llm_during_impersonation,
+    get_current_user,
+)
 from api.deps.plans import consume_cap
 from api.routes.jobs import _user_invalidate
 from api.schemas import RescoreRequest, RescoreResponse
@@ -98,7 +102,10 @@ async def _run_rescore(
 @router.post(
     "/rescore",
     status_code=202,
-    dependencies=[Depends(consume_cap("score.rescore"))],
+    dependencies=[
+        Depends(forbid_llm_during_impersonation),
+        Depends(consume_cap("score.rescore")),
+    ],
 )
 async def rescore(
     payload: RescoreRequest,

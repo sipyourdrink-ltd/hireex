@@ -188,12 +188,19 @@ async def _handle_refund_issued(
 
     MT-884: a subscription refund is at least as destructive as a cancel.
     ``event.amount_cents`` is negative per contract; a zero amount is a
-    no-op.
+    no-op. A refund of a legacy top-up order (``topup*`` slug, sold before
+    the wallet was removed) is a no-op too: it says nothing about the
+    user's subscription, so it must not downgrade an active plan.
     """
     amount_abs = abs(int(event.amount_cents))
     if amount_abs <= 0:
         logger.warning("billing.dispatch.refund.zero_amount event=%s", event.raw_event_id)
         return {"kind": "refund_issued", "noop": True}
+    if (event.hireex_slug or "").startswith("topup"):
+        logger.info(
+            "billing.dispatch.refund.legacy_topup_noop event=%s", event.raw_event_id
+        )
+        return {"kind": "refund_issued", "noop": True, "legacy_topup": True}
 
     await session.execute(
         text(
