@@ -46,6 +46,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.dependencies import DBDep
 from api.deps.auth import (
+    forbid_llm_during_impersonation,
     get_current_user,
     require_admin,
     require_engine_room_writes,
@@ -206,6 +207,9 @@ AdminUserDep = Annotated[User, Depends(require_admin)]
         # work against the shared budget). ``require_engine_room_writes``
         # short-circuits on `is_admin` so the existing plan + cap gates
         # still police real admins.
+        # The queued tick runs model calls on the user's own key: refused
+        # while an admin impersonates the user.
+        Depends(forbid_llm_during_impersonation),
         Depends(require_engine_room_writes),
         Depends(require_plan("pro")),
         Depends(consume_cap("agent.start")),

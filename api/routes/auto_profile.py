@@ -32,7 +32,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.dependencies import get_db
-from api.deps.auth import CurrentUser
+from api.deps.auth import CurrentUser, forbid_llm_during_impersonation
 from core.config import get_settings_for_user
 from core.extractors import (
     ExtractionError,
@@ -204,7 +204,11 @@ def _looks_like_profile(payload: dict[str, Any]) -> bool:
     return any(key in payload for key in expected)
 
 
-@router.post("/settings/auto_profile", response_model=AutoProfileResponse)
+@router.post(
+    "/settings/auto_profile",
+    response_model=AutoProfileResponse,
+    dependencies=[Depends(forbid_llm_during_impersonation)],
+)
 async def auto_profile(
     current_user: CurrentUser,
     session: Annotated[AsyncSession, Depends(get_db)],

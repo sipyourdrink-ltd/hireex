@@ -38,6 +38,7 @@ from tenacity import (
 
 from core.config import Settings
 from core.llm.errors import UserApiKeyMissingError  # noqa: F401  # re-exported
+from core.llm.impersonation import refuse_llm_during_impersonation
 from core.settings_store import load_user_settings
 
 log = logging.getLogger(__name__)
@@ -266,6 +267,9 @@ class OpenRouterBackend:
         ordered_chain: Sequence[str] | None = None,
         user_id: Any | None = None,
     ) -> None:
+        # No model call while an admin impersonates a user: it would spend
+        # the user's own key on the operator's initiative.
+        refuse_llm_during_impersonation(user_id)
         # T-505: per-call stats counters accumulated since the last
         # ``pop_call_stats`` — callers (scoring worker) poll these after
         # every ``complete`` to attribute tokens / retries / cache hits
@@ -397,7 +401,12 @@ class OpenRouterBackend:
         Raises:
             UserApiKeyMissingError: the backend is user-scoped and the user has
                 no model-provider key on file.
+            LLMBlockedDuringImpersonationError: an admin is impersonating
+                the user in the current request.
         """
+        # Checked on every call, not only at construction: a backend built
+        # outside the request must not run inside an impersonated one.
+        refuse_llm_during_impersonation(self._user_id)
         # Hot path: still inside TTL — return cached bearer unchanged.
         now = time.monotonic()
         if (

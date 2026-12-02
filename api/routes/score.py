@@ -24,7 +24,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.dependencies import get_db
-from api.deps.auth import CurrentUser, get_current_user
+from api.deps.auth import (
+    CurrentUser,
+    forbid_llm_during_impersonation,
+    get_current_user,
+)
 from api.deps.plans import consume_cap
 from core.settings_store import require_user_llm_key
 from flows.score import score_jobs
@@ -63,7 +67,10 @@ async def _run_score(*, user_id: str, batch_size: int | None, one_pass: bool) ->
 @router.post(
     "/score/run",
     status_code=202,
-    dependencies=[Depends(consume_cap("score.rescore"))],
+    dependencies=[
+        Depends(forbid_llm_during_impersonation),
+        Depends(consume_cap("score.rescore")),
+    ],
 )
 async def run_score(
     tasks: BackgroundTasks,
@@ -112,7 +119,10 @@ class RescoreOneResponse(BaseModel):
 @router.post(
     "/score/rescore-one",
     status_code=status.HTTP_202_ACCEPTED,
-    dependencies=[Depends(consume_cap("score.rescore"))],
+    dependencies=[
+        Depends(forbid_llm_during_impersonation),
+        Depends(consume_cap("score.rescore")),
+    ],
 )
 async def rescore_one(
     payload: RescoreOneRequest,

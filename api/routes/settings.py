@@ -37,7 +37,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.cache import TTLCache
 from api.dependencies import DBDep
-from api.deps.auth import CurrentUser, require_engine_room_writes
+from api.deps.auth import (
+    CurrentUser,
+    forbid_llm_during_impersonation,
+    require_engine_room_writes,
+)
 from api.schemas import SettingsPayload
 from core.billing.plans import Plan, at_least
 from core.config import get_settings_for_user
@@ -746,7 +750,11 @@ async def skip_personalization(current_user: CurrentUser) -> None:
     _PERSONALIZATION_CACHE.delete(f"personalization:{current_user.id}")
 
 
-@router.post("/settings/generate/{key}", response_model=DraftResponse)
+@router.post(
+    "/settings/generate/{key}",
+    response_model=DraftResponse,
+    dependencies=[Depends(forbid_llm_during_impersonation)],
+)
 async def generate_file(
     key: str,
     current_user: CurrentUser,

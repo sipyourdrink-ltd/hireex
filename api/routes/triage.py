@@ -57,7 +57,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.dependencies import DBDep
-from api.deps.auth import get_current_user
+from api.deps.auth import forbid_llm_during_impersonation, get_current_user
 from core.cache.redis_helper import cache as _redis_cache
 from core.db.models import User
 from core.runners.dispatch import DispatchError, dispatch
@@ -385,6 +385,8 @@ async def _consume_refresh_quota(
     "/refresh",
     response_model=RefreshAccepted,
     status_code=status.HTTP_202_ACCEPTED,
+    # The queued agent tick runs model calls on the user's own key.
+    dependencies=[Depends(forbid_llm_during_impersonation)],
 )
 async def refresh(
     user: Annotated[User, Depends(get_current_user)],

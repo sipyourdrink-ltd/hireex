@@ -41,4 +41,25 @@ class UserApiKeyMissingError(RuntimeError):
         self.lookup_failed = lookup_failed
 
 
-__all__ = ["UserApiKeyMissingError"]
+class LLMBlockedDuringImpersonationError(RuntimeError):
+    """A model call was attempted while an admin impersonates the user.
+
+    The call would run on the impersonated user's own provider key, which
+    the operator must not spend. Raised by the API's LLM-route guard and by
+    the backend constructor / bearer resolver; the API maps it to a 403
+    response (``kind = "llm_blocked_during_impersonation"``).
+    """
+
+    def __init__(
+        self, user_id: Any | None = None, *, actor_id: Any | None = None
+    ) -> None:
+        super().__init__(
+            "Model calls are disabled while an admin is impersonating this "
+            "user: they would run on the user's own provider key. Stop "
+            "impersonating to use this feature."
+        )
+        self.user_id = user_id
+        self.actor_id = actor_id
+
+
+__all__ = ["LLMBlockedDuringImpersonationError", "UserApiKeyMissingError"]

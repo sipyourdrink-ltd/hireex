@@ -46,7 +46,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.dependencies import get_db
-from api.deps.auth import CurrentUser
+from api.deps.auth import CurrentUser, forbid_llm_during_impersonation
 from core.config import get_settings_for_user
 from core.extractors import (
     ExtractionError,
@@ -111,6 +111,7 @@ class ClassifyArchetypeResponse(BaseModel):
 @router.post(
     "/onboarding/classify_archetype",
     response_model=ClassifyArchetypeResponse,
+    dependencies=[Depends(forbid_llm_during_impersonation)],
 )
 async def classify_archetype_from_files(
     current_user: CurrentUser,
@@ -205,6 +206,7 @@ async def classify_archetype_from_files(
 @router.post(
     "/onboarding/classify_archetype_text",
     response_model=ClassifyArchetypeResponse,
+    dependencies=[Depends(forbid_llm_during_impersonation)],
 )
 async def classify_archetype_text(
     body: ClassifyArchetypeTextRequest,
