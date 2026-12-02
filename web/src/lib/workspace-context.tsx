@@ -214,6 +214,26 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     root.setAttribute("data-density", density);
   }, [theme, density]);
 
+  // Sync data-motion with the OS reduced-motion preference so motion stays off when requested.
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const syncMotion = () => {
+      document.documentElement.setAttribute(
+        "data-motion",
+        query.matches ? "reduced" : "normal",
+      );
+    };
+    syncMotion();
+    if (typeof query.addEventListener === "function") {
+      query.addEventListener("change", syncMotion);
+      return () => query.removeEventListener("change", syncMotion);
+    }
+    return undefined;
+  }, []);
+
   // Persist prefs whenever they change.
   useEffect(() => {
     try {
