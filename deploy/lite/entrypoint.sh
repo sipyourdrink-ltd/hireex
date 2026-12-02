@@ -90,6 +90,16 @@ if [ -z "${HIREEX_DATABASE__URL:-}" ]; then
     export HIREEX_AUTH__DEFAULT_USER="${HIREEX_AUTH__DEFAULT_USER:-owner@localhost}"
     export HIREEX_AUTH__COOKIE_SECURE="${HIREEX_AUTH__COOKIE_SECURE:-false}"
     export HIREEX_WEB__PUBLIC_ORIGIN="${HIREEX_WEB__PUBLIC_ORIGIN:-http://localhost:$PORT}"
+    # Remote or LAN access is an explicit opt-in and needs login: the
+    # no-login single-user mode never leaves this machine.
+    case "${HIREEX_AUTH__ALLOW_REMOTE:-false}" in
+        1 | true | TRUE | True | yes)
+            if [ "$HIREEX_AUTH__LOCAL_SINGLE_USER" = "true" ]; then
+                echo "HIREEX_AUTH__ALLOW_REMOTE needs login. Set HIREEX_AUTH__LOCAL_SINGLE_USER=false and configure the auth service, or keep the loopback-only default." >&2
+                exit 1
+            fi
+            ;;
+    esac
     start_postgres
     trap stop_postgres EXIT
 fi
@@ -108,7 +118,8 @@ trap 'stop_redis; stop_postgres' EXIT
 
 as_app uvicorn api.main:app --host 0.0.0.0 --port "$PORT" &
 APP_PID=$!
-trap 'kill -TERM "$APP_PID" 2>/dev/null || true' TERM INT
+STOPPING=0
+trap 'STOPPING=1; kill -TERM "$APP_PID" 2>/dev/null || true' TERM INT
 
 for _ in $(seq 1 120); do
     if python -c "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:$PORT/healthz', timeout=2).status == 200 else 1)" 2>/dev/null; then
@@ -128,5 +139,9 @@ status=$?
 if kill -0 "$APP_PID" 2>/dev/null; then
     wait "$APP_PID"
     status=$?
+fi
+# `docker stop` is a requested, clean shutdown: report 0, not 143.
+if [ "$STOPPING" = 1 ] && { [ "$status" = 0 ] || [ "$status" = 143 ]; }; then
+    status=0
 fi
 exit "$status"

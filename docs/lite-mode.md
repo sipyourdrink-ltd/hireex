@@ -7,7 +7,7 @@ in a named Docker volume.
 
 ## Quickstart
 
-1. `git clone https://github.com/sipyourdrink-ltd/hireex-oss && cd hireex-oss`
+1. Clone this repository and `cd` into it.
 2. `docker build -t hireex .`
 3. `docker run -d --name hireex -p 127.0.0.1:8080:8080 --add-host=host.docker.internal:host-gateway -v hireex-data:/data hireex`
 
@@ -31,6 +31,18 @@ safe only while the port is published on loopback (`-p 127.0.0.1:...`), as
 in the commands above. Do not publish a lite container on a public address;
 use the multi-user deployment (external PostgreSQL, Redis and GoTrue) for
 that.
+
+- **Host check.** The API answers 400 to any request whose `Host` header is
+  not `localhost`, `127.0.0.1` or `[::1]`, so a web page cannot reach it
+  through DNS rebinding. A name you reach it by on purpose can be added with
+  `HIREEX_AUTH__ALLOWED_HOSTS` (comma-separated, no ports).
+- **Remote or LAN access** is an explicit opt-in,
+  `HIREEX_AUTH__ALLOW_REMOTE=true`, and it requires login: with the no-login
+  single-user mode still on, the container refuses to start. Set
+  `HIREEX_AUTH__LOCAL_SINGLE_USER=false` and configure the auth service.
+- **Other images.** The published API image carries this entrypoint too:
+  without `HIREEX_DATABASE__URL` it starts this no-login single-user
+  instance, so a multi-user deployment always sets the database URL.
 
 ## Local models (Ollama)
 

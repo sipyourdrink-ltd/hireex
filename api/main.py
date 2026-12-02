@@ -28,6 +28,7 @@ from fastapi.responses import JSONResponse
 from api import supervisor
 from api.deps.auth import get_current_user, require_admin
 from api.middleware.auth_trace import AuthTraceMiddleware
+from api.middleware.host_allowlist import HostAllowlistMiddleware
 from api.middleware.rate_limiter import (
     AuthRateLimitedError,
     RateLimiterMiddleware,
@@ -445,6 +446,9 @@ def create_app() -> FastAPI:
             "x-auth-trace-id",
         ],
     )
+    # Review round 2: Host allowlist (DNS rebinding), added last so it runs
+    # outermost and a refused request reaches nothing else.
+    app.add_middleware(HostAllowlistMiddleware)
 
     # Public routers — no auth dep. ``/healthz`` is liveness;
     # ``/auth/login`` + ``/auth/callback`` bootstrap the session.
