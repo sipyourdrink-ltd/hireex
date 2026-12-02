@@ -24,6 +24,7 @@ import json
 import logging
 from pathlib import Path
 import re
+import tomllib
 from typing import Annotated, Any, Final
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -31,7 +32,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.dependencies import get_db
-from api.deps.auth import CurrentUser
+from api.deps.auth import CurrentUser, forbid_llm_during_impersonation
 from core.config import get_settings_for_user
 from core.extractors import (
     ExtractionError,
@@ -40,7 +41,6 @@ from core.extractors import (
     extract_text,
 )
 from core.llm.backends.openrouter import AllTiersExhausted, OpenRouterBackend
-from core.llm.free_pool.runtime import get_free_chain
 from core.llm.json_salvage import salvage_json
 from core.llm.safe_prompt import (
     PromptInjectionEcho,
@@ -53,6 +53,7 @@ from core.profile import (
     CandidateProfile,
     dumps,
 )
+from core.profile.traits import sanitize_profile_toml
 from core.scoring.reuse import recompute_user_embedding
 from core.settings.personalization import user_files_root
 
@@ -203,7 +204,11 @@ def _looks_like_profile(payload: dict[str, Any]) -> bool:
     return any(key in payload for key in expected)
 
 
-@router.post("/settings/auto_profile", response_model=AutoProfileResponse)
+@router.post(
+    "/settings/auto_profile",
+    response_model=AutoProfileResponse,
+    dependencies=[Depends(forbid_llm_during_impersonation)],
+)
 async def auto_profile(
     current_user: CurrentUser,
     session: Annotated[AsyncSession, Depends(get_db)],
@@ -217,10 +222,8 @@ async def auto_profile(
     Returns a preview JSON — no files are written to disk. The caller
     commits the result via :func:`commit_profile`.
 
-    MT-28 / MT-230 (L3): the LLM call's wallet debit lands via
-    ``core.billing.wallet.consume_for_completion`` after the chain
-    returns; the per-row ``model_calls`` audit row carries the actor's
-    UUID + the actual ``model_used``.
+    The LLM call runs on the caller's own OpenRouter key; without one
+    the request fails with a 400 asking the user to add a key.
     """
     # MT-531: every error path now returns ``{detail, kind}`` so the
     # client can distinguish "ask the user to paste their text"
@@ -365,16 +368,11 @@ async def auto_profile(
     resume_block, fence = wrap_user_text("resumes", joined)
     prompt = f"{prompt_template}\n{system_guard_clause(fence)}\n{resume_block}\n"
 
-    # MT-90: bill the actor's wallet (was admin's). The legacy
-    # ``get_settings_for_user`` is keyed on email (slug-based TOML
-    # lookup); the OR backend uses the UUID for the user_settings row
-    # + dashboard attribution.
+    # The legacy ``get_settings_for_user`` is keyed on email (slug-based
+    # TOML lookup); the OR backend uses the UUID to read the caller's own
+    # key from the user_settings row.
     settings = get_settings_for_user(current_user.email)
     backend = OpenRouterBackend(settings, user_id=current_user.id)
-    # MT-941/2: read the worker-maintained dynamic free pool. Falls
-    # through to the MT-939 hardcoded chain on every Redis miss/error,
-    # so behaviour pre-Phase-3-deploy is identical to the static chain.
-    free_chain = await get_free_chain()
     # MT-939: a content-validator is threaded into the text-chain so a
     # tier that returns prose-only HTTP-200 (no ``<profile_json>``
     # block) is treated as a tier-fall-through condition rather than
@@ -393,7 +391,6 @@ async def auto_profile(
                     prompt=prompt,
                     max_tokens=4000,
                     temperature=0.2,
-                    chain=free_chain,
                     validate=_extract_profile_block,
                     per_tier_timeout_s=_PER_TIER_TIMEOUT_S,
                 ),
@@ -427,23 +424,11 @@ async def auto_profile(
     finally:
         await backend.aclose()
 
-    # MT-28 / MT-230 (L3): debit the actor's wallet for the LLM call
-    # we just landed. ``consume_for_completion`` writes a
-    # ``model_calls`` audit row in every case (free models = 0¢ floor;
-    # paid = catalog floor or actual) and decrements the wallet on
-    # paid models. Plan-gated escapes log CRITICAL but never error the
-    # response — the user already got a result and the parse must
-    # proceed so the wizard can finish.
-    from core.billing.wallet import consume_for_completion
-
-    await consume_for_completion(
-        session,
-        user_id=current_user.id,
-        kind="auto_profile",
-        model_used=model_used,
-        completion_tokens=int(tokens or 0),
+    log.info(
+        "auto_profile_llm_ok model=%s tokens=%d",
+        model_used,
+        int(tokens or 0),
     )
-    await session.commit()
 
     # MT-181: panic on injection-shaped echoes BEFORE the JSON parser
     # runs. A reply that smuggles ``BEGIN system`` / ``ignore prior
@@ -612,6 +597,20 @@ async def commit_profile(
     )
 
 
+def _backup_bytes(old: bytes) -> bytes:
+    """Return the backup body for a previous profile file.
+
+    Trait sections and keys are stripped from the old profile so a
+    legacy ``[psych_traits]`` section is not carried into the backup.
+    A file that does not decode or parse is copied as-is: no section can
+    be identified in it, and it is the same text already on disk.
+    """
+    try:
+        return sanitize_profile_toml(old.decode("utf-8")).encode("utf-8")
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return old
+
+
 def _write_profile_atomic(target: Path, toml_text: str) -> tuple[int, str | None]:
     """Sync body of the commit flow: backup + atomic tmp+rename.
 
@@ -634,7 +633,7 @@ def _write_profile_atomic(target: Path, toml_text: str) -> tuple[int, str | None
         else:
             backup = target.with_name("candidate_profile.bak.toml")
         backup.parent.mkdir(parents=True, exist_ok=True)
-        backup.write_bytes(target.read_bytes())
+        backup.write_bytes(_backup_bytes(target.read_bytes()))
         backup_path_str = str(backup)
     tmp_path = target.with_suffix(target.suffix + ".tmp")
     tmp_path.write_text(toml_text, encoding="utf-8")

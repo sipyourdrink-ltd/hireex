@@ -1,7 +1,7 @@
 // MT-25 Lever 4 — Match Index pill.
 //
-// Renders the user's rolling Match Index (0-100) as a header pill,
-// next to the WalletPill. The value is fetched from GET /me/match_index
+// Renders the user's rolling Match Index (0-100) as a header pill.
+// The value is fetched from GET /me/match_index
 // and updates optimistically on every Apply / re-score mutation via the
 // `onApply` / `onRescore` callbacks the triage list passes down.
 //

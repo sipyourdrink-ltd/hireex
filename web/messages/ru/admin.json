@@ -14,7 +14,7 @@
     "jobs_browser": "Все вакансии",
     "invitations": "Заявки",
     "plans": "Тарифы",
-    "pricing": "Марж. калькулятор",
+    "pricing": "Лимиты планов",
     "webhooks": "Вебхуки",
     "settings": "Настройки",
     "docs": "Документация",
@@ -70,10 +70,6 @@
     "tile_mrr": "MRR",
     "tile_paying_users": "Платящих",
     "tile_churn": "Отток",
-    "tile_wallet_float": "Кошельки",
-    "tile_or_cost_actual": "Расход OR (факт)",
-    "tile_or_cost_charged": "Списано с пользователей",
-    "tile_implied_margin": "Маржа",
     "today_title": "Сегодня",
     "today_aria": "Сбор и скоринг за сегодня",
     "today_collected": "Собрано",
@@ -93,14 +89,10 @@
     "card_paid_users_hint": "Подписчики Plus + Pro",
     "card_mrr": "MRR",
     "card_mrr_hint": "Цена тарифа × платящих",
-    "card_or_spend_24h": "Расход OR (24ч)",
-    "card_or_spend_24h_hint": "Фактическая стоимость OpenRouter за 24ч",
     "card_drain": "Скоринг",
     "card_drain_hint": "Скоров создано за 24ч",
     "card_conversion": "Free → Paid",
     "card_conversion_hint": "{paid} из {total} апгрейднулось (30д)",
-    "chart_or_spend_title": "Расход OR (30д)",
-    "chart_or_spend_label": "Расход",
     "chart_signups_title": "Регистрации (30д)",
     "chart_signups_label": "Регистраций"
   },
@@ -113,14 +105,9 @@
     "column_plan": "Тариф",
     "column_created_at": "Регистрация",
     "column_last_active_at": "Активен",
-    "column_wallet": "Кошелёк",
-    "column_monthly_credit": "Месячный кредит",
     "column_billing": "Биллинг ID",
-    "column_total_spend": "Расход",
     "column_agent_runs_7d": "Запусков 7д",
     "action_send_magic_link": "Отправить ссылку",
-    "action_reset_wallet": "Обнулить кошелёк",
-    "action_refresh_or_key": "Обновить OR-ключ",
     "action_soft_delete": "Soft-delete",
     "action_pin_admin": "Сделать админом",
     "confirm_destructive": "Уверен?",
@@ -224,47 +211,25 @@
     "column_agents": "Агенты",
     "column_advanced_edit": "Advanced",
     "column_retention_days": "Хранение (дни)",
-    "column_monthly_credit_cents": "Кредит/мес (центы)",
     "action_edit": "Изменить",
     "action_save": "Сохранить",
     "action_cancel": "Отмена"
   },
   "pricing": {
-    "title": "Калькулятор маржи",
-    "subtitle": "Актуальные цены OR + прогноз использования → маржа на пользователя.",
+    "title": "Лимиты планов",
+    "subtitle": "Цена и дневные лимиты необязательных подписочных планов. LLM-запросы идут через собственный API-ключ пользователя.",
     "section_plan": "Параметры тарифа",
-    "section_calculator": "Калькулятор маржи",
     "label_price": "Цена (центы/мес)",
-    "label_monthly_credit": "Месячный кредит (центы)",
     "label_runs_per_day": "Запусков/день",
     "label_ranked_jobs": "Ранжируемых вакансий/день",
     "label_retention_days": "Хранение (дни)",
     "label_agents": "Агенты",
     "label_advanced_edit": "Advanced edit",
     "label_queries_max": "Макс. запросов",
-    "label_jobs_scored_per_day": "Скоринг вакансий/день",
-    "label_cover_letters_per_day": "Cover letters/день",
-    "label_updates_per_day": "Обновлений профиля/день",
-    "label_monthly_spend": "Расход LLM на пользователя/мес",
-    "label_margin_usd": "Маржа на пользователя/мес",
-    "label_margin_pct": "Маржа %",
-    "label_or_prices": "Цены OpenRouter rack",
-    "label_model": "Модель",
-    "label_prompt_per_1k": "Prompt $/1k",
-    "label_completion_per_1k": "Completion $/1k",
-    "label_plus_pro_taster_quota": "Plus → Pro taster (на цикл)",
     "action_save": "Сохранить",
     "action_saving": "Сохраняем…",
     "saved": "Сохранено",
-    "save_error": "Не удалось сохранить",
-    "stale_banner": "Цены OR могут быть из кэша (до часа давности).",
-    "rates_fresh": "Курсы обновлены",
-    "rates_unavailable": "Курсы OpenRouter недоступны — оценка маржи приостановлена.",
-    "or_unavailable": "Цены OR недоступны — показаны нули по умолчанию.",
-    "warning_negative": "Отрицательная маржа — тариф убыточен при такой нагрузке.",
-    "warning_low": "Маржа ниже 30% — пересмотрите дефолты до повышения квот.",
-    "warning_ok": "Здоровая маржа (≥ 50%).",
-    "warning_paused": "Оценка приостановлена — повторите после возврата OpenRouter."
+    "save_error": "Не удалось сохранить"
   },
   "webhooks": {
     "title": "Вебхуки и сверка",
@@ -341,25 +306,9 @@
         "description": "Ежедневная сверка с LemonSqueezy по активным подпискам.",
         "if_stops": "Отменённые/возвращённые подписки остаются «активными» — клиенты сохраняют платные фичи после churn."
       },
-      "monthly_credit_refill": {
-        "description": "Пополняет кошельки и сбрасывает квоты Pro-taster на новом биллинг-цикле.",
-        "if_stops": "Платящие юзеры не получают месячный кредит; квота остаётся в нуле после anniversary."
-      },
       "health_snapshot": {
         "description": "Каждые 5 минут снимает свежий KPI/health-сэмпл для админ-дашборда.",
         "if_stops": "Дашборд замирает на последнем сэмпле; алертинг теряет near-real-time видимость."
-      },
-      "authorising_sweep": {
-        "description": "Закрывает строки model_calls, застрявшие в 'authorising' дольше часа.",
-        "if_stops": "Pre-hold кошелька не отпускается; кредиты залипают на упавших LLM-вызовах."
-      },
-      "cost_canary": {
-        "description": "Ежедневная проверка: вчерашний расход не вышел за порог.",
-        "if_stops": "Тихий перерасход; klaxon cost-runaway не сработает до ручного аудита."
-      },
-      "refresh_free_pool": {
-        "description": "Пересобирает кэш free-tier OR-моделей для экстрактора (ночная цепочка).",
-        "if_stops": "Снимок free-pool устаревает; экстрактор работает, но может тянуть вчера дисквалифицированные слаги."
       },
       "alert_dispatcher": {
         "description": "Шлёт алерты в Sentry/Slack по упавшим cron-задачам в окне lookback.",
@@ -384,10 +333,6 @@
       "verify_jobs_sweep": {
         "description": "Каждые 6 часов проверяет URL вакансий и помечает мёртвые ссылки.",
         "if_stops": "Старый verified_at остаётся; пользователи видят протухшие вакансии как свежие."
-      },
-      "free_pool_worker": {
-        "description": "Каждые 3 ч (с 10-мин jitter) обновляет динамический топ-5 free-tier OR-моделей.",
-        "if_stops": "Экстрактор откатывается на hardcoded-цепочку MT-939 (работает, но устаревает)."
       }
     }
   },

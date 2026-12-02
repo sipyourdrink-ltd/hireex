@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import pytest
 
-from core.billing.openrouter import OpenRouterManagementError
 from core.llm.safe_log import redact
 
 
@@ -63,20 +62,3 @@ def test_redact_passthrough_safe_strings() -> None:
     )
     assert redact("") == ""
     assert redact(None) == ""
-
-
-def test_or_management_error_redacts_in_constructor() -> None:
-    """A raw OR error message must be sanitised before reaching ``str(exc)``."""
-    leaked = '{"data":{"key":"sk-or-v1-FORGED-FULL-KEY-1234567890ABCD","hash":"abc"}}'
-    exc = OpenRouterManagementError(f"OR keys.create failed: 400 {leaked}")
-    msg = str(exc)
-    assert "sk-or-v1-FORGED-FULL-KEY" not in msg
-    assert "<redacted:OR_API_KEY>" in msg or "<redacted:KEY>" in msg
-
-
-def test_or_management_error_repr_safe() -> None:
-    """``repr(exc)`` is what ``logger.exception`` writes — must be redacted."""
-    exc = OpenRouterManagementError(
-        "OR keys.create failed: sk-or-v1-DEAD0000111122223333DEAD",
-    )
-    assert "sk-or-v1-DEAD" not in repr(exc)

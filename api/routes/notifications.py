@@ -20,7 +20,7 @@ under the global ``auth_dep`` in :mod:`api.main`):
 
 The table itself ships in the sibling migration
 ``2026_05_01_0004_notifications_table``. Backend writers (score-drain
-completion, low-wallet alert, paid-call success) are TODO — the MVP
+completion) are TODO — the MVP
 scope is API + storage + UI shell. The seed ``kind`` enum is
 documented inline in :data:`SEED_KINDS` so future writers can enforce
 membership at insert time.
@@ -60,8 +60,6 @@ router = APIRouter(prefix="/notifications", tags=["notifications"])
 SEED_KINDS: Final[frozenset[str]] = frozenset(
     {
         "score_drain_complete",
-        "wallet_low",
-        "paid_call_succeeded",
     },
 )
 

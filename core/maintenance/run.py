@@ -5,7 +5,6 @@ Usage:
     python -m core.maintenance.run retention_sweep
     python -m core.maintenance.run cap_recycler
     python -m core.maintenance.run billing_reconcile
-    python -m core.maintenance.run monthly_credit_refill
     python -m core.maintenance.run health_snapshot
 
 Each invocation runs exactly one job under the same advisory-lock /

@@ -3,11 +3,10 @@
 Two thin handlers calling the Lemon Squeezy provider client:
 
 * ``POST /billing/checkout`` — body ``{"plan_or_topup": "..."}`` →
-  ``{"url": "..."}``. Auth required. Plus / Pro plan slugs and the
-  three top-up tokens (``topup_5`` / ``topup_10`` / ``topup_25``) are
-  the accepted values; the dispatcher inside
-  ``core.billing.lemonsqueezy`` validates the token and looks up the
-  LS variant id.
+  ``{"url": "..."}``. Auth required. The Plus / Pro plan slugs and the
+  ``nerd_pack`` add-on are the accepted values (the field keeps its
+  historical name); the dispatcher inside ``core.billing.lemonsqueezy``
+  looks up the LS variant id. There are no wallet top-up products.
 * ``POST /billing/portal`` — body ``{}`` → ``{"url": "..."}``.
   Auth required. 409s if the user has no ``billing_customer_id`` yet
   (the UI hides the button in that case but the server enforces).
@@ -58,10 +57,6 @@ PlanOrTopup = Literal[
     "plus",
     "pro",
     "nerd_pack",
-    "topup_5",
-    "topup_10",
-    "topup_25",
-    "topup_50",
 ]
 
 
@@ -69,8 +64,7 @@ class CheckoutIn(BaseModel):
     """Body shape for ``POST /billing/checkout``."""
 
     plan_or_topup: PlanOrTopup = Field(
-        description="Plan slug ('plus' | 'pro') or a top-up token "
-        "('topup_5' | 'topup_10' | 'topup_25').",
+        description="Plan slug ('plus' | 'pro') or the 'nerd_pack' add-on.",
     )
     return_url: str | None = Field(
         default=None,

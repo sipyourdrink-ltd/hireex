@@ -47,10 +47,6 @@ const STATE_BADGE: Record<
   },
 };
 
-function fmtCents(cents: number): string {
-  return `$${(cents / 100).toFixed(2)}`;
-}
-
 function fmtDate(iso: string | null): string {
   if (!iso) return "—";
   return iso.slice(0, 19).replace("T", " ");
@@ -188,8 +184,7 @@ export function PipelineView({ userId }: { userId: string }) {
       <IngestCard data={data} />
 
       <div className="rounded-md border border-border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
-        Wallet balance: {fmtCents(data.wallet_balance_cents)} ·
-        plan: <code>{data.plan}</code>
+        Plan: <code>{data.plan}</code>
         {data.is_admin ? <span className="ml-2 uppercase">admin</span> : null}
       </div>
     </section>

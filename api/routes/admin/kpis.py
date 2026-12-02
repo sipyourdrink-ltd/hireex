@@ -1,16 +1,16 @@
-"""Admin KPI surface — six tiles + 30-day series (MT-872).
+"""Admin KPI surface — five tiles + 30-day signup series (MT-872).
 
 ``GET /admin/kpis`` returns a flat dict the ``/admin/kpis`` page
-consumes for the KPI cards plus two 30-day daily-bucketed time series
-(OpenRouter spend + new user signups). The handler is a thin SQL
+consumes for the KPI cards plus a 30-day daily-bucketed signup series.
+LLM calls run on each user's own provider key, so there is no
+operator model spend to report. The handler is a thin SQL
 wrapper — the existing ``/admin/dashboard`` covers the revenue tiles,
 this surface focuses on growth + drain telemetry the operator needs
 at a glance:
 
-* **MAU** — distinct ``model_calls.user_id`` last 30 d.
+* **MAU** — users with ``last_active_at`` in the last 30 d.
 * **Paid users** — count of ``users.plan IN ('plus','pro')``.
 * **MRR** — Σ(``pricing_config.price_cents`` * paid users per plan).
-* **OR daily spend** — Σ(``model_calls.cost_cents_actual``) last 24 h.
 * **Drain rate** — count of ``job_scores`` rows last 24 h.
 * **Free → Paid 30 d** — paid signups in the last 30 d divided by
   total signups in the same window (proxy until a dedicated
@@ -44,9 +44,10 @@ WITH window_30d AS (
         CAST(:since_24h AS timestamptz) AS since_24h
 ),
 mau AS (
-    SELECT COUNT(DISTINCT user_id) AS v
-      FROM model_calls, window_30d
-     WHERE created_at >= since_30d
+    SELECT COUNT(*) AS v
+      FROM users, window_30d
+     WHERE last_active_at >= since_30d
+       AND deleted_at IS NULL
 ),
 paid AS (
     SELECT plan, COUNT(*) AS n
@@ -59,11 +60,6 @@ mrr AS (
     SELECT COALESCE(SUM(p.n * pc.price_cents), 0) AS v
       FROM paid p
       LEFT JOIN pricing_config pc ON pc.slug = p.plan
-),
-or_24h AS (
-    SELECT COALESCE(SUM(cost_cents_actual), 0) AS v
-      FROM model_calls, window_30d
-     WHERE created_at >= since_24h
 ),
 drain AS (
     SELECT COUNT(*) AS v
@@ -82,7 +78,6 @@ SELECT
     (SELECT v FROM mau)::bigint     AS mau,
     (SELECT COALESCE(SUM(n),0) FROM paid)::bigint AS paid_users,
     (SELECT v FROM mrr)::bigint     AS mrr_cents,
-    (SELECT v FROM or_24h)::bigint  AS or_spend_24h_cents,
     (SELECT v FROM drain)::bigint   AS drain_24h,
     (SELECT total FROM signups)::bigint AS signups_30d_total,
     (SELECT paid  FROM signups)::bigint AS signups_30d_paid
@@ -92,25 +87,6 @@ SELECT
 # typecast — asyncpg's prepared-statement parser sees the second colon
 # and raises ``syntax error at or near ":"``. ``CAST(:name AS type)``
 # is the equivalent ANSI form that survives the bind-rewrite step.
-_OR_SERIES_SQL = """
-WITH days AS (
-    SELECT generate_series(
-        date_trunc('day', CAST(:since AS timestamptz)),
-        date_trunc('day', CAST(:until AS timestamptz)),
-        interval '1 day'
-    ) AS day
-)
-SELECT to_char(d.day, 'YYYY-MM-DD') AS day,
-       COALESCE(SUM(mc.cost_cents_actual), 0)::bigint AS cents
-  FROM days d
-  LEFT JOIN model_calls mc
-    ON date_trunc('day', mc.created_at) = d.day
-   AND mc.created_at >= :since
-   AND mc.created_at <  :until + interval '1 day'
- GROUP BY d.day
- ORDER BY d.day
-"""
-
 _SIGNUP_SERIES_SQL = """
 WITH days AS (
     SELECT generate_series(
@@ -145,7 +121,6 @@ async def _scalars(
         "mau",
         "paid_users",
         "mrr_cents",
-        "or_spend_24h_cents",
         "drain_24h",
         "signups_30d_total",
         "signups_30d_paid",
@@ -171,7 +146,7 @@ async def kpis_get(
     session: Annotated[AsyncSession, Depends(get_db)],
     actor: CurrentUser,
 ) -> dict[str, Any]:
-    """Return the six KPI tile values plus two 30-day daily series.
+    """Return the KPI tile values plus the 30-day signup series.
 
     The conversion rate is computed in Python from the signup totals so
     the SQL stays readable and ``signups_30d_total = 0`` does not blow
@@ -184,12 +159,6 @@ async def kpis_get(
         session,
         _KPI_SQL,
         {"since_30d": since_30d, "since_24h": since_24h},
-    )
-    or_series = await _series(
-        session,
-        _OR_SERIES_SQL,
-        {"since": since_30d, "until": now},
-        value_key="cents",
     )
     signup_series = await _series(
         session,
@@ -204,12 +173,10 @@ async def kpis_get(
         "mau": aggregates["mau"],
         "paid_users": aggregates["paid_users"],
         "mrr_cents": aggregates["mrr_cents"],
-        "or_spend_24h_cents": aggregates["or_spend_24h_cents"],
         "drain_24h": aggregates["drain_24h"],
         "free_to_paid_30d": conv_rate,
         "signups_30d_total": total,
         "signups_30d_paid": paid,
-        "or_spend_30d_series": or_series,
         "signups_30d_series": signup_series,
         "window_days": 30,
     }

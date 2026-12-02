@@ -1,13 +1,11 @@
 """MT-810 — coverage for the new ``/admin/users`` action surface.
 
-Five contract guarantees:
+Contract guarantees:
 
 * ``GET /admin/users/{uid}`` returns the detail panel, including
   ``last_score_at`` / ``last_ingest_at`` / ``failed_jobs_24h``.
 * ``POST /admin/users/{uid}/plan`` flips ``users.plan`` and writes a
   ``set_plan`` audit row; same-plan calls are no-ops.
-* ``POST /admin/users/{uid}/wallet`` credits the wallet, updates
-  lifetime topup, and writes a ``manual_adjustment`` ledger row.
 * ``POST /admin/users/{uid}/restore`` clears ``deleted_at``; alive
   rows 404 to keep the operation idempotent.
 * ``POST /admin/users/bulk`` accepts ``soft_delete`` / ``set_plan``
@@ -119,7 +117,6 @@ def _target_row(
     email: str = "target@example.com",
     plan: str = "free",
     deleted_at: Any = None,
-    wallet_balance: int = 0,
     has_nerd_pack: bool = False,
     nerd_pack_until: Any = None,
 ) -> dict[str, Any]:
@@ -138,15 +135,7 @@ def _target_row(
         "billing_subscription_id": None,
         "plan_started_at": None,
         "plan_renews_at": None,
-        "pro_taster_quota_used_in_cycle": 0,
         "payment_grace_until": None,
-        "openrouter_key_hash": None,
-        "openrouter_key_id": None,
-        "wallet_balance_cents": wallet_balance,
-        "wallet_lifetime_topup_cents": 0,
-        "monthly_credit_cents": 0,
-        "monthly_credit_resets_at": None,
-        "openrouter_limit_cents": 0,
         "created_at": None,
         "last_active_at": None,
         "profile_embedding": None,
@@ -202,13 +191,11 @@ def test_user_detail_returns_panel_with_extras() -> None:
                     "last_score_at": None,
                     "last_ingest_at": None,
                     "failed_jobs_24h": 3,
-                    "total_spend_cents": 1234,
                     "agent_runs_7d": 5,
                 }
             ],
         ),
     )
-    session.on("FROM wallet_ledger", _Result([]))
     app = _build_app(session, _admin_user())
     with TestClient(app) as client:
         r = client.get(f"/admin/users/{target_uid}")
@@ -217,9 +204,7 @@ def test_user_detail_returns_panel_with_extras() -> None:
     assert body["email"] == "t@ex.com"
     assert body["plan"] == "plus"
     assert body["failed_jobs_24h"] == 3
-    assert body["total_spend_cents"] == 1234
     assert body["agent_runs_7d"] == 5
-    assert body["wallet_ledger_recent"] == []
 
 
 def test_user_detail_404_on_missing() -> None:
@@ -317,69 +302,6 @@ def test_plan_flip_rejects_deleted_user() -> None:
     assert r.status_code == 409, r.text
 
 
-# ----------------------------------------------------------------------------
-# POST /admin/users/{uid}/wallet
-# ----------------------------------------------------------------------------
-def test_wallet_grant_credits_balance_and_writes_ledger() -> None:
-    """MT-810 — wallet grant updates balance + lifetime topup + ledger row."""
-    session = _Session()
-    target_uid = uuid4()
-    session.on(
-        "SELECT * FROM users WHERE id =",
-        _Result([_target_row(uid=target_uid, wallet_balance=500)]),
-    )
-    session.on(
-        "RETURNING wallet_balance_cents",
-        _Result(scalar=2500),
-    )
-    app = _build_app(session, _admin_user())
-    with TestClient(app) as client:
-        r = client.post(
-            f"/admin/users/{target_uid}/wallet",
-            json={"amount_cents": 2000, "note": "test grant"},
-        )
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["amount_cents"] == 2000
-    assert body["balance_after_cents"] == 2500
-    assert any("wallet_lifetime_topup_cents" in c["sql"] for c in session.calls)
-    assert any("INSERT INTO wallet_ledger" in c["sql"] for c in session.calls)
-    assert any(
-        c["params"].get("action") == "wallet_grant"
-        for c in session.calls
-        if "INSERT INTO admin_audit" in c["sql"]
-    )
-
-
-def test_wallet_grant_rejects_zero_amount() -> None:
-    """MT-810 — amount must be ≥1 cent (also ≤$10k)."""
-    session = _Session()
-    target_uid = uuid4()
-    app = _build_app(session, _admin_user())
-    with TestClient(app) as client:
-        r = client.post(
-            f"/admin/users/{target_uid}/wallet",
-            json={"amount_cents": 0},
-        )
-    assert r.status_code == 422, r.text
-
-
-def test_wallet_grant_rejects_excessive_amount() -> None:
-    """MT-810 — $10k cap blocks accidental nine-digit topups."""
-    session = _Session()
-    target_uid = uuid4()
-    app = _build_app(session, _admin_user())
-    with TestClient(app) as client:
-        r = client.post(
-            f"/admin/users/{target_uid}/wallet",
-            json={"amount_cents": 10_000_000},
-        )
-    assert r.status_code == 422, r.text
-
-
-# ----------------------------------------------------------------------------
-# POST /admin/users/{uid}/nerd-pack (MT-979)
-# ----------------------------------------------------------------------------
 def test_nerd_pack_grant_without_until_defaults_to_30d() -> None:
     """MT-979 — grant with ``until=None`` + null current → +30d default."""
     session = _Session()
@@ -614,11 +536,8 @@ def test_export_csv_streams_with_audit() -> None:
                 "created_at": None,
                 "last_active_at": None,
                 "deleted_at": None,
-                "wallet_balance_cents": 0,
-                "monthly_credit_cents": 0,
                 "billing_customer_id": None,
                 "plan_started_at": None,
-                "total_spend_cents": 0,
                 "agent_runs_7d": 0,
                 "failed_jobs_24h": 0,
                 "last_score_at": None,
@@ -645,18 +564,18 @@ def test_export_csv_streams_with_audit() -> None:
 # Sort/filter axes — list endpoint
 # ----------------------------------------------------------------------------
 def test_list_accepts_allowed_sort_axis() -> None:
-    """MT-810 — ``sort=spend&dir=asc`` is accepted and threaded into ORDER BY."""
+    """MT-810 — ``sort=agent_runs&dir=asc`` is accepted and threaded into ORDER BY."""
     session = _Session()
     session.on("WITH base AS", _Result([]))
     app = _build_app(session, _admin_user())
     with TestClient(app) as client:
-        r = client.get("/admin/users?sort=spend&dir=asc")
+        r = client.get("/admin/users?sort=agent_runs&dir=asc")
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["sort"] == "spend"
+    assert body["sort"] == "agent_runs"
     assert body["dir"] == "asc"
     list_call = next(c for c in session.calls if "WITH base AS" in c["sql"])
-    assert "spend.total_spend_cents" in list_call["sql"]
+    assert "runs.agent_runs_7d" in list_call["sql"]
     assert " ASC " in list_call["sql"]
 
 
@@ -704,11 +623,8 @@ def test_list_total_count_extracted_from_first_row() -> None:
             "created_at": None,
             "last_active_at": None,
             "deleted_at": None,
-            "wallet_balance_cents": 0,
-            "monthly_credit_cents": 0,
             "billing_customer_id": None,
             "plan_started_at": None,
-            "total_spend_cents": 0,
             "agent_runs_7d": 0,
             "failed_jobs_24h": 0,
             "last_score_at": None,

@@ -45,27 +45,21 @@ Reproduced from `_job_specs()` for reference. Times are UTC.
 | health_snapshot       | every 5 min          | `core.maintenance.health_snapshot`         |
 | alert_dispatcher      | every 5 min          | `core.maintenance.alert_dispatcher`        |
 | score_lock_sweep      | every 5 min          | `core.maintenance.score_locks`             |
-| monthly_credit_refill | hourly :05           | `core.maintenance.monthly_credit`          |
 | cap_recycler          | hourly :15           | `core.billing.caps`                        |
 | verify_jobs_sweep     | every 6 h at :05     | `core.maintenance.verify_jobs_sweep`       |
 | billing_reconcile     | daily 02:00          | `core.maintenance.billing_reconcile`       |
 | retention_sweep       | daily 03:00          | `core.maintenance.retention`               |
 | techmap_resync        | weekly Sun 03:00     | `core.maintenance.techmap_resync`          |
-| authorising_sweep     | daily 03:45          | `core.maintenance.authorising_sweep`       |
-| cost_canary           | daily 04:30          | `core.maintenance.cost_canary`             |
-| refresh_free_pool     | daily 05:00          | `core.billing.free_pool`                   |
 
-The free-pool worker registered separately by
-`core.maintenance.free_pool_worker.register_free_pool_job()` runs every three hours
-plus jitter; its schedule is co-located with the implementation rather than in
-`_job_specs()` because the trigger config is dynamic.
+The wallet-era jobs (`monthly_credit_refill`, `authorising_sweep`,
+`cost_canary`, `refresh_free_pool`, `free_pool_worker`) were removed with the
+resale wallet: model calls run on each user's own key, so there is no credit to
+refill, no charge to reconcile and no operator-funded free-model pool.
 
 ## Stagger rationale
 
-MT-158 staggered the four nightly chain jobs (retention -> authorising ->
-cost_canary -> free_pool) so a slow retention sweep cannot race the cost canary on
-`model_calls`. The 03:00 / 03:45 / 04:30 / 05:00 spacing absorbs a 30-minute
-retention slip.
+The nightly jobs run at fixed, separated slots (billing reconcile 02:00,
+retention 03:00) so a slow run does not overlap the next one.
 
 `techmap_resync` runs Sundays at 03:00, before the daily retention sweep, so a stale
 `companies_seed` does not burn 404 retries on shut-down companies for a week.

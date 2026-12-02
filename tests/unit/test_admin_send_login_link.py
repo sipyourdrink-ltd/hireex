@@ -21,15 +21,12 @@ from core.db.models import User
 _NULL_COLS = (
     "display_name nerd_pack_until org_id deleted_at billing_customer_id "
     "billing_subscription_id plan_started_at plan_renews_at "
-    "payment_grace_until openrouter_key_hash openrouter_key_id "
-    "monthly_credit_resets_at created_at last_active_at profile_embedding"
+    "payment_grace_until created_at last_active_at profile_embedding"
 ).split()
 _DEFAULTS: dict[str, Any] = {  # min shape ``_resolve_target`` reads.
     **dict.fromkeys(_NULL_COLS),
     "is_admin": False, "is_ultra_admin": False, "plan": "free",
-    "has_nerd_pack": False, "pro_taster_quota_used_in_cycle": 0,
-    "wallet_balance_cents": 0, "wallet_lifetime_topup_cents": 0,
-    "monthly_credit_cents": 0, "openrouter_limit_cents": 0,
+    "has_nerd_pack": False,
 }
 
 

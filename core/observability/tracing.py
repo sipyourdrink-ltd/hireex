@@ -11,7 +11,7 @@ project-defined id that lands in:
 
 * the ``X-Request-Id`` response header (so caddy / clients can echo it),
 * every JSON log record (so Loki ``| json | trace_id="…"`` works),
-* the ``model_calls.trace_id`` / ``admin_audit.trace_id`` /
+* the ``admin_audit.trace_id`` /
   ``maintenance_runs.trace_id`` columns once those are wired,
 * Sentry events as a tag (so ``trace_id:abcd`` filters Glitchtip too).
 

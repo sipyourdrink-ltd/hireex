@@ -13,8 +13,7 @@ Hard constraints (carried over from the spec; enforced by tests):
 * Read paths never mutate.
 * The ``tick`` and ``scoring/trigger`` endpoints INSERT new
   ``agent_runs`` rows via :func:`core.runners.dispatch.dispatch`. They
-  must NEVER mutate ``job_scores`` / ``model_calls`` / ``users`` /
-  ``wallet_*`` rows.
+  must NEVER mutate ``job_scores`` / ``users`` rows.
 * ``pause`` / ``resume`` / ``quarantine`` flip
   ``agent_signal_channels`` flags only — the existing per-user reseed
   primitive the coordinator already reads.
@@ -414,7 +413,6 @@ async def get_user_pipeline(
         "email": target.email,
         "plan": target.plan,
         "is_admin": target.is_admin,
-        "wallet_balance_cents": target.wallet_balance_cents,
         "agent": agent,
         "scoring": scoring,
         "ingest": ingest,

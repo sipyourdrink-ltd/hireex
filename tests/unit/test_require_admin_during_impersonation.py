@@ -16,8 +16,8 @@ user-supplied) and pass when the real actor is an admin.
 
 Security note: the impersonation cookie is consumed only when the
 JWT-resolved real actor passes the env-allowlist ultra-admin gate at
-session resolution time (api/deps/auth.py:_ensure_openrouter_key →
-get_current_user MT-503 follow-up). So ``_real_user`` is only
+session resolution time (api/deps/auth.py:get_current_user, MT-503
+follow-up). So ``_real_user`` is only
 populated after the cookie was already validated against env. A
 spoofed ``_real_user`` with a non-admin row still 403s here — the
 ``getattr(real_actor, "is_admin", False)`` check is the gate.

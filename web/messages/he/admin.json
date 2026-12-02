@@ -14,7 +14,7 @@
     "jobs_browser": "כל המשרות",
     "invitations": "הזמנות",
     "plans": "תוכניות ומחירים",
-    "pricing": "מחשבון מרווח",
+    "pricing": "מגבלות תוכניות",
     "webhooks": "Webhooks",
     "settings": "הגדרות",
     "docs": "תיעוד",
@@ -70,10 +70,6 @@
     "tile_mrr": "MRR",
     "tile_paying_users": "משלמים",
     "tile_churn": "Churn",
-    "tile_wallet_float": "ארנקים",
-    "tile_or_cost_actual": "עלות OR",
-    "tile_or_cost_charged": "נגבה",
-    "tile_implied_margin": "מרווח",
     "today_title": "היום",
     "today_aria": "איסוף וניקוד היום",
     "today_collected": "נאסף",
@@ -93,14 +89,10 @@
     "card_paid_users_hint": "מנויי Plus + Pro",
     "card_mrr": "MRR",
     "card_mrr_hint": "מחיר תוכנית × משלמים",
-    "card_or_spend_24h": "OR (24ש)",
-    "card_or_spend_24h_hint": "עלות OpenRouter בפועל ב-24 השעות האחרונות",
     "card_drain": "ניקוד",
     "card_drain_hint": "ניקודי משרות ב-24 השעות האחרונות",
     "card_conversion": "Free → Paid",
     "card_conversion_hint": "{paid} מתוך {total} שדרגו (30 יום)",
-    "chart_or_spend_title": "OR ב-30 יום",
-    "chart_or_spend_label": "הוצאה",
     "chart_signups_title": "הרשמות (30 יום)",
     "chart_signups_label": "הרשמות"
   },
@@ -113,14 +105,9 @@
     "column_plan": "תוכנית",
     "column_created_at": "הצטרפות",
     "column_last_active_at": "פעילות אחרונה",
-    "column_wallet": "ארנק",
-    "column_monthly_credit": "קרדיט חודשי",
     "column_billing": "Billing ID",
-    "column_total_spend": "הוצאה",
     "column_agent_runs_7d": "Runs 7d",
     "action_send_magic_link": "שלח קישור",
-    "action_reset_wallet": "אפס ארנק",
-    "action_refresh_or_key": "רענן OR key",
     "action_soft_delete": "Soft-delete",
     "action_pin_admin": "הפוך לאדמין",
     "confirm_destructive": "בטוח?",
@@ -224,47 +211,25 @@
     "column_agents": "סוכנים",
     "column_advanced_edit": "עריכה מתקדמת",
     "column_retention_days": "שמירה (ימים)",
-    "column_monthly_credit_cents": "קרדיט חודשי (סנט)",
     "action_edit": "ערוך",
     "action_save": "שמור",
     "action_cancel": "ביטול"
   },
   "pricing": {
-    "title": "מחשבון מרווח",
-    "subtitle": "מחירי OR חיים + שימוש צפוי → מרווח למשתמש.",
+    "title": "מגבלות תוכניות",
+    "subtitle": "מחיר ומגבלות יומיות לתוכניות המנוי האופציונליות. שימוש ב-LLM עובר דרך מפתח ה-API של המשתמש עצמו.",
     "section_plan": "פרמטרי תוכנית",
-    "section_calculator": "מחשבון מרווח",
     "label_price": "מחיר (סנט/חודש)",
-    "label_monthly_credit": "קרדיט חודשי (סנט)",
     "label_runs_per_day": "Runs / יום",
     "label_ranked_jobs": "תפקידים / יום",
     "label_retention_days": "שמירה (ימים)",
     "label_agents": "סוכנים",
     "label_advanced_edit": "Advanced edit",
     "label_queries_max": "Queries מקס.",
-    "label_jobs_scored_per_day": "ניקוד / יום",
-    "label_cover_letters_per_day": "Cover letters / יום",
-    "label_updates_per_day": "עדכוני פרופיל / יום",
-    "label_monthly_spend": "הוצאת LLM / משתמש / חודש",
-    "label_margin_usd": "מרווח / משתמש / חודש",
-    "label_margin_pct": "מרווח %",
-    "label_or_prices": "OpenRouter rack rates",
-    "label_model": "מודל",
-    "label_prompt_per_1k": "Prompt $/1k",
-    "label_completion_per_1k": "Completion $/1k",
-    "label_plus_pro_taster_quota": "Plus → Pro taster (לכל מחזור)",
     "action_save": "שמור",
     "action_saving": "שומר…",
     "saved": "נשמר",
-    "save_error": "שמירה נכשלה",
-    "stale_banner": "מחירי OR מהקאש (עד שעה).",
-    "rates_fresh": "מחירים עודכנו",
-    "rates_unavailable": "מחירי OR לא זמינים — הערכת מרווח מושהית.",
-    "or_unavailable": "מחירי OR לא זמינים — מוצגים אפסים.",
-    "warning_negative": "מרווח שלילי — התוכנית מפסידה ברמת שימוש זו.",
-    "warning_low": "מרווח מתחת ל-30% — בדוק לפני העלאת ברירות מחדל.",
-    "warning_ok": "מרווח בריא (≥ 50%).",
-    "warning_paused": "הערכה מושהית — חזור אחרי OpenRouter."
+    "save_error": "שמירה נכשלה"
   },
   "webhooks": {
     "title": "Webhooks ו-reconcile",
@@ -341,25 +306,9 @@
         "description": "סוויפ יומי לזיהוי דריפט מול LemonSqueezy על מנויים פעילים.",
         "if_stops": "מנויים שבוטלו / הוחזרו נשארים פעילים אצלנו; משתמשים שומרים פיצ׳רים אחרי churn."
       },
-      "monthly_credit_refill": {
-        "description": "מטעין credits בארנק ומאפס מכסות Pro-taster בכל מחזור חיוב.",
-        "if_stops": "משתמשים משלמים לא מקבלים את הקרדיט החודשי; המכסה תקועה באפס אחרי תאריך החיוב."
-      },
       "health_snapshot": {
         "description": "תופס דגימת KPI/health טרייה לדאשבורד הניהול כל 5 דקות.",
         "if_stops": "הדאשבורד קופא על הדגימה האחרונה; ההתראות מאבדות נראות בזמן אמת."
-      },
-      "authorising_sweep": {
-        "description": "פותר שורות model_calls שתקועות ב-'authorising' מעל שעה.",
-        "if_stops": "Pre-hold בארנק לא משתחרר; קרדיטים נעולים על קריאות LLM שכשלו."
-      },
-      "cost_canary": {
-        "description": "בדיקה יומית שהוצאת אתמול נשארה מתחת לסף שהוגדר.",
-        "if_stops": "הוצאת יתר שקטה; אזעקת cost-runaway לא תופעל עד הביקורת הידנית הבאה."
-      },
-      "refresh_free_pool": {
-        "description": "בונה מחדש את מאגר ה-OR ה-free שב-cache עבור ה-extractor (שרשרת לילית יומית).",
-        "if_stops": "סנפ-שוט free-pool מתיישן; ה-extractor עובד אבל יכול לתפוס slugs שנפסלו אתמול."
       },
       "alert_dispatcher": {
         "description": "שולח אזעקות Sentry/Slack על cron-ים שכשלו בחלון ה-lookback האחרון.",
@@ -384,10 +333,6 @@
       "verify_jobs_sweep": {
         "description": "סוויפ שבודק URL-ים של ג׳ובים כל 6 שעות ומסמן קישורים מתים.",
         "if_stops": "ה-verified_at הישן נשמר; משתמשים רואים משרות שפגו כאילו הן טריות."
-      },
-      "free_pool_worker": {
-        "description": "מרענן את ה-top-5 הדינמי של מודלי OR ה-free כל 3 שעות עם jitter של 10 דק׳.",
-        "if_stops": "ה-extractor נופל חזרה לשרשרת ה-hardcoded של MT-939 (עובד, רק מתיישן)."
       }
     }
   },

@@ -505,37 +505,15 @@ async def _fetch_cost_trend(
     since: datetime | None,
     user_id: str,
 ) -> list[CostPoint]:
-    """Per-day scoring cost in USD for ONE tenant.
+    """Per-day scoring cost for ONE tenant — not tracked.
 
-    MT-511: ``cost_cents_charged`` already lives on ``job_scores``
-    (see ``core.db.models.JobScore``) — read it filtered by
-    ``user_id`` so each tenant sees their own ledger and never the
-    fleet's. ``scoring_cost_usd`` on ``job_listings`` was never
-    populated; the legacy probe returned ``[]`` 100 % of the time.
+    LLM calls run on each user's own provider key and are billed by the
+    provider directly, so the application keeps no per-call cost ledger.
+    The field stays in the response (the chart renders "Not tracked
+    yet") so existing clients keep working.
     """
-    where = "WHERE js.user_id = CAST(:user_id AS uuid) AND js.cost_cents_charged IS NOT NULL"
-    params: dict[str, object] = {"user_id": user_id}
-    if since is not None:
-        where += " AND js.updated_at >= :since"
-        params["since"] = since
-    rows = await session.execute(
-        text(
-            f"""
-            SELECT
-                date_trunc('day', js.updated_at)::date AS day,
-                SUM(js.cost_cents_charged) / 100.0 AS usd
-              FROM job_scores js
-              {where}
-             GROUP BY day
-             ORDER BY day ASC
-            """,  # noqa: S608
-        ),
-        params,
-    )
-    return [
-        CostPoint(date=r["day"].isoformat(), usd=float(r["usd"] or 0.0))
-        for r in rows.mappings()
-    ]
+    del session, since, user_id
+    return []
 
 
 @router.get("/aggregate", response_model=StatsAggregateResponse)

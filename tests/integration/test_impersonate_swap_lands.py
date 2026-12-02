@@ -37,10 +37,10 @@ from jose import jwt
 import pytest
 
 from api.dependencies import get_db
-from api.deps import auth as auth_dep
 from api.deps.auth import get_current_user
 from core.config import Settings, get_settings
 from core.db.models import User
+from core.llm.impersonation import impersonation_actor
 
 _SECRET = "test-secret-please-change-in-prod-32-bytes-min"
 _ULTRA_ADMIN = "admin@example.com"
@@ -142,16 +142,6 @@ def session() -> _ImpersonateFakeSession:
 
 
 @pytest.fixture(autouse=True)
-def _stub_or_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Skip OR per-user key provisioning — needs network + advisory locks."""
-
-    async def _noop(*_a: Any, **_kw: Any) -> None:
-        return None
-
-    monkeypatch.setattr(auth_dep, "_ensure_openrouter_key", _noop)
-
-
-@pytest.fixture(autouse=True)
 def _stub_audit(monkeypatch: pytest.MonkeyPatch) -> None:
     """Audit write hits the real ``admin_audit`` table — stub it."""
     from core.admin import audit as audit_mod
@@ -178,6 +168,13 @@ def app(session: _ImpersonateFakeSession) -> FastAPI:
                 getattr(user, "_real_user", None), "email", None
             ),
         }
+
+    @test_app.get("/llm-marker")
+    async def llm_marker(
+        user: Annotated[User, Depends(get_current_user)],
+    ) -> dict[str, Any]:
+        # The request marker the LLM backend checks before any model call.
+        return {"actor": impersonation_actor()}
 
     async def _db() -> Any:
         yield session
@@ -359,3 +356,43 @@ def test_ultra_admin_with_db_flag_set_still_swaps(
 
     assert r.status_code == 200, r.text
     assert r.json()["email"] == "target3@example.com"
+
+
+def test_impersonated_request_marks_model_calls_refused(
+    app: FastAPI,
+    session: _ImpersonateFakeSession,
+) -> None:
+    """Review M2: an impersonated request carries the admin as LLM marker.
+
+    The backend refuses every model call while the marker is set, so an
+    admin cannot spend the target's own provider key. A plain request
+    (or a refused cookie) leaves the marker clear.
+    """
+    actor = User(
+        id=uuid4(),
+        email=_ULTRA_ADMIN,
+        is_admin=True,
+        is_ultra_admin=True,
+        plan="free",
+    )
+    target = User(id=uuid4(), email="target4@example.com", is_admin=False, plan="free")
+    other = User(
+        id=uuid4(), email="plain-user@example.com", is_admin=False, plan="free"
+    )
+    session.seed(actor)
+    session.seed(target)
+    session.seed(other)
+
+    with TestClient(app) as client:
+        client.cookies.set("hireex-session", _make_token(_ULTRA_ADMIN))
+        client.cookies.set("hireex-impersonate", str(target.id))
+        impersonated = client.get("/llm-marker")
+    with TestClient(app) as client:
+        client.cookies.set("hireex-session", _make_token("plain-user@example.com"))
+        client.cookies.set("hireex-impersonate", str(target.id))
+        plain = client.get("/llm-marker")
+
+    assert impersonated.status_code == 200, impersonated.text
+    assert impersonated.json() == {"actor": str(actor.id)}
+    assert plain.status_code == 200, plain.text
+    assert plain.json() == {"actor": None}

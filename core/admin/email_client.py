@@ -36,7 +36,7 @@ import httpx
 from core.admin.unsubscribe_token import sign_unsubscribe_token
 from core.config import Settings
 from core.i18n import DEFAULT_LOCALE, t as i18n_t
-from core.llm.safe_log import hash_email, redact
+from core.llm.safe_log import hash_email, recipient_log_ref, redact
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -437,16 +437,8 @@ def _build_payload(
     return payload
 
 
-def _recipient_log_ref(address: str) -> str:
-    """Return a log-safe reference to a recipient address.
-
-    Only the domain and a short SHA-256 prefix (see
-    :func:`core.llm.safe_log.hash_email`) are logged, never the raw
-    address. The operator can recompute the hash from ``users.email``
-    to correlate a log line with a user.
-    """
-    _, sep, domain = (address or "").strip().lower().rpartition("@")
-    return f"to_domain={domain if sep and domain else '-'} to_h={hash_email(address)}"
+# Shared with the Resend webhook route; see :mod:`core.llm.safe_log`.
+_recipient_log_ref = recipient_log_ref
 
 
 async def post_resend(

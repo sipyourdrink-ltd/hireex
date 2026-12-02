@@ -122,8 +122,6 @@ def _row(email: str) -> dict[str, Any]:
         "created_at": None,
         "last_active_at": None,
         "deleted_at": None,
-        "wallet_balance_cents": 0,
-        "monthly_credit_cents": 0,
         "billing_customer_id": None,
         "plan_started_at": None,
         "total_spend_cents": 0,

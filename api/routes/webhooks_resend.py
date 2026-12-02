@@ -44,6 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.dependencies import get_db
 from core.config import Settings, get_settings
+from core.llm.safe_log import recipient_log_ref
 
 logger = logging.getLogger(__name__)
 
@@ -192,7 +193,9 @@ async def _record_delivered(
             {"email": email.strip().lower()},
         )
     except Exception:
-        logger.warning("resend.webhook.delivered_update_skipped email=%s", email)
+        logger.warning(
+            "resend.webhook.delivered_update_skipped %s", recipient_log_ref(email)
+        )
 
 
 async def _bump_outbox_for_soft_bounce(
@@ -233,7 +236,7 @@ async def _bump_outbox_for_soft_bounce(
             {"email": email.strip().lower()},
         )
     except Exception:
-        logger.warning("resend.webhook.soft_bump_skipped email=%s", email)
+        logger.warning("resend.webhook.soft_bump_skipped %s", recipient_log_ref(email))
 
 
 async def _insert_inbox(
@@ -325,10 +328,10 @@ async def _handle_event(
                 reason="hard_bounce",
                 source_token=event_id,
             )
-            logger.info("resend.webhook.hard_bounce email=%s", email)
+            logger.info("resend.webhook.hard_bounce %s", recipient_log_ref(email))
         else:
             await _bump_outbox_for_soft_bounce(session, email=email)
-            logger.info("resend.webhook.soft_bounce email=%s", email)
+            logger.info("resend.webhook.soft_bounce %s", recipient_log_ref(email))
     elif event_type == "email.complained":
         await _store_suppression(
             session,
@@ -336,10 +339,10 @@ async def _handle_event(
             reason="complaint",
             source_token=event_id,
         )
-        logger.info("resend.webhook.complaint email=%s", email)
+        logger.info("resend.webhook.complaint %s", recipient_log_ref(email))
     elif event_type == "email.delivery_delayed":
         await _bump_outbox_for_soft_bounce(session, email=email)
-        logger.info("resend.webhook.delayed email=%s", email)
+        logger.info("resend.webhook.delayed %s", recipient_log_ref(email))
     elif event_type == "email.delivered":
         await _record_delivered(session, email=email)
     else:

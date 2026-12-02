@@ -4,7 +4,7 @@
  * we expect new HireEx users to discover in order:
  *
  *   1. Score   — the freshly-uploaded resume + role-fit pill.
- *   2. Account — wallet balance + plan-tier pill.
+ *   2. Account — plan-tier pill.
  *   3. Settings — model picker + auto-pipeline toggle.
  *
  * Real targets ship with later PRs that own each surface; MVP just
@@ -27,13 +27,13 @@ export const TOUR_STEPS: TourStep[] = [
     align: "center",
   },
   {
-    id: "account-wallet",
+    id: "account-plan",
     pageId: "account",
     page: "/account",
-    selector: "[data-tour='wallet-pill']",
-    title: "Account & wallet",
+    selector: "[data-tour='account-plan']",
+    title: "Account & plan",
     description:
-      "Your plan tier and remaining credit live here. Top up in two clicks; downgrades take effect at the next cycle.",
+      "Your plan tier lives here. Downgrades take effect at the next cycle.",
     side: "bottom",
     align: "end",
   },

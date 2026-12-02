@@ -1,32 +1,16 @@
-/* Per-plan editable form with save-on-blur + margin calculator (MT-44).
+/* Per-plan editable form with save-on-blur (MT-44).
  *
- * Client component: receives initial plan data + OR prices as props (from
- * the server component parent). Sends PATCH /admin/pricing/{slug} on blur
- * and shows an optimistic "Saved" toast. */
+ * Client component: receives initial plan data as props. Sends
+ * PATCH /admin/pricing/{slug} on blur and shows an optimistic "Saved"
+ * toast. */
 "use client";
 
 import { useTranslations } from "next-intl";
 import { useCallback, useState } from "react";
 
-import { MarginCalculator } from "./margin-calculator";
 import { InfoChip } from "@/components/admin/InfoChip";
 import { type PricingPatch, usePatchPricing } from "@/lib/admin";
-import type { ModelPriceMap } from "@/lib/openrouter";
 import { cn } from "@/lib/utils";
-
-// Mapping from plan slug to the primary scoring model — used to look up
-// OR rack rates. This is a read-only config assumption; the scoring model
-// is env-pinned and we just reflect which one applies per tier.
-//
-// MT-77: OR's canonical slugs use a DOT (``4.5``, ``4.6``). The pre-fix
-// dashed values 404'd at OR's price endpoint and the margin panel read
-// zeros for every model — every plan looked 100% margin. ``sonnet-4.5``
-// is not an OR slug; Plus and Pro both ride Sonnet 4.6 today.
-const PLAN_MODELS: Record<string, string> = {
-  free: "anthropic/claude-haiku-4.5",
-  plus: "anthropic/claude-sonnet-4.6",
-  pro:  "anthropic/claude-sonnet-4.6",
-};
 
 type PlanData = {
   price_cents: number;
@@ -36,18 +20,11 @@ type PlanData = {
   agents: boolean;
   advanced_edit: boolean | string;
   retention_days: number;
-  monthly_credit_cents: number;
-  // MT-133: per-plan editable taster cap.
-  plus_pro_taster_quota?: number | null;
 };
 
 type Props = {
   slug: string;
   initial: PlanData;
-  prices: ModelPriceMap;
-  // MT-135: server-side fetch metadata for the OR rate strip.
-  lastFetchedAt: string | null;
-  upstreamFailed: boolean;
 };
 
 type LocalState = {
@@ -58,9 +35,6 @@ type LocalState = {
   agents: boolean;
   advanced_edit: string;
   retention_days: number;
-  monthly_credit_cents: number;
-  // MT-133.
-  plus_pro_taster_quota: number | null;
 };
 
 function toStr(v: boolean | string): string {
@@ -77,13 +51,7 @@ function fmtCents(cents: number): string {
   return cents === 0 ? "$0.00" : `$${(cents / 100).toFixed(2)}`;
 }
 
-export function PlanEditForm({
-  slug,
-  initial,
-  prices,
-  lastFetchedAt,
-  upstreamFailed,
-}: Props): React.ReactElement {
+export function PlanEditForm({ slug, initial }: Props): React.ReactElement {
   const t = useTranslations("admin.pricing");
   const tErr = useTranslations("admin.errors");
   const patch = usePatchPricing();
@@ -96,9 +64,6 @@ export function PlanEditForm({
     agents: initial.agents,
     advanced_edit: toStr(initial.advanced_edit),
     retention_days: initial.retention_days,
-    monthly_credit_cents: initial.monthly_credit_cents,
-    // MT-133.
-    plus_pro_taster_quota: initial.plus_pro_taster_quota ?? null,
   });
   const [savedKey, setSavedKey] = useState(0);
   const [saveError, setSaveError] = useState(false);
@@ -137,11 +102,8 @@ export function PlanEditForm({
     save({ [field]: value });
   }
 
-  const modelId = PLAN_MODELS[slug] ?? "";
-
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-      {/* Left: plan form */}
+    <div className="grid grid-cols-1 gap-6">
       <section className="space-y-4">
         <header className="flex items-baseline justify-between">
           <h3 className="text-base font-semibold">
@@ -167,14 +129,6 @@ export function PlanEditForm({
             value={local.price_cents}
             min={0}
             onBlur={(v) => blurNum("price_cents", v)}
-            infoChipId="pricing.charged_cents"
-          />
-          <NumField
-            label={t("label_monthly_credit")}
-            value={local.monthly_credit_cents}
-            min={0}
-            onBlur={(v) => blurNum("monthly_credit_cents", v)}
-            infoChipId="plans.monthly_credit_cents"
           />
           <NumField
             label={t("label_runs_per_day")}
@@ -233,38 +187,8 @@ export function PlanEditForm({
               <option value="true">full</option>
             </select>
           </div>
-          {/* MT-133: editable Plus → Pro taster cap. Plus only — Free
-              has no Pro tier, Pro is itself the upper tier. */}
-          {slug === "plus" && (
-            <NumField
-              label={t("label_plus_pro_taster_quota")}
-              value={local.plus_pro_taster_quota}
-              min={0}
-              nullable
-              onBlur={(v) => blurNum("plus_pro_taster_quota", v)}
-            />
-          )}
         </div>
-
-        {/* Model badge */}
-        <p className="text-xs text-muted-foreground">
-          Scoring model:{" "}
-          <span className="font-mono">{modelId || "—"}</span>
-        </p>
       </section>
-
-      {/* Right: sticky calculator */}
-      <div className="lg:sticky lg:top-6 self-start">
-        <MarginCalculator
-          slug={slug}
-          priceCents={local.price_cents}
-          monthlyCreditCents={local.monthly_credit_cents}
-          modelId={modelId}
-          prices={prices}
-          lastFetchedAt={lastFetchedAt}
-          upstreamFailed={upstreamFailed}
-        />
-      </div>
     </div>
   );
 }

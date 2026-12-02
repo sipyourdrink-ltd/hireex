@@ -33,7 +33,6 @@ _JOB_NAMES: tuple[str, ...] = (
     "retention_sweep",
     "cap_recycler",
     "billing_reconcile",
-    "monthly_credit_refill",
     "health_snapshot",
 )
 

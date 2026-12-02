@@ -90,18 +90,6 @@ async def test_run_billing_reconcile_dict_with_missing_keys(
     assert stats.rows_touched == 0
 
 
-def test_or_resync_set_includes_refund_events() -> None:
-    """MT-79: ``order_refunded`` / ``subscription_payment_refunded`` MUST
-    be in ``_PLAN_OR_WALLET_EVENTS`` so the route resyncs the OR cap on
-    refund — otherwise the user keeps the old paid cap until the daily
-    reconcile pass picks it up (multi-hour free-paid-model window)."""
-    from api.routes.billing_webhook import _PLAN_OR_WALLET_EVENTS
-
-    assert "order_refunded" in _PLAN_OR_WALLET_EVENTS
-    assert "subscription_payment_refunded" in _PLAN_OR_WALLET_EVENTS
-
-
-# Reuse the unit-test fake session for the belt-and-braces path.
 class _Result:
     def __init__(self, row: Any | None) -> None:
         self._row = row
@@ -133,39 +121,8 @@ class _FakeSession:
             {
                 "id": "00000000-0000-0000-0000-000000000001",
                 "plan": "free",
-                "wallet_balance_cents": 0,
-                "monthly_credit_cents": 0,
-                "openrouter_key_hash": None,
             },
         )
-
-
-async def test_handle_refund_calls_belt_and_braces_or_sync(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """MT-79 belt-and-braces: ``_handle_refund_event`` must directly
-    invoke ``sync_user_or_limit`` even if the route guard regresses."""
-    from uuid import UUID
-
-    from core.billing import lemonsqueezy as ls
-
-    sync_spy = AsyncMock()
-    monkeypatch.setattr(
-        "core.billing.cost_guard.sync_user_or_limit",
-        sync_spy,
-    )
-
-    session = _FakeSession()
-    await ls._sync_or_limit_for_user(
-        session,
-        UUID("00000000-0000-0000-0000-000000000001"),
-    )
-    sync_spy.assert_awaited_once()
-
-
-# ---------------------------------------------------------------------------
-# MT-70: webhook double-dispatch race — advisory lock + single-txn dispatch
-# ---------------------------------------------------------------------------
 
 
 class _LockResult:

@@ -156,7 +156,6 @@ def post_mt19_conn() -> _FakeConn:
             "is_admin",
             "is_ultra_admin",
             "plan",
-            "wallet_balance_cents",
             "created_at",
             "last_active_at",
         },

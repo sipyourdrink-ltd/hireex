@@ -131,7 +131,6 @@ w_cost = 1.5
 
 [agent.tools]
 tavily_enabled = false
-tavily_api_key = ""
 
 [agent.signals]
 funding_rss = true

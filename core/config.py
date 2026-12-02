@@ -26,6 +26,11 @@ import tomli
 # here (ticket A-03) is additive: A-02's ``settings.agent`` is left
 # untouched so the two surfaces coexist until A-14 consolidates them.
 from core.agents.config import AgentConfig
+from core.profile.traits import (  # noqa: F401 - re-exported
+    EXCLUDED_PROFILE_KEYS,
+    EXCLUDED_PROFILE_SECTIONS,
+    strip_excluded_profile_traits,
+)
 
 # Module logger
 logger = logging.getLogger(__name__)
@@ -103,24 +108,6 @@ class OpenRouterSettings(BaseSettings):
     # Prefilter volume is high; route it to a cheaper / faster model.
     # The 20B sibling is reliable and noticeably cheaper to run for OR.
     model_prefilter: str = Field(default="openai/gpt-oss-20b:free")
-    # MT-16: master Management API key — authenticates per-user key
-    # provisioning + revocation + ``/api/v1/generation/{id}`` cost
-    # lookups. ``OPENROUTER_MANAGEMENT_KEY`` is the canonical env name;
-    # the prefixed alias is accepted for symmetry with the rest of the
-    # ``HIREEX_*`` namespace.
-    management_key: str = Field(
-        default="",
-        validation_alias=AliasChoices(
-            "OPENROUTER_MANAGEMENT_KEY",
-            "HIREEX_OPENROUTER__MANAGEMENT_KEY",
-        ),
-    )
-    # MT-86: hard cap on the cumulative billable wire spend a single
-    # logical request can drive across the fallback chain. A flaky paid
-    # chain (Sonnet 502 → Haiku 502 → GPT-5-mini 200) can otherwise
-    # multiply OR cost N× per user click; the cap bails the walker
-    # before crossing the line.
-    fallback_chain_max_billable_cents: int = Field(default=5)
     # Optional app-attribution URL sent as ``HTTP-Referer`` on every
     # OpenRouter call (``OPENROUTER_HTTP_REFERER``). Typically the
     # deployment's public origin. The header is omitted when empty.
@@ -780,35 +767,6 @@ class BillingSettings(BaseSettings):
             "HIREEX_BILLING__PRO_VARIANT_ID",
         ),
     )
-    topup_5_variant_id: str = Field(
-        default="",
-        validation_alias=AliasChoices(
-            "LEMONSQUEEZY_TOPUP_5_VARIANT_ID",
-            "HIREEX_BILLING__TOPUP_5_VARIANT_ID",
-        ),
-    )
-    topup_10_variant_id: str = Field(
-        default="",
-        validation_alias=AliasChoices(
-            "LEMONSQUEEZY_TOPUP_10_VARIANT_ID",
-            "HIREEX_BILLING__TOPUP_10_VARIANT_ID",
-        ),
-    )
-    topup_25_variant_id: str = Field(
-        default="",
-        validation_alias=AliasChoices(
-            "LEMONSQUEEZY_TOPUP_25_VARIANT_ID",
-            "HIREEX_BILLING__TOPUP_25_VARIANT_ID",
-        ),
-    )
-    # MT-25 Lever 3: $50 top-up tier.
-    topup_50_variant_id: str = Field(
-        default="",
-        validation_alias=AliasChoices(
-            "LEMONSQUEEZY_TOPUP_50_VARIANT_ID",
-            "HIREEX_BILLING__TOPUP_50_VARIANT_ID",
-        ),
-    )
     api_base: str = Field(default="https://api.lemonsqueezy.com/v1")
     portal_return_url: str = Field(
         default="http://localhost:3000/account",
@@ -818,17 +776,6 @@ class BillingSettings(BaseSettings):
     )
     checkout_cancel_url: str = Field(
         default="http://localhost:3000/account?upgrade=cancel",
-    )
-    # MT-25 Lever 2: Plus users may "taste" Pro models up to this many
-    # calls in cycle 1 (default 30). Decays per ``plus_pro_taster_decay``
-    # across subsequent cycles. Reset to 0 by the MT-13 monthly-credit
-    # refill cron at the cycle boundary.
-    plus_pro_taster_quota: int = Field(default=30, ge=0)
-    # Decay schedule (cycle-1, cycle-2, cycle-3+). The drop at cycle 3
-    # is the engineered cliff that converts "I get enough tastings" into
-    # upgrade pressure. Stored as a tuple; env override via JSON list.
-    plus_pro_taster_decay: tuple[int, int, int] = Field(
-        default=(30, 20, 10),
     )
     # Optional second Pro variant id, kept separate from
     # ``pro_variant_id`` so an operator can run a price transition.
@@ -855,38 +802,6 @@ class BillingSettings(BaseSettings):
     nerd_pack_price_cents: int = Field(default=0, ge=0)
     nerd_pack_bundle_discount_bps: int = Field(default=0, ge=0, le=10_000)
 
-    # MT-893: cost-canary thresholds. Pre-fix the canary's
-    # ``_CANARY_THRESHOLD_CENTS = 100`` (= $1) was a hardcoded module
-    # constant; a 50¢/day slow leak sat just under the line and persisted
-    # for weeks without firing. Operators now tune both the per-day
-    # breach and the cumulative 7-day breach via env without a code push.
-    #
-    # ``cost_canary_threshold_cents`` — fires when ANY single day's
-    # ``unfunded_cents`` (= ``sum(actual) - sum(charged)``) exceeds the
-    # cap. Default keeps the legacy v0 100¢ / day so deployments without
-    # the env var behave identically.
-    #
-    # ``cost_canary_cumulative_threshold_cents`` — NEW. Fires when the
-    # 7-day window's ``sum(unfunded)`` exceeds the cap, even when no
-    # individual day breached. Catches slow drips (e.g. 50¢/day for 30
-    # days = $15 lost). Default 500¢ (= $5) — five times the daily cap
-    # over the same window keeps the noise floor low at alpha volumes.
-    cost_canary_threshold_cents: int = Field(
-        default=100,
-        ge=0,
-        validation_alias=AliasChoices(
-            "HIREEX_COST_CANARY__DAILY_BREACH_CENTS",
-            "HIREEX_BILLING__COST_CANARY_THRESHOLD_CENTS",
-        ),
-    )
-    cost_canary_cumulative_threshold_cents: int = Field(
-        default=500,
-        ge=0,
-        validation_alias=AliasChoices(
-            "HIREEX_COST_CANARY__CUMULATIVE_BREACH_CENTS",
-            "HIREEX_BILLING__COST_CANARY_CUMULATIVE_THRESHOLD_CENTS",
-        ),
-    )
 
     model_config = SettingsConfigDict(
         env_prefix="HIREEX_BILLING__",
@@ -926,7 +841,7 @@ class AdminSettings(BaseSettings):
 
     The ultra-admin allowlist is env-pinned (NOT a DB row) so a
     compromised admin row cannot self-promote to ultra-admin and
-    drain the wallet ledger via the destructive endpoints. The
+    run the destructive account endpoints. The
     allowlist is mirrored onto ``users.is_ultra_admin`` at first login
     so ``require_ultra_admin`` can short-circuit on the row, but the
     env value is the authoritative source on every read.
@@ -1223,6 +1138,11 @@ class SearchQueriesSettings(BaseSettings):
     search: SearchSection = Field(default_factory=SearchSection)
 
 
+# Psychological and health traits are never kept in a profile. The single
+# sanitiser lives in ``core.profile.traits``; its names are re-exported
+# here for callers that import them from ``core.config``.
+
+
 class CandidateProfile(BaseSettings):
     """Candidate profile configuration."""
 
@@ -1240,7 +1160,7 @@ class CandidateProfile(BaseSettings):
     skill_levels: dict = {}
     experience_history: dict = {}
     education_certs: dict = {}
-    psych_traits: dict = {}
+    languages: list = []
     filters: dict = {}
     constraints: dict = {}
     avoid_stack: dict = {}
@@ -1254,6 +1174,12 @@ class CandidateProfile(BaseSettings):
     deal_breakers: dict = {}
 
     model_config = SettingsConfigDict(extra="allow")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_excluded_traits(cls, data: Any) -> Any:
+        """Never load psychological / health trait fields."""
+        return strip_excluded_profile_traits(data)
 
 
 def _load_toml(path: Path) -> dict:

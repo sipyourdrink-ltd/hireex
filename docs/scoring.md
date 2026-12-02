@@ -1,9 +1,9 @@
 # Scoring
 
 This document describes how a `JobListing` row becomes a per-user `job_scores` row —
-the LLM call that produces the fit score, the wallet plumbing that pays for it, and
-the donor-reuse short-circuit that lets Pro users skip the call when an
-embedding-similar peer already paid.
+the LLM call that produces the fit score (on the user's own model key), and the
+donor-reuse short-circuit that lets a user skip the call when an embedding-similar
+peer was already scored.
 
 ## High-level pipeline
 
@@ -17,18 +17,15 @@ JobListing (post-prefilter)
    donor lookup ── nearest neighbour found? ─► copy score, audit reuse
         │
         ▼ (no donor)
-   wallet quote ── insufficient funds? ─► reject
-        │
+   LLM scorer on the user's key ── no key? ─► 400 llm_key_missing
+        │                          (prompts/score_job.md)
         ▼
-   LLM scorer ── prompts/score_job.md
-        │
-        ▼
-   wallet consume + persist job_scores row
+   persist job_scores row (+ model_used, token counts)
 ```
 
 The orchestrator entry point is `flows.score.run_scoring_for_user()`; it loops over
-unscored jobs for a user and calls
-`core.scoring.with_quote.score_and_persist_with_wallet()` per row.
+unscored jobs for a user and calls `core.scoring.per_user.score_and_persist()`
+per row.
 
 ## Per-user uniqueness
 
@@ -62,24 +59,14 @@ score wins. This is the data-collection path for tuning the threshold.
 
 Free users skip donor reuse entirely.
 
-## Wallet path
+## Model key
 
-`score_and_persist_with_wallet()` calls
-`core.billing.wallet.quote_call()` before the LLM, then `consume_call()` after. See
-`docs/wallet-and-billing.md` for the wallet contract; the short version is:
-
-1. `quote_call` reserves a tentative `model_calls` row, checks plan tier, and
-   raises on insufficient funds or tier mismatch.
-2. The LLM call runs.
-3. On success, `consume_call` finalises the row, debits the user's wallet, and
-   appends a `wallet_ledger` SPEND entry — all under `pg_advisory_xact_lock` and
-   `FOR UPDATE` on the wallet balance row.
-4. On LLM failure the caller invokes `refund_call` explicitly (no auto-refund).
-
-Free models (`charged_cents_per_call = 0`) skip the debit but still write a
-`model_calls` row for audit. The free-tier scoring path uses the dynamic free-pool
-chain (`core.llm.free_pool.runtime.get_free_chain()` — populated by the free-pool
-worker every three hours).
+Scoring runs on the OpenRouter key the user stored in Settings; the operator key
+is never used for a user's call. `score_jobs` stops with a logged
+`llm_key_missing` when the user has no key, and the `/score/run`,
+`/score/rescore-one` and `/rescore` routes answer 400 before queueing work. See
+`docs/billing.md`. Nothing is priced or charged per call; the score row records
+`model_used`, `prompt_tokens` and `completion_tokens` for reference.
 
 ## LLM prompt
 
@@ -112,19 +99,14 @@ Daily caps are enforced in two places:
 - `ranked_jobs_per_day` — the slice of scored rows the user is shown in the daily
   briefing. Free is 3, Plus is 30, Pro is unlimited (`None`).
 
-Plan tier on the model itself is enforced at `quote_call` time via
-`core.billing.pricing.plan_allows()`.
+Model choice is not gated by plan: the call runs on the user's own key.
 
 ## Observability
 
 Every scoring call writes:
 
-- `model_calls` — one row per LLM call with `cost_cents_actual`, `cost_cents_charged`,
-  `model`, `generation_id`, `status` (`tentative` / `charged` / `refunded`).
-- `wallet_ledger` — one row per debit/credit event.
-- `job_scores` — the per-user score row, with `score_reused_from` and
-  `reuse_similarity` populated when the donor short-circuit fired.
+- `job_scores` — the per-user score row with `model_used`, `prompt_tokens`,
+  `completion_tokens`, and `score_reused_from` / `reuse_similarity` populated
+  when the donor short-circuit fired.
 
-The cost-canary cron (`core/maintenance/cost_canary.py`) reads `model_calls` to
-detect unfunded breaches across the seven-day window. The KPI dashboard reads
-`job_scores` and `wallet_ledger` for per-user metrics.
+The KPI dashboard reads `job_scores` for per-user metrics.

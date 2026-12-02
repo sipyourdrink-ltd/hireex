@@ -17,7 +17,6 @@ import os
 import time
 from typing import Any, Literal
 
-import httpx
 from pydantic import BaseModel
 from redis import Redis
 from rq import Queue
@@ -32,19 +31,12 @@ Status = Literal["ok", "warn", "crit"]
 
 
 class SurfaceResult(BaseModel):
-    """Single diagnostic surface result.
-
-    The optional ``keys_to_users_ratio`` field is populated only by the
-    OpenRouter surface (MT-OR-LEAK). It surfaces ``keys_count /
-    users_with_or_key_count`` so the admin panel can render an explicit
-    ratio dot on top of the existing ``status``.
-    """
+    """Single diagnostic surface result."""
 
     status: Status
     value: str
     detail: str
     last_checked: str  # ISO-8601
-    keys_to_users_ratio: float | None = None
 
 
 def _now_iso() -> str:
@@ -421,340 +413,30 @@ async def check_rq() -> SurfaceResult:
 # OpenRouter surface
 # ---------------------------------------------------------------------------
 
-_OR_WARN_BALANCE_USD = 5.0
-_OR_CRIT_BALANCE_USD = 1.0
-
-# MT-OR-LEAK — keys-to-users ratio thresholds. A healthy fleet is 1:1
-# (one active sub-key per user with a non-NULL ``openrouter_key_id``).
-# Operators tolerate slight drift from in-flight provisioning races up
-# to 1.2; beyond that the orphan-key sweep is falling behind a leak.
-_OR_RATIO_WARN: float = 1.2
-_OR_RATIO_CRIT: float = 1.5
-
-# In-process throttle for the >crit Resend alert. Reset on pod restart;
-# acceptable noise floor — the alert is one-shot per pod-life so a
-# rolling restart re-arms it. This mirrors the alert_dispatcher pattern.
-_OR_LAST_RATIO_ALERT_TS: dict[str, float] = {"openrouter_keys_ratio": 0.0}
-_OR_RATIO_ALERT_THROTTLE_SECS: float = 3600.0
-
-
-# MT-OR-LEAK: hard upper bound for the leak-ratio query so a slow DB
-# never holds up the admin monitoring panel. 100ms is generous for an
-# indexed COUNT on a few-thousand-row users table; on timeout we degrade
-# to ``0`` (ratio shows as 0.00 rather than blocking the page render).
-_OR_RATIO_QUERY_TIMEOUT_S: float = 0.100
-
-
-async def _count_users_with_or_key(session: AsyncSession | None) -> int:
-    """Count users with a non-NULL ``openrouter_key_id`` (best-effort).
-
-    Wrapped in :func:`asyncio.wait_for` with a 100ms ceiling so a
-    degraded DB cannot delay the monitoring overview render. On
-    timeout we degrade to ``0`` and the ratio shows as ``0.00``.
-    """
-    if session is None:
-        return 0
-    try:
-
-        async def _q() -> int:
-            row = await session.execute(
-                text(
-                    "SELECT COUNT(*) FROM users WHERE openrouter_key_id IS NOT NULL",
-                ),
-            )
-            return int(row.scalar_one() or 0)
-
-        return await asyncio.wait_for(_q(), timeout=_OR_RATIO_QUERY_TIMEOUT_S)
-    except TimeoutError:
-        log.warning(
-            "monitoring.openrouter users_count timeout (>%.0fms)",
-            _OR_RATIO_QUERY_TIMEOUT_S * 1000,
-        )
-        return 0
-    except Exception as exc:
-        log.debug("monitoring.openrouter users_count failed: %s", exc)
-        return 0
-
-
-async def _maybe_alert_keys_ratio(
-    *,
-    ratio: float,
-    keys_count: int,
-    users_count: int,
-) -> None:
-    """Enqueue a one-shot OpenRouter ratio alert via the email outbox.
-
-    MT-633: previously POSTed straight to ``api.resend.com/emails``; a
-    transient 5xx silently dropped the alarm and the operator was
-    blind. The send now routes through
-    :func:`core.admin.email_client.send_email`, which:
-
-    * INSERTs into ``email_outbox`` with exponential back-off on
-      transient failures;
-    * short-circuits on an ``email_suppressions`` row;
-    * attaches RFC 8058 ``List-Unsubscribe`` headers (Gmail/Yahoo
-      bulk-sender compliance, Feb 2024 rule).
-
-    Best-effort: skipped when ``RESEND_API_KEY`` or
-    ``HIREEX_OBSERVABILITY__ONCALL_EMAIL`` is unset, or when the
-    in-process throttle window has not elapsed.
-    """
-    if ratio < _OR_RATIO_CRIT:
-        return
-
-    now = time.time()
-    last = _OR_LAST_RATIO_ALERT_TS.get("openrouter_keys_ratio", 0.0)
-    if now - last < _OR_RATIO_ALERT_THROTTLE_SECS:
-        return
-
-    from core.admin.email_client import (
-        format_oncall_alert,
-        send_email,
-    )
-    from core.config import get_settings
-
-    try:
-        settings = get_settings()
-        oncall = (settings.observability.oncall_email or "").strip()
-        resend_api_key = settings.resend.api_key
-    except Exception as exc:
-        log.debug("monitoring.openrouter alert config failed: %s", exc)
-        return
-
-    if not resend_api_key or not oncall:
-        log.info(
-            "or.keys_ratio.alert.skip ratio=%.2f reason=%s",
-            ratio,
-            "no_resend_key" if not resend_api_key else "no_oncall_email",
-        )
-        return
-
-    subject = f"[HireEx alert] OpenRouter sub-key leak suspected — ratio={ratio:.2f}"
-    html = format_oncall_alert(
-        "OpenRouter keys-to-users ratio above CRIT threshold",
-        {
-            "Ratio": f"{ratio:.2f} (crit threshold: {_OR_RATIO_CRIT})",
-            "Active sub-keys (hireex-*)": str(keys_count),
-            "Users with openrouter_key_id": str(users_count),
-        },
-        runbook="dev/runbooks/openrouter-orphan-key-cleanup.md",
-    )
-    body = (
-        f"OpenRouter keys/users ratio={ratio:.2f} "
-        f"(crit={_OR_RATIO_CRIT}); active_keys={keys_count}; "
-        f"users_with_or_key={users_count}. Run orphan-key sweep."
-    )
-    try:
-        sent = await send_email(
-            settings,
-            to=oncall,
-            subject=subject,
-            body=body,
-            html=html,
-            session=None,
-        )
-    except Exception as exc:
-        log.warning("or.keys_ratio.alert.enqueue_exc err=%s", exc)
-        return
-    if not sent:
-        log.warning(
-            "or.keys_ratio.alert.enqueue_failed ratio=%.2f to=%s",
-            ratio,
-            oncall,
-        )
-        return
-
-    _OR_LAST_RATIO_ALERT_TS["openrouter_keys_ratio"] = now
-    log.info("or.keys_ratio.alert.queued ratio=%.2f to=%s", ratio, oncall)
-
 
 async def check_openrouter(
     session: AsyncSession | None = None,
 ) -> SurfaceResult:
-    """Master-key balance + active/orphan sub-keys + keys/users ratio.
+    """Report the LLM key model; there is no operator key to monitor.
 
-    The ``session`` argument is optional for backward compat with
-    callers that didn't supply one; when present, the ``users`` table is
-    queried for ``openrouter_key_id IS NOT NULL`` so the panel can show
-    a leak-detection ratio (MT-OR-LEAK).
+    LLM calls run on each user's own OpenRouter key, so the deployment
+    holds no master or management key, mints no sub-keys and has no
+    balance to watch. The surface stays in the overview so the panel
+    layout is stable.
 
     Args:
-        session: Optional ``AsyncSession`` for the users-count query.
+        session: Accepted for call-site compatibility; unused.
 
     Returns:
         :class:`SurfaceResult` for the ``openrouter`` surface.
     """
-    from core.config import get_settings
-
-    try:
-        cfg = get_settings().openrouter
-        if not cfg.management_key:
-            return SurfaceResult(
-                status="warn",
-                value="unconfigured",
-                detail="OPENROUTER_MANAGEMENT_KEY not set",
-                last_checked=_now_iso(),
-            )
-
-        headers = {
-            "Authorization": f"Bearer {cfg.management_key}",
-            "Content-Type": "application/json",
-        }
-        base = cfg.base_url.rstrip("/")
-
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            balance_resp = await client.get(f"{base}/auth/key", headers=headers)
-            # MT-565: ``limit_remaining`` is the soft per-key cap remainder
-            # (= null for an uncapped master key). For uncapped keys the
-            # actual paid balance lives at the account level via ``/credits``,
-            # so the panel was rendering ``$0.00`` + status=crit on every
-            # uncapped master key — a false alarm that fired hourly. Fall
-            # through to ``/credits`` when ``limit_remaining`` is null.
-            balance_usd: float = 0.0
-            balance_source: str = "limit_remaining"
-            balance_known: bool = False
-            if balance_resp.status_code == 200:
-                data = balance_resp.json().get("data", {})
-                limit_remaining = data.get("limit_remaining")
-                if limit_remaining is not None:
-                    balance_usd = float(limit_remaining or 0)
-                    balance_known = True
-                else:
-                    # Uncapped key — query the account balance.
-                    try:
-                        credits_resp = await client.get(
-                            f"{base}/credits",
-                            headers=headers,
-                        )
-                        if credits_resp.status_code == 200:
-                            cdata = credits_resp.json().get("data", {})
-                            # OR returns total_credits + total_usage;
-                            # paid balance = total_credits - total_usage.
-                            total_credits = float(
-                                cdata.get("total_credits", 0) or 0,
-                            )
-                            total_usage = float(
-                                cdata.get("total_usage", 0) or 0,
-                            )
-                            balance_usd = max(0.0, total_credits - total_usage)
-                            balance_source = "account_credits"
-                            balance_known = True
-                    except Exception as exc:
-                        log.debug(
-                            "monitoring.openrouter credits_fetch_failed: %s",
-                            exc,
-                        )
-            else:
-                # MT-364 #2: a 401 on /auth/key used to silently fall through
-                # with balance_usd=0.0 and the panel rendered ``$0.00 crit``
-                # on every misconfigured / rotated key — telling the operator
-                # the master key was empty when actually the auth was wrong.
-                # Surface the upstream status so the operator can fix the
-                # rotation rather than chase a phantom $0 balance.
-                log.warning(
-                    "monitoring.openrouter balance_status=%s body=%s",
-                    balance_resp.status_code,
-                    balance_resp.text[:200],
-                )
-
-            # MT-364 #1: paginate through every page of ``/keys`` so the
-            # panel never under-reports a fleet over OR's default 100-row
-            # page size. Cursor key is documented as ``after=`` on
-            # https://openrouter.ai/docs/api-reference/list-api-keys; a
-            # response with fewer than the page size or an empty page
-            # terminates the loop.
-            active_keys = 0
-            orphan_keys = 0
-            cursor: str | None = None
-            page_count = 0
-            while page_count < 50:  # hard ceiling to bound a runaway cursor
-                page_count += 1
-                page_url = f"{base}/keys"
-                if cursor:
-                    page_url = f"{page_url}?after={cursor}"
-                keys_resp = await client.get(page_url, headers=headers)
-                if keys_resp.status_code != 200:
-                    log.warning(
-                        "monitoring.openrouter keys_status=%s page=%d",
-                        keys_resp.status_code,
-                        page_count,
-                    )
-                    break
-                rows = keys_resp.json().get("data", []) or []
-                if not rows:
-                    break
-                for k in rows:
-                    if k.get("name", "").startswith("hireex-"):
-                        active_keys += 1
-                    else:
-                        orphan_keys += 1
-                # OR returns the cursor as the last row's ``hash`` field;
-                # fall back to its ``id`` when the schema differs.
-                last = rows[-1] if rows else {}
-                next_cursor = last.get("hash") or last.get("id")
-                if not next_cursor or next_cursor == cursor:
-                    break
-                cursor = str(next_cursor)
-
-        users_with_or_key = await _count_users_with_or_key(session)
-
-        # Ratio = keys_count / users_with_or_key_count. Guard div-by-zero
-        # with a conservative default of 0.0 so an empty fleet maps to OK.
-        ratio: float = 0.0
-        if users_with_or_key > 0:
-            ratio = active_keys / users_with_or_key
-
-        status: Status = "ok"
-        # MT-364 #2: only treat ``balance_usd`` as authoritative when we
-        # actually got a 200 from one of the balance endpoints. A 401 /
-        # 403 from ``/auth/key`` no longer flags ``crit $0.00`` —
-        # surface ``warn balance_unavailable`` instead so the operator
-        # debugs the auth rotation, not a phantom drained balance.
-        if not balance_known:
-            status = "warn"
-        elif balance_usd < _OR_CRIT_BALANCE_USD or balance_usd == 0:
-            status = "crit"
-        elif balance_usd < _OR_WARN_BALANCE_USD or orphan_keys > 0:
-            status = "warn"
-
-        # MT-OR-LEAK: ratio promotion only escalates, never demotes.
-        if ratio >= _OR_RATIO_CRIT:
-            status = "crit"
-        elif ratio >= _OR_RATIO_WARN and status == "ok":
-            status = "warn"
-
-        # Fire-and-forget Resend alert above CRIT. Best-effort —
-        # delivery failure must not poison the monitoring response.
-        try:
-            await _maybe_alert_keys_ratio(
-                ratio=ratio,
-                keys_count=active_keys,
-                users_count=users_with_or_key,
-            )
-        except Exception as exc:
-            log.debug("monitoring.openrouter ratio_alert failed: %s", exc)
-
-        value = f"${balance_usd:.2f}" if balance_known else "balance_unavailable"
-        return SurfaceResult(
-            status=status,
-            value=value,
-            detail=(
-                f"active_keys={active_keys} orphans={orphan_keys} "
-                f"users_with_key={users_with_or_key} ratio={ratio:.2f} "
-                f"src={balance_source}"
-                + ("" if balance_known else " balance_status=auth_failed")
-            ),
-            last_checked=_now_iso(),
-            keys_to_users_ratio=round(ratio, 4) if ratio else 0.0,
-        )
-    except Exception as exc:
-        log.warning("monitoring.openrouter check failed: %s", exc)
-        return SurfaceResult(
-            status="crit",
-            value="error",
-            detail=str(exc)[:200],
-            last_checked=_now_iso(),
-        )
+    del session
+    return SurfaceResult(
+        status="ok",
+        value="user_keys",
+        detail="LLM calls use each user's own API key",
+        last_checked=_now_iso(),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -910,9 +592,6 @@ async def get_monitoring_overview(session: AsyncSession) -> MonitoringOverview:
         check_db(session),
         check_redis(),
         check_rq(),
-        # MT-OR-LEAK: thread the session so check_openrouter can
-        # query ``users.openrouter_key_id IS NOT NULL`` for the
-        # keys/users leak-detection ratio.
         check_openrouter(session),
         check_flows(session),
     )

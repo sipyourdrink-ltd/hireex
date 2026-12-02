@@ -21,18 +21,12 @@ import { INFO_CHIP_COPY, resolveLang } from "../info-chip-data";
 const REQUIRED_IDS = [
   "plans.runs_per_day",
   "plans.ranked_jobs_per_day",
-  "plans.monthly_credit_cents",
   "plans.advanced_edit",
   "plans.retention_days",
   "webhooks.signing_secret",
   "webhooks.last_event_id",
   "settings.feature_flag",
   "users.impersonate",
-  "users.reset_wallet",
-  "users.refresh_or_key",
-  "pricing.markup_floor",
-  "pricing.charged_cents",
-  "monitoring.cost_canary_threshold",
 ] as const;
 
 describe("resolveLang", () => {

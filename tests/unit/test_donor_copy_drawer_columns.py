@@ -14,16 +14,16 @@ def test_drawer_columns_present() -> None:
     assert drawer.issubset(set(_DONOR_COPY_COLUMNS))
 
 
-def test_cost_audit_columns_present() -> None:
-    """MT-16 cost columns must be copied so the savings dashboard is honest."""
-    cost = {
+def test_usage_audit_columns_present() -> None:
+    """Model + token usage columns are copied with the donor row."""
+    usage = {
         "model_used",
         "prompt_tokens",
         "completion_tokens",
-        "cost_cents_actual",
-        "cost_cents_charged",
     }
-    assert cost.issubset(set(_DONOR_COPY_COLUMNS))
+    assert usage.issubset(set(_DONOR_COPY_COLUMNS))
+    assert "cost_cents_actual" not in _DONOR_COPY_COLUMNS
+    assert "cost_cents_charged" not in _DONOR_COPY_COLUMNS
 
 
 def test_legacy_score_columns_still_present() -> None:

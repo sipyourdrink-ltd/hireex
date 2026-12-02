@@ -249,8 +249,7 @@ services:
       # surface a Resend-cost amplifier (3.6k×24=86k emails/day from a
       # single bad actor). Defence-in-depth still rests on Caddy 10r/s,
       # FastAPI RateLimiter 60RPM, and the per-email window in
-      # ``api/middleware/rate_limiter.py``. Cost-canary now also alerts
-      # on outbound-email-volume breach (see core/maintenance/cost_canary).
+      # ``api/middleware/rate_limiter.py``.
       GOTRUE_RATE_LIMIT_EMAIL_SENT: "30"
       GOTRUE_RATE_LIMIT_HEADER: "X-Forwarded-For"
     volumes:

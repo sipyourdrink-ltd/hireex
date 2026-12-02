@@ -36,8 +36,7 @@ def test_seed_kinds_exposed_for_writers() -> None:
     """Backend writers must be able to import the seed enum without
     grepping the route file."""
     assert "score_drain_complete" in notifications_module.SEED_KINDS
-    assert "wallet_low" in notifications_module.SEED_KINDS
-    assert "paid_call_succeeded" in notifications_module.SEED_KINDS
+    assert "wallet_low" not in notifications_module.SEED_KINDS
 
 
 def test_router_prefix_matches_contract() -> None:

@@ -21,8 +21,6 @@ import { API_BASE } from "@/lib/api";
 
 export type NotificationKind =
   | "score_drain_complete"
-  | "wallet_low"
-  | "paid_call_succeeded"
   | (string & {});
 
 export interface Notification {

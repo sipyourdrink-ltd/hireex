@@ -28,7 +28,6 @@ from core.billing.features import resolve_cap_metric
 from core.billing.plans import (
     DEFAULT_PLANS,
     PLAN_ORDER,
-    PLUS_PRO_TASTER_QUOTA_DEFAULT,
     Plan,
     at_least,
 )
@@ -72,7 +71,6 @@ def test_default_plans_match_amendment_table() -> None:
     assert free.agents is False
     assert free.advanced_edit is False
     assert free.retention_days == 7
-    assert free.monthly_credit_cents == 0
 
     assert plus.price_cents == 0  # operator-set; no shipped price
     assert plus.queries_max == 3
@@ -81,7 +79,6 @@ def test_default_plans_match_amendment_table() -> None:
     assert plus.agents is False
     assert plus.advanced_edit == "partial"
     assert plus.retention_days == 30
-    assert plus.monthly_credit_cents == 500
 
     assert pro.price_cents == 0  # operator-set; no shipped price
     assert pro.queries_max is None
@@ -90,12 +87,6 @@ def test_default_plans_match_amendment_table() -> None:
     assert pro.agents is True
     assert pro.advanced_edit is True
     assert pro.retention_days == 180
-    assert pro.monthly_credit_cents == 2500
-
-
-def test_pro_taster_quota_default() -> None:
-    """The 10-Pro-call/cycle Plus mechanic — amendment 2026-04-25-b."""
-    assert PLUS_PRO_TASTER_QUOTA_DEFAULT == 10
 
 
 def test_resolve_cap_metric_widens_with_tier() -> None:

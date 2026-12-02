@@ -16,9 +16,6 @@ import { ProcPage } from "@/app/[locale]/(main)/_components/proc-page";
 // banner. Honesty-gated to a "last activity" line when agent_runs has
 // been stale ≥24h. Per-user feature-flag rollback via localStorage.
 import { AgentStrip } from "@/app/[locale]/(main)/score/_components/agent-strip";
-// MT-567: surface the rolling 30d cost-subsidy delta as a once-per-day
-// toast on the score surface — gated client-side via localStorage.
-import { CostReceiptToast } from "@/components/billing/cost-receipt-toast";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { type AgentRunRow, listRuns, stopAgent } from "@/lib/agent/api";
@@ -164,7 +161,6 @@ export default function ScorePage() {
     <div className="grid gap-5">
       <AgentStrip />
       <UserScoringPanel />
-      <CostReceiptToast />
     </div>
   );
 }

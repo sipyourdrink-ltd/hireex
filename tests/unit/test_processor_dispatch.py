@@ -2,13 +2,10 @@
 
 Coverage matrix:
 
-* Every ``NormalisedEvent.kind`` exercises the right wallet /
-  subscription path.
+* Every ``NormalisedEvent.kind`` exercises the right subscription path.
 * Unknown ``kind`` logs a WARNING and returns the no-op result without
   side effects.
-* A ``refund_issued`` event flips the wallet ledger correctly (negative
-  amount → wallet debit when slug is a topup; subscription drop to free
-  otherwise).
+* A ``refund_issued`` event drops the subscription to free.
 
 The dispatcher is exercised against an in-memory fake session so we
 stay clear of the DB layer — we only care about the branch table here.
@@ -224,47 +221,6 @@ async def test_dispatch_subscription_inactive_drops_to_free(
 
 
 @pytest.mark.asyncio
-async def test_dispatch_payment_succeeded_topup_calls_wallet_topup(
-    patched_inbox: dict[str, Any],
-    patched_lock_scope: None,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A ``payment_succeeded`` with a topup slug calls wallet.topup."""
-    captured: dict[str, Any] = {}
-
-    async def _fake_topup(*, session: Any, user_id: UUID, amount_cents: int,
-                          external_order_id: str | None = None,
-                          note: str | None = None) -> int:
-        captured.update(
-            user_id=user_id,
-            amount=amount_cents,
-            ref=external_order_id,
-            note=note,
-        )
-        return 12345  # new balance
-
-    from core.billing import wallet as _w
-    monkeypatch.setattr(_w, "topup", _fake_topup)
-
-    session = _FakeSession()
-    user_id = uuid4()
-    session.add_user(user_id)
-    event = _FakeEvent(
-        kind="payment_succeeded",
-        hireex_slug="topup_10",
-        amount_cents=1000,
-        external_order_id="ord_xyz",
-        metadata={"user_id": str(user_id)},
-    )
-    out = await pd.dispatch_normalised_event(session, event, "stripe")
-    assert out["wallet_topup"] == 1000
-    assert out["balance_after"] == 12345
-    assert captured["amount"] == 1000
-    assert captured["ref"] == "ord_xyz"
-    assert captured["user_id"] == user_id
-
-
-@pytest.mark.asyncio
 async def test_dispatch_payment_succeeded_plan_is_noop(
     patched_inbox: dict[str, Any],
     patched_lock_scope: None,
@@ -282,51 +238,6 @@ async def test_dispatch_payment_succeeded_plan_is_noop(
     )
     out = await pd.dispatch_normalised_event(session, event, "stripe")
     assert out == {"kind": "payment_succeeded", "noop": True}
-
-
-@pytest.mark.asyncio
-async def test_dispatch_refund_issued_topup_calls_wallet_debit(
-    patched_inbox: dict[str, Any],
-    patched_lock_scope: None,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A topup-slug refund_issued event debits the wallet (positive amt)."""
-    captured: dict[str, Any] = {}
-
-    async def _fake_debit(*, session: Any, user_id: UUID, amount_cents: int,
-                          ref_table: str | None = None,
-                          ref_id: str | None = None,
-                          reason: str | None = None) -> int:
-        captured.update(
-            user_id=user_id,
-            amount=amount_cents,
-            ref_table=ref_table,
-            ref_id=ref_id,
-            reason=reason,
-        )
-        return 0
-
-    from core.billing import wallet as _w
-    monkeypatch.setattr(_w, "debit", _fake_debit)
-
-    session = _FakeSession()
-    user_id = uuid4()
-    session.add_user(user_id)
-    event = _FakeEvent(
-        kind="refund_issued",
-        hireex_slug="topup_5",
-        amount_cents=-500,  # spec says NEGATIVE for refunds
-        external_order_id="ord_refund",
-        raw_event_id="evt_refund_1",
-        metadata={"user_id": str(user_id)},
-    )
-    out = await pd.dispatch_normalised_event(session, event, "stripe")
-    assert out["kind"] == "refund_issued"
-    assert out["wallet_debited"] == 500
-    # The wallet primitive rejects negative amounts; ensure we passed abs().
-    assert captured["amount"] == 500
-    assert captured["ref_id"] == "ord_refund"
-    assert captured["ref_table"] == "invoice_snapshots"
 
 
 @pytest.mark.asyncio
@@ -348,6 +259,26 @@ async def test_dispatch_refund_issued_subscription_drops_plan(
     assert out["plan"] == "free"
     update_sqls = [c for c in session.executed if "UPDATE users" in c["sql"]]
     assert any("plan = 'free'" in c["sql"] for c in update_sqls)
+
+
+@pytest.mark.asyncio
+async def test_dispatch_refund_of_legacy_topup_keeps_plan(
+    patched_inbox: dict[str, Any],
+    patched_lock_scope: None,
+) -> None:
+    """Review m1: refunding a legacy top-up order must not downgrade the plan."""
+    session = _FakeSession()
+    user_id = uuid4()
+    session.add_user(user_id)
+    event = _FakeEvent(
+        kind="refund_issued",
+        hireex_slug="topup_10",
+        amount_cents=-1000,
+        metadata={"user_id": str(user_id)},
+    )
+    out = await pd.dispatch_normalised_event(session, event, "lemonsqueezy")
+    assert out == {"kind": "refund_issued", "noop": True, "legacy_topup": True}
+    assert not [c for c in session.executed if "UPDATE users" in c["sql"]]
 
 
 @pytest.mark.asyncio

@@ -408,14 +408,9 @@ class _ImpersonateSession(_BulkFakeSession):
                             "created_at": None,
                             "last_active_at": None,
                             "deleted_at": self._target_deleted_at,
-                            "wallet_balance_cents": 0,
-                            "monthly_credit_cents": 0,
                             "billing_customer_id": None,
-                            "openrouter_key_id": None,
-                            "openrouter_key_hash": None,
                             "plan_renews_at": None,
                             "timezone": None,
-                            "pro_taster_quota_used_in_cycle": 0,
                         }
                     ],
                 )

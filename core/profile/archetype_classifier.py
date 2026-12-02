@@ -24,7 +24,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import _default_user_id, get_settings_for_user
 from core.llm.backends.openrouter import AllTiersExhausted, OpenRouterBackend
-from core.llm.free_pool.runtime import get_free_chain
 from core.llm.safe_prompt import (
     PromptInjectionEcho,
     assert_no_instruction_echo,
@@ -147,64 +146,6 @@ def _truncate_resume(resume_text: str) -> str:
     return resume_text[:_MAX_CHARS].rstrip() + "\n…[truncated]"
 
 
-async def _bill_wallet(
-    session: AsyncSession | None,
-    *,
-    user_id: Any,
-    model_used: str,
-    tokens_used: int,
-    or_generation_id: str | None = None,
-) -> None:
-    """Debit the caller's wallet for the archetype-classifier LLM call.
-
-    MT-28 / MT-230 (L3): the wizard's classifier was previously billing
-    the master key with no per-user attribution. We now route the post-
-    call debit through ``core.billing.wallet.consume_for_completion``,
-    which writes the ``model_calls`` audit row even for free models so
-    the analytics surface stays honest.
-
-    MT-892: ``or_generation_id`` is forwarded to ``consume_for_completion``
-    so the wallet's ``cost_cents_actual`` carries the authoritative
-    OR-side per-call USD-cents (looked up via ``fetch_generation_cost``)
-    instead of the catalog rack-rate floor. ``None`` preserves the old
-    fallback behaviour for callers that still don't thread the id.
-
-    Errors are swallowed: a billing miss must never wedge the wizard.
-    """
-    from core.billing.wallet import consume_for_completion
-
-    try:
-        if session is not None:
-            await consume_for_completion(
-                session,
-                user_id=user_id,
-                kind="archetype_classifier",
-                model_used=model_used,
-                completion_tokens=int(tokens_used or 0),
-                or_generation_id=or_generation_id,
-            )
-            return
-        # CLI / wizard caller has no session — open one ourselves.
-        from core.db.engine import get_session
-
-        async with get_session() as own_session:
-            await consume_for_completion(
-                own_session,
-                user_id=user_id,
-                kind="archetype_classifier",
-                model_used=model_used,
-                completion_tokens=int(tokens_used or 0),
-                or_generation_id=or_generation_id,
-            )
-            await own_session.commit()
-    except Exception:
-        log.exception(
-            "archetype_classifier.bill_failed user_id=%s model=%s",
-            user_id,
-            model_used,
-        )
-
-
 async def classify_archetype(
     resume_text: str,
     *,
@@ -225,10 +166,7 @@ async def classify_archetype(
         user_id: UUID (preferred) or email of the user whose settings
             drive the LLM backend. ``None`` falls back to
             ``Settings.auth.default_user`` (admin) per MT-03.
-        session: Optional :class:`AsyncSession` for the wallet debit
-            (MT-28 L3). When ``None`` a fresh session is opened against
-            ``core.db.engine.get_session`` so the debit lands even on
-            CLI / wizard call sites that do not own a request session.
+        session: Accepted for call-site compatibility; unused.
 
     Returns:
         Archetype slug, or ``None`` if the LLM failed, timed out, or
@@ -240,11 +178,8 @@ async def classify_archetype(
     owned_backend = backend is None
     if backend is None:
         # MT-03: prefer the per-user settings; admin fallback when the
-        # caller (CLI / wizard) does not have a user context yet.
-        # MT-28 (L4): thread ``user_id`` so the per-user sub-key applies
-        # to the archetype LLM call. Pre-fix the ctor fell through to
-        # ``load_user_settings()`` (admin defaults) — every wizard step
-        # burned the master key without tenant attribution.
+        # caller (CLI / wizard) does not have a user context yet. The
+        # backend reads the actor's own OpenRouter key.
         actor = user_id or _default_user_id()
         backend = OpenRouterBackend(
             get_settings_for_user(actor),
@@ -264,17 +199,12 @@ async def classify_archetype(
     )
     model_used: str | None = None
     tokens_used: int = 0
-    # MT-941/2: read the dynamic free pool — falls through to the
-    # MT-939 hardcoded chain on Redis miss/error, so the wizard's
-    # behaviour is unchanged until Phase 3 lands the worker.
-    free_chain = await get_free_chain()
     try:
         async with asyncio.timeout(timeout_s):
             raw, model_used, tokens_used = await backend.complete_text_chain(
                 prompt=prompt,
                 max_tokens=16,
                 temperature=0.0,
-                chain=free_chain,
             )
     except (AllTiersExhausted, TimeoutError) as exc:
         log.warning(
@@ -292,37 +222,6 @@ async def classify_archetype(
     finally:
         if owned_backend:
             await backend.aclose()
-
-    # MT-28 / MT-230 (L3): debit the caller's wallet for the LLM call
-    # the chain just landed. ``consume_for_completion`` writes a
-    # ``model_calls`` audit row in every case (free-model floor = 0¢)
-    # and decrements the wallet on paid models. Failures are absorbed
-    # so the wizard never wedges on a billing miss.
-    #
-    # MT-892: pop the OR generation id off the backend's per-Task
-    # ``ContextVar`` (populated inside ``_call_text``) and pass it to
-    # ``consume_for_completion`` so ``model_calls.cost_cents_actual``
-    # carries the authoritative OR-side per-call USD-cents instead of
-    # the catalog rack-rate floor. ``pop_last_call_meta`` returns
-    # ``(None, None, None)`` when nothing fired (e.g. cache hit upstream
-    # or chain blew up before the first ``_call_text``); the wallet's
-    # ``or_generation_id is None`` branch falls back to the rack rate,
-    # which is the pre-MT-892 behaviour.
-    or_gen_id: str | None = None
-    if backend is not None:
-        try:
-            _pt, _ct, or_gen_id = backend.pop_last_call_meta()
-        except Exception:
-            log.debug("archetype_classifier.pop_last_call_meta_failed", exc_info=True)
-            or_gen_id = None
-    if model_used and user_id is not None:
-        await _bill_wallet(
-            session,
-            user_id=user_id,
-            model_used=model_used,
-            tokens_used=tokens_used,
-            or_generation_id=or_gen_id,
-        )
 
     # MT-181: panic on injection-shaped echoes; treat as a bad parse so
     # the wizard falls through to ``None`` (legacy monolithic path).

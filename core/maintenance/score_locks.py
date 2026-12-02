@@ -133,8 +133,7 @@ async def run_score_lock_sweep(
 
     The threshold is 15 minutes by default, overridable via the
     ``HIREEX_SCORE_LOCK_STALE_MINUTES`` env (clamped to 1-60).
-    Designed to mirror :func:`core.maintenance.authorising_sweep.run_authorising_sweep`
-    in shape: stateless read → bulk UPDATE → log summary. Caller (the
+    Shape: stateless read → bulk UPDATE → log summary. Caller (the
     scheduler wrapper :func:`core.maintenance.scheduler.with_advisory_lock`)
     commits the transaction.
 

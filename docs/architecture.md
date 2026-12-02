@@ -1,6 +1,6 @@
 # Architecture
 
-HireEx is a multi-tenant SaaS: one codebase, one Postgres database, per-user profiles and job scores, multi-tenant wallet + billing.
+HireEx is a multi-tenant SaaS: one codebase, one Postgres database, per-user profiles and job scores, bring-your-own model key, optional subscription billing.
 
 ## System topology
 
@@ -24,7 +24,7 @@ HireEx is a multi-tenant SaaS: one codebase, one Postgres database, per-user pro
           │ ┌─ Ingest → Prefilter → Score ─┐   │
           │ │  (flows/*.py)                 │   │
           │ │  Dedup, LLM drop, Scoring     │   │
-          │ │  Wallet debit, Audit trail    │   │
+          │ │  User's own key, Audit trail  │   │
           │ └──────────────────────────────┘   │
           └──────┬──────────────────────────────┘
                  │
@@ -143,36 +143,28 @@ contact from `HIREEX_HTTP__CONTACT`.
    - Render `prompts/score_job.md` with `{{ job }}` + `{{ profile }}`.
    - **Reuse check** (Pro/Plus): Call `core.scoring.reuse.find_donor()` — nearest-neighbour profile embedding lookup + check if donor has scored same job. If match + live mode: copy donor score, skip LLM, write `score_origin='copied_from_user_<UUID>'`.
    - **LLM call**: If no donor or shadow mode: call strong LLM via `core.scoring.engine.JobScorer`, parse JSON response via Pydantic schema.
-   - **Wallet gate**: Before calling LLM, quote via `core.billing.wallet.quote_call()`. If unaffordable, raise `InsufficientFunds`.
-   - **Persist**: Write via `core.scoring.with_quote.score_and_persist_with_wallet()` (wraps per-user upsert + wallet debit).
-3. **Audit trail**: `job_scores` columns: `match_score`, `penalty_score`, `risk_score`, `friction_score`, `unified_score`, `reasoning`, `tailoring_hint`, `score_origin`, `score_origin_similarity`, `model_used`, `cost_cents_actual`, `cost_cents_charged`.
+   - **Model key**: The backend runs on the user's own OpenRouter key; without one the flow stops with `llm_key_missing` (routes answer 400 before queueing).
+   - **Persist**: Write via `core.scoring.per_user.score_and_persist()` (per-user upsert + donor reuse), then record `model_used` and token counts.
+3. **Audit trail**: `job_scores` columns: `match_score`, `penalty_score`, `risk_score`, `friction_score`, `unified_score`, `reasoning`, `tailoring_hint`, `score_origin`, `score_origin_similarity`, `model_used`, `prompt_tokens`, `completion_tokens`.
 4. **Cleanup**: Unlock rows.
 
 **MT-550 per-user mutex**: Stored in `job_scores.is_in_flight` (one row per (user, job)). Two users scoring the same JD no longer block each other.
 
 **MT-07 reuse policy** (`core/scoring/per_user.py:reuse_policy()`): Returns `ReusePolicy` (live / shadow / off) per `(plan, has_byok, is_admin)`.
 
-## Wallet & billing (`core/billing/wallet.py`, `core/billing/pricing.py`)
+## Model keys & billing (`core/llm/backends/openrouter.py`, `core/billing/`)
 
-**Quote** (`wallet.quote_call(user_id, model, session)`):
-- Look up `model` in `CATALOG` (OpenRouter pricing + HireEx markup).
-- Fetch `users.balance_cents` + `users.monthly_credit_cents`.
-- Check affordability: `balance + monthly_credit >= charged`.
-- For Plus users on Pro models: check `plus_pro_taster_remaining` quota (MT-25).
-- Return `WalletQuote` (charged_cents, affordable, tier_min, pro_taster_remaining).
+**Model keys**: every LLM call made for a user runs on that user's OpenRouter
+key from `user_settings`. A backend built for a user without a key raises
+`UserApiKeyMissingError` (HTTP 400, `kind = "llm_key_missing"`); the operator
+key (`OPENROUTER_API_KEY`) is used only for runs without a user. There is no
+wallet, per-call price, markup, monthly model credit or per-user provider
+sub-key.
 
-**Consume** (`wallet.consume_call(user_id, model, session, actual_cents_or)`):
-- Inside atomic transaction (SELECT … FOR UPDATE on `users` row).
-- Debit: `balance_cents -= charged`, cap to zero.
-- Ledger: Insert row into `wallet_ledger` (user_id, operation, amount, ledger_id).
-- Audit: Insert into `model_calls` (user_id, model, prompt_tokens, completion_tokens, cost_cents_actual, cost_cents_charged, status='completed').
-- Return `ChargeReceipt`.
-
-**Topup** (Lemonsqueezy webhook → `core.billing.lemonsqueezy.handle_order_created()`):
-- User purchases plan → webhook fires → insert `wallet_ledger` row (operation='topup').
-
-**Refund** (`core.scoring.with_quote.refund_call()`):
-- LLM call failed → credit back the debit.
+**Subscriptions** (optional, off by default): plan limits in
+`core/billing/plans.py`, Lemon Squeezy webhooks in `core/billing/lemonsqueezy.py`
+and provider-neutral dispatch in `core/billing/processor_dispatch.py` update
+`users.plan` and keep subscription / invoice snapshots. See `docs/billing.md`.
 
 ## Score reuse (`core/scoring/reuse.py`)
 
@@ -200,11 +192,10 @@ contact from `HIREEX_HTTP__CONTACT`.
 **Routers**:
 - `/jobs` — list, filter, archive, rescore.
 - `/settings` — profile, source toggles, billing.
-- `/wallet` — balance, ledger history.
 - `/rescore` — trigger scoring on subset.
 - `/score` — get single job score + reasoning.
 - `/agent` — signal channels, task status.
-- `/admin` — user management, billing override.
+- `/admin` — user management, plan override.
 - `/health` — liveness probe.
 
 **Rate limiter** (`api.middleware.rate_limiter.py`): Token-bucket per user, stored in Redis. Configurable per route.
@@ -220,7 +211,6 @@ contact from `HIREEX_HTTP__CONTACT`.
 - `/score/[id]` — detail view + re-score controls.
 - `/settings/profile` — candidate profile editor.
 - `/settings/sources` — toggle adapters, add ATS API keys.
-- `/wallet` — balance, ledger.
 
 **Client state**: TanStack Query for server state, Zustand for UI state.
 
@@ -229,13 +219,11 @@ contact from `HIREEX_HTTP__CONTACT`.
 ## Database schema (`core/db/models.py`)
 
 **Core tables**:
-- `users` — tenant record. Columns: `id` (UUID), `email`, `plan`, `balance_cents`, `monthly_credit_cents`, `profile_embedding` (vector, 384).
+- `users` — tenant record. Columns: `id` (UUID), `email`, `plan`, `plan_started_at`, `plan_renews_at`, `profile_embedding` (vector, 384).
 - `user_settings` — JSON blob for per-tenant config (source_enabled, source_credentials, etc.).
 - `job_listings` — normalized postings. Columns: `id` (pk), `user_id` (FK), `source`, `external_id`, `title`, `company`, `description`, `url`, `posted_at`, `dedup_hash`, `is_duplicate`, `is_in_flight`, `status`.
 - `filtered_jobs` — soft-deleted jobs. Schema mirrors `job_listings` + `prefilter_score`, `prefilter_reason`.
-- `job_scores` — per-(user, job) fit score. Columns: `id`, `user_id`, `job_id`, `match_score`, `penalty_score`, `risk_score`, `friction_score`, `unified_score`, `reasoning`, `tailoring_hint`, `model_used`, `cost_cents_*`, `score_origin`, `score_origin_similarity`, `is_in_flight`.
-- `model_calls` — LLM audit trail. Columns: `id`, `user_id`, `model`, `prompt_tokens`, `completion_tokens`, `cost_cents_actual`, `cost_cents_charged`, `status` ('authorising', 'completed', 'rejected_by_or'), `created_at`.
-- `wallet_ledger` — billing ledger. Columns: `id`, `user_id`, `operation` (topup, consume, refund), `amount_cents`, `balance_after_cents`, `created_at`.
+- `job_scores` — per-(user, job) fit score. Columns: `id`, `user_id`, `job_id`, `match_score`, `penalty_score`, `risk_score`, `friction_score`, `unified_score`, `reasoning`, `tailoring_hint`, `model_used`, `prompt_tokens`, `completion_tokens`, `score_origin`, `score_origin_similarity`, `is_in_flight`.
 - `score_reuse_audit` — shadow-mode delta. Columns: `id`, `user_id`, `job_id`, `donor_user_id`, `similarity`, `llm_result`, `donor_result`, `delta_reason`.
 
 **Indexes** (critical):
@@ -243,7 +231,7 @@ contact from `HIREEX_HTTP__CONTACT`.
 - `idx_job_scores_user_job` on `(user_id, job_id)` — per-user upsert.
 - `idx_users_profile_embedding_hnsw` on `profile_embedding` (pgvector HNSW) — donor lookup.
 
-## Request → Score → Wallet → Audit flow (1-second lifecycle)
+## Request → Score → Audit flow (1-second lifecycle)
 
 ```
 GET /api/jobs?unscored=true
@@ -255,14 +243,10 @@ GET /api/jobs?unscored=true
     │
     └─→ For each job:
         │
-        ├─→ wallet.quote_call(model='claude-opus-4', user_id, session)
-        │   │ Look up OpenRouter pricing + HireEx markup
-        │   │ Check balance + monthly_credit >= charged
-        │   │ Check Pro-taster quota if Plus user
+        ├─→ OpenRouterBackend(settings, user_id=...)
+        │   │ Read the user's own OpenRouter key from user_settings
         │   │
-        │   └─→ Return WalletQuote(charged_cents=285, affordable=True, ...)
-        │
-        ├─→ IF not affordable: return 402 Payment Required
+        │   └─→ IF no key: UserApiKeyMissingError → 400 llm_key_missing
         │
         ├─→ scoring.reuse.find_donor(user_id, job_id)
         │   │ Query: SELECT * FROM users JOIN job_scores … WHERE profile_embedding <-> user.profile_embedding ORDER BY distance
@@ -282,14 +266,6 @@ GET /api/jobs?unscored=true
         │   │ │ Parse JSON, validate vs Pydantic schema
         │   │ │
         │   │ └─→ Return ScorePayload(match=85, penalty=10, risk=5, ...)
-        │   │
-        │   └─→ wallet.consume_call(model, user_id, session)
-        │       │ Atomic txn: SELECT … FOR UPDATE users
-        │       │ Debit: balance_cents -= 285
-        │       │ Insert wallet_ledger row
-        │       │ Insert model_calls row (status='completed')
-        │       │
-        │       └─→ Return ChargeReceipt(charged_cents=285, ...)
         │
         └─→ scoring.per_user.upsert_job_score(user_id, job_id, payload)
             │ INSERT INTO job_scores (user_id, job_id, match_score, ...)
@@ -354,7 +330,6 @@ GET /api/jobs?unscored=true
 **Per-tenant settings** (`user_settings` table, JSON):
 - `source_enabled` — dict[source_name, bool].
 - `source_credentials` — ATS API keys.
-- `billing.plus_pro_taster_quota` — Plus → Pro taster cap (MT-25).
 
 ## Performance notes
 
@@ -362,7 +337,7 @@ GET /api/jobs?unscored=true
 
 **Dedup**: Rapidfuzz token-set ratio on in-memory batch (O(n²) for n < 500).
 
-**Scoring**: One score per 2–5 sec (OpenRouter latency) + wallet debit (1 ms atomic txn).
+**Scoring**: One score per 2–5 sec (OpenRouter latency).
 
 **Pgvector HNSW**: ~1 ms for 10k donors (similarity search).
 

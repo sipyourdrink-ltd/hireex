@@ -27,6 +27,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from pathlib import Path
+import tomllib
 from typing import Annotated, Any, Final, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
@@ -36,7 +37,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.cache import TTLCache
 from api.dependencies import DBDep
-from api.deps.auth import CurrentUser, require_engine_room_writes
+from api.deps.auth import (
+    CurrentUser,
+    forbid_llm_during_impersonation,
+    require_engine_room_writes,
+)
 from api.schemas import SettingsPayload
 from core.billing.plans import Plan, at_least
 from core.config import get_settings_for_user
@@ -53,6 +58,7 @@ from core.profile import (
     load_profile,
     loads,
 )
+from core.profile.traits import sanitize_profile_toml
 from core.scoring.per_user import GEO_BUCKETS, ROLE_CATALOGUE
 from core.scoring_prompts import (
     ARCHETYPES,
@@ -461,11 +467,14 @@ def _assert_generatable(key: str) -> GeneratableKey:
 
 
 def _load_profile_toml(user_id: Any) -> str:
-    """Return the current candidate profile as TOML, raising if absent.
+    """Return the current candidate profile as TOML for a model prompt.
 
-    MT-91: prefers the per-user profile; falls back to the legacy
-    global file when the user has not yet committed (read-side back-
-    compat). Writes always go to the per-user path.
+    MT-91: reads the per-user profile only. The text is parsed and
+    re-serialised through :func:`core.profile.traits.sanitize_profile_toml`
+    so psychological / health trait sections and keys (and comments)
+    never reach the model, even from a legacy file written before they
+    were removed. A file that does not parse is refused with 422 rather
+    than sent raw.
     """
     target = _resolve_profile_path(user_id)
     if not target.exists():
@@ -476,7 +485,14 @@ def _load_profile_toml(user_id: Any) -> str:
                 "via /settings/auto_profile first"
             ),
         )
-    return target.read_text(encoding="utf-8")
+    raw = target.read_text(encoding="utf-8")
+    try:
+        return sanitize_profile_toml(raw, preserve_layout=False)
+    except tomllib.TOMLDecodeError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="candidate profile is not valid TOML; fix it before generating",
+        ) from exc
 
 
 async def _llm_generate(
@@ -493,10 +509,9 @@ async def _llm_generate(
     defines its own template + size cap. Callers receive the raw text
     — parsing and validation happens on commit.
 
-    MT-90: every wizard generator call now bills ``user_id``'s wallet,
-    not the admin's. The user's OpenRouter key + model overrides are
-    threaded into the backend constructor so the OR dashboard records
-    the spend against the actor.
+    Every generator call runs on ``user_id``'s own OpenRouter key and
+    model overrides; without a stored key the call fails with a 400
+    asking the user to add one.
     """
     if not template_path.exists():
         raise HTTPException(
@@ -517,9 +532,8 @@ async def _llm_generate(
     body = template.replace("<profile_toml>", profile_block)
     prompt = f"{guard}\n\n{body}"
 
-    # MT-90: bill the actor's wallet, not the admin's. ``get_settings_for_user``
-    # is keyed on email (legacy slug), while the OR backend uses the
-    # users-table UUID for the user_settings row + cost attribution.
+    # ``get_settings_for_user`` is keyed on email (legacy slug), while the
+    # OR backend uses the users-table UUID to read the caller's own key.
     settings = get_settings_for_user(user_email)
     backend = OpenRouterBackend(settings, user_id=user_id)
     try:
@@ -546,35 +560,13 @@ async def _llm_generate(
     finally:
         await backend.aclose()
 
-    # MT-28 / MT-230 (L3): debit the actor's wallet for the LLM call we
-    # just landed. ``consume_for_completion`` writes a ``model_calls``
-    # audit row (free models = 0¢ floor; paid = catalog floor or actual)
-    # and decrements the wallet on paid models. Without a session the
-    # billing helper opens its own and commits — preserves CLI usage
-    # paths while letting route-side callers thread a request session.
-    from core.billing.wallet import consume_for_completion
-
-    if session is not None:
-        await consume_for_completion(
-            session,
-            user_id=user_id,
-            kind=f"settings_generate.{key}",
-            model_used=model_used,
-            completion_tokens=int(tokens or 0),
-        )
-        await session.commit()
-    else:
-        from core.db.engine import get_session
-
-        async with get_session() as own_session:
-            await consume_for_completion(
-                own_session,
-                user_id=user_id,
-                kind=f"settings_generate.{key}",
-                model_used=model_used,
-                completion_tokens=int(tokens or 0),
-            )
-            await own_session.commit()
+    log.info(
+        "settings_generate_llm_ok key=%s model=%s tokens=%d",
+        key,
+        model_used,
+        int(tokens or 0),
+    )
+    del session
 
     # MT-562: panic if the LLM echoed an instruction-shaped sentinel —
     # a hostile profile_toml may have driven the model to emit
@@ -758,7 +750,11 @@ async def skip_personalization(current_user: CurrentUser) -> None:
     _PERSONALIZATION_CACHE.delete(f"personalization:{current_user.id}")
 
 
-@router.post("/settings/generate/{key}", response_model=DraftResponse)
+@router.post(
+    "/settings/generate/{key}",
+    response_model=DraftResponse,
+    dependencies=[Depends(forbid_llm_during_impersonation)],
+)
 async def generate_file(
     key: str,
     current_user: CurrentUser,
@@ -769,12 +765,7 @@ async def generate_file(
     NEVER writes to disk. The client shows the draft in a diff view
     and commits it via :func:`commit_file`.
 
-    MT-90: tokens billed against ``current_user``'s OpenRouter wallet.
-
-    MT-28 / MT-230 (L3): the request session is threaded into
-    ``_llm_generate`` so the post-call wallet debit lands a
-    ``model_calls`` audit row tagged with the actor + the active
-    generator surface (e.g. ``settings_generate.search_queries``).
+    The LLM call runs on ``current_user``'s own OpenRouter key.
     """
     generatable = _assert_generatable(key)
     profile_text = _load_profile_toml(current_user.id)

@@ -135,14 +135,13 @@ export function BillingActions({ plan, hasNerdPack }: Props) {
   const tCheckout = useTranslations("app.pricing.checkout");
 
   // MT-920: detect the Lemon Squeezy redirect back from a successful
-  // checkout and immediately flush the stale auth + wallet caches.
+  // checkout and immediately flush the stale auth caches.
   // Without this the 60s staleTime in useCurrentUser means the plan
   // badge stays "Free" for up to a minute after payment.
   useEffect(() => {
     if (searchParams.get("upgrade") !== "success") return;
     void qc.invalidateQueries({ queryKey: AUTH_ME_QUERY_KEY });
     void qc.invalidateQueries({ queryKey: ["auth", "session"] });
-    void qc.invalidateQueries({ queryKey: ["wallet", "v1"] });
     toast.success("You're on Plus — welcome.");
     router.replace(pathname);
   }, [searchParams, qc, router, pathname]);

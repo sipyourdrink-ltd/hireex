@@ -19,7 +19,6 @@ Hosted on Supabase (or equivalent managed provider). Every table uses `user_id` 
 | `job_scores` | Per-user scoring results (job_id, user_id, match_score, reasoning, created_at) | User |
 | `agent_audit_entries` | Audit log of agent actions (boot, task completion, signals) | User (per MT-13 long-memory) |
 | `admin_audit` | Impersonation and admin actions (admin_id, user_id, action, timestamp) | Global (admin visibility only) |
-| `model_calls` | LLM API call metadata (user_id, model, tokens_in, tokens_out, cost_cents, timestamp) | User (for billing reconciliation) |
 
 ### Object storage
 
@@ -57,7 +56,6 @@ Automatically pruned nightly by `core/maintenance/retention.py`. Each user's ret
 
 - `score_reuse_audit` — 30 days (analytics only)
 - `webhook_inbox` — 14 days (Lemon Squeezy webhook receipts)
-- `model_calls` — 365 days (cost reconciliation)
 - `maintenance_runs` — 90 days if ok=true, 365 days if ok=false (failure investigation)
 - `admin_audit` — 730 days (2 years) by default; operator-tunable via `HIREEX_OBSERVABILITY__ADMIN_AUDIT_RETENTION_DAYS` (MT-196)
 
@@ -159,7 +157,6 @@ Only official, unauthenticated endpoints are used: no third-party account creden
 ### Audit logging
 
 - `admin_audit` table logs every admin action (impersonation, manual user updates).
-- `model_calls` logs every LLM API call (cost tracking + fraud detection).
 - `agent_audit_entries` logs task execution and recovery signals (MT-14 long-memory).
 
 ### Secret management
@@ -240,7 +237,7 @@ These are stored in `user_settings` and are always encrypted in transit (HTTPS).
 
 5. **Data retention policy document** — no public-facing privacy page that covers the per-plan retention windows. Draft needed.
 
-6. **IP logging** — do we store IP addresses in `admin_audit` or `model_calls`? Audit needed for GDPR compliance (Israel data-residency considerations).
+6. **IP logging** — do we store IP addresses in `admin_audit`? Audit needed for GDPR compliance (Israel data-residency considerations).
 
 7. **Webhook log retention** — Lemon Squeezy webhook receipts (`webhook_inbox`) have a 14-day window. Customer decision: keep longer for audit?
 

@@ -1,10 +1,9 @@
 """MT-633 — on-call alerts must enqueue via the email outbox.
 
-Three sites used to POST direct to ``api.resend.com/emails`` and on a
+Two sites used to POST direct to ``api.resend.com/emails`` and on a
 transient 5xx the alarm silently dropped:
 
 * :func:`core.observability.auth_alarms._send_oncall_email`
-* :func:`core.admin.monitoring._maybe_alert_keys_ratio`
 * :func:`core.maintenance.alert_dispatcher._send_email`
 
 After the fix every call goes through
@@ -116,68 +115,6 @@ async def test_auth_alarms_skip_when_oncall_unset(
     )
     assert ok is False
     enqueue.assert_not_awaited()
-
-
-# ---------------------------------------------------------------------------
-# monitoring._maybe_alert_keys_ratio — converted in this commit.
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_monitoring_keys_ratio_alert_routes_through_send_email(
-    monkeypatch: pytest.MonkeyPatch,
-    patch_settings: _Settings,
-) -> None:
-    """OR-leak alert enqueues via the outbox + uses ``format_oncall_alert``."""
-    from core.admin import monitoring
-
-    # Reset the in-process throttle so the alert actually fires.
-    monitoring._OR_LAST_RATIO_ALERT_TS["openrouter_keys_ratio"] = 0.0
-
-    enqueue = AsyncMock(return_value=True)
-    monkeypatch.setattr("core.admin.email_client.send_email", enqueue)
-
-    await monitoring._maybe_alert_keys_ratio(
-        ratio=2.0,
-        keys_count=50,
-        users_count=25,
-    )
-    enqueue.assert_awaited_once()
-    kwargs = enqueue.await_args.kwargs
-    assert kwargs["to"] == patch_settings.observability.oncall_email
-    assert "OpenRouter" in kwargs["subject"]
-    assert "ratio=2.00" in kwargs["subject"]
-    # Body must be plain text (no HTML markup leaking into the text part).
-    assert "<" not in kwargs["body"]
-    # HTML must come from the shared ``format_oncall_alert`` helper —
-    # it always opens with <h2>.
-    assert kwargs["html"].startswith("<h2>")
-    assert kwargs["session"] is None
-
-
-@pytest.mark.asyncio
-async def test_monitoring_alert_below_crit_does_not_enqueue(
-    monkeypatch: pytest.MonkeyPatch,
-    patch_settings: _Settings,
-) -> None:
-    """Sub-threshold ratio is silent."""
-    from core.admin import monitoring
-
-    monitoring._OR_LAST_RATIO_ALERT_TS["openrouter_keys_ratio"] = 0.0
-    enqueue = AsyncMock(return_value=True)
-    monkeypatch.setattr("core.admin.email_client.send_email", enqueue)
-
-    await monitoring._maybe_alert_keys_ratio(
-        ratio=0.5,
-        keys_count=5,
-        users_count=10,
-    )
-    enqueue.assert_not_awaited()
-
-
-# ---------------------------------------------------------------------------
-# alert_dispatcher._send_email — converted in this commit.
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio

@@ -50,11 +50,6 @@ _SCAN_ROOTS = (
 # Files allowed to contain the brand tokens — these are plumbing or
 # memos that legitimately need to name OpenRouter model slugs:
 #
-# * ``core/billing/pricing.py``     — the catalog (single source of
-#                                     truth for slug → display).
-# * ``core/billing/openrouter.py``  — the OR Management API client
-#                                     (the wire ``model`` field, the
-#                                     ``Authorization: Bearer`` block).
 # * ``prompts/**.md``               — prompt content (mentions like
 #                                     "frontier lab Anthropic" stay
 #                                     because they steer the LLM).
@@ -62,8 +57,6 @@ _SCAN_ROOTS = (
 # * fixtures + tests                — test data may carry slugs.
 # * model picker (admin-only)       — operator pastes raw OR slugs.
 _ALLOWLIST_RELATIVE_GLOBS = (
-    "core/billing/pricing.py",
-    "core/billing/openrouter.py",
     "prompts/**/*.md",
     "prompts/**/*.example",
     "pr/marketing/**",

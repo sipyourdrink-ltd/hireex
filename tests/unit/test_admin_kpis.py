@@ -1,15 +1,15 @@
 """Unit tests for ``/admin/kpis`` (MT-872).
 
-The KPI route fans three SQL statements through ``AsyncSession``:
+The KPI route fans two SQL statements through ``AsyncSession``:
 
-* one CTE-driven ``SELECT`` returning the six aggregate tiles,
-* a 30-day daily ``or_spend`` series,
+* one CTE-driven ``SELECT`` returning the aggregate tiles,
 * a 30-day daily ``signups`` series.
 
 We stub the session so each ``execute`` call returns a deterministic
 mappings shape, then assert the route response wires the values into
-the tile dict, computes the conversion rate, and includes both daily
-series.
+the tile dict, computes the conversion rate, and includes the signup
+series. There is no model-spend tile: LLM calls run on each user's own
+key.
 """
 
 from __future__ import annotations
@@ -130,7 +130,6 @@ def _aggregates(**overrides: int) -> dict[str, int]:
         "mau": 320,
         "paid_users": 25,
         "mrr_cents": 72500,
-        "or_spend_24h_cents": 1840,
         "drain_24h": 487,
         "signups_30d_total": 200,
         "signups_30d_paid": 12,
@@ -156,13 +155,11 @@ def test_kpis_route_returns_all_six_tiles_with_correct_arithmetic() -> None:
     assert body["mau"] == 320
     assert body["paid_users"] == 25
     assert body["mrr_cents"] == 72500
-    assert body["or_spend_24h_cents"] == 1840
     assert body["drain_24h"] == 487
     # 12 / 200 → 0.06 conversion rate.
     assert body["free_to_paid_30d"] == 0.06
     assert body["signups_30d_total"] == 200
     assert body["signups_30d_paid"] == 12
-    assert body["or_spend_30d_series"] == or_series
     assert body["signups_30d_series"] == signup_series
     assert body["window_days"] == 30
 
@@ -180,7 +177,6 @@ def test_kpis_route_handles_zero_signups_without_div_zero() -> None:
     assert r.status_code == 200
     body = r.json()
     assert body["free_to_paid_30d"] == 0.0
-    assert body["or_spend_30d_series"] == []
     assert body["signups_30d_series"] == []
 
 
@@ -232,7 +228,6 @@ def test_kpis_route_coerces_null_aggregates_to_zero() -> None:
         "mau",
         "paid_users",
         "mrr_cents",
-        "or_spend_24h_cents",
         "drain_24h",
         "signups_30d_total",
         "signups_30d_paid",

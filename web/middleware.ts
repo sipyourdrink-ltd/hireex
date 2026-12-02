@@ -101,17 +101,9 @@ function buildCsp(nonce: string): string {
   // ``NEXT_PUBLIC_API_BASE``) so browser fetches to the API are not
   // blocked; no other third-party origin is allowed.
   //
-  // 2026-08-15: ``challenges.cloudflare.com`` is gone from script-src,
-  // connect-src and frame-src. The Turnstile bundle was mounted by
-  // exactly one component — the magic-link form on /login — which was
-  // deleted when HireEx closed, along with its /api/turnstile-precheck
-  // companion. A third-party origin allowed for a widget nothing
-  // mounts is pure attack surface, so the policy shrinks with the
-  // feature. ``frame-src`` had no other entry and is now 'none'.
-  // (MT-AUTH-4 / 2026-05-07 added them: the api.js bootstrap is loaded
-  // unhashed, so 'strict-dynamic' alone did not cover the children it
-  // spawned and an explicit allow-list was needed. That reasoning
-  // stands if Turnstile ever comes back.)
+  // The sign-in form embeds no third-party widget, so no challenge or
+  // captcha origin is allowed anywhere in the policy and ``frame-src``
+  // is 'none'.
   //
   // If a reverse proxy in front of the app also sets a CSP, it must
   // mirror these entries.

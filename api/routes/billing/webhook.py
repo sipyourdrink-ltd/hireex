@@ -16,7 +16,7 @@ Lookup flow:
    ignores) → 204.
 4. Hand the normalised event to
    :func:`core.billing.processor_dispatch.dispatch_normalised_event`,
-   which owns the inbox-keyed idempotency gate + the wallet /
+   which owns the inbox-keyed idempotency gate + the
    subscription mutations. The dispatch helper is provider-agnostic.
 
 The legacy ``/webhooks/billing`` route (LS-only) stays mounted during
@@ -71,7 +71,7 @@ async def webhook(
             the provider sent.
         session: Active :class:`AsyncSession` — supplied by the standard
             DB dependency. The dispatcher writes to ``webhook_inbox``
-            and the wallet/subscription tables; we ``commit()`` here so
+            and the subscription tables; we ``commit()`` here so
             a per-route transaction boundary exists and ``get_db`` rolls
             back on uncaught exceptions.
 

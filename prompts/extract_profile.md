@@ -89,9 +89,13 @@ Top-level keys:
 ```
 candidateProfile  core  secondary  exploratory  transferable_skills
 management  hard_no  preferences  weights  personality  skill_levels
-experience_history  education_certs  psych_traits  filters
+experience_history  education_certs  languages  filters
 constraints  avoid_stack  domain_focus
 ```
+
+Never infer or record psychological, medical or health traits
+(diagnoses, conditions, stress levels, neurotype). Leave them out even
+if the résumé mentions them.
 
 ## One-shot example (structure only — not content)
 

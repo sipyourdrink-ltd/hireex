@@ -45,7 +45,7 @@ from core.db.models import User
 
 _PROTECTED_MUTATIONS = re.compile(
     r"(?:INSERT\s+INTO|UPDATE)\s+"
-    r"(?:job_scores|model_calls|users|wallet_ledger|wallet_lifetime)\b",
+    r"(?:job_scores|users)\b",
     re.IGNORECASE,
 )
 
@@ -199,15 +199,7 @@ def _target_row(uid: Any, email: str = "target@example.com") -> dict[str, Any]:
         "billing_subscription_id": None,
         "plan_started_at": None,
         "plan_renews_at": None,
-        "pro_taster_quota_used_in_cycle": 0,
         "payment_grace_until": None,
-        "openrouter_key_hash": None,
-        "openrouter_key_id": None,
-        "wallet_balance_cents": 0,
-        "wallet_lifetime_topup_cents": 0,
-        "monthly_credit_cents": 0,
-        "monthly_credit_resets_at": None,
-        "openrouter_limit_cents": 0,
         "created_at": None,
         "last_active_at": None,
         "profile_embedding": None,

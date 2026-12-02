@@ -3,43 +3,21 @@
 The advisory lock is ``pg_try_advisory_xact_lock`` (transaction-scoped),
 so a job body that calls ``await session.commit()`` mid-flow ends the
 wrapper's transaction and releases the lock — letting a sibling
-replica race the same job (double-debit on the OR-probe burst,
-corrupted maintenance_runs audit row).
+replica race the same job (corrupted maintenance_runs audit row).
 
-We assert two contracts:
-
-1. The wrapper raises a clear error when the body left the session
-   committed.
-2. ``free_pool._write_cache`` no longer calls ``commit`` itself —
-   the wrapper's session lifecycle handles the final commit.
+We assert that the wrapper raises a clear error when the body left the
+session committed, and passes a body that keeps the transaction open.
 """
 
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-import inspect
 from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 
-from core.billing import free_pool as fp_mod
 from core.maintenance.scheduler import JobSpec, with_advisory_lock
-
-
-def test_write_cache_does_not_commit_session() -> None:
-    """Source-level guard: ``_write_cache`` body must not call commit().
-
-    Static check on the function source — the runtime guard in
-    ``with_advisory_lock`` covers behaviour, this catches the regression
-    at unit-test time even when nothing exercises the cron.
-    """
-    src = inspect.getsource(fp_mod._write_cache)
-    assert "session.commit" not in src, (
-        "MT-153 regression: free_pool._write_cache must not call "
-        "session.commit() — the wrapper's transaction must outlive "
-        "the body or pg_try_advisory_xact_lock releases mid-flow."
-    )
 
 
 @pytest.mark.asyncio
@@ -84,7 +62,7 @@ async def test_advisory_lock_raises_when_body_commits(
         return 42
 
     spec = JobSpec(
-        name="refresh_free_pool",
+        name="billing_reconcile",
         hour="4",
         minute="15",
         second=None,

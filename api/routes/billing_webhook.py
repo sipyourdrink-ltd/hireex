@@ -61,119 +61,6 @@ def _extract_event_id(payload: dict[str, Any]) -> str | None:
     return meta.get("webhook_id") or meta.get("event_id") or meta.get("id")
 
 
-# Subset of LS event kinds that should trigger an OR sub-key sync. Plan
-# changes (subscription_*) and wallet credits (order_created with
-# kind=wallet_topup) both shift the per-user cap; payment-failure events
-# also resync because cancellation drops the user back to Free.
-# MT-79: refund events MUST be in this set — refunds drop the user to
-# Free / debit the wallet, so the OR cap has to resync immediately.
-# Without it, a Free-dropped user keeps a Plus/Pro OR sub-key cap until
-# the daily reconcile sweep notices.
-_PLAN_OR_WALLET_EVENTS = frozenset(
-    {
-        "subscription_created",
-        "subscription_updated",
-        "subscription_cancelled",
-        "subscription_payment_success",
-        "subscription_payment_failed",
-        "order_created",
-        "order_refunded",
-        "subscription_payment_refunded",
-    }
-)
-
-
-async def _sync_or_limit_for_event(
-    session: AsyncSession,
-    payload: dict[str, Any],
-    result: dict[str, Any],
-) -> None:
-    """Best-effort OR sub-key resync after a plan/wallet-touching event.
-
-    Resolves ``user_id`` from the dispatch result first (the LS handler
-    surfaces it in the return dict), falling back to the payload's
-    ``meta.custom_data.user_id`` so we still sync on order_created
-    events whose handler doesn't echo the user id.
-    """
-    event_name = (payload.get("meta") or {}).get("event_name")
-    if event_name not in _PLAN_OR_WALLET_EVENTS:
-        return
-
-    user_id_str = result.get("user_id") if isinstance(result, dict) else None
-    if not user_id_str:
-        custom = (payload.get("meta") or {}).get("custom_data") or {}
-        user_id_str = custom.get("user_id")
-    if not user_id_str:
-        logger.info(
-            "billing.webhook.or_limit_sync.no_user_id event=%s",
-            event_name,
-        )
-        return
-
-    # Local imports keep the module load cheap and avoid cycles with
-    # core.billing.cost_guard (it transitively pulls openrouter, which
-    # the webhook router never wants to import at module level).
-    from types import SimpleNamespace
-    from uuid import UUID
-
-    from sqlalchemy import text as _text
-
-    from core.billing.cost_guard import sync_user_or_limit
-
-    try:
-        uid = UUID(str(user_id_str))
-    except (TypeError, ValueError):
-        logger.warning(
-            "billing.webhook.or_limit_sync.bad_user_id event=%s user_id=%s",
-            event_name,
-            user_id_str,
-        )
-        return
-
-    # Read just the columns the cost guard needs — keeps the lookup
-    # portable across Postgres and the in-memory sqlite test fixture
-    # (the SQLModel SELECT pulls all columns and trips on CITEXT /
-    # vector columns sqlite doesn't model).
-    row = (
-        (
-            await session.execute(
-                _text(
-                    "SELECT id, plan, wallet_balance_cents, "
-                    "       monthly_credit_cents, openrouter_key_hash "
-                    "  FROM users WHERE id = :uid",
-                ),
-                {"uid": str(uid)},
-            )
-        )
-        .mappings()
-        .first()
-    )
-    if row is None:
-        logger.warning(
-            "billing.webhook.or_limit_sync.user_missing event=%s uid=%s",
-            event_name,
-            uid,
-        )
-        return
-
-    user_view = SimpleNamespace(
-        id=str(row["id"]),
-        plan=row["plan"],
-        wallet_balance_cents=int(row["wallet_balance_cents"] or 0),
-        monthly_credit_cents=int(row["monthly_credit_cents"] or 0),
-        openrouter_key_hash=row["openrouter_key_hash"],
-    )
-
-    try:
-        await sync_user_or_limit(session, user_view)
-    except Exception:
-        logger.exception(
-            "billing.webhook.or_limit_sync_failed event=%s user_id=%s",
-            event_name,
-            uid,
-        )
-
-
 async def _try_advisory_lock(
     session: AsyncSession,
     *,
@@ -262,8 +149,8 @@ async def billing_webhook(
         # No stable id → cannot dedup. We accept the event but skip the
         # inbox row to avoid silently swallowing the dispatch. MT-580:
         # bracket the dispatch in an explicit txn so multi-statement
-        # writes (wallet topup + ledger row + cap sync) are atomic
-        # under engine AUTOCOMMIT.
+        # writes (plan flip + snapshot row) are atomic under engine
+        # AUTOCOMMIT.
         logger.warning("billing.webhook.no_event_id")
         async with lock_scope(session):
             await ls.process_event(payload, session)
@@ -345,16 +232,6 @@ async def billing_webhook(
             if not duplicate_short_circuit:
                 try:
                     result = await ls.process_event(payload, session)
-                    # MT-23: every webhook that touches plan or wallet
-                    # must re-sync the OR sub-key cap (L4). We resolve
-                    # the affected user_id from the dispatch result and
-                    # call cost_guard; failure is best-effort (the
-                    # daily reconcile sweep catches drift).
-                    await _sync_or_limit_for_event(
-                        session,
-                        payload,
-                        result,
-                    )
                     await ls.mark_inbox_processed(
                         session,
                         event_id=str(event_id),

@@ -5,14 +5,12 @@ Public surface:
 * :func:`dispatch_normalised_event` — entry point the
   ``/billing/webhook/{processor_slug}`` route calls after the adapter
   has verified + parsed a delivery into a ``NormalisedEvent``. Branches
-  on ``event.kind`` and applies the right wallet / subscription mutation
+  on ``event.kind`` and applies the right subscription mutation
   through the existing primitives. No provider knowledge here.
 
 Idempotency: keyed on ``(processor_slug, raw_event_id)`` via
 ``webhook_inbox`` (migration ``2026_05_01_0003``). Insert-then-check —
-a duplicate insert returns ``False`` and we short-circuit. Wallet
-primitives are themselves idempotent on ``(kind, ref_table, ref_id)``
-as a second line of defence against operator-issued duplicates.
+a duplicate insert returns ``False`` and we short-circuit.
 
 The event shape is duck-typed via a structural ``Protocol`` so unit
 tests can exercise the branch table with any namespace-style stand-in
@@ -30,7 +28,6 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.billing import wallet as _wallet
 from core.db.engine import lock_scope
 
 logger = logging.getLogger(__name__)
@@ -177,58 +174,9 @@ async def _handle_payment_succeeded(
     user_id: UUID,
     processor_slug: str,
 ) -> dict[str, Any]:
-    """Topup-slug → ``wallet.topup``; plan-slug → no-op (sub event owns it)."""
-    if event.hireex_slug.startswith("topup"):
-        new_balance = await _wallet.topup(
-            session=session,
-            user_id=user_id,
-            amount_cents=int(event.amount_cents),
-            external_order_id=event.external_order_id,
-            note=f"topup:{processor_slug}:{event.raw_event_id}",
-        )
-        return {
-            "kind": "payment_succeeded",
-            "wallet_topup": int(event.amount_cents),
-            "balance_after": new_balance,
-        }
+    """Payments are owned by the matching subscription event; no-op here."""
+    del session, user_id, processor_slug
     return {"kind": "payment_succeeded", "noop": True}
-
-
-async def _revoke_or_subkey(session: AsyncSession, user_id: UUID) -> bool:
-    """MT-883: revoke OR sub-key + NULL cached columns; best-effort on OR."""
-    row = (
-        await session.execute(
-            text("SELECT openrouter_key_hash FROM users WHERE id = :uid"),
-            {"uid": str(user_id)},
-        )
-    ).first()
-    if row is None or not row[0]:
-        return False
-    try:
-        from core.billing.openrouter import OpenRouterManagementError, revoke_key
-
-        await revoke_key(str(row[0]))
-    except OpenRouterManagementError:
-        logger.warning(
-            "billing.dispatch.refund.or_revoke_failed user_id=%s "
-            "— daily reconcile sweep will retry", user_id,
-        )
-    except Exception:
-        # Best-effort — DB reset below wins; reconcile sweep retries the OR side.
-        logger.exception(
-            "billing.dispatch.refund.or_revoke_unexpected user_id=%s", user_id,
-        )
-    # NULL the cached columns regardless of the OR call result so the UI
-    # banner + compute_user_or_limit() agree ("no key, $0 cap").
-    await session.execute(
-        text(
-            "UPDATE users SET openrouter_key_hash = NULL,"
-            " openrouter_key_id = NULL, openrouter_limit_cents = 0"
-            " WHERE id = :uid",
-        ),
-        {"uid": str(user_id)},
-    )
-    return True
 
 
 async def _handle_refund_issued(
@@ -236,55 +184,23 @@ async def _handle_refund_issued(
     event: NormalisedEventLike,
     user_id: UUID,
 ) -> dict[str, Any]:
-    """Topup refund → ``wallet.debit``; subscription refund → revoke + zero.
+    """Subscription refund → drop the user to the free plan.
 
-    MT-883 + MT-884: a subscription refund is at-least-as-destructive as
-    cancel: zero wallet via ``wallet.debit`` (idempotent on
-    ``(kind='refund_topup', ref_id)``), revoke the OR sub-key, then drop
-    plan to free + clear monthly_credit + reset Pro tasters.
-    ``event.amount_cents`` is negative per contract; ``abs()`` so the
-    primitive (which rejects non-positive) doesn't trip.
+    MT-884: a subscription refund is at least as destructive as a cancel.
+    ``event.amount_cents`` is negative per contract; a zero amount is a
+    no-op. A refund of a legacy top-up order (``topup*`` slug, sold before
+    the wallet was removed) is a no-op too: it says nothing about the
+    user's subscription, so it must not downgrade an active plan.
     """
     amount_abs = abs(int(event.amount_cents))
     if amount_abs <= 0:
         logger.warning("billing.dispatch.refund.zero_amount event=%s", event.raw_event_id)
         return {"kind": "refund_issued", "noop": True}
-
-    if event.hireex_slug.startswith("topup"):
-        new_balance = await _wallet.debit(
-            session=session,
-            user_id=user_id,
-            amount_cents=amount_abs,
-            ref_table="invoice_snapshots",
-            ref_id=event.external_order_id,
-            reason=f"refund:{event.raw_event_id}",
+    if (event.hireex_slug or "").startswith("topup"):
+        logger.info(
+            "billing.dispatch.refund.legacy_topup_noop event=%s", event.raw_event_id
         )
-        return {
-            "kind": "refund_issued",
-            "wallet_debited": amount_abs,
-            "balance_after": new_balance,
-        }
-
-    # MT-884: zero the wallet so lifetime metric + live balance reflect refund.
-    bal_row = (
-        await session.execute(
-            text("SELECT wallet_balance_cents FROM users WHERE id = :uid"),
-            {"uid": str(user_id)},
-        )
-    ).first()
-    current_balance = int(bal_row[0]) if bal_row is not None and bal_row[0] else 0
-    wallet_zeroed = 0
-    if current_balance > 0:
-        await _wallet.debit(
-            session=session, user_id=user_id, amount_cents=current_balance,
-            ref_table="invoice_snapshots", ref_id=event.external_order_id,
-            reason=f"refund:subscription:{event.raw_event_id}",
-        )
-        wallet_zeroed = current_balance
-
-    # MT-883: revoke OR sub-key BEFORE the plan flip so the brief Plus→Free
-    # transition window cannot serve paid calls on the old bearer.
-    revoked = await _revoke_or_subkey(session, user_id)
+        return {"kind": "refund_issued", "noop": True, "legacy_topup": True}
 
     await session.execute(
         text(
@@ -292,21 +208,13 @@ async def _handle_refund_issued(
             UPDATE users
                SET plan = 'free',
                    billing_subscription_id = NULL,
-                   plan_renews_at = NULL,
-                   monthly_credit_cents = 0,
-                   monthly_credit_resets_at = NULL,
-                   pro_taster_quota_used_in_cycle = 0
+                   plan_renews_at = NULL
              WHERE id = :uid
             """,
         ),
         {"uid": str(user_id)},
     )
-    return {
-        "kind": "refund_issued",
-        "plan": "free",
-        "wallet_debited": wallet_zeroed,
-        "or_subkey_revoked": revoked,
-    }
+    return {"kind": "refund_issued", "plan": "free"}
 
 
 async def _handle_subscription_state(
@@ -316,7 +224,7 @@ async def _handle_subscription_state(
 ) -> dict[str, Any]:
     """Map kind → target plan and UPDATE users.plan accordingly.
 
-    Snapshot insert + monthly-credit reseed lives behind Phase 1's
+    Snapshot insert lives behind Phase 1's
     adapter-specific handler; this dispatcher keeps the user-facing
     plan column in sync so gating reads stay correct even mid-transition.
     """
@@ -379,7 +287,7 @@ async def dispatch_normalised_event(
     Args:
         session: Active ``AsyncSession``. Caller (route) owns commit;
             this helper opens a ``lock_scope`` frame so the inbox
-            insert + wallet/subscription mutation share one transaction
+            insert + subscription mutation share one transaction
             under an AUTOCOMMIT engine config.
         event: Normalised event from an adapter's ``parse_event``.
         processor_slug: The active processor's slug — written to the
@@ -407,8 +315,8 @@ async def dispatch_normalised_event(
             )
         except Exception:
             # Pre-migration build: missing ``processor_slug`` column.
-            # Treat as fresh; wallet ledger's own dedup gate prevents
-            # double-credit in this rolling-deploy window.
+            # Treat as fresh; subscription updates are idempotent on the
+            # plan column in this rolling-deploy window.
             logger.exception(
                 "billing.dispatch.inbox_insert_failed slug=%s event=%s",
                 processor_slug, raw_event_id,
@@ -427,8 +335,8 @@ async def dispatch_normalised_event(
                     processor_slug, raw_event_id, kind,
                 )
                 return {"deduped": True, "kind": kind}
-            # Crashed prior attempt → re-run side effects. Wallet
-            # ledger's ledger-keyed dedup is the safety net.
+            # Crashed prior attempt → re-run side effects; plan
+            # updates are idempotent.
 
         # 2. Resolve the affected user — every branch needs it.
         user_id = await _resolve_user_id(session, event)

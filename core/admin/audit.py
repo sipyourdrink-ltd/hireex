@@ -61,7 +61,7 @@ async def write_audit(
             for the surrounding ``commit`` call.
         actor_user_id: UUID of the user performing the action; ``None``
             for system writes (mode flip via env).
-        action: Short slug — e.g. ``send_invite``, ``reset_wallet``,
+        action: Short slug — e.g. ``send_invite``, ``set_plan``,
             ``flip_mode``.
         target: Free-form target identifier (email or row id).
         payload: Optional JSON body with action-specific context. When

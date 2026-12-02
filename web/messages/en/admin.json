@@ -14,7 +14,7 @@
     "jobs_browser": "Jobs Browser",
     "invitations": "Invitations",
     "plans": "Plans & Pricing",
-    "pricing": "Margin Calculator",
+    "pricing": "Plan Limits",
     "webhooks": "Webhooks",
     "settings": "Settings",
     "docs": "Docs",
@@ -70,10 +70,6 @@
     "tile_mrr": "MRR",
     "tile_paying_users": "Paying users",
     "tile_churn": "Churn",
-    "tile_wallet_float": "Wallet float",
-    "tile_or_cost_actual": "OR cost (actual)",
-    "tile_or_cost_charged": "OR cost (charged)",
-    "tile_implied_margin": "Implied margin",
     "today_title": "Today",
     "today_aria": "Today’s ingest and scoring",
     "today_collected": "Collected",
@@ -93,14 +89,10 @@
     "card_paid_users_hint": "Plus + Pro subscribers",
     "card_mrr": "MRR",
     "card_mrr_hint": "Plan price × paid users",
-    "card_or_spend_24h": "OR spend (24h)",
-    "card_or_spend_24h_hint": "Actual OpenRouter cost, last 24h",
     "card_drain": "Drain rate",
     "card_drain_hint": "Job scores produced, last 24h",
     "card_conversion": "Free → Paid",
     "card_conversion_hint": "{paid} of {total} signups upgraded (30d)",
-    "chart_or_spend_title": "OR spend (30d)",
-    "chart_or_spend_label": "Spend",
     "chart_signups_title": "Signups (30d)",
     "chart_signups_label": "Signups"
   },
@@ -113,14 +105,9 @@
     "column_plan": "Plan",
     "column_created_at": "Joined",
     "column_last_active_at": "Last active",
-    "column_wallet": "Wallet",
-    "column_monthly_credit": "Monthly credit",
     "column_billing": "Billing id",
-    "column_total_spend": "Total spend",
     "column_agent_runs_7d": "Runs 7d",
     "action_send_magic_link": "Send link",
-    "action_reset_wallet": "Reset wallet",
-    "action_refresh_or_key": "Refresh OR key",
     "action_soft_delete": "Soft-delete",
     "action_pin_admin": "Pin admin",
     "confirm_destructive": "Are you sure?",
@@ -224,7 +211,6 @@
     "column_agents": "Agents",
     "column_advanced_edit": "Advanced edit",
     "column_retention_days": "Retention (days)",
-    "column_monthly_credit_cents": "Monthly credit (cents)",
     "action_edit": "Edit",
     "action_save": "Save",
     "action_cancel": "Cancel"
@@ -256,41 +242,20 @@
     "self_link_sent": "Audit row written. Now visit /login."
   },
   "pricing": {
-    "title": "Margin Calculator",
-    "subtitle": "Live OR rack rates + projected usage → take-home margin per user.",
+    "title": "Plan Limits",
+    "subtitle": "Price and daily limits for the optional subscription plans. LLM usage runs on each user's own API key.",
     "section_plan": "Plan parameters",
-    "section_calculator": "Margin calculator",
     "label_price": "Price (cents/mo)",
-    "label_monthly_credit": "Monthly credit (cents)",
     "label_runs_per_day": "Runs / day",
     "label_ranked_jobs": "Ranked jobs / day",
     "label_retention_days": "Retention (days)",
     "label_agents": "Agents",
     "label_advanced_edit": "Advanced edit",
     "label_queries_max": "Max queries",
-    "label_jobs_scored_per_day": "Jobs scored / day",
-    "label_cover_letters_per_day": "Cover letters / day",
-    "label_updates_per_day": "Profile updates / day",
-    "label_monthly_spend": "Monthly LLM spend / user",
-    "label_margin_usd": "Margin / user / month",
-    "label_margin_pct": "Margin %",
-    "label_or_prices": "OpenRouter rack rates",
-    "label_model": "Model",
-    "label_prompt_per_1k": "Prompt $/1k",
-    "label_completion_per_1k": "Completion $/1k",
-    "label_plus_pro_taster_quota": "Plus → Pro taster cap (per cycle)",
     "action_save": "Save changes",
     "action_saving": "Saving…",
     "saved": "Saved",
-    "save_error": "Save failed",
-    "stale_banner": "OR prices may be cached (up to 1h old).",
-    "rates_fresh": "Rates fetched",
-    "rates_unavailable": "OpenRouter rates unavailable — margin estimation paused.",
-    "or_unavailable": "OR price fetch unavailable — showing $0 defaults.",
-    "warning_negative": "Negative margin — plan loses money at this usage level.",
-    "warning_low": "Margin below 30% — review before raising usage defaults.",
-    "warning_ok": "Healthy margin (≥ 50%).",
-    "warning_paused": "Estimate paused — refresh after OpenRouter is back."
+    "save_error": "Save failed"
   },
   "docs": {
     "title": "Documentation",
@@ -341,25 +306,9 @@
         "description": "Daily drift sweep against LemonSqueezy for active subscriptions.",
         "if_stops": "Cancelled / refunded subs stay active in our DB; users keep paid features after churn."
       },
-      "monthly_credit_refill": {
-        "description": "Refills wallet credits and resets Pro-taster quotas on billing-cycle rollover.",
-        "if_stops": "Paying users never see their monthly credit refill; quota stays at zero past anniversary."
-      },
       "health_snapshot": {
         "description": "Captures a fresh KPI/health sample for the admin dashboard every 5 minutes.",
         "if_stops": "Admin dashboard freezes on its last sample; alerting loses near-real-time visibility."
-      },
-      "authorising_sweep": {
-        "description": "Resolves model_calls rows stuck in 'authorising' for more than an hour.",
-        "if_stops": "Wallet pre-holds never release; users see locked credits for failed LLM calls."
-      },
-      "cost_canary": {
-        "description": "Daily check that yesterday's spend stayed within the configured threshold.",
-        "if_stops": "Silent overspend; cost-runaway klaxon never fires until the next manual audit."
-      },
-      "refresh_free_pool": {
-        "description": "Rebuilds the cached free-tier OR model pool for the extractor (daily nightly chain).",
-        "if_stops": "Stale free-pool snapshot; extractor still works but may use yesterday's discarded slugs."
       },
       "alert_dispatcher": {
         "description": "Pushes Sentry/Slack alerts for cron jobs that failed in the recent lookback window.",
@@ -384,10 +333,6 @@
       "verify_jobs_sweep": {
         "description": "URL-verification sweep that probes job listings every 6 hours and flags dead links.",
         "if_stops": "Listings keep their stale verified_at; users see expired postings as fresh."
-      },
-      "free_pool_worker": {
-        "description": "Refreshes the dynamic top-5 free-tier OR model pool every 3h with 10-min jitter.",
-        "if_stops": "Extractor falls back to the MT-939 hardcoded chain (still works, just stale)."
       }
     }
   },

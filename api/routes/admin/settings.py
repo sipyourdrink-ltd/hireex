@@ -74,7 +74,6 @@ async def settings_get(
                 "agents": entry.agents,
                 "advanced_edit": entry.advanced_edit,
                 "retention_days": entry.retention_days,
-                "monthly_credit_cents": entry.monthly_credit_cents,
             }
             for slug, entry in effective.items()
         },

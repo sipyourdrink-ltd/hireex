@@ -1,5 +1,5 @@
 /* Pricing client shell — fetches plan config, renders one collapsible
- * section per plan (Free / Plus / Pro) each with inline edit + calculator. */
+ * section per plan (Free / Plus / Pro) each with inline edit. */
 "use client";
 
 import { useTranslations } from "next-intl";
@@ -7,23 +7,10 @@ import { useState } from "react";
 
 import { PlanEditForm } from "./plan-edit-form";
 import { useAdminPricing } from "@/lib/admin";
-import type { ModelPriceMap } from "@/lib/openrouter";
-
-type Props = {
-  prices: ModelPriceMap;
-  // MT-135: server stamp + outage flag so the calculator can distinguish
-  // "we don't know" from "rates are zero".
-  lastFetchedAt: string | null;
-  upstreamFailed: boolean;
-};
 
 const PLAN_ORDER = ["free", "plus", "pro"] as const;
 
-export function PricingClient({
-  prices,
-  lastFetchedAt,
-  upstreamFailed,
-}: Props): React.ReactElement {
+export function PricingClient(): React.ReactElement {
   const t = useTranslations("admin.pricing");
   const tErr = useTranslations("admin.errors");
   const { data, isLoading, isError } = useAdminPricing();
@@ -42,9 +29,6 @@ export function PricingClient({
           key={slug}
           slug={slug}
           plan={data.plans[slug]}
-          prices={prices}
-          lastFetchedAt={lastFetchedAt}
-          upstreamFailed={upstreamFailed}
           sectionLabel={t("section_plan")}
         />
       ))}
@@ -60,25 +44,16 @@ type PlanRow = {
   agents: boolean;
   advanced_edit: boolean | string;
   retention_days: number;
-  monthly_credit_cents: number;
-  // MT-133: per-plan editable taster cap.
-  plus_pro_taster_quota?: number | null;
   updated_at: string | null;
 };
 
 function PlanSection({
   slug,
   plan,
-  prices,
-  lastFetchedAt,
-  upstreamFailed,
   sectionLabel,
 }: {
   slug: string;
   plan: PlanRow;
-  prices: ModelPriceMap;
-  lastFetchedAt: string | null;
-  upstreamFailed: boolean;
   sectionLabel: string;
 }): React.ReactElement {
   const [open, setOpen] = useState(slug !== "free"); // Plus + Pro open by default
@@ -118,13 +93,7 @@ function PlanSection({
         <p className="mb-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           {sectionLabel}
         </p>
-        <PlanEditForm
-          slug={slug}
-          initial={plan}
-          prices={prices}
-          lastFetchedAt={lastFetchedAt}
-          upstreamFailed={upstreamFailed}
-        />
+        <PlanEditForm slug={slug} initial={plan} />
       </div>
     </details>
   );

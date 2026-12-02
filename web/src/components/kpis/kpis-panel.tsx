@@ -1,9 +1,9 @@
 /* MT-872 — admin KPI tab body.
  *
- * Six KPI cards (MAU, Paid users, MRR, OR daily spend, Drain rate,
- * Free→Paid conversion) plus two 30-day line charts (OR spend over
- * time + signups over time). Single ``useKpis`` query — the backend
- * returns everything in one shot.
+ * Five KPI cards (MAU, Paid users, MRR, Drain rate, Free→Paid
+ * conversion) plus a 30-day signups line chart. LLM calls run on each
+ * user's own key, so there is no model-spend card. Single ``useKpis``
+ * query — the backend returns everything in one shot.
  */
 "use client";
 
@@ -41,13 +41,6 @@ function fmtCount(n: number): string {
 /** Slice an ISO ``YYYY-MM-DD`` to ``MM-DD`` for compact axis ticks. */
 function shortDay(day: string): string {
   return day.slice(5);
-}
-
-function _toSpendPoints(snap: KpiSnapshot): KpiChartPoint[] {
-  return snap.or_spend_30d_series.map((p) => ({
-    x: shortDay(p.day),
-    y: p.cents ?? 0,
-  }));
 }
 
 function _toSignupPoints(snap: KpiSnapshot): KpiChartPoint[] {
@@ -114,11 +107,6 @@ export function KpisPanel(): React.ReactElement {
       hint: t("card_mrr_hint"),
     },
     {
-      label: t("card_or_spend_24h"),
-      value: fmtCents(data.or_spend_24h_cents),
-      hint: t("card_or_spend_24h_hint"),
-    },
-    {
       label: t("card_drain"),
       value: fmtCount(data.drain_24h),
       hint: t("card_drain_hint"),
@@ -133,7 +121,6 @@ export function KpisPanel(): React.ReactElement {
     },
   ];
 
-  const spendPoints = _toSpendPoints(data);
   const signupPoints = _toSignupPoints(data);
 
   return (
@@ -157,18 +144,6 @@ export function KpisPanel(): React.ReactElement {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle>{t("chart_or_spend_title")}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <KpiLineChart
-              data={spendPoints}
-              label={t("chart_or_spend_label")}
-              format={fmtCents}
-            />
-          </CardContent>
-        </Card>
         <Card>
           <CardHeader>
             <CardTitle>{t("chart_signups_title")}</CardTitle>

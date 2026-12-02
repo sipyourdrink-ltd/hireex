@@ -44,7 +44,8 @@ Call sites, in priority order (top-to-bottom = cheapest-first):
 Every call site emits an `audit.write("tavily.called" | "tavily.skipped", {reason})`
 row. The skip reason is one of:
 
-* `no_key` — no Tavily key resolves (env / `user_settings.json`).
+* `no_key` — the user has no Tavily key of their own in settings (there
+  is no installation-wide key; `TAVILY_API_KEY` is ignored).
 * `cost_cap` — reserved for a future per-dollar cap.
 * `budget_exhausted` — the per-tick cap was reached.
 * `cache_hit` — a probe row already exists for this company in the
@@ -78,8 +79,9 @@ docker compose restart api
 ```
 
 The coordinator's boot log will emit exactly one
-`tavily.ready {source, key_hint}` or `tavily.unavailable {reason}`
-event per start so you can confirm the key resolution source.
+`tavily.ready {source: "user", key_hint}` or
+`tavily.unavailable {reason, detail}` event per start so you can confirm
+whether the owning user has a key.
 
 ## Expected cost under default flags
 
@@ -124,7 +126,8 @@ GET /agent/tools/tavily/metrics
 → {
     name: "tavily",
     status: "ready" | "not_configured",
-    source: "env" | "settings" | "pydantic" | null,
+    source: "user" | null,
+    detail: null | "Web search is off: add your own Tavily API key ...",
     flags: { tavily_enabled, boot_decomp, fire_query_augment, tick_call_cap },
     metrics: { calls, errors, tokens_out, latency_ms_p50, last_called_at }
   }
@@ -139,9 +142,9 @@ the `@instrument("tavily.search")` decorator on
 
 The tool is always safe to disable:
 
-* Remove `TAVILY_API_KEY` from `.env` and user_settings — every call
-  site emits a `tavily.skipped {reason: "no_key"}` event and falls
-  back to non-Tavily branches.
+* Remove the user's key from their settings — every call site emits a
+  `tavily.skipped {reason: "no_key"}` event and falls back to
+  non-Tavily branches.
 * Set `AGENT_TAVILY_BOOT_DECOMP=false` / `AGENT_TAVILY_FIRE_QUERY_AUGMENT=false`
   to turn off just the new sites without affecting Path C / Path D.
 * Set `AGENT_TAVILY_TICK_CALL_CAP=0` to reject every Tavily call at the

@@ -1,7 +1,7 @@
 # Multi-Tenancy
 
 HireEx is a single-database multi-tenant SaaS. There is one Postgres, one Redis, one
-ingestion pipeline, one set of caches, and a per-user `(profile, scores, wallet)`
+ingestion pipeline, one set of caches, and a per-user `(profile, scores, settings)`
 slice on top. This doc covers what is shared, what is isolated, and where the
 isolation guarantees come from.
 
@@ -22,15 +22,13 @@ Isolated (every row carries `user_id`):
 - `profiles` and `profile_embeddings` — the candidate profile and its pgvector
   embedding
 - `job_scores` — per-(user, job) score row, including `score_reused_from`
-- `model_calls` — per-call audit (one row per LLM call this user issued)
-- `wallet_ledger` — per-user wallet mutations
 - `agent_signal_channels`, `agent_job_postings` — per-user agent state
 - `score_reuse_audit` — per-user shadow-mode delta records
 - `email_outbox` — per-user transactional email queue rows
 
 The line between the two is the source-of-truth question: is this fact the same for
 every user (job description, company slug, plan price), or does it vary per-user
-(profile fit, wallet balance, score)?
+(profile fit, model key, score)?
 
 ## Identity
 
@@ -59,21 +57,15 @@ gate on plan tier use `api.deps.plans.require_plan(Plan.PLUS)` as a FastAPI
 dependency. The dependency reads `users.plan` and raises 402 (Payment Required) on
 mismatch.
 
-Plan tier and wallet balance are checked independently. A Pro user with an empty
-wallet still has Pro tier access on free models; only paid models trip the wallet
-check.
+Plan tier does not gate model usage: plans cover limits and features only.
 
-## Per-user OpenRouter sub-keys
-
-`core/billing/openrouter_keys.py` provisions one OpenRouter sub-key per user
-(label `hireex-u-{uid_hex}`). The user's calls go through that sub-key so OpenRouter
-itself enforces per-user spend limits as a defence-in-depth on top of the wallet
-debit. Sub-keys are revoked on user deletion.
+## Per-user model keys
 
 BYOK (bring-your-own-key) is required for language-model calls made for a user:
-the runtime client uses the user's own OpenRouter key and never falls back to the
-operator's key. Wallet debit is zero on BYOK calls — the user is paying OpenRouter
-directly.
+the runtime client uses the user's own OpenRouter key (`user_settings`) and never
+falls back to the operator's key. The user pays OpenRouter directly; HireEx does
+not mint per-user sub-keys, hold a wallet or charge for model calls. See
+`docs/billing.md`.
 
 ## Per-user signal channels
 
@@ -87,7 +79,7 @@ operates on exactly one user's channels.
 Redis keys are namespaced to avoid cross-user pollution:
 
 - Rate-limit buckets: `rl:{user_id}:{route}`
-- Wallet caps: `cap:{user_id}:{cap_name}`
+- Daily caps: `cap:{user_id}:{cap_name}`
 - Tavily budget: `tav:{user_id}:{period}`
 - Shared-fetch ingest: `ingest:fetch:{sha256(source|query|location|filters)}` — this
   is intentionally cross-user, so two users searching "remote staff engineer NYC"
@@ -114,23 +106,20 @@ under `actor_user_id` so post-hoc accountability survives. `require_ultra_admin`
 honours the real actor — an impersonated session does not get ultra-admin even when
 the impersonated user has it.
 
-Wallet ops under impersonation use the impersonated user's wallet but write
-`admin_audit` entries with the real actor identity, so a refund issued by an
-admin is visible as such in audit.
+Admin actions under impersonation write `admin_audit` entries with the real
+actor identity, so a change made by an admin is visible as such in audit.
 
 ## Tenant deletion
 
-`DELETE` on `users.id` cascades to every isolated table via FK constraints. The
-OpenRouter sub-key for that user is revoked separately by the deletion handler.
-Shared rows (job listings, company slugs) survive — they were never owned by the
+`DELETE` on `users.id` cascades to every isolated table via FK constraints,
+including the user's stored model key in `user_settings`. Shared rows (job listings, company slugs) survive — they were never owned by the
 tenant.
 
 ## What stays out of multi-tenancy
 
 The cron scheduler does not loop over users — every cron is global by design. Per-
 user work happens inside the body, scoped to one user at a time. The
-`monthly_credit_refill` job, for example, runs hourly but iterates the set of users
-whose billing-cycle anniversary fell in the last hour.
+`retention_sweep` job, for example, runs once a day but deletes per tenant.
 
 The agent coordinator runs one process per user (see `docs/agent.md`), but the
 process boundary is in-memory only — there is no per-user database, container, or
@@ -140,7 +129,8 @@ Redis instance.
 
 What leaves the tenant boundary:
 
-- LLM payload (job description + profile snippet) goes to OpenRouter.
+- LLM payload (job description + profile snippet) goes to OpenRouter on the
+  user's own key.
 - Tavily search/crawl payload goes to Tavily.
 - Transactional email goes to Resend.
 - Payment metadata goes to the active payment processor (Lemon Squeezy or its
@@ -150,8 +140,6 @@ What never leaves:
 
 - The full profile JSON (only the snippet relevant to a given scoring call goes
   out; the rest stays in Postgres).
-- The wallet ledger.
-- The `model_calls` audit table.
 - The full job listing corpus — only the row being scored goes out.
 
 See `docs/privacy-and-data.md` for the full payload-scope table.
