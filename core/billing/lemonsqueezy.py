@@ -762,23 +762,8 @@ async def _handle_subscription_event(
     session.add(snapshot)
     await session.flush()
 
-    # MT-570: drop the dispatch plan-cache so the next RQ enqueue lands
-    # on the right priority queue. Without this the user sits on the
-    # stale tier for up to 60 s after the upgrade — a paying Plus user
-    # queued behind every Free tick on ``hireex-free`` for the entire
-    # window. Best-effort: a Redis blip must not fail the webhook (the
-    # cache expires naturally on its own).
-    try:
-        from core.runners.dispatch import (
-            invalidate_plan_cache,
-        )
-
-        invalidate_plan_cache(user.id)
-    except Exception:
-        logger.exception(
-            "billing.invalidate_plan_cache_failed user_id=%s",
-            user.id,
-        )
+    # excluded-pending-rewrite: the run dispatcher and its per-user plan
+    # cache are removed, so there is no queue cache to invalidate here.
 
     return {
         "user_id": str(user.id),

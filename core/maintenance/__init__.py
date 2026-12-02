@@ -1,16 +1,17 @@
-"""In-process scheduled-maintenance package (MT-13).
+"""Scheduled-maintenance job bodies (MT-13).
 
-Owns the APScheduler booted alongside the RQ worker (`api-worker`)
-process. Idempotent jobs include:
+excluded-pending-rewrite: the APScheduler that ran these jobs inside the
+RQ worker (`api-worker`) process is removed, together with its glue
+module ``core.maintenance.scheduler``. Idempotent jobs include:
 
 * :mod:`core.maintenance.retention`        — per-tier DB retention sweep.
 * :mod:`core.maintenance.caps`             — Redis daily-cap TTL recycler.
 * :mod:`core.maintenance.billing_reconcile`— daily billing-provider drift.
 * :mod:`core.maintenance.health_snapshot`  — 5 min per-user health writer.
 
-The scheduler glue lives in :mod:`core.maintenance.scheduler`. Every job
-acquires a Postgres advisory lock keyed on ``hashtext('maint:' || name)``
-so multi-replica ``api-worker`` deploys do not double-fire.
+The removed scheduler glue acquired a Postgres advisory lock per job,
+keyed on ``hashtext('maint:' || name)``, so multi-replica deploys did not
+double-fire; a rewrite must restore that guard.
 
 The package never imports from ``api/`` (per coding rules: lower-layer
 modules cannot pull from the higher layer).

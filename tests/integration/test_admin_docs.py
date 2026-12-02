@@ -127,10 +127,10 @@ class TestAdminDocsGet:
         """A known slug returns the doc content."""
         app = _build_app(_admin_user())
         with TestClient(app) as client:
-            r = client.get("/admin/docs/architecture")
+            r = client.get("/admin/docs/ingestion")
         assert r.status_code == 200, r.text
         body = r.json()
-        assert body["slug"] == "architecture"
+        assert body["slug"] == "ingestion"
         assert isinstance(body["content_md"], str)
         assert len(body["content_md"]) > 0
         assert "last_updated" in body
@@ -162,11 +162,11 @@ class TestAdminDocsGet:
         assert r.status_code == 200, r.text
         assert "own" in r.json()["content_md"].lower()
 
-    def test_russian_translation_present_for_architecture(self) -> None:
-        """architecture slug returns non-null content_md_ru (translation shipped)."""
+    def test_russian_translation_present_for_ingestion(self) -> None:
+        """ingestion slug returns non-null content_md_ru (translation shipped)."""
         app = _build_app(_admin_user())
         with TestClient(app) as client:
-            r = client.get("/admin/docs/architecture")
+            r = client.get("/admin/docs/ingestion")
         assert r.status_code == 200, r.text
         body = r.json()
         # Translation was written as part of MT-48.
@@ -184,7 +184,7 @@ class TestAdminDocsGet:
         """
         app = _build_app(_admin_user())
         with TestClient(app) as client:
-            r = client.get("/admin/docs/architecture")
+            r = client.get("/admin/docs/ingestion")
         assert r.status_code == 200, r.text
         body = r.json()
         ru_body = body["content_md_ru"]

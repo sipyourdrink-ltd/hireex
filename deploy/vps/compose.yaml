@@ -7,8 +7,9 @@
 #
 # Topology
 #   Network: deploy_hireex (external; Caddy is also attached to it). The
-#   shared homepage Caddy reverse-proxies app.example.com → web:3000 and
-#   api.example.com → api:8000. No service in this stack publishes a public
+#   shared homepage Caddy reverse-proxies api.example.com → api:8000; the
+#   app.example.com → web:3000 route has no upstream since the web app is
+#   removed (excluded-pending-rewrite). No service in this stack publishes a public
 #   port; Caddy is the only edge.
 #
 # Image tag strategy (MT-645)
@@ -24,10 +25,12 @@
 #
 # Memory budget (MT-644)
 #
-# This stack declares (sum ≈ 3.51 GiB):
-#   db 1g | redis 256m | auth 128m | api 1g | api-worker 512m
-#   web 512m | db-backup 128m  (pre-MT-643 was 64m; raised to fit
-#                                gpg + gzip working set, MT-644)
+# This stack declares (sum ≈ 2.5 GiB):
+#   db 1g | redis 256m | auth 128m | api 1g
+#   db-backup 128m  (pre-MT-643 was 64m; raised to fit
+#                    gpg + gzip working set, MT-644)
+# The removed api-worker and web services (512m each) are commented out
+# below (excluded-pending-rewrite).
 #
 # But the VPS also runs the SHARED HOMEPAGE STACK off the homepage
 # repo's compose, plus the OS / kernel overhead. Real-world ceiling:
@@ -38,11 +41,9 @@
 #   transient pg_dump + gzip + gpg peak (every 600 s): adds ≈ 100 MB
 #   redis BGREWRITEAOF fork (transient 2x of resident): adds up to 192 MB
 #
-# 8 GiB total - 3.5 GiB declared - 1.0 GiB cross-repo - 0.8 GiB OS =
-#   ≈ 2.7 GiB headroom, NOT 4.5 GiB. The OOM-killer picks the largest
-# cgroup (api or api-worker) when transients align; api-worker
-# enables MALLOC_ARENA_MAX=2 below to cut glibc per-thread arena
-# bloat under retry storms (MT-644). vps-bootstrap.md adds 2 GiB of
+# 8 GiB total - 2.5 GiB declared - 1.0 GiB cross-repo - 0.8 GiB OS =
+#   ≈ 3.7 GiB headroom, NOT 5.5 GiB. The OOM-killer picks the largest
+# cgroup (api) when transients align. vps-bootstrap.md adds 2 GiB of
 # swap on VPS-1 as the soft brake.
 #
 # Post-deploy migration step
@@ -132,10 +133,6 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    # NOTE: auth must NOT depend on web — that would create the cycle
-    # api → auth → web → api (web depends on api, api depends on auth).
-    # GoTrue fetches templates lazily at email-send time, not at startup,
-    # so a 5–10 s window where auth is up before web is acceptable.
     environment:
       GOTRUE_API_HOST: "0.0.0.0"
       GOTRUE_API_PORT: "9999"
@@ -217,15 +214,16 @@ services:
       # container serves Next.js static assets out of ``web/public/``,
       # so dropping the templates under ``web/public/email-templates/``
       # makes them reachable at ``http://web:3000/email-templates/*``
-      # from inside the deploy network. ``depends_on.web`` (above) makes
-      # auth wait for web's healthcheck so a cold deploy doesn't race.
+      # from inside the deploy network.
       # MT-369 will add locale-aware paths (en/he/ru); for v1 we ship
       # English only — GoTrue has no native ``Accept-Language`` plumb.
-      GOTRUE_MAILER_TEMPLATES_MAGIC_LINK: http://web:3000/email-templates/magic_link.html
-      GOTRUE_MAILER_TEMPLATES_CONFIRMATION: http://web:3000/email-templates/confirmation.html
-      GOTRUE_MAILER_TEMPLATES_RECOVERY: http://web:3000/email-templates/recovery.html
-      GOTRUE_MAILER_TEMPLATES_INVITE: http://web:3000/email-templates/invite.html
-      GOTRUE_MAILER_TEMPLATES_EMAIL_CHANGE: http://web:3000/email-templates/email_change.html
+      # excluded-pending-rewrite: the templates were served by the removed
+      # web container; GoTrue uses its built-in templates until a rewrite.
+      # GOTRUE_MAILER_TEMPLATES_MAGIC_LINK: http://web:3000/email-templates/magic_link.html
+      # GOTRUE_MAILER_TEMPLATES_CONFIRMATION: http://web:3000/email-templates/confirmation.html
+      # GOTRUE_MAILER_TEMPLATES_RECOVERY: http://web:3000/email-templates/recovery.html
+      # GOTRUE_MAILER_TEMPLATES_INVITE: http://web:3000/email-templates/invite.html
+      # GOTRUE_MAILER_TEMPLATES_EMAIL_CHANGE: http://web:3000/email-templates/email_change.html
       # MT-41: subject lines — first-person plural, no first-name, no exclamation.
       GOTRUE_MAILER_SUBJECTS_MAGIC_LINK: "We're holding the door for you"
       GOTRUE_MAILER_SUBJECTS_CONFIRMATION: "One click and we're ready"
@@ -294,7 +292,8 @@ services:
       # on the live DB and update HIREEX_DATABASE__URL in the GH secret /
       # /srv/hireex/deploy/.env before deploying this compose revision.
       HIREEX_DATABASE__URL: postgresql+asyncpg://app_user_login:${APP_USER_LOGIN_PASSWORD}@db:5432/${POSTGRES_DB}
-      # MT-24: alembic + maintenance scheduler use the privileged DSN.
+      # MT-24: alembic uses the privileged DSN (the maintenance scheduler
+      # that also used it is removed: excluded-pending-rewrite).
       # supabase/postgres ships postgres as a *non-superuser* — `CREATE
       # ROLE` etc lives on supabase_admin (superuser, same password as
       # POSTGRES_PASSWORD per the supabase image's init script).
@@ -327,78 +326,83 @@ services:
         max-file: "3"
 
   # MT-11 + MT-13 — RQ worker for per-user agent jobs and APScheduler boot.
-  api-worker:
-    image: ghcr.io/${IMAGE_REGISTRY:-sipyourdrink-ltd}/hireex-api:${IMAGE_TAG:?MT-645 IMAGE_TAG is unset; refusing to fall back to the moving latest tag - set sha-<short> via deploy.yml or .env}
-    container_name: hireex-api-worker
-    <<: *restart_policy
-    mem_limit: 512m
-    depends_on:
-      api:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    env_file:
-      - path: ./.env
-        required: true
-    environment:
-      # MT-26: worker also connects via the RLS-aware role.
-      HIREEX_DATABASE__URL: postgresql+asyncpg://app_user_login:${APP_USER_LOGIN_PASSWORD}@db:5432/${POSTGRES_DB}
-      # MT-151: maintenance scheduler MUST connect as a BYPASSRLS role,
-      # otherwise retention / cost-canary / monthly-credit / etc. all see
-      # zero rows under the RLS-gated runtime DSN. Mirror the api block.
-      HIREEX_DATABASE__MAINTENANCE_URL: postgresql+asyncpg://supabase_admin:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
-      REDIS_URL: redis://redis:6379/0
-      HIREEX_REDIS__URL: redis://redis:6379/0
-      HIREEX_AUTH__JWT_SECRET: ${GOTRUE_JWT_SECRET}
-      # MT-644: cap glibc malloc to a single arena per worker. Default
-      # is ``8 * cpu_count`` arenas, each pre-reserving ~64 MB of vmem
-      # under fragmentation; the resulting working set on api-worker
-      # under a retry storm (multiple httpx clients held during a
-      # fallback chain) routinely punches through the 512 m mem_limit
-      # and the OOM-killer cycles the container. Setting
-      # ``MALLOC_ARENA_MAX=2`` constrains the glibc allocator to two
-      # arenas (1 + a thread overflow) which fits the actual concurrent
-      # demand of an asyncio + RQ + APScheduler combo and keeps RSS
-      # within the cgroup cap.
-      MALLOC_ARENA_MAX: "2"
-    command: ["uv", "run", "python", "-m", "core.runners.run_worker"]
-    networks: [deploy_hireex]
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+  # excluded-pending-rewrite: the RQ worker entry point
+  # (core.runners.run_worker) and the maintenance scheduler are removed;
+  # the service stays commented out until a rewrite.
+  # api-worker:
+  #   image: ghcr.io/${IMAGE_REGISTRY:-sipyourdrink-ltd}/hireex-api:${IMAGE_TAG:?MT-645 IMAGE_TAG is unset; refusing to fall back to the moving latest tag - set sha-<short> via deploy.yml or .env}
+  #   container_name: hireex-api-worker
+  #   <<: *restart_policy
+  #   mem_limit: 512m
+  #   depends_on:
+  #     api:
+  #       condition: service_healthy
+  #     redis:
+  #       condition: service_healthy
+  #   env_file:
+  #     - path: ./.env
+  #       required: true
+  #   environment:
+  #     # MT-26: worker also connects via the RLS-aware role.
+  #     HIREEX_DATABASE__URL: postgresql+asyncpg://app_user_login:${APP_USER_LOGIN_PASSWORD}@db:5432/${POSTGRES_DB}
+  #     # MT-151: maintenance scheduler MUST connect as a BYPASSRLS role,
+  #     # otherwise retention / cost-canary / monthly-credit / etc. all see
+  #     # zero rows under the RLS-gated runtime DSN. Mirror the api block.
+  #     HIREEX_DATABASE__MAINTENANCE_URL: postgresql+asyncpg://supabase_admin:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+  #     REDIS_URL: redis://redis:6379/0
+  #     HIREEX_REDIS__URL: redis://redis:6379/0
+  #     HIREEX_AUTH__JWT_SECRET: ${GOTRUE_JWT_SECRET}
+  #     # MT-644: cap glibc malloc to a single arena per worker. Default
+  #     # is ``8 * cpu_count`` arenas, each pre-reserving ~64 MB of vmem
+  #     # under fragmentation; the resulting working set on api-worker
+  #     # under a retry storm (multiple httpx clients held during a
+  #     # fallback chain) routinely punches through the 512 m mem_limit
+  #     # and the OOM-killer cycles the container. Setting
+  #     # ``MALLOC_ARENA_MAX=2`` constrains the glibc allocator to two
+  #     # arenas (1 + a thread overflow) which fits the actual concurrent
+  #     # demand of an asyncio + RQ + APScheduler combo and keeps RSS
+  #     # within the cgroup cap.
+  #     MALLOC_ARENA_MAX: "2"
+  #   command: ["uv", "run", "python", "-m", "core.runners.run_worker"]
+  #   networks: [deploy_hireex]
+  #   logging:
+  #     driver: json-file
+  #     options:
+  #       max-size: "10m"
+  #       max-file: "3"
 
-  web:
-    image: ghcr.io/${IMAGE_REGISTRY:-sipyourdrink-ltd}/hireex-web:${IMAGE_TAG:?MT-645 IMAGE_TAG is unset; refusing to fall back to the moving latest tag - set sha-<short> via deploy.yml or .env}
-    container_name: hireex-web
-    <<: *restart_policy
-    mem_limit: 512m
-    depends_on:
-      api:
-        condition: service_healthy
-    environment:
-      NODE_ENV: production
-      HOSTNAME: 0.0.0.0
-      PORT: "3000"
-    networks:
-      deploy_hireex:
-        aliases: [web]
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/ >/dev/null 2>&1 || exit 1"]
-      # Faster checks so docker compose up --wait sees "Healthy" within
-      # the deploy.yml --wait-timeout 180 budget. Next.js standalone
-      # cold-starts in ~5–10 s, so 5 s start_period + 5 s interval +
-      # 5 retries gives 30 s headroom — well under the 180 s ceiling.
-      interval: 5s
-      timeout: 5s
-      retries: 5
-      start_period: 5s
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+  # excluded-pending-rewrite: the web app (web/) is removed; this service
+  # stays commented out until a rewrite.
+  # web:
+  #   image: ghcr.io/${IMAGE_REGISTRY:-sipyourdrink-ltd}/hireex-web:${IMAGE_TAG:?MT-645 IMAGE_TAG is unset; refusing to fall back to the moving latest tag - set sha-<short> via deploy.yml or .env}
+  #   container_name: hireex-web
+  #   <<: *restart_policy
+  #   mem_limit: 512m
+  #   depends_on:
+  #     api:
+  #       condition: service_healthy
+  #   environment:
+  #     NODE_ENV: production
+  #     HOSTNAME: 0.0.0.0
+  #     PORT: "3000"
+  #   networks:
+  #     deploy_hireex:
+  #       aliases: [web]
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "wget -qO- http://localhost:3000/ >/dev/null 2>&1 || exit 1"]
+  #     # Faster checks so docker compose up --wait sees "Healthy" within
+  #     # the deploy.yml --wait-timeout 180 budget. Next.js standalone
+  #     # cold-starts in ~5–10 s, so 5 s start_period + 5 s interval +
+  #     # 5 retries gives 30 s headroom — well under the 180 s ceiling.
+  #     interval: 5s
+  #     timeout: 5s
+  #     retries: 5
+  #     start_period: 5s
+  #   logging:
+  #     driver: json-file
+  #     options:
+  #       max-size: "10m"
+  #       max-file: "3"
 
   # MT-643: rolling encrypted pg_dump every 10 min, retained for ~2 days
   # (288 dumps). The dump pipes through ``gpg --symmetric`` with a

@@ -62,15 +62,15 @@ dev: ## Bring up the dev stack (Postgres + Redis) and run Alembic migrations
 	@printf "$(BLUE)Bringing up HireEx dev stack...$(RESET)\n"
 	bash scripts/dev_up.sh
 
-all: ## Full stack (db + redis + api + web) in one command
-	@printf "$(BLUE)Bringing up full HireEx stack (db + redis + api + web)...$(RESET)\n"
+all: ## Full stack (db + redis + auth + api + db-backup) in one command
+	@printf "$(BLUE)Bringing up full HireEx stack (db + redis + auth + api + db-backup)...$(RESET)\n"
 	bash scripts/run_all.sh
 
 back: ## Terminal 1: backend — docker stack + alembic + FastAPI (reload) on :8000
 	bash scripts/run_back.sh
 
-front: ## Terminal 2: frontend — Next.js dev on :3000
-	bash scripts/run_front.sh
+# excluded-pending-rewrite: the web app (web/) and its dev script are
+# removed; the front target returns with a rewrite.
 
 stop: ## Stop docker compose stack
 	docker compose down

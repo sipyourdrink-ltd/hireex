@@ -47,6 +47,10 @@ from core.admin.email_client import (
 )
 from core.config import Settings
 
+# excluded-pending-rewrite: the email catalogs are removed; these tests run
+# the mail paths on the raw-key fallback of ``core.i18n.t``.
+pytestmark = pytest.mark.usefixtures("i18n_raw_key_fallback")
+
 
 def _settings() -> Settings:
     """Return a Settings stub pinned to the test GoTrue base URL.

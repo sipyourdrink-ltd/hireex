@@ -1,4 +1,4 @@
-# Dependabot config — three ecosystems live in this repo.
+# Dependabot config — two ecosystems live in this repo.
 #
 # 2026-08-15: version updates are OFF. `open-pull-requests-limit: 0` is
 # the documented way to stop them per ecosystem, and it keeps the rest
@@ -12,7 +12,7 @@
 # service is worse than a stale lockfile. Security advisories are
 # unaffected: Dependabot alerts are a repo setting, not this file.
 #
-# To restore: set the three limits back to 5.
+# To restore: set the two limits back to 5.
 #
 # Auto-merge for patch + minor flows through .github/workflows/dependabot-auto-merge.yml.
 version: 2
@@ -43,29 +43,8 @@ updates:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
 
-  # Web — pnpm workspace at web/.
-  - package-ecosystem: npm
-    directory: /web
-    schedule:
-      interval: weekly
-      day: monday
-      time: "06:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 0
-    labels:
-      - dependencies
-      - web
-    commit-message:
-      prefix: "deps(web)"
-      include: scope
-    groups:
-      web-minor-and-patch:
-        update-types:
-          - minor
-          - patch
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
+  # excluded-pending-rewrite: the web app (web/) is removed; its npm
+  # entry returns with a rewrite.
 
   # GitHub Actions — pin updates flow through here too.
   - package-ecosystem: github-actions

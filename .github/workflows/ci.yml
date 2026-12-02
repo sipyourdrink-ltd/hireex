@@ -65,29 +65,8 @@ jobs:
           HIREEX_REDIS__URL: redis://localhost:6379/0
           HIREEX_AUTH__JWT_SECRET: ci_jwt_secret_must_match_gotrue
 
-  web:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 9
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm tsc --noEmit
-      - run: pnpm next build
-        env:
-          NEXT_PUBLIC_API_BASE: http://localhost:8000
+  # excluded-pending-rewrite: the web app (web/) is removed; its build job
+  # returns with a rewrite.
 
   gitleaks:
     runs-on: ubuntu-24.04
@@ -219,7 +198,7 @@ jobs:
 
   # Dead code detection — PR-only to keep the cost off main pushes.
   dead-code:
-    name: Dead code (Vulture + ts-prune)
+    name: Dead code (Vulture)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     if: github.event_name == 'pull_request'
@@ -237,18 +216,5 @@ jobs:
           # via continue-on-error so a noisy pass doesn't block PRs.
           uv tool run vulture core api flows --min-confidence 80 \
             --exclude "tests,migrations" || true
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 9
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-      - name: ts-prune (web, advisory)
-        working-directory: web
-        run: |
-          pnpm install --frozen-lockfile --ignore-scripts
-          # ts-prune surfaces unused TS exports; --error would gate, but we
-          # keep advisory until the surface is cleaned in a separate pass.
-          npx --yes ts-prune@0.10.3 || true
+      # excluded-pending-rewrite: the web app (web/) is removed; the
+      # ts-prune step returns with a rewrite.

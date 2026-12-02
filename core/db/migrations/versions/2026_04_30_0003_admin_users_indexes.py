@@ -5,7 +5,7 @@ Revises:    2026_04_30_0002
 Create Date: 2026-04-30
 
 The /admin/users console gained sort=created_at|last_active|spend|
-agent_runs|email|plan + filter axes (plan, is_admin, has_nerd_pack,
+email|plan + filter axes (plan, is_admin, has_nerd_pack,
 deleted_at, signed_up_after, plan_started_at_after) in MT-810. Without
 explicit indexes the planner falls back to a bitmap scan on the whole
 ``users`` table — fine on a 100-row dev fixture, painful at 100k rows

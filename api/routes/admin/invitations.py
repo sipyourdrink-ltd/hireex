@@ -164,8 +164,7 @@ async def invitations_list(
 
     MT-609: ``status`` is a closed Literal, and the call writes a
     ``list_invitations`` audit row before returning so the directory
-    browse is traceable to a specific admin (mirrors ``users_list``
-    in ``api/routes/admin/users.py``). The parent
+    browse is traceable to a specific admin. The parent
     ``build_admin_router()`` already wraps ``Depends(require_admin)``;
     this route deliberately stays on the broader admin gate so junior
     admins can still triage applicants — the missing audit row was

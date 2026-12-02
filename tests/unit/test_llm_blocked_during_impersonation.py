@@ -167,7 +167,6 @@ _LLM_ROUTES = [
     ("POST", "/settings/generate/search_queries", None),
     ("POST", "/onboarding/classify_archetype_text", {"text": "resume text"}),
     ("POST", "/triage/refresh", None),
-    ("POST", "/agent/start", None),
 ]
 
 

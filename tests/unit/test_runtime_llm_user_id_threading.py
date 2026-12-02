@@ -5,7 +5,7 @@ non-flow runtime call sites listed in MT-28's reproducer §1:
 
 * :mod:`core.runners.agent_runner._build_coordinator` — the per-user
   agent tick. Backend feeds every probe (boot_decomposition,
-  classify_signal, relevance_gate, extract_custom_html).
+  classify_signal, relevance_gate).
 * :func:`core.profile.archetype_classifier.classify_archetype` — the
   onboarding wizard's archetype LLM call.
 * :func:`core.eval.runner.run_eval` — admin-only eval harness; today's
@@ -105,37 +105,12 @@ def test_eval_runner_threads_user_id_into_ctor(
     )
 
 
-def test_agent_runner_threads_user_id_into_ctor() -> None:
-    """``_build_coordinator`` must pass ``user_id=str(user_id)`` to the ctor.
-
-    Source-level assertion: the function is import-heavy (pulls
-    :mod:`core.agents.coordinator` which transitively touches DB engine
-    + Redis), so a runtime ctor capture is not worth the fixture
-    weight. The presence of ``user_id=`` in the construction line is a
-    sufficient regression guard for the attribution invariant.
-    """
-    from pathlib import Path
-
-    src = Path("core/runners/agent_runner.py").read_text(encoding="utf-8")
-    # Locate the coordinator-building section and check the ctor line.
-    needle = "OpenRouterBackend(settings=settings, user_id="
-    assert needle in src, (
-        "core.runners.agent_runner._build_coordinator must construct "
-        "OpenRouterBackend with user_id= (MT-28 L4) so "
-        "every probe runs on the owning user's key."
-    )
-
-
 @pytest.mark.parametrize(
     ("module_path", "needle"),
     [
         # MT-28 §1 — every non-flow runtime call site that owns a fresh
         # backend MUST tag ``user_id``. Source-level checks keep the
         # regression guard cheap; the contract is a one-liner per site.
-        (
-            "core/runners/agent_runner.py",
-            "OpenRouterBackend(settings=settings, user_id=",
-        ),
         (
             "core/profile/archetype_classifier.py",
             "user_id=actor",

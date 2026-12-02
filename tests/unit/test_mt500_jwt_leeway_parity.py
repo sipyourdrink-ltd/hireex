@@ -14,15 +14,9 @@ in both modules carry the same default. A drift surfaces at lint time.
 
 from __future__ import annotations
 
-from pathlib import Path
-import re
-
 import pytest
 
 from core.config import AuthSettings
-
-_REPO_ROOT = Path(__file__).resolve().parents[2]
-_MIDDLEWARE_TS = _REPO_ROOT / "web" / "middleware.ts"
 
 
 def test_backend_default_leeway_is_60_seconds() -> None:
@@ -34,50 +28,6 @@ def test_backend_default_leeway_is_60_seconds() -> None:
     on rollout.
     """
     assert AuthSettings().jwt_leeway_seconds == 60
-
-
-def test_edge_default_leeway_matches_backend() -> None:
-    """Edge ``JWT_LEEWAY_SECONDS`` default must match backend default.
-
-    The edge reads the env var via ``Number(process.env.JWT_LEEWAY_SECONDS
-    ?? "60")``. Asserts the literal "60" still appears in
-    ``web/middleware.ts`` so a drift in either place fails CI.
-    """
-    middleware = _MIDDLEWARE_TS.read_text(encoding="utf-8")
-    match = re.search(
-        r"process\.env\.JWT_LEEWAY_SECONDS\s*\?\?\s*\"(\d+)\"",
-        middleware,
-    )
-    assert match is not None, (
-        "MT-500 regression: edge middleware no longer reads "
-        "JWT_LEEWAY_SECONDS — the leeway parity assertion is impossible "
-        "to enforce."
-    )
-    edge_default = int(match.group(1))
-    assert edge_default == AuthSettings().jwt_leeway_seconds, (
-        "MT-500 regression: edge default leeway "
-        f"({edge_default}s) drifted from backend default "
-        f"({AuthSettings().jwt_leeway_seconds}s). The user is bounced "
-        "to /login N seconds before the backend would refuse their JWT."
-    )
-
-
-def test_edge_uses_constant_not_hardcoded_literal() -> None:
-    """The expiry comparison must use the resolved constant, not a literal.
-
-    Pre-MT-500 the comparison was ``claims.exp + 10 < nowSec``. The fix
-    replaces the literal with ``JWT_LEEWAY_SECONDS``.
-    """
-    middleware = _MIDDLEWARE_TS.read_text(encoding="utf-8")
-    assert "claims.exp + JWT_LEEWAY_SECONDS" in middleware, (
-        "MT-500 regression: edge expiry check no longer uses the "
-        "JWT_LEEWAY_SECONDS constant — drift is back."
-    )
-    # Make sure the legacy literal is gone (would silently over-ride
-    # the env var).
-    assert "claims.exp + 10 < nowSec" not in middleware, (
-        "MT-500 regression: legacy hardcoded 10s leeway is back in verifyEdgeJwt."
-    )
 
 
 @pytest.mark.parametrize(

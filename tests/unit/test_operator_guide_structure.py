@@ -17,6 +17,10 @@ import re
 
 import pytest
 
+pytestmark = pytest.mark.skip(
+    reason="excluded-pending-rewrite: docs/operator-guide.md is removed",
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DOC_EN = REPO_ROOT / "docs" / "operator-guide.md"
 DOC_RU = REPO_ROOT / "docs" / "ru" / "operator-guide.md"

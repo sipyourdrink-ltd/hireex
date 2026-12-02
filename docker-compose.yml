@@ -1,10 +1,9 @@
-# HireEx full stack — db + redis + api + web.
+# HireEx full stack — db + redis + auth + api + db-backup.
 #
 # One-command bootstrap: `./scripts/run_all.sh` (or `make all`).
 # For dev-mode (hot reload) the legacy split still works:
 #   scripts/dev_up.sh   # db + redis only
 #   scripts/run_back.sh # uvicorn on host
-#   scripts/run_front.sh
 #
 # Volume names (`db_data`, `redis_data`) are unchanged so existing data under
 # the compose-prefixed volumes (e.g. `rebirth_db_data`) keeps resolving.
@@ -187,68 +186,62 @@ services:
     logging: *default-logging
 
   # --------------------------------------------------------------------------
-  # api-worker — RQ worker for the per-user agent lifecycle (MT-11).
-  #
-  # Reuses the api image so a single ``docker compose build`` rebuilds
-  # both surfaces. The worker listens on queue ``hireex-ops`` in Redis
-  # DB-3 (DB-0 stays the cache); jobs are enqueued exclusively through
-  # ``core/runners/dispatch.dispatch`` against the curated registry in
-  # ``core/runners/job_registry.JOBS``.
-  #
-  # Single replica on the OVH VPS to start. RQ scales horizontally
-  # naturally (add replicas; the queue fan-outs across workers); the
-  # decision to lift past one replica lives in the ticket's "Out of
-  # scope" — revisit when concurrent active users > 50.
+  # api-worker — former RQ worker for the per-user agent lifecycle (MT-11).
   # --------------------------------------------------------------------------
-  api-worker:
-    container_name: hireex-api-worker
-    build:
-      context: .
-      dockerfile: Dockerfile.api
-    command: ["python", "-m", "core.runners.run_worker"]
-    env_file:
-      - path: .env
-        required: false
-    environment:
-      # MT-26: worker uses the same RLS-aware role as the API.
-      HIREEX_DATABASE__URL: postgresql+asyncpg://app_user_login:${APP_USER_LOGIN_PASSWORD:-app_user_login_dev}@db:5432/${POSTGRES_DB:-postgres}
-      DATABASE_URL: postgresql://app_user_login:${APP_USER_LOGIN_PASSWORD:-app_user_login_dev}@db:5432/${POSTGRES_DB:-postgres}
-      # MT-594 — pin the cache to DB-0 explicitly (dev-prod parity).
-      # The RQ queue lives on DB-3 (HIREEX_REDIS__RQ_DB below) and that
-      # split is documented in core/cache/redis_helper.py.
-      REDIS_URL: redis://redis:6379/0
-      HIREEX_REDIS__RQ_DB: "3"
-      HIREEX_AGENT__MAX_RUN_SECONDS: "14400"
-      HIREEX_AUTH__JWT_SECRET: ${GOTRUE_JWT_SECRET:-change-me-32+-bytes-of-base64}
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    volumes:
-      - ./config:/app/config
-      - ./prompts:/app/prompts
-      - ./.hireex:/app/.hireex
-    restart: unless-stopped
-    logging: *default-logging
-    deploy:
-      replicas: 1
+  # excluded-pending-rewrite: the RQ worker entry point
+  # (core.runners.run_worker) and the maintenance scheduler are removed;
+  # the service stays commented out until a rewrite.
+  # api-worker:
+  #   container_name: hireex-api-worker
+  #   build:
+  #     context: .
+  #     dockerfile: Dockerfile.api
+  #   command: ["python", "-m", "core.runners.run_worker"]
+  #   env_file:
+  #     - path: .env
+  #       required: false
+  #   environment:
+  #     # MT-26: worker uses the same RLS-aware role as the API.
+  #     HIREEX_DATABASE__URL: postgresql+asyncpg://app_user_login:${APP_USER_LOGIN_PASSWORD:-app_user_login_dev}@db:5432/${POSTGRES_DB:-postgres}
+  #     DATABASE_URL: postgresql://app_user_login:${APP_USER_LOGIN_PASSWORD:-app_user_login_dev}@db:5432/${POSTGRES_DB:-postgres}
+  #     # MT-594 — pin the cache to DB-0 explicitly (dev-prod parity).
+  #     # The RQ queue lives on DB-3 (HIREEX_REDIS__RQ_DB below) and that
+  #     # split is documented in core/cache/redis_helper.py.
+  #     REDIS_URL: redis://redis:6379/0
+  #     HIREEX_REDIS__RQ_DB: "3"
+  #     HIREEX_AGENT__MAX_RUN_SECONDS: "14400"
+  #     HIREEX_AUTH__JWT_SECRET: ${GOTRUE_JWT_SECRET:-change-me-32+-bytes-of-base64}
+  #   depends_on:
+  #     db:
+  #       condition: service_healthy
+  #     redis:
+  #       condition: service_healthy
+  #   volumes:
+  #     - ./config:/app/config
+  #     - ./prompts:/app/prompts
+  #     - ./.hireex:/app/.hireex
+  #   restart: unless-stopped
+  #   logging: *default-logging
+  #   deploy:
+  #     replicas: 1
 
-  web:
-    container_name: hireex-web
-    build:
-      context: .
-      dockerfile: web/Dockerfile
-      args:
-        # Inlined into the client bundle; browser hits the host-mapped api port.
-        NEXT_PUBLIC_API_BASE: http://localhost:8000
-    depends_on:
-      - api
-    # Loopback-only bind (MT-218).
-    ports:
-      - "127.0.0.1:3000:3000"
-    restart: unless-stopped
-    logging: *default-logging
+  # excluded-pending-rewrite: the web app (web/) is removed; this service
+  # stays commented out until a rewrite.
+  # web:
+  #   container_name: hireex-web
+  #   build:
+  #     context: .
+  #     dockerfile: web/Dockerfile
+  #     args:
+  #       # Inlined into the client bundle; browser hits the host-mapped api port.
+  #       NEXT_PUBLIC_API_BASE: http://localhost:8000
+  #   depends_on:
+  #     - api
+  #   # Loopback-only bind (MT-218).
+  #   ports:
+  #     - "127.0.0.1:3000:3000"
+  #   restart: unless-stopped
+  #   logging: *default-logging
 
   # --------------------------------------------------------------------------
   # db-backup — rolling pg_dump every 10 min into ./dev/archive/db-backups/.

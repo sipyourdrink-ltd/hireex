@@ -34,7 +34,6 @@ from api.middleware.rate_limiter import (
 )
 from api.middleware.trace_id import TraceIdMiddleware
 from api.routes import (
-    agent,
     auth,
     auto_profile,
     billing,
@@ -43,7 +42,6 @@ from api.routes import (
     health,
     jobs,
     me_match_index,
-    notifications,
     onboarding,
     procs,
     profile,
@@ -474,7 +472,6 @@ def create_app() -> FastAPI:
     app.include_router(procs.router, dependencies=auth_dep)
     app.include_router(profile.router, dependencies=auth_dep)
     app.include_router(catalog.router, dependencies=auth_dep)
-    app.include_router(agent.router, dependencies=auth_dep)
     app.include_router(auto_profile.router, dependencies=auth_dep)
     app.include_router(stats.router, dependencies=auth_dep)
     app.include_router(onboarding.router, dependencies=auth_dep)
@@ -485,10 +482,6 @@ def create_app() -> FastAPI:
     app.include_router(billing.router, dependencies=auth_dep)
     # MT-25: ``/me/match_index`` — rolling Match Index for the current user.
     app.include_router(me_match_index.router, dependencies=auth_dep)
-    # MT-874: ``/notifications/*`` — SSE-driven inbox + dismiss flow.
-    # MVP scope is API + storage; backend writers (score-drain done)
-    # wire in via the service layer once the FE shell lands.
-    app.include_router(notifications.router, dependencies=auth_dep)
     # MT-19: ``/admin/*`` — six tabs gated by ``require_admin``. The
     # mode-toggle + destructive endpoints add an inner
     # ``Depends(require_ultra_admin)`` per-route.

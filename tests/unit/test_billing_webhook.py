@@ -345,6 +345,9 @@ async def test_subscription_created_flips_user_to_plus() -> None:
     assert snap.external_subscription_id == "sub_123"
 
 
+@pytest.mark.skip(
+    reason="excluded-pending-rewrite: run dispatcher and its plan cache removed",
+)
 @pytest.mark.asyncio
 async def test_subscription_created_invalidates_dispatch_plan_cache(
     monkeypatch: pytest.MonkeyPatch,

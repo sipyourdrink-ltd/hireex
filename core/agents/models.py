@@ -99,7 +99,6 @@ class QueryChannel(StrEnum):
 class ProbeKind(StrEnum):
     """Kinds of cached LLM probe for the ``agent_probes`` row."""
 
-    EXTRACT_CUSTOM_HTML = "extract_custom_html"
     CLASSIFY_SIGNAL = "classify_signal"
     RELEVANCE_GATE = "relevance_gate"
     BOOT_DECOMPOSITION = "boot_decomposition"
@@ -455,8 +454,7 @@ class AgentProbe(SQLModel, table=True):
         ),
         Index("idx_agent_probes_ts", "ts"),
         CheckConstraint(
-            "kind IN ('extract_custom_html', 'classify_signal', "
-            "'relevance_gate', 'boot_decomposition')",
+            "kind IN ('classify_signal', 'relevance_gate', 'boot_decomposition')",
             name="ck_agent_probes_kind",
         ),
         CheckConstraint("token_cost >= 0", name="ck_agent_probes_token_cost"),

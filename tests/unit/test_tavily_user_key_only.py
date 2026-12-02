@@ -15,7 +15,7 @@ import pytest
 
 from core.agents.adapters import tavily as tavily_adapter
 from core.agents.adapters.web_search import get_enabled_web_search
-from core.agents.config import TAVILY_NO_USER_KEY_MESSAGE, AgentConfig, AgentTools
+from core.agents.config import AgentConfig, AgentTools
 from core.agents.tavily_augment import fire_query_augment_seed
 from core.agents.tavily_wallet import WalletDecision
 
@@ -154,23 +154,3 @@ async def test_user_with_key_searches_on_their_key() -> None:
     for value in _ENV_KEYS.values():
         assert value not in _SpyTavily.built
 
-
-@pytest.mark.asyncio
-async def test_metrics_route_says_web_search_is_off_without_user_key(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from api.main import app
-    from core.agents import tool_metrics
-
-    async def _no_metrics(_name: str) -> dict[str, Any]:
-        return {}
-
-    monkeypatch.setattr(tool_metrics, "read_metrics", _no_metrics)
-    transport = httpx.ASGITransport(app=app)
-    async with _RealAsyncClient(transport=transport, base_url="http://test") as c:
-        r = await c.get("/agent/tools/tavily/metrics")
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["status"] == "not_configured"
-    assert body["source"] is None
-    assert body["detail"] == TAVILY_NO_USER_KEY_MESSAGE

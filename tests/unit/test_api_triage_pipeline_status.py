@@ -491,6 +491,7 @@ async def test_refresh_route_returns_429_when_over_cap(
         return "run-id-1"
 
     monkeypatch.setattr("api.routes.triage.dispatch", _fake_dispatch)
+    monkeypatch.setattr("api.routes.triage._DISPATCH_AVAILABLE", True)
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
@@ -538,6 +539,7 @@ async def test_refresh_route_pro_unlimited(
         return "run-id-pro"
 
     monkeypatch.setattr("api.routes.triage.dispatch", _fake_dispatch)
+    monkeypatch.setattr("api.routes.triage._DISPATCH_AVAILABLE", True)
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
@@ -552,3 +554,57 @@ async def test_refresh_route_pro_unlimited(
     # Dispatch was called every time — Pro is unlimited.
     assert len(captured) == 7
     assert all(name == "agent.run_user_tick" for name, _ in captured)
+
+
+@pytest.mark.asyncio
+async def test_refresh_route_503_does_not_consume_quota(
+    _override_user: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no dispatcher the route answers 503 before touching the quota."""
+    fake = _FakeRedis()
+
+    async def _stub_client():  # type: ignore[no-untyped-def]
+        return fake
+
+    monkeypatch.setattr(
+        "api.routes.triage._ensure_redis_client",
+        _stub_client,
+    )
+    # Free plan: cap=1, so a consumed refresh would block the next one.
+    app.dependency_overrides[get_current_user] = lambda: User(
+        id=UUID("11112222-3333-4444-5555-666677778888"),
+        email="t@t",
+        is_admin=False,
+        plan="free",
+    )
+
+    dispatched: list[str] = []
+
+    def _fake_dispatch(name: str, uid: Any, args: Any) -> str:
+        dispatched.append(name)
+        return "run-id-after-503"
+
+    monkeypatch.setattr("api.routes.triage.dispatch", _fake_dispatch)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://test",
+    ) as client:
+        first = await client.post("/triage/refresh")
+        second = await client.post("/triage/refresh")
+        assert first.status_code == 503
+        assert second.status_code == 503
+        assert fake.counters == {}
+        assert dispatched == []
+
+        # Once a dispatcher exists, the free user's single daily refresh
+        # is still available: the 503s above spent nothing.
+        monkeypatch.setattr("api.routes.triage._DISPATCH_AVAILABLE", True)
+        third = await client.post("/triage/refresh")
+
+    assert third.status_code == 202
+    assert third.json()["used"] == 1
+    assert list(fake.counters.values()) == [1]
+    assert dispatched == ["agent.run_user_tick"]

@@ -8,8 +8,7 @@ DB allocation (single Redis instance, multi-DB topology):
   ratelimit token-buckets, auth limiter ZSETs, proc/tool metrics,
   score-audit, plan-cache (MT-594), job content-hash dedup.
 * **DB-3 (queue)** — RQ queue + worker heartbeats + cancel pub/sub.
-  Wired through :func:`core.runners.agent_runner._rq_redis_url` /
-  :func:`core.runners.agent_runner._redis_db`.
+  The RQ runner that bound it is removed (excluded-pending-rewrite).
 
 The split exists because RQ's keyspace (``rq:queue:*``, ``rq:job:*``)
 is large + churn-heavy, and consolidating it with the cache DB would

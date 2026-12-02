@@ -32,7 +32,6 @@ import tomli
 from core.agents.boot_schemas import BootInputs, BootPlan
 from core.agents.budgets import TickBudget, make_tick_budget
 from core.agents.dispatch import dispatch_task
-from core.agents.extraction.cascade import ExtractionCascade
 from core.agents.metrics import (
     agent_current_tick_wall_seconds,
     agent_priority_queue_length,
@@ -40,7 +39,6 @@ from core.agents.metrics import (
 )
 from core.agents.probes.boot_decomposition import BootDecompositionProbe
 from core.agents.probes.classify_signal import ClassifySignalProbe
-from core.agents.probes.extract_custom_html import ExtractCustomHtmlProbe
 from core.agents.probes.relevance_gate import RelevanceGateProbe
 from core.agents.quarantine import record_failure, record_success
 from core.agents.reseed import ChannelHandle, reseed_due_channels
@@ -92,6 +90,19 @@ _SessionStop = Literal[
     "diminishing_returns",
     "stop_called",
 ]
+
+
+# excluded-pending-rewrite: the extraction cascade (core.agents.extraction)
+# is removed. This placeholder keeps the coordinator constructible; any
+# extraction call raises until a rewrite.
+class ExtractionCascade:
+    """Placeholder for the removed extraction cascade."""
+
+    async def extract(self, *_args: Any, **_kwargs: Any) -> Any:
+        """Raise: extraction is excluded pending a rewrite."""
+        raise NotImplementedError(
+            "excluded-pending-rewrite: extraction cascade removed"
+        )
 
 
 class AgentDisabledError(RuntimeError):
@@ -187,7 +198,6 @@ class Coordinator:
         self._log = structlog.get_logger("agent.coordinator")
         self._boot_plan: BootPlan | None = None
         self._cascade = ExtractionCascade()
-        self._extract_probe = ExtractCustomHtmlProbe()
         self._classify_probe = ClassifySignalProbe()
         self._relevance_probe = RelevanceGateProbe()
         self._boot_probe = BootDecompositionProbe()

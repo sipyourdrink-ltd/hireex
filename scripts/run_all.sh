@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# HireEx full stack — db + redis + api + web via docker compose.
+# HireEx full stack — db + redis + auth + api + db-backup via docker compose.
 #
 # Usage: ./scripts/run_all.sh [extra docker compose args...]
 #   ./scripts/run_all.sh -d          # detached
 #   ./scripts/run_all.sh --no-build  # skip rebuild
 #
-# For hot-reload dev, use scripts/run_back.sh + scripts/run_front.sh against
-# the host venv / node; this script is for the one-command containerized run.
+# For hot-reload dev, use scripts/run_back.sh against the host venv;
+# this script is for the one-command containerized run.
 
 set -euo pipefail
 

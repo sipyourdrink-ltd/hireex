@@ -12,24 +12,10 @@ from __future__ import annotations
 
 import pytest
 
-from core.maintenance.scheduler import _job_specs
 from core.maintenance.scheduler_heartbeat import (
     HeartbeatStats,
     run_scheduler_heartbeat,
 )
-
-
-def test_scheduler_heartbeat_is_registered_at_1min_cadence() -> None:
-    """The heartbeat job exists and ticks every minute."""
-    specs = {s.name: s for s in _job_specs()}
-    assert "scheduler_heartbeat" in specs, (
-        "MT-574: scheduler_heartbeat job missing from JOB_SPECS"
-    )
-    spec = specs["scheduler_heartbeat"]
-    assert spec.minute_interval == 1, (
-        "Heartbeat must tick every minute so the panel detects a wedged "
-        "worker within one cycle."
-    )
 
 
 @pytest.mark.asyncio

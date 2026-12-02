@@ -16,7 +16,6 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from api.routes.admin import (
-    agent_monitor as agent_monitor_module,
     auth_monitoring as auth_monitoring_module,
     billing as billing_module,
     dashboard as dashboard_module,
@@ -29,8 +28,6 @@ from api.routes.admin import (
     plans as plans_module,
     pricing as pricing_module,
     settings as settings_module,
-    user_pipeline as user_pipeline_module,
-    users as users_module,
     webhooks as webhooks_module,
 )
 
@@ -44,12 +41,9 @@ def build_admin_router() -> APIRouter:
     """
     router = APIRouter(prefix="/admin", tags=["admin"])
     router.include_router(dashboard_module.router)
-    router.include_router(users_module.router)
-    # MT-951: ``/admin/users/{uid}/pipeline`` + per-user agent / scoring
-    # action verbs. Same ``/users`` prefix as the users router so URLs
-    # nest naturally under the user detail surface; ultra-admin gate
-    # lives at the route layer (defence in depth).
-    router.include_router(user_pipeline_module.router)
+    # excluded-pending-rewrite: the admin user list/detail, per-user
+    # pipeline and agent-monitor routers are removed together with the
+    # run tracking they read. They are not registered until a rewrite.
     router.include_router(invitations_module.router)
     router.include_router(webhooks_module.router)
     router.include_router(settings_module.router)
@@ -79,11 +73,6 @@ def build_admin_router() -> APIRouter:
     # and the maintenance-ops catalogue (``/admin/ops/*``) routers are not
     # part of this tree. Their endpoints are cut until a clean rewrite
     # lands; nothing else registers or imports them.
-    # MT-954: ``/admin/agent-monitor`` — operator-facing TRUTH view of
-    # the coordinator (queue depth, last 50 agent_runs, recent errors).
-    # Sister surface to the user-facing visualizer on /score, but
-    # honest about cache-hit ticks vs real work — no theatrical layer.
-    router.include_router(agent_monitor_module.router)
     return router
 
 

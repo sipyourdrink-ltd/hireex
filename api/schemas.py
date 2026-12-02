@@ -366,52 +366,6 @@ class RescoreResponse(BaseModel):
 # API surface stays thin and the DTO definitions do not drift.
 
 
-class AgentTickReport(BaseModel):
-    """Pydantic mirror of :class:`core.agents.coordinator.TickReport`.
-
-    The coordinator returns a ``@dataclass(slots=True)`` — which FastAPI
-    cannot serialise directly. This model is the HTTP-facing shape; the
-    ``last_tick_report`` field on :class:`AgentStatus` uses it.
-    """
-
-    tick_id: str
-    started_at: datetime
-    ended_at: datetime
-    tasks_completed: int = 0
-    new_postings: int = 0
-    verified_postings: int = 0
-    closed_postings: int = 0
-    signals_consumed: int = 0
-    tokens_spent: int = 0
-    http_calls: int = 0
-    stopped_reason: str = "normal"
-
-
-class AgentStatus(BaseModel):
-    """Process-state snapshot returned by ``GET /agent/status``.
-
-    MT-954: ``last_activity_at`` is the wall-clock UTC timestamp of the
-    most recent ``agent_runs`` row for the calling user (any registry,
-    any status). The user-facing ``AgentRunVisualizer`` uses it to
-    decide whether to keep cycling the casino-loop tiles or honesty-
-    collapse to a "last activity" line — gate sits at 24 h. The field
-    is APPEND-ONLY for the existing schema: older clients ignore it,
-    newer clients fall back to ``last_tick_ts`` when ``None``.
-    """
-
-    running: bool
-    paused: bool = False
-    mode: Literal["daemon", "session"] | None = None
-    run_id: str | None = None
-    started_at: datetime | None = None
-    last_tick_ts: datetime | None = None
-    last_tick_report: AgentTickReport | None = None
-    priority_queue_length: int = 0
-    companies_tracked: int = 0
-    companies_dormant: int = 0
-    last_activity_at: datetime | None = None
-
-
 class CompanyListResponse(BaseModel):
     """Paginated list wrapper for ``GET /agent/companies``."""
 

@@ -26,9 +26,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Dependency install — cache-friendly: only lockfile + pyproject + README
-# (hatchling reads README.md at build time) first.
-COPY pyproject.toml uv.lock README.md ./
+# Dependency install — cache-friendly: only lockfile + pyproject first.
+# excluded-pending-rewrite: README.md is removed, so it is not copied here.
+COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
 # Bring in the rest of the source tree, then finish the project install so

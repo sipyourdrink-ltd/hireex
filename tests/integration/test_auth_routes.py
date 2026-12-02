@@ -33,6 +33,10 @@ from api.middleware.rate_limiter import _reset_email_limiter
 from api.routes.auth import router as auth_router
 from core.config import Settings, get_settings
 
+# excluded-pending-rewrite: the email catalogs are removed; these tests run
+# the mail paths on the raw-key fallback of ``core.i18n.t``.
+pytestmark = pytest.mark.usefixtures("i18n_raw_key_fallback")
+
 
 class _LiveModeSession:
     """Stub session — mode='live' so login goes straight to GoTrue."""

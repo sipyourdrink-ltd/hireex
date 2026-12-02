@@ -37,15 +37,12 @@ _MODEL_TOKENS = (
     "openai",
 )
 
-# Source roots the snapshot scans. The frontend live-text bundle
-# (`web/src`), the locale catalogs, the Python profile templates, and
-# the prompt files. Adding a new user-visible surface here is the
-# expected place to extend the snapshot's reach.
-_SCAN_ROOTS = (
-    REPO_ROOT / "web" / "src",
-    REPO_ROOT / "web" / "messages",
-    REPO_ROOT / "core" / "profile",
-)
+# Source roots the snapshot scans: the Python profile templates. The
+# frontend live-text bundle and the locale catalogs it also scanned were
+# removed with the web app (excluded-pending-rewrite). Adding a new
+# user-visible surface here is the expected place to extend the
+# snapshot's reach.
+_SCAN_ROOTS = (REPO_ROOT / "core" / "profile",)
 
 # Files allowed to contain the brand tokens — these are plumbing or
 # memos that legitimately need to name OpenRouter model slugs:
@@ -61,8 +58,6 @@ _ALLOWLIST_RELATIVE_GLOBS = (
     "prompts/**/*.example",
     "pr/marketing/**",
     "tests/**",
-    "web/src/components/settings/model-picker.tsx",
-    "web/src/lib/api.ts",  # OR model list type — slugs only as types.
 )
 
 # Files we *intentionally* skip — the file extensions that carry

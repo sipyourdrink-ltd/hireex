@@ -52,10 +52,10 @@ def test_counters_exist() -> None:
 def test_increment_tokens_spent() -> None:
     """``agent_tokens_spent_total.labels(...).inc(500)`` lands as 500."""
     metrics.agent_tokens_spent_total.labels(
-        probe_kind="extract_custom_html",
+        probe_kind="classify_signal",
     ).inc(500)
     output = generate_latest(metrics.get_metrics_registry()).decode("utf-8")
-    assert 'agent_tokens_spent_total{probe_kind="extract_custom_html"} 500.0' in output
+    assert 'agent_tokens_spent_total{probe_kind="classify_signal"} 500.0' in output
 
 
 def test_reset_helper_clears_counters() -> None:
