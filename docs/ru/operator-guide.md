@@ -67,10 +67,10 @@ Magic-link логины идут через собственный SMTP GoTrue; 
 
 ### Tavily — веб-исследование (аддон)
 
-Используется агентом для поиска и краулинга. Работает на ключе Tavily
-оператора (или на собственном ключе пользователя, если он задан) с дневными
-лимитами на пользователя и общими в Redis; пользователю ничего не списывается.
-Подробности в `docs/tavily.md`.
+Используется агентом для поиска и краулинга. Работает только на ключе Tavily,
+который пользователь сохранил в своих настройках; общего ключа установки нет,
+и без ключа пользователя функция выключена. Дневные лимиты вызовов на
+пользователя и общие хранятся в Redis. Подробности в `docs/tavily.md`.
 
 ### Комиссии платёжного процессора
 
@@ -211,7 +211,7 @@ core/admin/audit.py  строка admin_audit для админ-действий
 | OpenRouter (только CLI)   | `OPENROUTER_API_KEY`                     | только env; ключи у юзеров |
 | Resend transactional      | `RESEND_API_KEY`                         | /admin/settings          |
 | Resend SMTP               | `RESEND_SMTP_PASS_HIREEX`                | только env               |
-| Tavily                    | `HIREEX_TAVILY__API_KEY`                 | /admin/settings          |
+| Tavily                    | нет (общего ключа установки нет)         | /settings пользователя   |
 | LemonSqueezy API          | `HIREEX_BILLING__API_KEY`                | /admin/webhooks → адаптер|
 | LS webhook secret         | `HIREEX_BILLING__WEBHOOK_SECRET`         | /admin/webhooks → адаптер|
 | Agent loop kill           | `HIREEX_AGENT__RESEED_FROM_DB`           | только env (rollback)    |

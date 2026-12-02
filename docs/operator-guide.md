@@ -66,9 +66,10 @@ not, check that `RESEND_API_KEY` matches `RESEND_SMTP_PASS_HIREEX`.
 
 ### Tavily — web research add-on
 
-Used by the agent for web search and crawling. Runs on the operator's Tavily
-key (or the user's own key when set) with per-user and global daily caps in
-Redis; usage is never charged to the user. See `docs/tavily.md` for detail.
+Used by the agent for web search and crawling. Runs only on the Tavily key
+each user stores in their own settings; there is no installation-wide key, and
+without a user key the feature is off. Per-user and global daily call caps are
+held in Redis. See `docs/tavily.md` for detail.
 
 ### Payment-processor fees
 
@@ -206,7 +207,7 @@ default. For sensitive credentials the `app_settings` override wins.
 | OpenRouter (CLI only)| `OPENROUTER_API_KEY`                     | env-only; users bring keys |
 | Resend transactional | `RESEND_API_KEY`                         | /admin/settings            |
 | Resend SMTP          | `RESEND_SMTP_PASS_HIREEX`                | env-only                   |
-| Tavily               | `HIREEX_TAVILY__API_KEY`                 | /admin/settings            |
+| Tavily               | none (no installation-wide key)          | each user's /settings      |
 | LemonSqueezy API     | `HIREEX_BILLING__API_KEY`                | /admin/webhooks → adapter  |
 | LS webhook secret    | `HIREEX_BILLING__WEBHOOK_SECRET`         | /admin/webhooks → adapter  |
 | Agent loop kill      | `HIREEX_AGENT__RESEED_FROM_DB`           | env-only (rollback flag)   |
