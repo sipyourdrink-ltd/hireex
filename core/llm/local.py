@@ -21,13 +21,28 @@ expected to reach the user's own machine.
 
 from __future__ import annotations
 
+import asyncio
+import ipaddress
 import os
+import socket
 from typing import Any, Final, Literal
 from urllib.parse import urlsplit
 
 import httpx
 
 from core.llm.impersonation import refuse_llm_during_impersonation
+
+#: Never a model server: IPv4/IPv6 link-local (cloud metadata lives at
+#: 169.254.169.254) and the AWS IPv6 metadata address.
+BLOCKED_NETWORKS: Final = (
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("fe80::/10"),
+    ipaddress.ip_network("fd00:ec2::254/128"),
+)
+_BLOCKED_MESSAGE: Final = (
+    "The address points to a link-local or cloud-metadata address, "
+    "which is never a model server."
+)
 
 LLMMode = Literal["local", "own_key", "none"]
 
@@ -53,6 +68,10 @@ TEST_TIMEOUT: Final = httpx.Timeout(60.0, connect=2.0)
 
 class LocalModelError(Exception):
     """The local model server could not be used (bad URL, unreachable, error)."""
+
+
+class BlockedAddressError(LocalModelError):
+    """The address is link-local or cloud metadata (see :data:`BLOCKED_NETWORKS`)."""
 
 
 def default_local_base_url() -> str:
@@ -89,6 +108,76 @@ def openai_base(raw: str | None) -> str:
     return normalize_base_url(raw or default_local_base_url()) + "/v1"
 
 
+def users_set_base_url() -> bool:
+    """Whether a user may choose the Ollama address.
+
+    Only in the single-user lite mode (the user is the operator of their
+    own machine). In a multi-user install the operator sets it
+    (``HIREEX_LOCAL_LLM_BASE_URL``) and users choose a model only.
+    """
+    from core.config import get_settings
+
+    return bool(get_settings().auth.local_single_user)
+
+
+def effective_base_url(user: dict[str, Any]) -> str:
+    """Return the Ollama address model calls for ``user`` go to."""
+    stored = (user.get("llm_local_base_url") or "").strip()
+    if stored and users_set_base_url():
+        return normalize_base_url(stored)
+    return normalize_base_url(default_local_base_url())
+
+
+def is_blocked_address(address: str) -> bool:
+    """Whether ``address`` (an IP literal) is link-local or cloud metadata."""
+    try:
+        ip = ipaddress.ip_address(address.split("%", 1)[0])
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return any(ip in net for net in BLOCKED_NETWORKS)
+
+
+def check_literal_host(base_url: str) -> str:
+    """Normalise ``base_url`` and refuse a blocked IP-literal host.
+
+    Raises:
+        LocalModelError: invalid URL.
+        BlockedAddressError: a link-local / metadata IP literal.
+    """
+    url = normalize_base_url(base_url)
+    if is_blocked_address(urlsplit(url).hostname or ""):
+        raise BlockedAddressError(_BLOCKED_MESSAGE)
+    return url
+
+
+async def ensure_safe_target(base_url: str) -> str:
+    """Resolve ``base_url``'s host and refuse it if any address is blocked.
+
+    Every address the name resolves to is checked, so a hostname that
+    points at 169.254.169.254 is refused like the literal. Called right
+    before each request to the model server.
+
+    Raises:
+        LocalModelError: invalid URL or unresolvable host.
+        BlockedAddressError: a link-local / metadata address.
+    """
+    url = check_literal_host(base_url)
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    try:
+        infos = await asyncio.to_thread(
+            socket.getaddrinfo, host, port, 0, socket.SOCK_STREAM
+        )
+    except OSError as exc:
+        raise LocalModelError(f"Cannot resolve {host}.") from exc
+    if any(is_blocked_address(str(info[4][0])) for info in infos):
+        raise BlockedAddressError(_BLOCKED_MESSAGE)
+    return url
+
+
 def llm_mode(user: dict[str, Any]) -> LLMMode:
     """Return the user's LLM mode from their settings row.
 
@@ -121,7 +210,7 @@ async def list_local_models(
     Raises:
         LocalModelError: invalid URL, unreachable server or bad answer.
     """
-    url = openai_base(base_url) + "/models"
+    url = await ensure_safe_target(base_url) + "/v1/models"
     owned = client is None
     http = client or _client(PROBE_TIMEOUT)
     try:
@@ -166,7 +255,7 @@ async def check_local_model(
     """
     refuse_llm_during_impersonation()
     try:
-        url = openai_base(base_url) + "/chat/completions"
+        url = await ensure_safe_target(base_url) + "/v1/chat/completions"
     except LocalModelError as exc:
         return False, str(exc)
     if not (model or "").strip():
@@ -204,17 +293,24 @@ async def check_local_model(
 
 __all__ = [
     "BACKEND_FOR_MODE",
+    "BLOCKED_NETWORKS",
     "DEFAULT_LOCAL_BASE_URL",
     "LOCAL_BASE_URL_ENV",
     "MODE_LOCAL",
     "MODE_NONE",
     "MODE_OWN_KEY",
+    "BlockedAddressError",
     "LLMMode",
     "LocalModelError",
+    "check_literal_host",
     "check_local_model",
     "default_local_base_url",
+    "effective_base_url",
+    "ensure_safe_target",
+    "is_blocked_address",
     "list_local_models",
     "llm_mode",
     "normalize_base_url",
     "openai_base",
+    "users_set_base_url",
 ]

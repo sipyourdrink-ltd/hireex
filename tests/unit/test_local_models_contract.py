@@ -70,7 +70,7 @@ def ollama(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[str]]:
 
 async def _call(method: str, path: str, **kwargs: Any) -> httpx.Response:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://localhost:8080") as client:
         return await client.request(method, path, **kwargs)
 
 
@@ -200,7 +200,7 @@ async def test_test_fail_on_model_error(
     resp = await _call(
         "POST",
         "/api/local-models/test",
-        json={"base_url": "http://127.0.0.1:11434/v1/", "model": "nope"},
+        json={"base_url": "http://localhost:11434/v1/", "model": "nope"},
     )
     assert resp.status_code == 200, resp.text
     assert resp.json() == {

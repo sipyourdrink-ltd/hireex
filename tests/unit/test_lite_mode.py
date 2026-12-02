@@ -466,6 +466,16 @@ def _patch_score_flow_edges(
 
     monkeypatch.setattr(ats, "load_companies_with_seed", _slugs)
     monkeypatch.setattr(ats, "_polite_sleep", _instant)
+    # Inside the container host.docker.internal is the host gateway; here
+    # it resolves to loopback so the SSRF check sees a real address.
+    real_getaddrinfo = socket.getaddrinfo
+
+    def _resolve(host: Any, *args: Any, **kwargs: Any) -> Any:
+        if host == "host.docker.internal":
+            host = "127.0.0.1"
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    monkeypatch.setattr(local.socket, "getaddrinfo", _resolve)
     # The user's own settings: local mode on their Ollama server.
     monkeypatch.setattr(ormod, "load_user_settings", lambda *_a, **_k: dict(_LITE_ROW))
     monkeypatch.setattr(

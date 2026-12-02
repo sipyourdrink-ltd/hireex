@@ -42,7 +42,13 @@ from tenacity import (
 from core.config import Settings
 from core.llm.errors import UserApiKeyMissingError  # noqa: F401  # re-exported
 from core.llm.impersonation import refuse_llm_during_impersonation
-from core.llm.local import MODE_LOCAL, MODE_NONE, llm_mode, openai_base
+from core.llm.local import (
+    MODE_LOCAL,
+    MODE_NONE,
+    effective_base_url,
+    ensure_safe_target,
+    llm_mode,
+)
 from core.settings_store import load_user_settings
 
 log = logging.getLogger(__name__)
@@ -425,7 +431,10 @@ class OpenRouterBackend:
         model = (user.get("llm_local_model") or "").strip()
         if not model:
             raise UserApiKeyMissingError(user_id, local_model_missing=True)
-        self._base = openai_base(user.get("llm_local_base_url"))
+        # The user's own address only in single-user mode; otherwise the
+        # operator's (``core.llm.local.effective_base_url``).
+        self._local_root = effective_base_url(user)
+        self._base = self._local_root + "/v1"
         self._default = model
         self._fallback = model
         self._chain = (model,)
@@ -531,8 +540,11 @@ class OpenRouterBackend:
         """
         if self._local:
             # Ollama needs no key; nothing is sent. A local call still runs
-            # for the user, so the per-call impersonation refusal applies.
+            # for the user, so the per-call impersonation refusal applies,
+            # and the server address is re-resolved and checked against
+            # link-local / metadata ranges before every call.
             refuse_llm_during_impersonation(self._user_id)
+            await ensure_safe_target(self._local_root)
             return {}
         return {"Authorization": f"Bearer {await self._resolve_bearer()}"}
 

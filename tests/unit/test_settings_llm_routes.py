@@ -57,7 +57,9 @@ def ollama(
 
 async def _call(method: str, path: str, **kwargs: Any) -> httpx.Response:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://localhost:8080"
+    ) as client:
         return await client.request(method, path, **kwargs)
 
 
@@ -70,9 +72,58 @@ async def test_default_is_off_with_default_local_address(
     assert resp.status_code == 200
     assert resp.json() == {
         "mode": "none",
-        "local": {"base_url": "http://localhost:11434", "model": None},
+        "local": {
+            "base_url": "http://localhost:11434",
+            "model": None,
+            "base_url_editable": False,
+        },
         "own_key": {"key_set": False},
     }
+
+
+@pytest.fixture
+def lite(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Single-user lite mode: the user may set the Ollama address."""
+    from core.config import _SETTINGS_CACHE
+
+    monkeypatch.setenv("HIREEX_AUTH__LOCAL_SINGLE_USER", "true")
+    monkeypatch.setenv("HIREEX_AUTH__COOKIE_SECURE", "false")
+    _SETTINGS_CACHE.clear()
+    yield
+    _SETTINGS_CACHE.clear()
+
+
+@pytest.mark.asyncio
+async def test_multi_user_users_choose_a_model_only(
+    store: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Outside lite mode only the operator sets the Ollama address (review)."""
+    monkeypatch.setenv(local.LOCAL_BASE_URL_ENV, "http://ollama.internal:11434")
+    other = await _call(
+        "PUT",
+        "/settings/llm",
+        json={"mode": "local", "local": {"base_url": "http://10.0.0.5:11434"}},
+    )
+    assert other.status_code == 403
+    assert other.json()["detail"]["kind"] == "local_base_url_operator_only"
+    assert not store.get("llm_local_base_url")
+    probe = await _call(
+        "GET", "/settings/llm/local/models", params={"base_url": "http://10.0.0.5"}
+    )
+    assert probe.status_code == 403
+    ok = await _call(
+        "PUT", "/settings/llm", json={"mode": "local", "local": {"model": "llama3.2"}}
+    )
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["local"] == {
+        "base_url": "http://ollama.internal:11434",
+        "model": "llama3.2",
+        "base_url_editable": False,
+    }
+    # A value stored earlier (e.g. before this rule) is ignored.
+    store["llm_local_base_url"] = "http://10.0.0.5:11434"
+    view = await _call("GET", "/settings/llm")
+    assert view.json()["local"]["base_url"] == "http://ollama.internal:11434"
 
 
 @pytest.mark.asyncio
@@ -102,7 +153,9 @@ async def test_key_is_write_only(store: dict[str, Any]) -> None:
 
 
 @pytest.mark.asyncio
-async def test_switch_local_and_back_keeps_both_settings(store: dict[str, Any]) -> None:
+async def test_switch_local_and_back_keeps_both_settings(
+    store: dict[str, Any], lite: None
+) -> None:
     resp = await _call(
         "PUT",
         "/settings/llm",
@@ -118,7 +171,11 @@ async def test_switch_local_and_back_keeps_both_settings(store: dict[str, Any]) 
     assert resp.status_code == 200
     assert resp.json() == {
         "mode": "local",
-        "local": {"base_url": "http://host.docker.internal:11434", "model": "llama3.2"},
+        "local": {
+            "base_url": "http://host.docker.internal:11434",
+            "model": "llama3.2",
+            "base_url_editable": True,
+        },
         "own_key": {"key_set": True},
     }
     assert store["backend"] == "ollama"
@@ -233,7 +290,17 @@ async def test_service_keys_shape_and_tavily_notice(store: dict[str, Any]) -> No
             "notice": settings_llm.TAVILY_NOTICE,
         },
     }
-    put = await _call("PUT", "/settings/keys/tavily", json={"key": TAVILY_KEY})
+    unacknowledged = await _call(
+        "PUT", "/settings/keys/tavily", json={"key": TAVILY_KEY}
+    )
+    assert unacknowledged.status_code == 422
+    assert unacknowledged.json()["detail"]["kind"] == "notice_not_acknowledged"
+    assert store.get("tavily_api_key") is None
+    put = await _call(
+        "PUT",
+        "/settings/keys/tavily",
+        json={"key": TAVILY_KEY, "notice_acknowledged": True},
+    )
     assert put.status_code == 200
     assert put.json()["key_set"] is True
     assert put.json()["enabled"] is True
