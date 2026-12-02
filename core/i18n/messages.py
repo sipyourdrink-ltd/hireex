@@ -1,18 +1,24 @@
 """Tiny locale-aware string loader for backend transactional copy.
 
-Reads the JSON files committed under ``web/messages/<lang>/email.json``
-(MT-18). Used by ``api.routes.auth`` and ``api.routes.onboarding`` to
-pick the magic-link / welcome / shortlist-ready subject + body that
-matches the visitor's ``Accept-Language`` header (or the
-``hireex-locale`` cookie next-intl stamps on the frontend).
+Reads the JSON catalogs shipped with the backend under
+``core/i18n/catalogs/<lang>/email.json``. Used by ``api.routes.auth``,
+``api.routes.onboarding``, ``api.routes.admin.invitations``,
+``core.admin.email_client`` and ``core.maintenance.daily_shortlist_mail``
+to pick the subject + body that matches the visitor's
+``Accept-Language`` header (or the ``hireex-locale`` cookie).
 
-This module is deliberately small: it loads all five catalogs once at
-import time, falls back to English on any miss, and exposes a single
-``t(lang, key, **vars)`` function that supports the ICU-flavoured
-``{name}`` placeholders the next-intl frontend uses. We do not ship a
-full ICU MessageFormat parser here — backend strings use simple
-named-placeholder interpolation only, which keeps the helper
-dependency-free.
+This module is deliberately small: it loads every catalog once at
+import time, falls back to English for a key a locale lacks, and
+exposes a single ``t(lang, key, **vars)`` function that supports simple
+``{name}`` placeholders. We do not ship a full ICU MessageFormat parser
+here — backend strings use named-placeholder interpolation only, which
+keeps the helper dependency-free.
+
+Every key in :data:`EMAIL_KEYS` must be present in every locale; a
+missing catalog file or key fails at import time instead of mailing the
+raw key to a user. A key outside the catalogs is logged at ERROR and
+returned as-is; under tests (or ``HIREEX_I18N_STRICT=1``) it raises
+:class:`MissingMessageError` instead.
 """
 
 from __future__ import annotations
@@ -25,26 +31,16 @@ from typing import Any, Final
 
 log = logging.getLogger(__name__)
 
-# Single source-of-truth list. Mirrors `web/src/i18n/config.ts`.
 # MT-237 follow-up: ES/PL dropped from the supported set.
 SUPPORTED_LOCALES: Final[tuple[str, ...]] = ("en", "ru", "he")
 DEFAULT_LOCALE: Final[str] = "en"
 
-# Locate `web/messages/` relative to this file. The repo layout is
-# `<repo>/core/i18n/messages.py` and `<repo>/web/messages/<lang>/...`,
-# so two `parent` calls land on the repo root.
-# excluded-pending-rewrite: ``web/`` is removed, so these catalogs are
-# missing until a rewrite restores the backend email copy. Until then
-# ``t()`` logs every lookup at ERROR and returns the raw key; under tests
-# it raises :class:`MissingMessageError` instead (see ``_strict_lookups``).
-_REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[2]
-_MESSAGES_ROOT: Final[Path] = _REPO_ROOT / "web" / "messages"
+# Catalogs live next to this module so they ship inside the ``core``
+# package (wheel and container image alike).
+CATALOG_ROOT: Final[Path] = Path(__file__).resolve().parent / "catalogs"
 
-# Namespaces the backend reads. We do not load `app.json` /
-# `marketing.json` server-side — those only matter to the frontend.
+# Namespaces the backend reads.
 _BACKEND_NAMESPACES: Final[tuple[str, ...]] = ("email",)
-
-_CATALOG: dict[str, dict[str, Any]] = {}
 
 # ``1``/``true`` forces a missing key to raise; ``0``/``false`` forces the
 # logged raw-key fallback. Unset: raise only while pytest runs a test.
@@ -65,35 +61,56 @@ def _strict_lookups() -> bool:
     return "PYTEST_CURRENT_TEST" in os.environ
 
 
-def _load_catalog() -> dict[str, dict[str, Any]]:
-    """Read every ``<locale>/<namespace>.json`` once at import time.
+# Keys the backend mail code looks up. ``tests/unit/test_i18n_catalogs.py``
+# keeps this set equal to the keys used at the call sites.
+EMAIL_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "magic_link_subject",
+        "magic_link_body_intro",
+        "shortlist_ready_subject",
+        "welcome_subject",
+        "invite_pending_subject",
+        "invite_pending_body",
+        "invite_pending_eyebrow",
+        "invite_approved_subject",
+        "invite_approved_body",
+        "decline_polite_subject",
+        "decline_polite_body",
+        "decline_polite_eyebrow",
+    }
+)
+
+
+def _load_catalog(root: Path = CATALOG_ROOT) -> dict[str, dict[str, Any]]:
+    """Read every ``<locale>/<namespace>.json`` under ``root``.
 
     Returns:
-        Nested dict ``{locale: {namespace_key: value}}`` where the
-        namespace name is flattened into the key path
-        (e.g. ``"magic_link_subject"``). The frontend's `email.json`
-        is shallow so a flat dict is enough — no JSON-pointer lookups.
+        Nested dict ``{locale: {key: value}}``. The catalogs are shallow,
+        so a flat dict per locale is enough.
 
-    Missing files are logged but not fatal; the lookup falls back to
-    English and ultimately to the raw key, so a partially shipped
-    locale degrades gracefully.
+    Raises:
+        RuntimeError: a catalog file is missing or invalid, or a locale
+            lacks one of :data:`EMAIL_KEYS`.
     """
     out: dict[str, dict[str, Any]] = {}
     for locale in SUPPORTED_LOCALES:
         merged: dict[str, Any] = {}
         for ns in _BACKEND_NAMESPACES:
-            path = _MESSAGES_ROOT / locale / f"{ns}.json"
+            path = root / locale / f"{ns}.json"
             try:
                 merged.update(json.loads(path.read_text(encoding="utf-8")))
-            except FileNotFoundError:
-                log.warning("i18n catalog missing: %s", path)
-            except json.JSONDecodeError as exc:
-                log.exception("i18n catalog invalid JSON %s: %s", path, exc)
+            except (FileNotFoundError, json.JSONDecodeError) as exc:
+                raise RuntimeError(f"i18n catalog unreadable: {path}: {exc}") from exc
+        missing = sorted(EMAIL_KEYS - merged.keys())
+        if missing:
+            raise RuntimeError(
+                f"i18n catalog {locale} lacks keys: {', '.join(missing)}"
+            )
         out[locale] = merged
     return out
 
 
-_CATALOG = _load_catalog()
+_CATALOG: dict[str, dict[str, Any]] = _load_catalog()
 
 
 def resolve_locale(raw: str | None) -> str:
@@ -143,10 +160,12 @@ def t(lang: str, key: str, **vars: Any) -> str:
         **vars: Optional placeholders for simple ``{name}`` substitution.
 
     Returns:
-        The localised string, or the English fallback, or the key itself
-        as a last resort (logged at ERROR). ``str.format`` is wrapped so
-        a malformed placeholder does not bubble up — we log and return
-        the raw template instead.
+        The localised string, or the English fallback. A key outside the
+        catalogs (never one of :data:`EMAIL_KEYS`, which the loader
+        guarantees) returns the key itself, logged at ERROR, so a caller
+        can detect the miss. ``str.format`` is wrapped so a malformed
+        placeholder does not bubble up — we log and return the raw
+        template instead.
 
     Raises:
         MissingMessageError: The key is in no catalog and lookups are

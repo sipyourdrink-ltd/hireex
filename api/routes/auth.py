@@ -162,9 +162,9 @@ logger = logging.getLogger(__name__)
 # value with non-ASCII bytes (typo in the cookie, malicious header) we
 # fall back to "en" before forwarding to GoTrue. httpx encodes header
 # values as ASCII by default; one stray non-ASCII char crashes the
-# whole login path. The whitelist is the same set we ship UI strings
-# for; new locales must be added here AND under ``web/messages/`` AND
-# under ``web/email-templates/`` in the same patch.
+# whole login path. The whitelist is the same set we ship e-mail
+# strings for; new locales must be added here AND under
+# ``core/i18n/catalogs/`` in the same patch.
 # MT-237 follow-up: ES/PL dropped from the supported set.
 _HEADER_SAFE_LOCALES: frozenset[str] = frozenset(
     {
@@ -509,7 +509,7 @@ async def _send_gotrue_otp(
     MT-61 (close-enough partial): the localised subject is resolved with
     a documented fallback chain — ``subject_key`` first, then the
     canonical ``magic_link_subject`` slot from
-    ``web/messages/<locale>/email.json``, then the EN sibling. The
+    ``core/i18n/catalogs/<locale>/email.json``, then the EN sibling. The
     resolved value is forwarded ONLY through ``data.subject`` in the
     JSON body (lands on the user row for audit). GoTrue v2.151 itself
     ignores ``data.subject`` for templating; the inbox subject will
@@ -546,10 +546,10 @@ async def _send_gotrue_otp(
     cfg = settings.auth
     # MT-61: resolve subject via the requested key first; if i18n_t
     # echoes the key back (catalog miss) fall back to the canonical
-    # ``magic_link_subject`` slot from ``web/messages/<locale>/email.json``.
-    # ``i18n_t`` itself already cascades to EN, so a triple-miss returns
-    # the raw key as a last resort — better than a NameError on the
-    # send path.
+    # ``magic_link_subject`` slot from
+    # ``core/i18n/catalogs/<locale>/email.json``. ``i18n_t`` itself
+    # cascades to EN, and the catalog loader guarantees
+    # ``magic_link_subject`` in every locale.
     subject = i18n_t(locale, subject_key)
     if subject == subject_key:
         subject = i18n_t(locale, "magic_link_subject")
