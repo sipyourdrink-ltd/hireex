@@ -34,24 +34,16 @@ _DOCS_ROOT = (_HERE / ".." / ".." / ".." / "docs").resolve()
 # Static allowlist — adding a new doc requires a code change, which is the
 # desired security posture (no accidental file exposure).
 #
-# Sidebar order: ``operator-guide`` is intentionally first so the
-# non-technical reader lands on the plain-English entry point before the
-# engineer-grade docs (architecture / ingestion / scoring / …).
+# Root items keep this registry order in the sidebar.
+#
+# excluded-pending-rewrite: the operator guide, index, getting-started,
+# architecture, configuration, scoring, jobs-and-schedules, agent,
+# privacy-and-data, tavily and contributing pages are removed; new docs
+# are written at release from the new code and get their slugs back then.
 _SLUG_TO_PATH: dict[str, Path] = {
-    "operator-guide": _DOCS_ROOT / "operator-guide.md",
-    "index": _DOCS_ROOT / "index.md",
-    "getting-started": _DOCS_ROOT / "getting-started.md",
-    "architecture": _DOCS_ROOT / "architecture.md",
-    "configuration": _DOCS_ROOT / "configuration.md",
     "ingestion": _DOCS_ROOT / "ingestion.md",
-    "scoring": _DOCS_ROOT / "scoring.md",
-    "jobs-and-schedules": _DOCS_ROOT / "jobs-and-schedules.md",
     "billing": _DOCS_ROOT / "billing.md",
-    "agent": _DOCS_ROOT / "agent.md",
     "multi-tenancy": _DOCS_ROOT / "multi-tenancy.md",
-    "privacy-and-data": _DOCS_ROOT / "privacy-and-data.md",
-    "tavily": _DOCS_ROOT / "tavily.md",
-    "contributing": _DOCS_ROOT / "contributing.md",
     "guides/local-db": _DOCS_ROOT / "guides" / "local-db.md",
     "guides/prefilter-usage": _DOCS_ROOT / "guides" / "prefilter-usage.md",
 }
@@ -108,9 +100,8 @@ def _build_tree() -> list[dict[str, Any]]:
     """Return docs grouped as a flat list with directory metadata.
 
     Groups: root, operations, guides. Root items keep the registry's
-    insertion order so the operator-friendly ``operator-guide`` always
-    lands at the top of the sidebar; sub-grouped entries (operations/,
-    guides/) sort alphabetically within their group.
+    insertion order; sub-grouped entries (operations/, guides/) sort
+    alphabetically within their group.
     """
     groups: dict[str, list[dict[str, Any]]] = {
         "": [],
@@ -137,7 +128,7 @@ def _build_tree() -> list[dict[str, Any]]:
         items = groups.get(group_key, [])
         if not items:
             continue
-        # Root-level items: preserve registry order (operator-guide first).
+        # Root-level items: preserve registry order.
         # Sub-groups: alphabetical within their bucket for predictability.
         ordered = items if group_key == "" else sorted(items, key=lambda x: x["slug"])
         result.append({"group": group_key, "items": ordered})

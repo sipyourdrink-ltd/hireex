@@ -5,7 +5,8 @@
 # Postgres to accept connections, applies `alembic upgrade head`, and prints
 # the next useful commands.
 #
-# See docs/architecture.md for the component overview.
+# excluded-pending-rewrite: the architecture overview is removed and
+# returns with the release docs.
 
 set -euo pipefail
 
