@@ -55,17 +55,10 @@ dependencies = [
     "email-validator>=2.1.0",
     "beautifulsoup4>=4.14.3",
     "lxml>=6.1.0",
-    "playwright>=1.58.0",
-    "patchright>=1.58.2",
     "rapidfuzz>=3.14.5",
     "feedparser>=6.0.10",
     "fastembed>=0.4.0",
     "pgvector>=0.3.0",
-    # JobSpy ships 6 default-on sources (Indeed/Google/Glassdoor/ZipRecruiter
-    # /Bayt/Naukri); the extras indirection meant every Docker image
-    # without ``[jobspy]`` threw ``extras not installed`` on ingest start.
-    "python-jobspy>=1.1.80,<2.0.0",
-    "pandas>=2.0.0,<4.0.0",
     # Resume ingestion (auto-profile flow). ``pypdf`` is pure Python with no
     # system deps; ``python-docx`` handles .docx. Text / markdown paths need
     # no extra runtime dependency.
@@ -136,11 +129,6 @@ docs = [
     "mkdocs-material>=9.5.0",
     "mkdocs-awesome-pages-plugin>=2.9.0",
     "mkdocs-git-revision-date-localized-plugin>=1.2.0",
-]
-jobspy = [
-    # Kept as a no-op extras alias for backward-compat with
-    # ``pip install -e '.[jobspy]'`` — the runtime deps now live in the
-    # base ``dependencies`` list since JobSpy-backed sources are default-on.
 ]
 
 [tool.ruff]
