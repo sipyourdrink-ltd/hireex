@@ -357,3 +357,256 @@ async def test_lite_starts_and_discovers_without_keys_or_ai_calls(
         assert [route.call_count for route in boards] == [1, 1, 1, 1]
         assert len(router.calls) == 4
     assert no_outbound_sockets == []
+
+
+# --------------------------------------------------------------------------- #
+# Scoring: the lite user is the instance's admin *and* its only tenant.
+# --------------------------------------------------------------------------- #
+
+_OWNER = "owner@localhost"
+_OWNER_ID = "00000000-0000-4000-8000-00000000a11e"
+_OLLAMA = "http://host.docker.internal:11434"
+_LITE_ROW = {
+    "backend": "ollama",
+    "llm_local_base_url": _OLLAMA,
+    "llm_local_model": "llama3.2",
+}
+
+
+class _Rows:
+    def __init__(self, row: Any) -> None:
+        self._row = row
+
+    def first(self) -> Any:
+        return self._row
+
+    def fetchall(self) -> list[Any]:
+        return []
+
+
+class _UsersSession:
+    """``users`` lookups of the score flow: the lite owner is an admin row."""
+
+    async def execute(self, statement: Any, params: Any = None) -> _Rows:
+        sql = str(statement)
+        if "SELECT email FROM users" in sql:
+            return _Rows((_OWNER,))
+        if "is_admin, is_ultra_admin" in sql:
+            return _Rows((True, False))
+        return _Rows(None)
+
+    async def commit(self) -> None:
+        return None
+
+    async def __aenter__(self) -> _UsersSession:
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        return None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("lite", "user_id", "eligible"),
+    [
+        (True, _OWNER, True),
+        (True, _OWNER.upper(), True),
+        (True, _OWNER_ID, True),  # UUID resolved to the owner's e-mail
+        (True, "admin@example.com", False),
+        (False, _OWNER, False),
+    ],
+)
+async def test_lite_owner_is_eligible_for_scoring(
+    lite_env: None,
+    monkeypatch: pytest.MonkeyPatch,
+    lite: bool,
+    user_id: str,
+    eligible: bool,
+) -> None:
+    """The admin skip of the score flow does not apply to the lite user only."""
+    from flows import score as score_flow
+
+    if not lite:
+        monkeypatch.delenv("HIREEX_AUTH__LOCAL_SINGLE_USER")
+    monkeypatch.setattr(score_flow, "get_session", _UsersSession)
+    assert await score_flow._user_is_admin(user_id) is True
+    assert await score_flow._is_lite_owner(user_id) is eligible
+
+
+def _patch_score_flow_edges(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[list[Any], list[Any]]:
+    """Stub the database and metrics edges of the score flow.
+
+    The model call itself is real: the backend runs in the user's local
+    mode against the (mocked) Ollama server. Returns the lists that
+    collect persisted scores and saved batches.
+    """
+    from functools import partial
+    import logging
+    from pathlib import Path
+    from unittest.mock import AsyncMock
+    from uuid import UUID
+
+    from core.cache import redis_helper
+    from core.db import rls
+    from core.llm.backends import openrouter as ormod
+    from core.profile.schema import CandidateProfile
+    from flows import score as score_flow
+
+    async def _slugs(_key: str) -> list[str]:
+        return ["acme"]
+
+    async def _instant() -> None:
+        return None
+
+    monkeypatch.setattr(ats, "load_companies_with_seed", _slugs)
+    monkeypatch.setattr(ats, "_polite_sleep", _instant)
+    # The user's own settings: local mode on their Ollama server.
+    monkeypatch.setattr(ormod, "load_user_settings", lambda *_a, **_k: dict(_LITE_ROW))
+    monkeypatch.setattr(
+        redis_helper.cache, "get_llm_response", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(
+        redis_helper.cache, "set_llm_response", AsyncMock(return_value=None)
+    )
+    # Database edges of the score flow.
+    monkeypatch.setattr(score_flow, "get_run_logger", lambda: logging.getLogger("t"))
+    monkeypatch.setattr(score_flow, "get_session", _UsersSession)
+    monkeypatch.setattr(rls, "set_session_user", AsyncMock(return_value=None))
+    monkeypatch.setattr(score_flow, "get_settings_for_user", lambda _u: get_settings())
+    monkeypatch.setattr(
+        score_flow, "get_candidate_profile_for_user", lambda _u: CandidateProfile()
+    )
+
+    async def _resolve(_uid: Any, _log: Any) -> tuple[Any, str, bool, bool]:
+        return UUID(_OWNER_ID), "free", False, True
+
+    monkeypatch.setattr(score_flow, "_resolve_user_uuid_and_plan", _resolve)
+    for name in ("reset", "incr", "set_tokens_sample", "push_latency"):
+        monkeypatch.setattr(score_flow.proc_metrics, name, AsyncMock(), raising=False)
+    monkeypatch.setattr(score_flow, "_stamp_job_score_usage", AsyncMock())
+    # The image copies the shipped example to the live scoring prompt at
+    # build time (``Dockerfile``); a checkout has only the example.
+    example = Path(score_flow.__file__).resolve().parents[1] / "prompts"
+    monkeypatch.setattr(
+        score_flow,
+        "JobScorer",
+        partial(score_flow.JobScorer, prompt_path=example / "score_job.example.md"),
+    )
+    persisted: list[Any] = []
+    saved: list[Any] = []
+    monkeypatch.setattr(score_flow, "score_and_persist", _persist_into(persisted))
+    monkeypatch.setattr(score_flow, "save_scores_batch", _save_into(saved))
+    return persisted, saved
+
+
+def _persist_into(persisted: list[Any]) -> Any:
+    async def _persist(_session: Any, *, user_id: Any, job_id: int, **kw: Any) -> Any:
+        payload = await kw["llm_call"]()
+        persisted.append((str(user_id), job_id, payload.match_score))
+        return payload, "llm"
+
+    return _persist
+
+
+def _save_into(saved: list[Any]) -> Any:
+    async def _save(
+        ok: list[int], failed: list[int], *, user_id: str
+    ) -> tuple[int, int]:
+        saved.append((sorted(ok), sorted(failed), user_id))
+        return len(ok), len(failed)
+
+    return _save
+
+
+_JOB_SCORE = {
+    "match_score": 81,
+    "penalty_score": 10,
+    "risk_score": 12,
+    "friction_score": 8,
+    "role_fit": 8.0,
+    "stack_match": 7.5,
+    "ai_depth": 5.0,
+    "salary_potential": 6.0,
+    "growth": 7.0,
+    "reasoning": "Python data pipelines match the profile.",
+}
+
+
+@pytest.mark.asyncio
+async def test_lite_discovery_and_score_cycle_uses_only_the_local_model(
+    lite_env: None,
+    no_outbound_sockets: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Discover jobs, then score them for the lite user on Ollama (mocked).
+
+    The lite user is an admin row, so before the fix the score flow skipped
+    them. Now their jobs are scored on their own local model, and no
+    request reaches Tavily, an AI provider or any other non-local host.
+    """
+    import json
+
+    from flows import score as score_flow
+
+    persisted, saved = _patch_score_flow_edges(monkeypatch)
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as router:
+        non_local = [
+            router.route(host=host) for host in _forbidden_hosts() if ":" not in host
+        ]
+        for route in non_local:
+            route.mock(return_value=httpx.Response(599))
+        boards = _board_routes(router)
+        content = json.dumps(_JOB_SCORE)
+        ollama = router.post(f"{_OLLAMA}/v1/chat/completions").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"role": "assistant", "content": content}}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                },
+            )
+        )
+        # 1. Discovery: one pass over every shipped source.
+        discovered: list[dict[str, Any]] = []
+        for name, cls in all_sources().items():
+            adapter = cls()
+            await adapter.initialize()
+            rows = await ingest_flow.fetch_jobs_from_source(
+                name, "python", adapter=adapter, limit=5
+            )
+            for raw in rows:
+                job = adapter.parse_job_listing(raw).model_dump()
+                job["id"] = len(discovered) + 1
+                discovered.append(job)
+            await adapter.teardown()
+        assert len(discovered) == 4
+        batches = [discovered, []]
+
+        async def _unscored(user_id: str, **_kw: Any) -> list[dict[str, Any]]:
+            assert user_id == _OWNER_ID
+            return batches.pop(0)
+
+        monkeypatch.setattr(score_flow, "get_unscored_jobs", _unscored)
+        # 2. Scoring for the lite user (as ``POST /score/run`` queues it).
+        totals = await score_flow.score_jobs(
+            user_id=_OWNER_ID, one_pass=True, batch_size=10, max_concurrent=2
+        )
+        hosts = {call.request.url.host for call in router.calls}
+
+    ids = [job["id"] for job in discovered]
+    assert ollama.call_count == len(discovered)
+    assert sorted(job_id for _u, job_id, _m in persisted) == ids
+    assert {(u, m) for u, _j, m in persisted} == {(_OWNER_ID, 81)}
+    assert saved == [(ids, [], _OWNER_ID)]
+    assert totals["failed"] == 0
+    assert all(route.call_count == 0 for route in non_local)
+    # Only the job boards and the user's own Ollama server were contacted.
+    assert "host.docker.internal" in hosts
+    provider_hosts = {urlsplit(f"//{h}").hostname for h in _forbidden_hosts()}
+    assert not hosts & (provider_hosts - {"host.docker.internal", "localhost"})
+    for call in ollama.calls:
+        assert "authorization" not in {k.lower() for k in call.request.headers}
+    assert [route.call_count for route in boards] == [1, 1, 1, 1]
+    assert no_outbound_sockets == []
