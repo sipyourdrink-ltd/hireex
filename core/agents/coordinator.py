@@ -92,7 +92,6 @@ _SessionStop = Literal[
 ]
 
 
-
 class PostingTextStructurer:
     """Clean-room replacement for the removed extraction placeholder.
 
@@ -153,6 +152,7 @@ class PostingTextStructurer:
 
 # Backwards-compatible alias for callers expecting the old class name.
 ExtractionCascade = PostingTextStructurer
+
 
 class AgentDisabledError(RuntimeError):
     """Raised when ``[agent].enabled = false`` and a ``run_*`` is requested."""
@@ -246,7 +246,7 @@ class Coordinator:
         self._pause_event.set()
         self._log = structlog.get_logger("agent.coordinator")
         self._boot_plan: BootPlan | None = None
-        self._cascade = PostingTextStructurer(user_id=self.user_id)
+        self._cascade = ExtractionCascade()
         self._classify_probe = ClassifySignalProbe()
         self._relevance_probe = RelevanceGateProbe()
         self._boot_probe = BootDecompositionProbe()
@@ -457,25 +457,28 @@ class Coordinator:
     async def _emit_tavily_boot_probe(self) -> None:
         """Write a single ``tavily.ready`` or ``tavily.unavailable`` row.
 
-        Resolves the key through :meth:`AgentTools.resolve_tavily_key_with_source`
-        so the audit row records *which* source (``settings`` / ``env`` /
-        ``pydantic``) surfaced the key — the one piece of information the
-        user needs to diagnose "I saved a key but the agent says it is
-        unavailable" without grepping their .env + user_settings.json by
-        hand. No live HTTP call is made — the audit row is a key-resolution
-        ground truth, not an upstream-liveness check.
+        Resolves the owning user's own key through
+        :meth:`AgentTools.resolve_tavily_key_with_source`; there is no
+        installation-wide key, so a coordinator without a user, or a user
+        without a key, records ``tavily.unavailable`` with a plain
+        message. No live HTTP call is made — the audit row is a
+        key-resolution ground truth, not an upstream-liveness check.
         """
         try:
-            resolved = self.config.tools.resolve_tavily_key_with_source()
+            resolved = self.config.tools.resolve_tavily_key_with_source(
+                self.user_id,
+            )
         except Exception:
             # A settings-store crash must not abort boot; treat it as
             # "no key" and move on. The structlog mirror is written
             # inside ``resolve_tavily_key_with_source`` callers.
             resolved = None
         if resolved is None:
+            from core.agents.config import TAVILY_NO_USER_KEY_MESSAGE
+
             await self._audit_safe(
                 event="tavily.unavailable",
-                ref_ids={"reason": "no_key"},
+                ref_ids={"reason": "no_key", "detail": TAVILY_NO_USER_KEY_MESSAGE},
             )
             return
         key, source = resolved
