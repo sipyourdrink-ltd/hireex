@@ -157,8 +157,8 @@ def upgrade() -> None:
             session_id   UUID,
             ts           TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
             CONSTRAINT ck_agent_probes_kind
-                CHECK (kind IN ('extract_custom_html', 'classify_signal',
-                                'relevance_gate', 'boot_decomposition')),
+                CHECK (kind IN ('classify_signal', 'relevance_gate',
+                                'boot_decomposition')),
             CONSTRAINT ck_agent_probes_token_cost CHECK (token_cost >= 0),
             CONSTRAINT ck_agent_probes_duration   CHECK (duration_ms >= 0)
         )

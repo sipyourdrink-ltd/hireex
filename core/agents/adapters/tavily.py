@@ -282,10 +282,9 @@ class TavilyWebSearch:
         """Pull markdown + raw_content for ``url`` via Tavily ``/extract``.
 
         Returns ``{"title", "markdown", "raw_content", "url"}`` on
-        success, ``None`` on any failure. Used by the extraction cascade
-        as a Path-D enrichment fallback when the custom-HTML LLM probe
-        can't parse the raw page — Tavily has seen it before and often
-        returns clean markdown that the subsequent probe can work on.
+        success, ``None`` on any failure. excluded-pending-rewrite: the
+        extraction cascade and the HTML probe that called this are
+        removed.
 
         MT-595: cold-cache miss is single-flighted via Redis SETNX so
         concurrent extracts on the same URL hit Tavily once.

@@ -1073,9 +1073,9 @@ _PROBE_CATALOG: tuple[dict[str, Any], ...] = (
         "outputs": {"seed_count": 7},
     },
     {
-        "kind": "extract_custom_html",
-        "inputs": {"domain": "example-eta.com"},
-        "outputs": {"postings": 1},
+        "kind": "classify_signal",
+        "inputs": {"blurb": "fixture"},
+        "outputs": {"verdict": "company_domain"},
     },
     {
         "kind": "relevance_gate",

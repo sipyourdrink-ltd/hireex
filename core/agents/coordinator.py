@@ -39,7 +39,6 @@ from core.agents.metrics import (
 )
 from core.agents.probes.boot_decomposition import BootDecompositionProbe
 from core.agents.probes.classify_signal import ClassifySignalProbe
-from core.agents.probes.extract_custom_html import ExtractCustomHtmlProbe
 from core.agents.probes.relevance_gate import RelevanceGateProbe
 from core.agents.quarantine import record_failure, record_success
 from core.agents.reseed import ChannelHandle, reseed_due_channels
@@ -199,7 +198,6 @@ class Coordinator:
         self._log = structlog.get_logger("agent.coordinator")
         self._boot_plan: BootPlan | None = None
         self._cascade = ExtractionCascade()
-        self._extract_probe = ExtractCustomHtmlProbe()
         self._classify_probe = ClassifySignalProbe()
         self._relevance_probe = RelevanceGateProbe()
         self._boot_probe = BootDecompositionProbe()

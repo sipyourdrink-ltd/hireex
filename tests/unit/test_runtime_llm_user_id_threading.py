@@ -5,7 +5,7 @@ non-flow runtime call sites listed in MT-28's reproducer §1:
 
 * :mod:`core.runners.agent_runner._build_coordinator` — the per-user
   agent tick. Backend feeds every probe (boot_decomposition,
-  classify_signal, relevance_gate, extract_custom_html).
+  classify_signal, relevance_gate).
 * :func:`core.profile.archetype_classifier.classify_archetype` — the
   onboarding wizard's archetype LLM call.
 * :func:`core.eval.runner.run_eval` — admin-only eval harness; today's

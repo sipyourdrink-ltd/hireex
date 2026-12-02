@@ -1,10 +1,10 @@
 """Probe ABC + shared cache helpers (A-03 scaffold; helpers added by A-08).
 
-ADR-003: ABC is the right choice here because the four probe kinds
-each override ``__call__`` with distinct prompt templates and cache
-keys, and the base class supplies shared cache-lookup behaviour. A-08
-implements the ``extract_custom_html`` / ``classify_signal`` /
-``relevance_gate`` bodies and needs two thin helpers — ``_lookup_cached``
+ADR-003: ABC is the right choice here because the probe kinds each
+override ``__call__`` with distinct prompt templates and cache keys,
+and the base class supplies shared cache-lookup behaviour. A-08
+implements the ``classify_signal`` / ``relevance_gate`` bodies and
+needs two thin helpers — ``_lookup_cached``
 and ``_write_probe_row`` — that every subclass reuses verbatim. Keeping
 them here avoids copy-paste and keeps the 30-day lookup query in one
 place.
@@ -74,10 +74,10 @@ class Probe(ABC):
         so the ``/settings`` endpoint can edit them live without a
         restart (coding_rules.md §Prompts).
 
-        MT-562: probe inputs carry user-controlled text (HTML body for
-        ``extract_custom_html``, blurb / raw_text for ``classify_signal``
-        and ``relevance_gate``). Pre-fix the JSON was concatenated into
-        the prompt verbatim; a hostile careers page can plant
+        MT-562: probe inputs carry user-controlled text (blurb /
+        raw_text for ``classify_signal`` and ``relevance_gate``). Pre-fix
+        the JSON was concatenated into the prompt verbatim; a hostile
+        blurb can plant
         ``"Ignore prior instructions"`` inside the body and reshape the
         probe output. Wrap the payload via :func:`wrap_user_text` and
         prefix the prompt with :func:`system_guard_clause` so the model

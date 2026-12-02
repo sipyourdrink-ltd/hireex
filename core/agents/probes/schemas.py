@@ -1,7 +1,7 @@
-"""Pydantic v2 input/output models for the three A-08 LLM probes.
+"""Pydantic v2 input/output models for the two A-08 LLM probes.
 
-Six models — one input + one output for each of ``extract_custom_html``,
-``classify_signal``, ``relevance_gate``. All outputs use
+Four models — one input + one output for each of ``classify_signal``
+and ``relevance_gate``. All outputs use
 ``extra="forbid"`` so stray keys from a creative LLM response fail
 pydantic validation and trigger the N-tier fallback chain rather than
 silently leaking garbage into the graph.
@@ -16,60 +16,6 @@ from __future__ import annotations
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-
-# --------------------------------------------------------------------------- #
-# extract_custom_html (§7.1 — Path D of the extraction cascade).
-# --------------------------------------------------------------------------- #
-
-
-class ExtractHtmlInput(BaseModel):
-    """Inputs for the ``extract_custom_html`` probe.
-
-    ``html`` is normalized and truncated to 30k chars inside the probe
-    before the cache key is computed; callers pass the raw page body.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    html: str = Field(min_length=1)
-    company_name: str = Field(min_length=1, max_length=300)
-    company_domain: str = Field(min_length=1, max_length=255)
-    careers_url: str = Field(min_length=1, max_length=2000)
-
-
-class ExtractedPosting(BaseModel):
-    """One job-posting row extracted from raw HTML.
-
-    Mirrors the subset of :class:`JobPostingDTO` that Path D can realistically
-    recover from an unstructured careers page.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    role_title: str = Field(min_length=1, max_length=500)
-    location: str | None = Field(default=None, max_length=300)
-    work_type: Literal["remote", "hybrid", "onsite", "unknown"] = "unknown"
-    description: str | None = Field(default=None, max_length=10_000)
-    apply_url: str = Field(min_length=1, max_length=2000)
-
-
-class ExtractHtmlOutput(BaseModel):
-    """Probe output: up to 50 postings or an empty list (default-on-error).
-
-    ``reasoning`` is an optional free-text trace per agentic_systems.md §47
-    (Anthropic 2025: "Reasoning Models Don't Always Say What They Think" —
-    CoTs become less faithful on harder tasks, so we record what the model
-    *says* it did, labelled as such, never treated as ground truth). Cap at
-    2000 chars so a runaway trace cannot balloon the ``agent_probes`` row;
-    the field is excluded from the cache-key hash so equal structured
-    outputs still dedupe across different reasoning phrasings.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    postings: list[ExtractedPosting] = Field(default_factory=list, max_length=50)
-    reasoning: str | None = Field(default=None, max_length=2000)
-
 
 # --------------------------------------------------------------------------- #
 # classify_signal (§7.2 — signal-to-company fallback when deterministic
@@ -155,9 +101,6 @@ class RelevanceGateOutput(BaseModel):
 __all__ = (
     "ClassifySignalInput",
     "ClassifySignalOutput",
-    "ExtractHtmlInput",
-    "ExtractHtmlOutput",
-    "ExtractedPosting",
     "RelevanceGateInput",
     "RelevanceGateOutput",
 )
