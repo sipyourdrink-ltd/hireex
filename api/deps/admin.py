@@ -2,8 +2,8 @@
 
 ``require_admin`` already exists in :mod:`api.deps.auth`. This module
 adds :func:`require_ultra_admin` — a stricter gate used by the mode
-toggle and the destructive endpoints (force-delete user, drop wallet
-ledger entries).
+toggle and the destructive endpoints (force-delete user,
+bulk actions).
 
 MT-130: env is the SOLE authority for ultra-admin promotion. The DB
 column ``users.is_ultra_admin`` is a cache that mirrors env on first
@@ -46,7 +46,7 @@ async def require_ultra_admin(
     # the TARGET user with ``_real_user`` attached as the ultra-admin
     # actor. Pre-fix the gate read ``user.email`` (the target's email)
     # and rejected the operator's "Stop impersonating" click — the only
-    # way out of the swap is the operator's wallet revert via DevTools.
+    # way out of the swap is clearing the cookie by hand in DevTools.
     # ``_real_user`` is set INSIDE :func:`api.deps.auth.get_current_user`
     # from a process-controlled attribute, never user-supplied — gating
     # on its email closes the loop without a new attack surface (the

@@ -26,8 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.dependencies import get_db
 from api.deps.auth import CurrentUser, get_current_user
 from api.deps.plans import consume_cap
-from core.billing import wallet as wallet_ops
-from core.billing.pricing import PricingError, get_entry
+from core.settings_store import require_user_llm_key
 from flows.score import score_jobs
 
 logger = logging.getLogger(__name__)
@@ -69,13 +68,17 @@ async def _run_score(*, user_id: str, batch_size: int | None, one_pass: bool) ->
 async def run_score(
     tasks: BackgroundTasks,
     current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
     payload: ScoreRunRequest | None = None,
 ) -> ScoreRunResponse:
     """Kick off a one-pass score cycle for the calling user; return 202.
 
     Daily cap is enforced by ``consume_cap('score.rescore')`` (MT-08);
     cap value widens with the user's plan via ``resolve_cap_metric``.
+    Scoring runs on the caller's own OpenRouter key; without one the
+    route answers 400 before queueing any work.
     """
+    await require_user_llm_key(session, current_user.id)
     body = payload or ScoreRunRequest()
     tasks.add_task(
         _run_score,
@@ -87,7 +90,7 @@ async def run_score(
 
 
 # ---------------------------------------------------------------------------
-# MT-16: per-job-per-model rescore (the "Re-score with X (1¢)" button)
+# Per-job-per-model rescore on the caller's own provider key
 # ---------------------------------------------------------------------------
 
 
@@ -104,7 +107,6 @@ class RescoreOneResponse(BaseModel):
     accepted: bool = True
     job_id: int
     model: str
-    quoted_charged_cents: int
 
 
 @router.post(
@@ -120,23 +122,17 @@ async def rescore_one(
 ) -> RescoreOneResponse:
     """Kick off a single-job rescore against ``payload.model``.
 
-    Validates the catalog slug + wallet quote synchronously so the
-    client gets fast feedback (402 on plan-gate or InsufficientFunds);
-    the LLM call itself runs in a background task so the response
-    returns 202 promptly.
+    The call runs on the caller's own OpenRouter key; a caller without a
+    stored key gets a 400 asking them to add one in Settings. The LLM
+    call itself runs in a background task so the response returns 202
+    promptly.
     """
-    try:
-        entry = get_entry(payload.model)
-    except PricingError as exc:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            str(exc),
-        ) from exc
+    model = payload.model.strip()
+    if not model:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "model must not be empty")
 
     # MT-605: refuse a rescore against a job_id the caller has no
-    # job_scores pivot for. Otherwise a free user could trigger a
-    # paid model rescore against a competitor's private ATS-imported
-    # listing — burning the wallet on a row they never opened.
+    # job_scores pivot for.
     pivot_row = await session.execute(
         text(
             "SELECT 1 FROM job_scores WHERE user_id = :user_id AND job_id = :job_id",
@@ -149,40 +145,15 @@ async def rescore_one(
             {"error": "job_not_in_caller_pivot", "job_id": payload.job_id},
         )
 
-    try:
-        quote = await wallet_ops.quote_call(
-            session=session,
-            user_id=current_user.id,
-            model=payload.model,
-        )
-    except wallet_ops.PlanGated as exc:
-        raise HTTPException(
-            status.HTTP_402_PAYMENT_REQUIRED,
-            {"error": "plan_gated", "tier_min": entry.tier_min},
-        ) from exc
-    except wallet_ops.PlanCapExceeded as exc:
-        raise HTTPException(
-            status.HTTP_402_PAYMENT_REQUIRED,
-            {"error": "plus_pro_taster_quota"},
-        ) from exc
-
-    if not quote.affordable:
-        raise HTTPException(
-            status.HTTP_402_PAYMENT_REQUIRED,
-            {"error": "insufficient_funds", "charged_cents": quote.charged_cents},
-        )
+    await require_user_llm_key(session, current_user.id)
 
     tasks.add_task(
         _run_rescore_one,
         user_id=current_user.id,
         job_id=payload.job_id,
-        model=payload.model,
+        model=model,
     )
-    return RescoreOneResponse(
-        job_id=payload.job_id,
-        model=payload.model,
-        quoted_charged_cents=quote.charged_cents,
-    )
+    return RescoreOneResponse(job_id=payload.job_id, model=payload.model)
 
 
 async def _run_rescore_one(*, user_id: str, job_id: int, model: str) -> None:

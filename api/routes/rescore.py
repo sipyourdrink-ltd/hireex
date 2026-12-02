@@ -12,7 +12,7 @@ tenant, not the shared ``job_listings`` row.
 MT-605: the route now drops every ``payload.ids`` entry the caller has
 no ``job_scores`` pivot for. The legacy path forwarded the raw list to
 ``score_jobs``, which would happily score a competitor's ATS-imported
-listing on the caller's wallet — burning Free-tier budget on rows the
+listing on the caller's key — spending the caller's budget on rows the
 caller never opened.
 """
 
@@ -30,6 +30,7 @@ from api.deps.auth import CurrentUser, get_current_user
 from api.deps.plans import consume_cap
 from api.routes.jobs import _user_invalidate
 from api.schemas import RescoreRequest, RescoreResponse
+from core.settings_store import require_user_llm_key
 from flows.score import score_jobs
 
 logger = logging.getLogger(__name__)
@@ -121,6 +122,8 @@ async def rescore(
         ids=payload.ids,
     )
     if owned_ids:
+        # Scoring runs on the caller's own provider key only.
+        await require_user_llm_key(session, current_user.id)
         tasks.add_task(
             _run_rescore,
             owned_ids,

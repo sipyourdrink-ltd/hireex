@@ -161,7 +161,7 @@ class LemonSqueezyAdapter(PaymentProcessor):
         Translates the new ``hireex_slug`` vocabulary back into the
         legacy ``plan_or_topup`` strings the existing
         :func:`core.billing.lemonsqueezy.create_checkout_session`
-        accepts (``plus`` / ``pro`` / ``nerd_pack`` / ``topup_5`` ...).
+        accepts (``plus`` / ``pro`` / ``nerd_pack``).
         That keeps the LS payload-shape logic in one place during the
         Phase 1 migration; Phase 4 may invert this once every call
         site speaks ``hireex_slug``.
@@ -172,8 +172,7 @@ class LemonSqueezyAdapter(PaymentProcessor):
                 ``custom_data.user_id``.
             hireex_slug: Internal slug. Recognised values mirror the
                 migration seed: ``plan_plus``, ``plan_pro``,
-                ``plan_pro_29``, ``topup_5usd``, ``topup_10usd``,
-                ``topup_25usd``, ``topup_50usd``, ``nerd_pack``.
+                ``plan_pro_29``, ``nerd_pack``.
             success_url: Post-checkout success redirect.
             cancel_url: Post-checkout cancel redirect (LS does not
                 expose a separate cancel hook; kept on the API for
@@ -449,10 +448,6 @@ _HIREEX_TO_LEGACY: dict[str, str] = {
     "plan_pro": "pro",
     "plan_pro_29": "pro",
     "nerd_pack": "nerd_pack",
-    "topup_5usd": "topup_5",
-    "topup_10usd": "topup_10",
-    "topup_25usd": "topup_25",
-    "topup_50usd": "topup_50",
 }
 
 _LEGACY_TO_HIREEX: dict[str, str] = {v: k for k, v in _HIREEX_TO_LEGACY.items()}

@@ -6,6 +6,7 @@ Merchant of Record; the public surface mirrors a Stripe-style client so
 another provider can slot in later without a rebuild:
 
     create_checkout_session(user, plan_or_topup, return_url) -> URL
+        (plan slugs and the nerd_pack add-on only)
     create_portal_session(user, return_url) -> URL
     verify_webhook(body_bytes, sig_header) -> bool
     process_event(event_dict, session) -> dict
@@ -18,10 +19,10 @@ inside :func:`process_event` on the LS payload's
 * ``"subscription"`` (this ticket) — flips ``users.plan`` /
   ``plan_started_at`` / ``plan_renews_at`` and writes a
   ``subscription_snapshots`` row.
-* ``"wallet_topup"`` (MT-16 owns the wallet primitives) — delegates to
-  ``core.billing.wallet.topup`` if importable, else writes the error
-  to ``webhook_inbox.error`` and leaves the row unprocessed for the
-  reconcile sweep to pick up after MT-16 ships.
+* ``"nerd_pack"`` — toggles the standalone add-on entitlement.
+
+There are no wallet top-up products: LLM usage runs on each user's own
+provider key and is never resold.
 
 Reconcile cron (``reconcile_active_subscriptions``) is a scaffold for
 MT-13 — it walks LS's ``/v1/subscriptions?filter[status]=active`` and
@@ -43,7 +44,7 @@ from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
-from core.billing.plans import DEFAULT_PLANS, Plan
+from core.billing.plans import Plan
 from core.config import BillingSettings, get_settings
 from core.db.models import (
     InvoiceSnapshot,
@@ -51,10 +52,8 @@ from core.db.models import (
     User,
 )
 
-# Cycle length used when seeding ``monthly_credit_resets_at`` on a fresh
-# subscription. Mirrors :data:`core.maintenance.monthly_credit._CYCLE_DAYS`
-# — keeping the two in lock-step is required so the refill cron picks up
-# the row at the right cadence.
+# Cycle length used to estimate ``plan_started_at`` from ``renews_at``
+# when a payload omits ``created_at``.
 _CYCLE_DAYS_DEFAULT: int = 30
 
 logger = logging.getLogger(__name__)
@@ -80,20 +79,6 @@ def _variant_for_plan(plan: str, cfg: BillingSettings) -> str | None:
         "plus": cfg.plus_variant_id,
         "pro": cfg.pro_variant_id,
     }.get(plan)
-
-
-def _variant_for_topup(amount_usd: int, cfg: BillingSettings) -> str | None:
-    """Map a top-up dollar amount to the LS variant id.
-
-    MT-25 Lever 3: $50 tier added; $5 is still accessible via custom
-    amount input but no longer a default preset in the drawer.
-    """
-    return {
-        5: cfg.topup_5_variant_id,
-        10: cfg.topup_10_variant_id,
-        25: cfg.topup_25_variant_id,
-        50: cfg.topup_50_variant_id,
-    }.get(amount_usd)
 
 
 def _ls_headers(cfg: BillingSettings) -> dict[str, str]:
@@ -205,7 +190,7 @@ def verify_webhook(
     freshness check on top of HMAC: a captured webhook + sig pair
     older than ``max_age_seconds`` is rejected so a stolen historic
     capture (proxy log, Sentry payload, leaked logpush bucket) cannot
-    be replayed weeks later for free wallet credits.
+    be replayed weeks later for a repeated plan change.
 
     Args:
         body_bytes: The exact request body bytes — *not* the JSON-decoded
@@ -304,8 +289,8 @@ async def create_checkout_session(
             the LS checkout form; ``user.id`` rides along in
             ``custom_data`` so the webhook can resolve back without a
             second LS round-trip.
-        plan_or_topup: Either a plan slug (``"plus"`` / ``"pro"``) or a
-            top-up token (``"topup_5"`` / ``"topup_10"`` / ``"topup_25"``).
+        plan_or_topup: A plan slug (``"plus"`` / ``"pro"``) or
+            ``"nerd_pack"``. The parameter keeps its historical name.
         return_url: Optional override for the post-checkout redirect.
             Falls back to ``settings.billing.checkout_success_url``.
 
@@ -314,7 +299,7 @@ async def create_checkout_session(
         ``window.location.assign`` to it.
 
     Raises:
-        ValueError: Unknown plan/top-up token, or missing variant id.
+        ValueError: Unknown plan token, or missing variant id.
         httpx.HTTPStatusError: LS API returned a non-2xx response.
     """
     cfg = _settings()
@@ -329,17 +314,8 @@ async def create_checkout_session(
         # entitlement column without touching the user's base plan.
         kind = "nerd_pack"
         variant_id = cfg.nerd_pack_variant_id or None
-    elif plan_or_topup.startswith("topup_"):
-        kind = "wallet_topup"
-        try:
-            amount = int(plan_or_topup.split("_", 1)[1])
-        except (ValueError, IndexError) as exc:
-            raise ValueError(
-                f"Bad top-up token: {plan_or_topup!r}",
-            ) from exc
-        variant_id = _variant_for_topup(amount, cfg)
     else:
-        raise ValueError(f"Unsupported plan/top-up: {plan_or_topup!r}")
+        raise ValueError(f"Unsupported plan: {plan_or_topup!r}")
 
     if not variant_id:
         raise ValueError(
@@ -490,9 +466,8 @@ _SUBSCRIPTION_EVENTS = frozenset(
 def _custom_kind(event: dict[str, Any]) -> str:
     """Pull the ``meta.custom_data.kind`` flag from an LS event payload.
 
-    Returns ``"subscription"`` by default for ``subscription_*`` events
-    so old payloads without ``custom_data`` (LS dashboard-triggered)
-    don't fall through the wallet branch.
+    Returns ``"subscription"`` by default so payloads without
+    ``custom_data`` (LS dashboard-triggered) are treated as plan events.
     """
     meta = event.get("meta") or {}
     custom = meta.get("custom_data") or {}
@@ -512,120 +487,6 @@ def _user_id_from_event(event: dict[str, Any]) -> UUID | None:
         return None
 
 
-async def _load_paused_snapshot_for_sub(
-    session: AsyncSession,
-    *,
-    user_id: UUID,
-    sub_id: str | None,
-) -> dict[str, Any] | None:
-    """Return the most recent ``subscription_paused`` snapshot for ``sub_id``.
-
-    MT-889: powers the resume-from-pause guard in
-    :func:`_apply_subscription_attrs`. The latest paused snapshot for
-    the same external sub id carries the pre-pause monthly credit
-    state in ``metadata_json``; the caller restores it to dodge the
-    fresh-cycle reseed that double-credits the user.
-
-    Returns ``None`` when no paused snapshot exists for the sub id —
-    a true Plus → Pro upgrade or a first-ever subscription event will
-    fall through this lookup and the standard reseed path runs.
-    """
-    if sub_id is None:
-        return None
-    try:
-        rows = await session.execute(
-            select(SubscriptionSnapshot)
-            .where(SubscriptionSnapshot.user_id == user_id)
-            .where(SubscriptionSnapshot.external_subscription_id == sub_id)
-            .where(SubscriptionSnapshot.status == "paused")
-            .order_by(SubscriptionSnapshot.captured_at.desc())
-            .limit(1),
-        )
-        snapshot = rows.scalar_one_or_none()
-    except Exception:
-        # MT-889: defensive — a stale schema / migration drift / sqlite
-        # test fixture without the snapshot table falls through to "no
-        # snapshot" so the resume flow stays operational. The caller
-        # treats absence as a true plan transition (the historical
-        # behaviour) which leaks at most one extra credit on the very
-        # first resume after this fix lands; nothing worse than today.
-        logger.exception(
-            "billing.resume.snapshot_lookup_failed user_id=%s sub_id=%s",
-            user_id,
-            sub_id,
-        )
-        return None
-    if snapshot is None:
-        return None
-    meta = snapshot.metadata_json or {}
-    if not isinstance(meta, dict):
-        return None
-    return meta
-
-
-async def _restore_paused_credit_snapshot(
-    user: User,
-    *,
-    session: AsyncSession,
-    sub_id: str,
-    period_end: datetime | None,
-) -> bool:
-    """Restore the snapshotted monthly_credit on a ``subscription_resumed`` event.
-
-    MT-889: looks up the latest paused snapshot for ``sub_id`` and, if
-    present, restores ``user.monthly_credit_cents`` and
-    ``user.monthly_credit_resets_at`` from its ``metadata_json``. The
-    caller short-circuits the fresh-cycle reseed when this returns
-    ``True`` so a pause-to-resume cycle does not double-credit the user.
-
-    Args:
-        user: The :class:`~core.db.models.User` instance being mutated.
-        session: Active :class:`AsyncSession` (caller owns commit).
-        sub_id: External subscription id LS sent on the resumed event.
-        period_end: Cycle anchor LS supplied for fall-back use when the
-            snapshot did not capture ``paused_monthly_credit_resets_at``.
-
-    Returns:
-        ``True`` when the snapshot drove the restore; ``False`` when no
-        paused snapshot exists for the sub id (the caller falls through
-        to the legacy reseed branch).
-    """
-    from datetime import UTC, datetime as _dt, timedelta
-
-    paused_meta = await _load_paused_snapshot_for_sub(
-        session,
-        user_id=user.id,
-        sub_id=sub_id,
-    )
-    if paused_meta is None:
-        return False
-    snap_credit = paused_meta.get("paused_monthly_credit_cents")
-    snap_resets = paused_meta.get("paused_monthly_credit_resets_at")
-    if not isinstance(snap_credit, int) or snap_credit < 0:
-        return False
-    user.monthly_credit_cents = snap_credit
-    if isinstance(snap_resets, str) and snap_resets:
-        parsed = _parse_ts(snap_resets)
-        if parsed is not None:
-            user.monthly_credit_resets_at = parsed
-    elif user.monthly_credit_resets_at is None:
-        # Snapshot did not capture the cycle anchor — fall back to the
-        # LS-supplied period_end so the refill cron can still fire on
-        # the next boundary instead of stalling on NULL.
-        user.monthly_credit_resets_at = (
-            period_end or _dt.now(UTC) + timedelta(days=_CYCLE_DAYS_DEFAULT)
-        )
-    logger.info(
-        "billing.resume.credit_restored user_id=%s sub_id=%s "
-        "credit=%s resets=%s",
-        user.id,
-        sub_id,
-        user.monthly_credit_cents,
-        user.monthly_credit_resets_at,
-    )
-    return True
-
-
 async def _apply_subscription_attrs(
     user: User,
     attrs: dict[str, Any],
@@ -641,25 +502,11 @@ async def _apply_subscription_attrs(
     HireEx plan slug — any non-active status (``cancelled`` / ``unpaid``
     / ``expired``) flips the user back to ``free``.
 
-    On a Plan transition (free → plus, plus → pro, etc.) we also reset
-    the monthly-credit window: ``monthly_credit_cents`` is set to the
-    new plan's allowance and ``monthly_credit_resets_at`` is anchored to
-    ``period_end`` (or ``now + 30d`` when LS did not send ``ends_at``).
-    Without this seed the credit stays at $0 until the hourly refill
-    cron fires, and the cron requires ``monthly_credit_resets_at`` to be
-    non-NULL — i.e. without this fix a brand-new Plus user gets $0 of
-    included credit forever.
-
-    MT-889: ``event_name`` and ``session`` are optional so legacy
-    callers that thread the helper without the resume context still
-    work; when both are supplied AND ``event_name == "subscription_resumed"``
-    we look up the latest paused snapshot for the same ``sub_id`` and
-    restore the snapshotted ``monthly_credit_cents`` /
-    ``monthly_credit_resets_at`` instead of seeding a fresh cycle.
-    Without this guard the pause→resume path double-credits the user
-    by the full plan allowance.
+    ``event_name`` and ``session`` are accepted for call-site
+    compatibility and are not used.
     """
-    from datetime import UTC, datetime as _dt, timedelta
+    del event_name, session
+    from datetime import UTC, datetime as _dt
 
     status = str(attrs.get("status") or "").lower()
     variant_name = str(
@@ -667,8 +514,7 @@ async def _apply_subscription_attrs(
     ).lower()
     # MT-73: ``renews_at`` is the NEXT renewal (≈ now+30 d on a fresh
     # monthly sub) — using it for ``period_start`` stamps a future
-    # ``plan_started_at`` and the taster-decay helper falls into the
-    # negative-index trap (``decay[-1] == decay[2] == cycle-3 cliff``).
+    # ``plan_started_at``.
     # ``created_at`` is the canonical subscription-start timestamp; fall
     # back to ``updated_at`` for legacy fixtures that omit it, then
     # ``renews_at - 30d`` as the last-resort guess.
@@ -689,7 +535,7 @@ async def _apply_subscription_attrs(
     # MT-521: ``paused`` is NOT a paid state. LS does not collect during
     # pause, so keeping a user on Plus/Pro for the pause duration (up to
     # 12 months on the LS default) is free paid service. Drop to Free,
-    # zero the monthly credit + OR cap, but PRESERVE
+    # but PRESERVE
     # ``billing_subscription_id`` so ``subscription_resumed`` (status=
     # ``active``) re-applies the variant via this same branch.
     if status in {"active", "on_trial"}:
@@ -719,13 +565,10 @@ async def _apply_subscription_attrs(
                 sub_id,
             )
             return user.plan, period_start, period_end
-        previous_plan = user.plan
         user.plan = plan
         user.billing_subscription_id = sub_id or user.billing_subscription_id
-        # MT-73: never let a future ``plan_started_at`` land — would push
-        # the taster-decay helper into the cycle-3 cliff for the entire
-        # first month. A corrupt LS payload (clock skew, replayed event)
-        # is clamped to ``now()`` so the user lives in cycle-1.
+        # MT-73: never let a future ``plan_started_at`` land. A corrupt
+        # LS payload (clock skew, replayed event) is clamped to ``now()``.
         candidate_start = period_start or user.plan_started_at
         if candidate_start is not None:
             now_utc = _dt.now(UTC)
@@ -739,50 +582,9 @@ async def _apply_subscription_attrs(
                 candidate_start = now_utc
         user.plan_started_at = candidate_start
         user.plan_renews_at = period_end
-        # MT-889: resume-from-pause guard. The pause path's "demote to
-        # Free + zero credit" pattern (MT-521) makes a resume look like
-        # a brand-new plan transition — without this guard, both gates
-        # below trip, the user gets a fresh full credit grant, and a
-        # benign LS card-decline retry burns a free cycle of LLM spend.
-        # The helper restores the snapshotted balance and short-circuits
-        # the reseed branch.
-        restored_from_pause = False
-        if (
-            event_name == "subscription_resumed"
-            and session is not None
-            and sub_id is not None
-        ):
-            restored_from_pause = await _restore_paused_credit_snapshot(
-                user,
-                session=session,
-                sub_id=sub_id,
-                period_end=period_end,
-            )
-
-        # Seed monthly credit on a true plan transition (or first-ever
-        # paid sub for a user whose ``monthly_credit_resets_at`` is NULL).
-        # Same-plan re-applies (e.g. ``subscription_updated`` carrying the
-        # same variant) MUST NOT clobber a partially-spent credit balance,
-        # so we only refresh on a genuine plan change.
-        # MT-889: ``restored_from_pause`` short-circuits the reseed so a
-        # pause→resume cycle does not double-credit the user.
-        if not restored_from_pause and (
-            previous_plan != plan or user.monthly_credit_resets_at is None
-        ):
-            entry = DEFAULT_PLANS.get(plan)
-            if entry is not None:
-                user.monthly_credit_cents = int(entry.monthly_credit_cents)
-                user.monthly_credit_resets_at = period_end or _dt.now(UTC) + timedelta(
-                    days=_CYCLE_DAYS_DEFAULT
-                )
-                # Reset the per-cycle Pro-tasters counter on every cycle
-                # boundary. Plus → Pro upgrade also benefits from a clean
-                # zero so the new plan starts fresh.
-                user.pro_taster_quota_used_in_cycle = 0
     else:
         # cancelled / expired / unpaid / paused → drop to Free. The
-        # helper handles the MT-521 sub_id-preservation contract and the
-        # MT-889 paused-credit snapshot capture.
+        # helper handles the MT-521 sub_id-preservation contract.
         plan = _apply_inactive_subscription_attrs(user, status)
     return plan, period_start, period_end
 
@@ -790,12 +592,9 @@ async def _apply_subscription_attrs(
 def _apply_inactive_subscription_attrs(user: User, status: str) -> str:
     """Mutate ``user`` for an inactive LS subscription status.
 
-    MT-521 + MT-889: covers ``paused`` / ``cancelled`` / ``expired`` /
-    ``unpaid``. ``paused`` preserves ``billing_subscription_id`` (so the
-    resume event can re-apply the prior variant) and stashes the
-    pre-pause monthly credit on the user instance — the caller persists
-    that into ``SubscriptionSnapshot.metadata_json`` so the resume
-    handler can restore the balance instead of double-granting.
+    MT-521: covers ``paused`` / ``cancelled`` / ``expired`` /
+    ``unpaid``. ``paused`` preserves ``billing_subscription_id`` so the
+    resume event can re-apply the prior variant.
 
     Args:
         user: The :class:`~core.db.models.User` instance to mutate.
@@ -807,29 +606,10 @@ def _apply_inactive_subscription_attrs(user: User, status: str) -> str:
         statuses.
     """
     plan = Plan.FREE.value
-    if status == "paused":
-        resets_iso: str | None = None
-        if user.monthly_credit_resets_at is not None:
-            try:
-                resets_iso = user.monthly_credit_resets_at.isoformat()
-            except (AttributeError, TypeError):
-                resets_iso = None
-        user.__dict__["_paused_credit_snapshot"] = {
-            "paused_monthly_credit_cents": int(user.monthly_credit_cents or 0),
-            "paused_monthly_credit_resets_at": resets_iso,
-            "paused_plan": user.plan,
-        }
     user.plan = plan
     if status != "paused":
         user.billing_subscription_id = None
     user.plan_renews_at = None
-    user.monthly_credit_cents = 0
-    user.monthly_credit_resets_at = None
-    user.pro_taster_quota_used_in_cycle = 0
-    # MT-85: zero the in-memory OR cap so the downstream
-    # ``_sync_or_limit_for_event`` PATCH writes 0, not the previous
-    # tier's wallet+monthly product.
-    user.openrouter_limit_cents = 0
     return plan
 
 
@@ -958,29 +738,12 @@ async def _handle_subscription_event(
         session=session,
     )
 
-    # MT-885: log when a user is dropped to Free so the operator can spot
-    # any lingering BYOK key in user_settings.openrouter_api_key.
-    if plan == "free":
-        logger.warning(
-            "byok.deactivated_pending_cleanup user_id=%s event=%s "
-            "— check user_settings.openrouter_api_key for stale BYOK",
-            str(user.id),
-            event_name_lc or "unknown",
-        )
-
     status_raw = str(
         attrs.get("status") or event_name_lc or "",
     )
     cancel_at_period_end = bool(attrs.get("cancelled"))
 
-    # MT-889: persist the pre-pause monthly credit snapshot into the
-    # paused SubscriptionSnapshot's metadata_json. The resume handler
-    # reads it back via :func:`_load_paused_snapshot_for_sub` to skip
-    # the double-credit reseed and restore the user's prior balance.
     metadata_json: dict[str, Any] = {"event_name": event_name_lc or None}
-    paused_snapshot = user.__dict__.pop("_paused_credit_snapshot", None)
-    if paused_snapshot is not None and isinstance(paused_snapshot, dict):
-        metadata_json.update(paused_snapshot)
 
     snapshot = SubscriptionSnapshot(
         user_id=user.id,
@@ -998,44 +761,6 @@ async def _handle_subscription_event(
     )
     session.add(snapshot)
     await session.flush()
-
-    # MT-85: ``subscription_cancelled`` is the user's explicit opt-out —
-    # revoke the OR sub-key entirely, not just patch its limit to $0.
-    # The lazy provision path in :func:`api.deps.auth.get_current_user`
-    # re-mints a fresh key on next login if they ever come back. We do
-    # NOT revoke on ``subscription_expired`` / ``payment_failed`` because
-    # those are recoverable (auto-resume on next charge) and revoking
-    # would force a re-provision cycle on every billing hiccup.
-    event_name = str((event.get("meta") or {}).get("event_name") or "")
-    if event_name == "subscription_cancelled" and user.openrouter_key_hash:
-        try:
-            from core.billing.openrouter import (
-                OpenRouterManagementError,
-                revoke_key,
-            )
-
-            await revoke_key(user.openrouter_key_hash)
-            await session.execute(
-                text(
-                    "UPDATE users "
-                    "   SET openrouter_key_hash = NULL, "
-                    "       openrouter_key_id = NULL, "
-                    "       openrouter_limit_cents = 0 "
-                    " WHERE id = :uid",
-                ),
-                {"uid": str(user.id)},
-            )
-        except OpenRouterManagementError:
-            logger.warning(
-                "billing.cancel.or_revoke_failed user_id=%s — daily "
-                "reconcile sweep will retry",
-                user.id,
-            )
-        except Exception:
-            logger.exception(
-                "billing.cancel.or_revoke_unexpected user_id=%s",
-                user.id,
-            )
 
     # MT-570: drop the dispatch plan-cache so the next RQ enqueue lands
     # on the right priority queue. Without this the user sits on the
@@ -1071,9 +796,8 @@ async def _capture_billing_customer_id(
     """Idempotent first-write of ``users.billing_customer_id`` from LS attrs.
 
     MT-71: every LS event carries the customer id, but only the
-    subscription handler used to copy it. Wallet-only top-ups left the
-    field NULL forever — the portal route 409s and the UI hides the
-    "Manage billing" button. This helper writes the id on first non-null
+    subscription handler used to copy it. This helper writes the id on
+    first non-null
     LS payload and never overwrites (LS occasionally rotates customer
     ids on chain-of-custody operations; the original wins).
     """
@@ -1106,10 +830,6 @@ async def _handle_order_event(
       record an ``invoice_snapshots`` row; the heavy lifting (plan flip)
       happens on the paired ``subscription_created`` event so this
       handler is a no-op on the user row.
-    * ``kind == 'wallet_topup'`` — delegate to
-      :func:`core.billing.wallet.topup` (MT-16). Until MT-16 lands the
-      module won't import; we raise so the inbox row stays unprocessed
-      and the reconcile sweep retries after MT-16 ships.
 
     Returns:
         ``{"kind": ..., "invoice_id": ...}`` summary.
@@ -1129,27 +849,11 @@ async def _handle_order_event(
     status = str(attrs.get("status") or "paid")
     invoice_url = attrs.get("urls", {}).get("receipt")
 
-    # MT-71: capture LS customer id on the wallet-only path so the
-    # "Manage billing" button works for users whose first LS purchase
-    # was a top-up (no subscription event ever fires for them). The
-    # subscription handler still owns the same write for the sub flow;
-    # we copy the value once and never overwrite a non-null id (LS
+    # MT-71: capture LS customer id; never overwrite a non-null id (LS
     # occasionally rewrites customer ids on chain-of-custody ops).
     await _capture_billing_customer_id(session, user_id, attrs)
 
-    if kind == "wallet_topup":
-        # MT-16 ships ``core.billing.wallet`` with this very ticket;
-        # the import is now a hard dep, not a try/except scaffold.
-        from core.billing import wallet as _wallet
-
-        await _wallet.topup(
-            session=session,
-            user_id=user_id,
-            amount_cents=net_cents,
-            external_order_id=order_id,
-        )
-
-    # Both kinds get an invoice snapshot for finance audit.
+    # Every order gets an invoice snapshot for finance audit.
     snapshot = InvoiceSnapshot(
         user_id=user_id,
         external_invoice_id=order_id,
@@ -1288,59 +992,6 @@ async def _handle_subscription_expired(
     return await _handle_subscription_event(event, session)
 
 
-async def _sync_or_limit_for_user(
-    session: AsyncSession,
-    user_id: UUID,
-) -> None:
-    """MT-79 belt-and-braces — push user's new OR cap from inside the handler.
-
-    Resolves the user's runtime row (post-refund mutations applied) and
-    delegates to :func:`core.billing.cost_guard.sync_user_or_limit`. Best
-    effort: any failure is logged and swallowed, mirroring the behaviour
-    of the route-level guard so a transient OR Management API outage
-    does not roll back the refund DB writes.
-    """
-    from types import SimpleNamespace
-
-    try:
-        from core.billing.cost_guard import (
-            sync_user_or_limit,
-        )
-    except ImportError:
-        return
-
-    row = (
-        (
-            await session.execute(
-                text(
-                    "SELECT id, plan, wallet_balance_cents, "
-                    "       monthly_credit_cents, openrouter_key_hash "
-                    "  FROM users WHERE id = :uid",
-                ),
-                {"uid": str(user_id)},
-            )
-        )
-        .mappings()
-        .first()
-    )
-    if row is None:
-        return
-    user_view = SimpleNamespace(
-        id=str(row["id"]),
-        plan=row["plan"],
-        wallet_balance_cents=int(row["wallet_balance_cents"] or 0),
-        monthly_credit_cents=int(row["monthly_credit_cents"] or 0),
-        openrouter_key_hash=row["openrouter_key_hash"],
-    )
-    try:
-        await sync_user_or_limit(session, user_view, on_failure="warn")
-    except Exception:
-        logger.exception(
-            "billing.refund.or_limit_sync_failed user_id=%s",
-            user_id,
-        )
-
-
 async def _handle_refund_event(
     event: dict[str, Any],
     session: AsyncSession,
@@ -1352,9 +1003,7 @@ async def _handle_refund_event(
        ``amount_paid_cents`` so finance reports see the reversal.
     2. For a **subscription** refund — drop the user to Free (they got
        their money back; they lose the plan).
-    3. For a **wallet_topup** refund — debit the wallet ledger via the
-       MT-16 ``wallet.debit`` primitive if available; otherwise log and
-       leave for the reconcile sweep.
+    3. For a **nerd_pack** refund — revoke the add-on entitlement.
 
     LS sends a refund event with the same payload shape as the original
     order/invoice; ``status`` will be ``"refunded"``.
@@ -1425,67 +1074,13 @@ async def _handle_refund_event(
             user.plan = "free"
             user.billing_subscription_id = None
             user.plan_renews_at = None
-            user.monthly_credit_cents = 0
-            user.monthly_credit_resets_at = None
-            user.pro_taster_quota_used_in_cycle = 0
             logger.warning(
                 "billing.refund.plan_revoked user_id=%s event=%s",
                 user_id,
                 event_name,
             )
-            # MT-885: operator signal to triage stale BYOK.
-            logger.warning(
-                "byok.deactivated_pending_cleanup user_id=%s event=%s "
-                "— check user_settings.openrouter_api_key for stale BYOK",
-                str(user_id),
-                event_name,
-            )
             result["plan"] = "free"
 
-    elif kind == "wallet_topup":
-        # MT-72: only ImportError is a "best-effort" skip (test env where
-        # the wallet module is mocked out); AttributeError must propagate
-        # so a missing primitive becomes a 500 + inbox.error visible to
-        # operators rather than a silent profit hole.
-        try:
-            from core.billing import wallet as _wallet
-        except ImportError:
-            logger.warning(
-                "billing.refund.wallet_debit_skipped user_id=%s "
-                "amount=%d reason=wallet_module_unavailable",
-                user_id,
-                net_cents,
-            )
-            result["wallet_debited"] = None
-        else:
-            debit_fn = getattr(_wallet, "debit", None)
-            if debit_fn is None:
-                # Test seam — unit tests monkeypatch debit out of the
-                # module. Production cannot hit this branch since
-                # wallet.debit is now a hard dep (MT-72).
-                logger.warning(
-                    "billing.refund.wallet_debit_skipped user_id=%s "
-                    "amount=%d reason=debit_unavailable",
-                    user_id,
-                    net_cents,
-                )
-                result["wallet_debited"] = None
-            else:
-                await debit_fn(
-                    session=session,
-                    user_id=user_id,
-                    amount_cents=net_cents,
-                    ref_table="invoice_snapshots",
-                    ref_id=ref_id,
-                    reason=f"refund:{event_name}:{ref_id}",
-                )
-                result["wallet_debited"] = net_cents
-
-    # MT-79: belt-and-braces — sync the OR sub-key cap directly from
-    # the refund handler. The route's ``_sync_or_limit_for_event`` is
-    # the primary path (now whitelists refunds), but a future regression
-    # on the whitelist must not leave the user over-capped.
-    await _sync_or_limit_for_user(session, user_id)
 
     logger.info("billing.refund.processed %s", result)
     return result

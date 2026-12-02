@@ -1531,14 +1531,6 @@ async def session(
         )
         caps_remaining[base] = max(0, cap - used)
 
-    # MT-16: Plus → Pro tasters remaining (10/cycle by default). ``None``
-    # for Free (no Pro access) / Pro (no cap applies).
-    pro_taster_remaining: int | None = None
-    if current_user.plan == "plus":
-        cfg = settings.billing
-        used = int(getattr(current_user, "pro_taster_quota_used_in_cycle", 0) or 0)
-        pro_taster_remaining = max(0, cfg.plus_pro_taster_quota - used)
-
     # MT-51: Nerd Pack entitlement. The flag is true iff the user has
     # the column set AND the subscription window is open (NULL =
     # active until cancelled). Admins do NOT need the column flipped —
@@ -1579,16 +1571,6 @@ async def session(
         # "Manage billing" portal button without leaking the LS
         # customer id itself to the browser.
         "has_billing_customer": bool(current_user.billing_customer_id),
-        # MT-16: wallet fields for the header pill + model picker
-        # affordability gate. Defaults are zero so older clients
-        # without the column still render a sane "$0.00".
-        "wallet_balance_cents": int(
-            getattr(current_user, "wallet_balance_cents", 0) or 0,
-        ),
-        "monthly_credit_cents": int(
-            getattr(current_user, "monthly_credit_cents", 0) or 0,
-        ),
-        "pro_taster_remaining": pro_taster_remaining,
         # MT-524: dunning grace breadcrumb. Non-NULL ⇒ the user's last
         # renewal charge declined and LS is in its retry window. The
         # frontend renders a banner on /account / (main)/layout.tsx

@@ -9,9 +9,6 @@ Endpoints:
 * ``POST   /admin/users/{uid}/magic-link``      — re-trigger GoTrue OTP.
 * ``POST   /admin/users/{uid}/nerd-pack``       — grant/revoke Nerd Pack
   addon (MT-979).
-* ``POST   /admin/users/{uid}/reset-wallet``    — zero balance + ledger row.
-* ``POST   /admin/users/{uid}/wallet``          — credit (top-up) wallet.
-* ``POST   /admin/users/{uid}/refresh-or-key``  — force-rotate OR key.
 * ``POST   /admin/users/{uid}/revoke-sessions`` — kill every active JWT
   for the user (MT-21 admin "force-logout" surface).
 * ``DELETE /admin/users/{uid}``                 — soft-delete (RGDP).
@@ -23,8 +20,8 @@ Endpoints:
 * ``POST   /admin/users/impersonate/clear``     — delete impersonation cookie
   + audit row (MT-43).
 
-The destructive paths (DELETE + reset-wallet + wallet credit + plan flip
-+ revoke-sessions + bulk + restore) live behind
+The destructive paths (DELETE + plan flip + revoke-sessions + bulk +
+restore) live behind
 :func:`api.deps.admin.require_ultra_admin`. Every mutation writes an
 ``admin_audit`` row.
 
@@ -34,8 +31,8 @@ MT-810 audit additions:
   ``TEXT``, ``UUID``, ``JSONB``) so the asyncpg-side ``:p::type``
   shorthand collision with SQLAlchemy's ``:`` parser cannot recur.
 * List query exposes ``total_count`` (cheap COUNT in a parallel CTE),
-  ``has_more``, and supports ``sort=created_at|last_active|spend|
-  agent_runs|email`` × ``dir=asc|desc``.
+  ``has_more``, and supports ``sort=created_at|last_active|
+  agent_runs|email|plan`` × ``dir=asc|desc``.
 * Filters: ``is_admin``, ``is_ultra_admin``, ``has_nerd_pack``,
   ``signed_up_after``, ``plan_started_at_after``, ``include_deleted``.
 * List & detail expose ``last_score_at``, ``last_ingest_at``,
@@ -54,7 +51,6 @@ from uuid import UUID
 from fastapi import (
     APIRouter,
     Depends,
-    Header,
     HTTPException,
     Query,
     Request,
@@ -90,7 +86,7 @@ router = APIRouter(prefix="/users", tags=["admin", "users"])
 # ----------------------------------------------------------------------------
 _VALID_PLANS: frozenset[str] = frozenset({"free", "plus", "pro"})
 _VALID_SORT: frozenset[str] = frozenset(
-    {"created_at", "last_active", "spend", "agent_runs", "email", "plan"},
+    {"created_at", "last_active", "agent_runs", "email", "plan"},
 )
 _VALID_DIR: frozenset[str] = frozenset({"asc", "desc"})
 
@@ -100,7 +96,6 @@ _VALID_DIR: frozenset[str] = frozenset({"asc", "desc"})
 _SORT_COLUMN: dict[str, str] = {
     "created_at": "page.created_at",
     "last_active": "page.last_active_at",
-    "spend": "spend.total_spend_cents",
     "agent_runs": "runs.agent_runs_7d",
     "email": "page.email",
     "plan": "page.plan",
@@ -110,8 +105,8 @@ _SORT_COLUMN: dict[str, str] = {
 # MT-200 / MT-810: replaced two correlated scalar subqueries with LATERAL
 # joins applied AFTER ``LIMIT`` so each aggregate runs only for the page
 # slice (default 50 rows). The per-aggregate ``LATERAL`` subselect keeps
-# the index-driven plan (``idx_model_calls_user_created``,
-# ``idx_agent_runs_user_created``) and Postgres aggregates straight off
+# the index-driven plan (``idx_agent_runs_user_created``) and Postgres
+# aggregates straight off
 # the index without re-scanning the lifetime of every user.
 #
 # MT-810: SQL is now composed with placeholder ``{order_by}`` for the
@@ -154,8 +149,6 @@ page AS (
            b.created_at,
            b.last_active_at,
            b.deleted_at,
-           b.wallet_balance_cents,
-           b.monthly_credit_cents,
            b.billing_customer_id,
            b.plan_started_at
       FROM base b
@@ -170,22 +163,14 @@ SELECT page.id::text                                AS id,
        page.created_at,
        page.last_active_at,
        page.deleted_at,
-       page.wallet_balance_cents,
-       page.monthly_credit_cents,
        page.billing_customer_id,
        page.plan_started_at,
-       COALESCE(spend.total_spend_cents, 0)         AS total_spend_cents,
        COALESCE(runs.agent_runs_7d, 0)              AS agent_runs_7d,
        COALESCE(failed.failed_jobs_24h, 0)          AS failed_jobs_24h,
        last_score.last_score_at                     AS last_score_at,
        last_ingest.last_ingest_at                   AS last_ingest_at,
        (SELECT total_count FROM total)              AS total_count
   FROM page
-  LEFT JOIN LATERAL (
-        SELECT SUM(cost_cents_charged)::bigint AS total_spend_cents
-          FROM model_calls
-         WHERE model_calls.user_id = page.id
-       ) AS spend ON TRUE
   LEFT JOIN LATERAL (
         SELECT COUNT(*)::int AS agent_runs_7d
           FROM agent_runs
@@ -317,7 +302,7 @@ async def users_list(
     signed_up_after: Annotated[datetime | None, Query()] = None,
     plan_started_at_after: Annotated[datetime | None, Query()] = None,
     sort: Annotated[
-        Literal["created_at", "last_active", "spend", "agent_runs", "email", "plan"],
+        Literal["created_at", "last_active", "agent_runs", "email", "plan"],
         Query(),
     ] = "created_at",
     dir: Annotated[Literal["asc", "desc"], Query()] = "desc",
@@ -401,7 +386,7 @@ async def users_list(
                 ).bindparams(**filter_binds),
             )
             total_count = int(count_result.scalar() or 0)
-    # MT-27: privacy-sensitive aggregate (wallet + spend per user) — log
+    # MT-27: privacy-sensitive aggregate (per-user activity) — log
     # WHO browsed the directory and WITH WHAT FILTERS. Dashboard polls
     # ~30s while open → ~120 audit rows / hour / open admin tab. Cheap.
     # MT-624: pass actor_email so the audit row outlives the actor row.
@@ -455,7 +440,7 @@ async def users_export_csv(
     signed_up_after: Annotated[datetime | None, Query()] = None,
     plan_started_at_after: Annotated[datetime | None, Query()] = None,
     sort: Annotated[
-        Literal["created_at", "last_active", "spend", "agent_runs", "email", "plan"],
+        Literal["created_at", "last_active", "agent_runs", "email", "plan"],
         Query(),
     ] = "created_at",
     dir: Annotated[Literal["asc", "desc"], Query()] = "desc",
@@ -491,7 +476,7 @@ async def users_export_csv(
     )
     raw = result.mappings().all()
     rows = [_row_to_dict(r) for r in raw]
-    # MT-625: bulk export of PII + wallet — paper trail required.
+    # MT-625: bulk export of PII — paper trail required.
     await write_audit(
         session,
         actor_user_id=str(actor.id),
@@ -529,11 +514,8 @@ async def users_export_csv(
             "created_at",
             "last_active_at",
             "deleted_at",
-            "wallet_balance_cents",
-            "monthly_credit_cents",
             "billing_customer_id",
             "plan_started_at",
-            "total_spend_cents",
             "agent_runs_7d",
             "failed_jobs_24h",
             "last_score_at",
@@ -611,10 +593,8 @@ async def users_get(
     """Return the full user detail panel (MT-810).
 
     Surfaces everything the list endpoint hides on a per-row click — the
-    target's plan history, billing handles, OR sub-key handle, last
-    ingest/score timestamps, recent failed jobs, lifetime topup, and
-    the most recent 10 wallet ledger rows so support can answer
-    "where did this charge come from?" without a DB shell.
+    target's plan history, billing handles, last ingest/score timestamps
+    and recent failed jobs.
     """
     target = await _resolve_target(session, user_id)
     extras_result = await session.execute(
@@ -630,9 +610,6 @@ async def users_get(
             "    WHERE user_id = CAST(:uid AS uuid) AND status = 'failed' "
             "      AND created_at >= now() - INTERVAL '24 hours') "
             "      AS failed_jobs_24h, "
-            "  (SELECT COALESCE(SUM(cost_cents_charged), 0) FROM model_calls "
-            "    WHERE user_id = CAST(:uid AS uuid)) "
-            "      AS total_spend_cents, "
             "  (SELECT COUNT(*) FROM agent_runs "
             "    WHERE user_id = CAST(:uid AS uuid) "
             "      AND created_at >= now() - INTERVAL '7 days') "
@@ -640,23 +617,7 @@ async def users_get(
         ).bindparams(uid=str(target.id)),
     )
     extras = extras_result.mappings().one_or_none() or {}
-    ledger_result = await session.execute(
-        text(
-            "SELECT id, kind, amount_cents, balance_after_cents, "
-            "       note, created_at "
-            "  FROM wallet_ledger "
-            " WHERE user_id = CAST(:uid AS uuid) "
-            " ORDER BY created_at DESC LIMIT 10",
-        ).bindparams(uid=str(target.id)),
-    )
-    ledger = [
-        {
-            **dict(r),
-            "created_at": r["created_at"].isoformat() if r["created_at"] else None,
-        }
-        for r in ledger_result.mappings().all()
-    ]
-    # MT-625: detail panel reveals PII + ledger — best-effort audit (the
+    # MT-625: detail panel reveals PII — best-effort audit (the
     # row was already in the list view; this is a click-through, not a
     # mutation).
     await write_audit(
@@ -692,11 +653,6 @@ async def users_get(
         ),
         "billing_customer_id": target.billing_customer_id,
         "billing_subscription_id": target.billing_subscription_id,
-        "wallet_balance_cents": target.wallet_balance_cents,
-        "wallet_lifetime_topup_cents": target.wallet_lifetime_topup_cents,
-        "monthly_credit_cents": target.monthly_credit_cents,
-        "openrouter_key_hash": target.openrouter_key_hash,
-        "openrouter_limit_cents": target.openrouter_limit_cents,
         "payment_grace_until": (
             target.payment_grace_until.isoformat()
             if target.payment_grace_until
@@ -711,9 +667,7 @@ async def users_get(
             else None
         ),
         "failed_jobs_24h": int(extras.get("failed_jobs_24h") or 0),
-        "total_spend_cents": int(extras.get("total_spend_cents") or 0),
         "agent_runs_7d": int(extras.get("agent_runs_7d") or 0),
-        "wallet_ledger_recent": ledger,
     }
 
 
@@ -971,115 +925,6 @@ async def users_toggle_nerd_pack(
     }
 
 
-@router.post("/{user_id}/reset-wallet")
-async def users_reset_wallet(
-    user_id: str,
-    payload: _AdminAuditOnly,
-    session: Annotated[AsyncSession, Depends(get_db)],
-    actor: Annotated[User, Depends(require_ultra_admin)],
-) -> dict[str, Any]:
-    """Zero ``wallet_balance_cents`` + write a ledger correction row."""
-    target = await _resolve_target(session, user_id)
-    delta = -int(target.wallet_balance_cents or 0)
-    await session.execute(
-        text(
-            "UPDATE users SET wallet_balance_cents = 0 WHERE id = CAST(:uid AS uuid)",
-        ).bindparams(uid=str(target.id)),
-    )
-    if delta != 0:
-        await session.execute(
-            text(
-                "INSERT INTO wallet_ledger "
-                "(user_id, kind, amount_cents, balance_after_cents, note) "
-                "VALUES (CAST(:uid AS uuid), 'manual_adjustment', :delta, 0, :note)",
-            ).bindparams(
-                uid=str(target.id),
-                delta=delta,
-                note=payload.note or "admin_reset_wallet",
-            ),
-        )
-    # MT-625: destructive — no audit, no mutation. ``required=True``
-    # makes the audit INSERT failure roll back the wallet zero so the
-    # paper trail is never lost on disk-pressure / RLS misfire.
-    await write_audit(
-        session,
-        actor_user_id=str(actor.id),
-        actor_email=actor.email,
-        action="reset_wallet",
-        target=target.email,
-        payload={"delta_cents": delta, "note": payload.note},
-        required=True,
-    )
-    await session.commit()
-    return {"status": "ok", "delta_cents": delta}
-
-
-class _WalletGrantIn(BaseModel):
-    """Body of ``POST /admin/users/{uid}/wallet`` — credit the wallet."""
-
-    amount_cents: int = Field(..., ge=1, le=1_000_000)
-    note: str | None = Field(default=None, max_length=500)
-
-
-@router.post("/{user_id}/wallet")
-async def users_wallet_grant(
-    user_id: str,
-    payload: _WalletGrantIn,
-    session: Annotated[AsyncSession, Depends(get_db)],
-    actor: Annotated[User, Depends(require_ultra_admin)],
-    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
-) -> dict[str, Any]:
-    """Credit ``amount_cents`` to the target's wallet (ultra-admin only).
-
-    MT-882: requires an ``Idempotency-Key`` request header (UUID4 from
-    the UI). Delegates to :func:`core.billing.wallet.topup` with
-    ``external_order_id=f"admin_grant:{idempotency_key}"`` so the
-    primitive's ``(kind='topup', ref_id)`` dedup gate (MT-527) catches
-    the double-click / browser-retry case. Capped at $10k per call.
-    """
-    if not idempotency_key or not idempotency_key.strip():
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            "Idempotency-Key header is required for wallet grants.",
-        )
-    target = await _resolve_target(session, user_id)
-    if target.deleted_at is not None:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            "Cannot credit wallet on a soft-deleted user — restore first.",
-        )
-    from core.billing import wallet as _wallet
-
-    grant_ref = f"admin_grant:{idempotency_key.strip()}"
-    new_balance = await _wallet.topup(
-        session=session, user_id=target.id, amount_cents=payload.amount_cents,
-        external_order_id=grant_ref, note=payload.note or "admin_wallet_grant",
-    )
-    # MT-625: positive wallet motion costs the company money — paper trail
-    # required, transaction rolls back on any audit failure.
-    await write_audit(
-        session,
-        actor_user_id=str(actor.id),
-        actor_email=actor.email,
-        action="wallet_grant",
-        target=target.email,
-        payload={
-            "amount_cents": payload.amount_cents,
-            "balance_after_cents": new_balance,
-            "idempotency_key": idempotency_key.strip(),
-            "note": payload.note,
-        },
-        required=True,
-    )
-    await session.commit()
-    return {
-        "status": "ok",
-        "email": target.email,
-        "amount_cents": payload.amount_cents,
-        "balance_after_cents": new_balance,
-    }
-
-
 class _PlanFlipIn(BaseModel):
     """Body of ``POST /admin/users/{uid}/plan`` — flip plan slug."""
 
@@ -1136,42 +981,13 @@ async def users_set_plan(
     return {"status": "ok", "email": target.email, "plan": payload.plan}
 
 
-@router.post("/{user_id}/refresh-or-key")
-async def users_refresh_or_key(
-    user_id: str,
-    payload: _AdminAuditOnly,
-    session: Annotated[AsyncSession, Depends(get_db)],
-    actor: CurrentUser,
-) -> dict[str, str]:
-    """Null out ``openrouter_key_*`` so the next login re-provisions."""
-    target = await _resolve_target(session, user_id)
-    await session.execute(
-        text(
-            "UPDATE users SET openrouter_key_id = NULL, "
-            "openrouter_key_hash = NULL WHERE id = CAST(:uid AS uuid)",
-        ).bindparams(uid=str(target.id)),
-    )
-    # MT-625: destructive — OR sub-key revocation must leave a paper trail.
-    await write_audit(
-        session,
-        actor_user_id=str(actor.id),
-        actor_email=actor.email,
-        action="force_refresh_or_key",
-        target=target.email,
-        payload={"note": payload.note},
-        required=True,
-    )
-    await session.commit()
-    return {"status": "ok", "email": target.email}
-
-
 @router.delete("/{user_id}")
 async def users_soft_delete(
     user_id: str,
     session: Annotated[AsyncSession, Depends(get_db)],
     actor: Annotated[User, Depends(require_ultra_admin)],
 ) -> dict[str, str | int]:
-    """Soft-delete the user (RGDP); zeroes wallet with ledger row.
+    """Soft-delete the user (RGDP) and revoke every active session.
 
     MT-971: return type widened to ``dict[str, str | int]`` so the
     ``revoked`` field (count of revoked sessions) survives Pydantic's
@@ -1180,54 +996,11 @@ async def users_soft_delete(
     DELETE 500'd silently for the operator.
     """
     target = await _resolve_target(session, user_id)
-    delta = -int(target.wallet_balance_cents or 0)
-    # MT-81: revoke the OR sub-key BEFORE the row mutation so the hash
-    # is still readable. A leaked key on a tombstoned user otherwise
-    # keeps drawing free-tier cost against the master account
-    # indefinitely; pre-MT-81 this was an open exfil channel for any
-    # admin/screenshot leak. Failure falls through to the daily
-    # reconcile sweep — never block the GDPR delete on an OR outage.
-    or_key_revoked = False
-    or_key_hash = getattr(target, "openrouter_key_hash", None)
-    if or_key_hash:
-        try:
-            from core.billing.openrouter import (
-                OpenRouterManagementError,
-                revoke_key,
-            )
-
-            await revoke_key(or_key_hash)
-            or_key_revoked = True
-        except OpenRouterManagementError:
-            logger.warning(
-                "admin.soft_delete.or_revoke_failed uid=%s — daily "
-                "reconcile sweep will retry",
-                target.id,
-            )
-        except Exception:
-            logger.exception(
-                "admin.soft_delete.or_revoke_unexpected uid=%s",
-                target.id,
-            )
     await session.execute(
         text(
-            "UPDATE users "
-            "SET deleted_at = now(), wallet_balance_cents = 0, "
-            "    openrouter_key_hash = NULL, "
-            "    openrouter_key_id = NULL, "
-            "    openrouter_limit_cents = 0 "
-            "WHERE id = CAST(:uid AS uuid)",
+            "UPDATE users SET deleted_at = now() WHERE id = CAST(:uid AS uuid)",
         ).bindparams(uid=str(target.id)),
     )
-    if delta != 0:
-        await session.execute(
-            text(
-                "INSERT INTO wallet_ledger "
-                "(user_id, kind, amount_cents, balance_after_cents, note) "
-                "VALUES (CAST(:uid AS uuid), 'manual_adjustment', :delta, 0, "
-                "        'gdpr_delete')",
-            ).bindparams(uid=str(target.id), delta=delta),
-        )
     # MT-27: revoke every active session in the same transaction so
     # the deleted user is logged out instantly. The auth dep also
     # rejects future tokens via deleted_at, but existing JWTs would
@@ -1242,11 +1015,7 @@ async def users_soft_delete(
         actor_email=actor.email,
         action="soft_delete_user",
         target=target.email,
-        payload={
-            "delta_cents": delta,
-            "revoked_sessions": int(revoked),
-            "or_key_revoked": or_key_revoked,
-        },
+        payload={"revoked_sessions": int(revoked)},
         required=True,
     )
     await session.commit()
@@ -1262,10 +1031,8 @@ async def users_restore(
 ) -> dict[str, str]:
     """Undo a soft-delete tombstone (ultra-admin only).
 
-    Clears ``deleted_at`` so the user can sign in again. Wallet stays
-    at zero (reset by ``soft_delete``); the OR sub-key is re-provisioned
-    on the next login. 404s when the row is alive — the route is meant
-    to recover, not to mint.
+    Clears ``deleted_at`` so the user can sign in again. 404s when the
+    row is alive — the route is meant to recover, not to mint.
     """
     target = await _resolve_target(session, user_id, allow_deleted=False)
     await session.execute(
@@ -1409,11 +1176,7 @@ async def users_bulk_action(
         for uid in parsed_ids:
             await session.execute(
                 text(
-                    "UPDATE users "
-                    "SET deleted_at = now(), wallet_balance_cents = 0, "
-                    "    openrouter_key_hash = NULL, "
-                    "    openrouter_key_id = NULL, "
-                    "    openrouter_limit_cents = 0 "
+                    "UPDATE users SET deleted_at = now() "
                     "WHERE id = CAST(:uid AS uuid) AND deleted_at IS NULL",
                 ).bindparams(uid=str(uid)),
             )
@@ -1574,8 +1337,8 @@ async def users_impersonate(
     # MT-628 — guard the target identity BEFORE the cookie lands. Two
     # holes the loose ``_resolve_target`` left open:
     #   * Soft-deleted target. ``_resolve_target`` is shared with
-    #     reset_wallet / refresh_or_key (which must work on tombstoned
-    #     users), so the row-state filter belongs at the impersonation
+    #     routes that must work on tombstoned users, so the row-state
+    #     filter belongs at the impersonation
     #     route. An ultra-admin "becoming" a GDPR-deleted user would
     #     resurrect the row through ``get_current_user``'s flow.
     #   * Ultra-admin chain. Impersonating another ultra-admin lets

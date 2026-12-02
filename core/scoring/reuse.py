@@ -373,14 +373,10 @@ _DONOR_COPY_COLUMNS: tuple[str, ...] = (
     "reasoning_summary",
     "match_evidence",
     "dealbreaker_reason",
-    # MT-554: cost audit. Copying the donor's realised cost gives the
-    # operator an honest "value of reuse" signal — the savings dashboard
-    # used to read 0¢ for every reused row, masking the actual win.
+    # MT-554: usage audit — copy the donor's model and token counts.
     "model_used",
     "prompt_tokens",
     "completion_tokens",
-    "cost_cents_actual",
-    "cost_cents_charged",
 )
 
 

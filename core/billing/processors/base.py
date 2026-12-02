@@ -7,7 +7,7 @@ interchangeable object.
 
 Why a frozen / slots dataclass for the events: the dispatcher receives
 adapter output across a trust boundary (webhook side) and we want
-exactly one source of truth for the keys downstream wallet / plan
+exactly one source of truth for the keys downstream plan
 mutations consult. ``frozen=True`` rules out drive-by mutation;
 ``slots=True`` makes a typo on a key name fail loudly at construction.
 """

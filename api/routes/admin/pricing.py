@@ -35,7 +35,7 @@ _VALID_SLUGS: frozenset[str] = frozenset(DEFAULT_PLANS.keys())
 # Columns returned on GET — mirrors pricing_config table exactly.
 _SELECT_COLS = (
     "slug, price_cents, queries_max, runs_per_day, ranked_jobs_per_day, "
-    "agents, advanced_edit, retention_days, monthly_credit_cents, "
+    "agents, advanced_edit, retention_days, "
     "updated_at, updated_by"
 )
 
@@ -78,7 +78,6 @@ async def pricing_get(
                 "agents": plan.agents,
                 "advanced_edit": plan.advanced_edit,
                 "retention_days": plan.retention_days,
-                "monthly_credit_cents": plan.monthly_credit_cents,
                 "updated_at": None,
                 "updated_by": None,
             }
@@ -104,7 +103,6 @@ class _PlanPatch(BaseModel):
         pattern=r"^(true|false|partial)$",
     )
     retention_days: int | None = Field(default=None, ge=1)
-    monthly_credit_cents: int | None = Field(default=None, ge=0)
 
     @field_validator("advanced_edit")
     @classmethod
@@ -170,7 +168,6 @@ async def pricing_patch(
             "agents": default.agents,
             "advanced_edit": default.advanced_edit,
             "retention_days": default.retention_days,
-            "monthly_credit_cents": default.monthly_credit_cents,
         }
 
     # Merge supplied fields on top of before.
@@ -184,11 +181,11 @@ async def pricing_patch(
             "INSERT INTO pricing_config "
             "  (slug, price_cents, queries_max, runs_per_day, "
             "   ranked_jobs_per_day, agents, advanced_edit, "
-            "   retention_days, monthly_credit_cents, updated_at, updated_by) "
+            "   retention_days, updated_at, updated_by) "
             "VALUES "
             "  (:slug, :price_cents, :queries_max, :runs_per_day, "
             "   :ranked_jobs_per_day, :agents, :advanced_edit, "
-            "   :retention_days, :monthly_credit_cents, now(), :actor) "
+            "   :retention_days, now(), :actor) "
             "ON CONFLICT (slug) DO UPDATE SET "
             "  price_cents          = EXCLUDED.price_cents, "
             "  queries_max          = EXCLUDED.queries_max, "
@@ -197,7 +194,6 @@ async def pricing_patch(
             "  agents               = EXCLUDED.agents, "
             "  advanced_edit        = EXCLUDED.advanced_edit, "
             "  retention_days       = EXCLUDED.retention_days, "
-            "  monthly_credit_cents = EXCLUDED.monthly_credit_cents, "
             "  updated_at           = now(), "
             "  updated_by           = EXCLUDED.updated_by",
         ).bindparams(
@@ -209,7 +205,6 @@ async def pricing_patch(
             agents=after["agents"],
             advanced_edit=after["advanced_edit"],
             retention_days=after["retention_days"],
-            monthly_credit_cents=after["monthly_credit_cents"],
             actor=str(actor.id),
         ),
     )

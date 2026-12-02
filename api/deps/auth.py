@@ -16,12 +16,6 @@ the next request can re-validate. Without the marker the middleware
 fell back to "delete on any non-2xx", which turned every transient
 blip into a forced /login bounce.
 
-MT-16 also lazily provisions an OpenRouter per-user API key on the
-first authenticated request — fail-soft so an OR outage cannot block
-login. The key handle lands in ``users.openrouter_key_id`` /
-``openrouter_key_hash``; subsequent requests skip the provision call
-because the column is non-NULL.
-
 MT-21 layers session tracking on top: every verified token is
 projected into a ``user_sessions`` row keyed by its ``jti`` claim
 (``record_session``), and any token whose row is marked
@@ -53,7 +47,6 @@ from typing import Annotated
 
 from fastapi import Cookie, Depends, Header, HTTPException, Request, status
 from jose import JWTError, jwt
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
@@ -61,7 +54,6 @@ from api.dependencies import get_db
 from core.admin.ultra_admin import is_ultra_admin_email
 from core.auth.sessions import is_revoked, record_session
 from core.config import Settings, get_settings
-from core.db.engine import lock_scope
 from core.db.models import User
 from core.db.rls import set_session_user
 
@@ -268,16 +260,6 @@ async def get_current_user(
     await session.commit()
     await session.refresh(user)
 
-    # MT-16 + MT-46 + MT-80 + MT-413: lazily ensure the OR per-user key
-    # is set, valid, and unique. ``_ensure_openrouter_key`` is the single
-    # source of truth — it (a) takes the per-user advisory lock, (b)
-    # re-reads the row inside the lock, (c) GET-validates the stored key
-    # against OR (so a cleanup-script tombstone or a manual revoke does
-    # NOT silently mint a fresh duplicate), (d) adopts an existing OR
-    # key under the user's label when the row is NULL, and only (e)
-    # POSTs a new key as a last resort.
-    await _ensure_openrouter_key(session, user)
-
     # MT-43 + MT-64 + MT-518: honour the impersonation cookie when the
     # REAL actor is an ultra-admin. Resolve the cookie BEFORE stamping
     # the RLS context so the runtime session is stamped exactly ONCE
@@ -289,15 +271,7 @@ async def get_current_user(
     #
     # The audit-write + RLS stamp now run inside one atomic try/except:
     # any exception rolls the partial work back and re-raises as a 500
-    # so the route body never lands on a half-impersonated session. The
-    # impersonation marker rides on a process-wide ContextVar (via
-    # :func:`core.billing.impersonation.set_impersonating`) so any
-    # helper that opens a NEW ``get_session()`` (e.g. ``consume_call``
-    # in :mod:`core.billing.wallet`) sees the flag — pre-MT-518 it
-    # only lived on ``session.info`` / a Python attribute and either
-    # surface vanished the moment a fresh ORM object or session
-    # appeared. The auth dep does not reset the token: the request
-    # finishes, the dep yields, and the ContextVar pops on its own.
+    # so the route body never lands on a half-impersonated session.
     #
     # MT-503: prefer the prefixed cookie when present (host-only deploy);
     # fall back to the bare name during the rolling-rename window so a
@@ -353,12 +327,11 @@ async def get_current_user(
                 )
 
     if target_row is not None:
-        # MT-518: single transactional block — stamp RLS + write audit +
-        # mark the request-scoped impersonation flag. Failure rolls back
+        # MT-518: single transactional block — stamp RLS + write audit.
+        # Failure rolls back
         # the audit insert AND the RLS stamp before raising 500; the
         # route body never sees an inconsistent session.
         from core.admin import write_audit
-        from core.billing.impersonation import set_impersonating
 
         real_actor = user
         target_row._real_user = real_actor  # type: ignore[attr-defined]
@@ -405,10 +378,6 @@ async def get_current_user(
                 status.HTTP_500_INTERNAL_SERVER_ERROR,
                 "Impersonation request could not be authorised.",
             ) from exc
-        # MT-518: set the request-scoped marker AFTER the commit so a
-        # rollback path above never leaves the ContextVar set without
-        # a matching audit row landing.
-        set_impersonating()
         return target_row
 
     if invalid_impersonate_cookie:
@@ -447,242 +416,6 @@ async def get_current_user(
     # checkout never inherits the previous user's identity.
     await set_session_user(session, user.id, is_admin=bool(user.is_admin))
     return user
-
-
-async def _persist_or_key_attrs(
-    session: AsyncSession,
-    *,
-    user: User,
-    key_hash: str,
-    key_id: str,
-) -> None:
-    """UPDATE the user's ``openrouter_key_hash`` / ``openrouter_key_id``.
-
-    Mirrors the values onto the in-memory row so any caller within
-    the same request sees them without a re-fetch.
-
-    MT-580: this used to call ``session.commit()`` directly. Under
-    engine AUTOCOMMIT (pgbouncer) that's unsafe inside an outer
-    ``lock_scope``: an internal commit would release the per-user
-    advisory lock before the surrounding orchestrator finishes.
-    Callers (``_ensure_openrouter_key``) now own the commit via the
-    surrounding ``lock_scope`` block.
-    """
-    await session.execute(
-        text(
-            "UPDATE users "
-            "   SET openrouter_key_hash = :kh, "
-            "       openrouter_key_id   = :kid "
-            " WHERE id = :uid",
-        ).bindparams(kh=key_hash, kid=key_id, uid=user.id),
-    )
-    user.openrouter_key_hash = key_hash
-    user.openrouter_key_id = key_id
-
-
-async def _ensure_openrouter_key(
-    session: AsyncSession,
-    user: User,
-) -> None:
-    """Idempotent OR per-user key provisioning (MT-16 + MT-80 + MT-413).
-
-    Sequence under one transaction-scoped advisory lock keyed on the
-    user UUID hash:
-
-    1. ``pg_advisory_xact_lock`` serialises every concurrent first-login
-       wave for this user (sqlite fixtures fall through unlocked).
-    2. Re-read ``openrouter_key_id`` + ``openrouter_key_hash`` INSIDE
-       the lock — the second observer of a concurrent provision sees
-       the freshly-written values and short-circuits.
-    3. If a hash is stored, ``GET /keys/{hash}`` confirms the key is
-       still alive on OR's side. 404 means the row points at a tombstone
-       (cleanup script, manual revoke, OR migration); we fall through
-       to step 4 instead of returning early — this is the MT-413 fix.
-    4. If no live key, ``find_key_by_user`` paginates ``GET /keys`` for
-       any matching label (canonical or legacy). When found we ADOPT
-       it (write its hash/name to the row); when not found we mint a
-       fresh one via the rate-limited wrapper.
-
-    Failure modes are fail-soft: any OR outage logs a warning and the
-    request proceeds without a per-user key (master key fallback).
-    Provision-rate-limit (defence-in-depth ceiling shipped by MT-OR-LEAK)
-    is also fail-soft — a regression in this idempotency guard cannot
-    silently mint hundreds of orphan keys.
-
-    MT-580: the lock + read + provision + persist sequence runs inside
-    an explicit ``lock_scope`` so the advisory lock survives engine
-    AUTOCOMMIT (pgbouncer pooler) — without that bracket the lock
-    released after the very first statement and two concurrent
-    ``/auth/callback`` requests on the same user both observed a NULL
-    key and double-minted.
-    """
-    # Local import to avoid mandatory OR client dependency.
-    try:
-        from core.billing.openrouter import (
-            OpenRouterManagementError,
-            find_key_by_user,
-            get_key,
-        )
-        from core.billing.openrouter_keys import (
-            OpenRouterKeyCreateRateLimited,
-            create_user_key_rate_limited,
-        )
-    except Exception:  # OR client missing — should not happen, but harmless
-        logger.warning("openrouter.client_missing user_id=%s", user.id)
-        return
-
-    try:
-        async with lock_scope(session):
-            # MT-80 + MT-580: serialise concurrent first-login coroutines
-            # on this user. Released atomically at the end of the
-            # ``lock_scope`` block (COMMIT or ROLLBACK).
-            try:
-                await session.execute(
-                    text(
-                        "SELECT pg_advisory_xact_lock("
-                        "  hashtextextended(CAST(:uid AS text), 0)"
-                        ")",
-                    ).bindparams(uid=user.id),
-                )
-            except Exception:
-                # sqlite / non-PG fixture: no advisory lock; fall through.
-                pass
-
-            # Step 2: re-read inside the lock.
-            # MT-584 follow-up (MT-700 root cause): bindparams(uid=str(...))
-            # made asyncpg infer the parameter as VARCHAR, and Postgres
-            # rejects ``uuid = varchar`` without an explicit cast. Pass
-            # the UUID through verbatim so the binary protocol sends a
-            # native uuid type. Symptom this masked: every /auth/session
-            # probe 500'd, middleware fell back to the upstream probe,
-            # got 500 again, decided "no session" and bounced the user
-            # to /login?next=/onboarding immediately after a successful
-            # callback verify.
-            row = (
-                await session.execute(
-                    text(
-                        "SELECT openrouter_key_id, openrouter_key_hash "
-                        "  FROM users WHERE id = :uid",
-                    ).bindparams(uid=user.id),
-                )
-            ).first()
-            fresh_kid = row.openrouter_key_id if row is not None else None
-            fresh_hash = row.openrouter_key_hash if row is not None else None
-
-            # Step 3: validate liveness on OR for any pre-existing hash.
-            if fresh_kid and fresh_hash:
-                try:
-                    live = await get_key(str(fresh_hash))
-                except OpenRouterManagementError:
-                    # Treat ambiguous OR errors as "still alive" so we
-                    # never mint a duplicate on a transient 5xx — the
-                    # row stays as-is and the next login retries the
-                    # validation.
-                    return
-                except Exception:
-                    logger.exception(
-                        "openrouter.validate_unexpected user_id=%s",
-                        user.id,
-                    )
-                    return
-                if live is not None:
-                    return  # Row is correct, key is alive — done.
-                logger.warning(
-                    "openrouter.row_points_at_tombstone user_id=%s "
-                    "kid=%s — re-provisioning",
-                    user.id,
-                    str(fresh_kid),
-                )
-                # Fall through to adopt-or-mint.
-
-            # Step 4a: adoption — does an OR key already exist for this user?
-            try:
-                existing = await find_key_by_user(user.id)
-            except OpenRouterManagementError:
-                logger.warning(
-                    "openrouter.find_failed user_id=%s — falling back to master",
-                    user.id,
-                )
-                return
-            except Exception:
-                logger.exception(
-                    "openrouter.find_unexpected user_id=%s",
-                    user.id,
-                )
-                return
-
-            if existing is not None:
-                adopted_hash = str(existing.get("hash") or "")
-                adopted_label = str(existing.get("name") or "")
-                if adopted_hash and adopted_label:
-                    await _persist_or_key_attrs(
-                        session,
-                        user=user,
-                        key_hash=adopted_hash,
-                        key_id=adopted_label,
-                    )
-                    logger.info(
-                        "openrouter.key.adopted user_id=%s hash=%s label=%s",
-                        user.id,
-                        adopted_hash[:12],
-                        adopted_label,
-                    )
-                    return
-
-            # Step 4b: mint fresh via the rate-limited wrapper.
-            # Defence-in-depth so a regression in the idempotency guard
-            # above cannot silently mint hundreds of orphan sub-keys
-            # for the same user.
-            try:
-                result = await create_user_key_rate_limited(
-                    user.id,
-                    user.email,
-                )
-            except OpenRouterKeyCreateRateLimited:
-                logger.exception(
-                    "openrouter.provision_rate_limited user_id=%s — falling back",
-                    user.id,
-                )
-                return
-            except OpenRouterManagementError:
-                logger.warning(
-                    "openrouter.provision_failed user_id=%s — falling back to master",
-                    user.id,
-                )
-                return
-            except Exception:
-                logger.exception(
-                    "openrouter.provision_unexpected user_id=%s",
-                    user.id,
-                )
-                return
-
-            await _persist_or_key_attrs(
-                session,
-                user=user,
-                key_hash=result.key_hash,
-                key_id=result.label,
-            )
-    except Exception:
-        # MT-16: provisioning is fail-soft — any DB-level failure
-        # (rollback path or persist exception) must not propagate to
-        # the request. ``lock_scope`` already rolled back the txn so
-        # the row is clean; the next login retries.
-        logger.exception(
-            "openrouter.persist_failed user_id=%s",
-            user.id,
-        )
-
-
-# Legacy alias kept so any test fixture that monkeypatched the old
-# helper name continues to work; the body now delegates to the unified
-# entry point.
-async def _maybe_provision_openrouter_key(
-    session: AsyncSession,
-    user: User,
-) -> None:
-    """Backwards-compatible alias for :func:`_ensure_openrouter_key`."""
-    await _ensure_openrouter_key(session, user)
 
 
 async def require_admin(

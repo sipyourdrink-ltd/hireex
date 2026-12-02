@@ -21,7 +21,6 @@ from api.deps.auth import get_current_user
 from api.routes.billing import router as billing_router
 from api.routes.billing.webhook import router as processor_webhook_router
 from api.routes.billing_webhook import router as ls_webhook_router
-from api.routes.wallet import router as wallet_router
 from core.billing.processors import registry
 from core.billing.provider import billing_enabled, billing_provider
 from core.config import BillingSettings
@@ -51,7 +50,6 @@ def app() -> FastAPI:
     test_app.include_router(billing_router)
     test_app.include_router(ls_webhook_router)
     test_app.include_router(processor_webhook_router)
-    test_app.include_router(wallet_router)
 
     class _UntouchableSession:
         """Any use fails the test: disabled routes must not query the DB."""
@@ -120,7 +118,6 @@ def test_registry_builds_processor_when_enabled(
     [
         ("post", "/billing/checkout", {"plan_or_topup": "plus"}),
         ("post", "/billing/portal", {}),
-        ("post", "/wallet/topup", {"amount_usd": 10}),
         ("post", "/webhooks/billing", None),
         ("post", "/billing/webhook/lemonsqueezy", None),
         ("post", "/billing/webhook/manual", None),

@@ -34,8 +34,8 @@ _FK_JOB_LISTINGS_ID = "job_listings.id"
 
 def _coerce_tz_aware(v: Any) -> datetime | None:
     """Sonar S4144 dedup helper — single-source the ``ensure_timezone_aware``
-    validator body that lived inline on JobListing / FilteredJobListing /
-    OpenRouterKey. Each ORM class still owns its own ``@field_validator``
+    validator body that lived inline on JobListing / FilteredJobListing.
+    Each ORM class still owns its own ``@field_validator``
     decorator (the field-name list differs per class) but routes through
     here so the coercion logic is one-and-done.
 
@@ -505,159 +505,6 @@ class JobListing(SQLModel, table=True):
         use_enum_values = True
 
 
-class OpenRouterKey(SQLModel, table=True):
-    """Streamlined API key management model focused on core functionality.
-
-    Provides secure storage and management of OpenRouter API keys
-    with essential usage tracking and rate limiting.
-    """
-
-    __tablename__ = "openrouter_keys"
-    __table_args__ = (
-        Index("idx_openrouter_keys_key_value", "key_value", unique=True),
-        Index("idx_openrouter_keys_in_use", "in_use"),
-        Index("idx_openrouter_keys_disabled_until", "disabled_until"),
-        Index("idx_openrouter_keys_is_active", "is_active"),
-        Index("idx_openrouter_keys_daily_usage", "daily_usage_count"),
-        CheckConstraint("usage_count >= 0", name="ck_usage_count_positive"),
-        CheckConstraint("daily_usage_count >= 0", name="ck_daily_usage_count_positive"),
-        CheckConstraint("daily_limit > 0", name="ck_daily_limit_positive"),
-    )
-
-    # Primary identification
-    id: int | None = Field(default=None, primary_key=True)
-    uuid: UUID = Field(
-        default_factory=uuid4,
-        sa_column=Column(PGUUID(as_uuid=True), unique=True, nullable=False),
-    )
-    key_value: str = Field(max_length=200, unique=True, description="API key value")
-    key_name: str | None = Field(
-        default=None, max_length=100, description="Human-readable key name"
-    )
-
-    # Core usage tracking
-    in_use: bool = Field(
-        default=False, index=True, description="Whether key is currently in use"
-    )
-    is_active: bool = Field(
-        default=True, index=True, description="Whether key is active and usable"
-    )
-    usage_count: int = Field(
-        default=0, ge=0, description="Total usage count (lifetime)"
-    )
-    daily_usage_count: int = Field(
-        default=0, ge=0, description="Usage count for current day"
-    )
-
-    # Rate limiting
-    daily_limit: int = Field(default=50, gt=0, description="Daily usage limit")
-
-    # Timing and availability
-    disabled_until: datetime | None = Field(
-        default=None,
-        sa_column=Column(TIMESTAMP(timezone=True)),
-        description="When key becomes available again",
-    )
-    last_used_at: datetime | None = Field(
-        default=None,
-        sa_column=Column(TIMESTAMP(timezone=True)),
-        description="Last successful use",
-    )
-    last_reset_at: datetime | None = Field(
-        default=None,
-        sa_column=Column(TIMESTAMP(timezone=True)),
-        description="Last daily reset",
-    )
-
-    # Key metadata
-    is_free_tier: bool = Field(
-        default=True, description="Whether this is a free tier key"
-    )
-
-    # Audit fields
-    created_at: datetime = Field(
-        default_factory=lambda: datetime.now(UTC),
-        sa_column=Column(TIMESTAMP(timezone=True)),
-        description="Key creation timestamp",
-    )
-    updated_at: datetime = Field(
-        default_factory=lambda: datetime.now(UTC),
-        sa_column=Column(TIMESTAMP(timezone=True)),
-        description="Last update timestamp",
-    )
-    expires_at: datetime | None = Field(
-        default=None,
-        sa_column=Column(TIMESTAMP(timezone=True)),
-        description="Key expiration date",
-    )
-
-    @field_validator("key_value", mode="before")
-    def validate_key_format(cls, v: str) -> str:
-        """Validate API key format."""
-        if not v or len(v.strip()) < 10:
-            raise ValueError("API key must be at least 10 characters")
-        return v.strip()
-
-    @field_validator(
-        "disabled_until",
-        "last_used_at",
-        "created_at",
-        "updated_at",
-        "last_reset_at",
-        "expires_at",
-        mode="before",
-    )
-    def ensure_timezone_aware(cls, v) -> datetime | None:
-        """Coerce naive datetimes to UTC; see :func:`_coerce_tz_aware`."""
-        return _coerce_tz_aware(v)
-
-    def is_available(self) -> bool:
-        """Check if key is available for use."""
-        if not self.is_active or self.in_use:
-            return False
-
-        if self.disabled_until and datetime.now(UTC) < self.disabled_until:
-            return False
-
-        if self.daily_usage_count >= self.daily_limit:
-            return False
-
-        return not (self.expires_at and datetime.now(UTC) > self.expires_at)
-
-    def update_usage_stats(self, success: bool = True) -> None:
-        """Update usage statistics after API call."""
-        self.usage_count += 1
-        self.daily_usage_count += 1
-
-        if success:
-            self.last_used_at = datetime.now(UTC)
-
-        self.updated_at = datetime.now(UTC)
-
-    def reset_daily_usage(self) -> None:
-        """Reset daily usage counters."""
-        self.daily_usage_count = 0
-        self.last_reset_at = datetime.now(UTC)
-        self.updated_at = datetime.now(UTC)
-
-    @property
-    def usage_percentage(self) -> float:
-        """Calculate daily usage as percentage."""
-        return (
-            (self.daily_usage_count / self.daily_limit) * 100
-            if self.daily_limit > 0
-            else 0
-        )
-
-    class Config:
-        json_encoders = {
-            datetime: lambda dt: dt.isoformat(),
-            UUID: str,
-        }
-        validate_assignment = True
-        use_enum_values = True
-
-
 class FilteredJobListing(SQLModel, table=True):
     """Filtered job listing model with identical schema to JobListing.
 
@@ -964,14 +811,11 @@ class JobScore(SQLModel, table=True):
     # native / LLM-scored row.
     score_origin_similarity: float | None = Field(default=None)
 
-    # MT-16: per-row model + cost audit. Populated by
-    # :mod:`core.scoring.with_quote`; NULL on legacy rows + free-model
-    # paths that bypass the wallet wrapper.
+    # MT-16: per-row model + token usage. The user's own provider key
+    # pays for the call; nothing is charged by the application.
     model_used: str | None = Field(default=None)
     prompt_tokens: int | None = Field(default=None)
     completion_tokens: int | None = Field(default=None)
-    cost_cents_actual: int | None = Field(default=None)
-    cost_cents_charged: int | None = Field(default=None)
 
     # MT-124: revision of the user's profile that produced this score.
     # Bumped by ``recompute_user_embedding`` on every profile commit.
@@ -1069,39 +913,13 @@ class User(SQLModel, table=True):
     """
 
     __tablename__ = "users"
-    # MT-582: non-negativity guards on every cents-denominated runtime
-    # column. ``wallet_ledger.balance_after_cents`` was already CHECK-ed
-    # in migration 0014 but the live ``users`` columns the app reads
-    # against had no DB-side floor — a code regression dropping the
-    # ``max(0, balance - amount)`` clamp would silently land a negative
-    # balance and finance reconciliation could not spot it. Mirroring
-    # the constraints in ``__table_args__`` keeps autogenerate diffs
-    # honest if a future column rename / drop forgets to update the
+    # Mirroring DB constraints in ``__table_args__`` keeps autogenerate
+    # diffs honest if a future column rename / drop forgets to update the
     # migration.
     __table_args__ = (
         CheckConstraint(
             "plan IN ('free','plus','pro')",
             name="ck_users_plan_slug",
-        ),
-        CheckConstraint(
-            "wallet_balance_cents >= 0",
-            name="ck_users_wallet_balance_nonneg",
-        ),
-        CheckConstraint(
-            "wallet_lifetime_topup_cents >= 0",
-            name="ck_users_wallet_lifetime_topup_nonneg",
-        ),
-        CheckConstraint(
-            "monthly_credit_cents >= 0",
-            name="ck_users_monthly_credit_nonneg",
-        ),
-        CheckConstraint(
-            "pro_taster_quota_used_in_cycle >= 0",
-            name="ck_users_pro_taster_quota_nonneg",
-        ),
-        CheckConstraint(
-            "openrouter_limit_cents >= 0",
-            name="ck_users_openrouter_limit_nonneg",
         ),
     )
 
@@ -1139,10 +957,8 @@ class User(SQLModel, table=True):
     billing_customer_id: str | None = Field(default=None)
     billing_subscription_id: str | None = Field(default=None)
     # MT-08 cycle bookkeeping (migration 2026_04_25_0005). ``plan_started_at``
-    # / ``plan_renews_at`` mark the current plan-cycle window;
-    # ``pro_taster_quota_used_in_cycle`` is the Plus → Pro 10-call "tasting"
-    # counter (amendment 2026-04-25-b). All three are populated by MT-09's
-    # webhook; this ticket only ships the schema + the consumer paths.
+    # / ``plan_renews_at`` mark the current plan-cycle window. Both are
+    # populated by MT-09's webhook.
     plan_started_at: datetime | None = Field(
         default=None,
         sa_column=Column(TIMESTAMP(timezone=True)),
@@ -1151,7 +967,6 @@ class User(SQLModel, table=True):
         default=None,
         sa_column=Column(TIMESTAMP(timezone=True)),
     )
-    pro_taster_quota_used_in_cycle: int = Field(default=0, nullable=False)
     # MT-524: dunning grace timer. Stamped by the LS
     # ``subscription_payment_failed`` webhook to ``now()+7d`` (LS retry
     # window). Cleared by ``subscription_payment_success`` /
@@ -1164,25 +979,6 @@ class User(SQLModel, table=True):
         default=None,
         sa_column=Column(TIMESTAMP(timezone=True), nullable=True),
     )
-    # MT-16: per-user OpenRouter key handle + wallet bookkeeping.
-    # ``openrouter_key_hash`` is the public 12-char audit handle;
-    # ``openrouter_key_id`` is OR's stable name (used for
-    # revocation / limit bumps). Both are NULL until the first-login
-    # provision hook lands a fresh OR key.
-    openrouter_key_hash: str | None = Field(default=None)
-    openrouter_key_id: str | None = Field(default=None)
-    wallet_balance_cents: int = Field(default=0, nullable=False)
-    wallet_lifetime_topup_cents: int = Field(default=0, nullable=False)
-    monthly_credit_cents: int = Field(default=0, nullable=False)
-    monthly_credit_resets_at: datetime | None = Field(
-        default=None,
-        sa_column=Column(TIMESTAMP(timezone=True)),
-    )
-    # MT-23: cached OpenRouter sub-key spend cap (USD-cents). Mirrors the
-    # authoritative OR Management API limit so the runtime can answer
-    # "what's this user's cap?" without a round-trip. Free users get 0,
-    # so a stray paid-model call dies at L4 (OR returns 402 immediately).
-    openrouter_limit_cents: int = Field(default=0, nullable=False)
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),
         sa_column=Column(TIMESTAMP(timezone=True), nullable=False),
@@ -1657,108 +1453,6 @@ class ScoreReuseAudit(SQLModel, table=True):
     llm_score_unified: float | None = Field(default=None)
     copied_score_unified: float = Field(nullable=False)
     agreement_delta: float | None = Field(default=None)
-    created_at: datetime = Field(
-        default_factory=lambda: datetime.now(UTC),
-        sa_column=Column(TIMESTAMP(timezone=True), nullable=False),
-    )
-
-
-class ModelCall(SQLModel, table=True):
-    """Per-LLM-call audit row (MT-16).
-
-    Append-only — one row per ``core.billing.wallet.consume_call`` even
-    for free-tier models (cost columns clamp to zero). Rendered on
-    ``GET /wallet`` as the "recent calls" tail and consumed by finance
-    reconciliation jobs that walk the model spend by tier.
-    """
-
-    __tablename__ = "model_calls"
-    __table_args__ = (
-        Index("idx_model_calls_user_created", "user_id", "created_at"),
-        Index("idx_model_calls_model_created", "model", "created_at"),
-        # MT-581: ``job_id`` carries ``ON DELETE SET NULL`` against
-        # ``job_listings.id``. With ``model_calls`` growing ~30 K
-        # rows/day, retention sweeps that touch even one parent row
-        # seq-scanned the whole audit table — the partial index keeps
-        # the index tiny while still covering every cascade lookup.
-        Index(
-            "idx_model_calls_job_id",
-            "job_id",
-            postgresql_where=text("job_id IS NOT NULL"),
-        ),
-    )
-
-    # MT-143: column on disk is BIGSERIAL; map the model PK to BIGINT so
-    # SQLAlchemy / SQLModel autogenerate diffs report zero drift and the
-    # binding cannot overflow at 2^31 rows.
-    id: int | None = Field(
-        default=None,
-        sa_column=Column(
-            sa.BigInteger,
-            primary_key=True,
-            autoincrement=True,
-        ),
-    )
-    user_id: UUID = Field(
-        sa_column=Column(
-            PGUUID(as_uuid=True),
-            ForeignKey(_FK_USERS_ID, ondelete="CASCADE"),
-            nullable=False,
-        ),
-    )
-    job_id: int | None = Field(
-        default=None,
-        sa_column=Column(
-            ForeignKey(_FK_JOB_LISTINGS_ID, ondelete="SET NULL"),
-            nullable=True,
-        ),
-    )
-    model: str = Field(nullable=False)
-    prompt_tokens: int | None = Field(default=None)
-    completion_tokens: int | None = Field(default=None)
-    cost_cents_actual: int = Field(default=0, nullable=False)
-    cost_cents_charged: int = Field(default=0, nullable=False)
-    or_generation_id: str | None = Field(default=None)
-    tier_min: str | None = Field(default=None)
-    # MT-23: lifecycle tag for the cost-runaway defence-in-depth chain.
-    # ``'authorising'`` is written by L3 (wallet pre-row) before the OR
-    # call lands; the OR-result flips it to ``'completed'`` on 2xx or
-    # ``'rejected_by_or'`` on 402 (= an L1/L2/L3 escape). The default is
-    # ``'completed'`` so existing rows pre-MT-23 keep working.
-    status: str = Field(default="completed", nullable=False)
-    created_at: datetime = Field(
-        default_factory=lambda: datetime.now(UTC),
-        sa_column=Column(TIMESTAMP(timezone=True), nullable=False),
-    )
-
-
-class WalletLedger(SQLModel, table=True):
-    """Signed-amount append-only wallet journal (MT-16).
-
-    The wallet's source of truth for "how did the balance get here?".
-    Every ``topup`` / ``spend`` / ``monthly_credit_refill`` / ``refund``
-    / ``manual_adjustment`` writes a row; the running
-    ``balance_after_cents`` snapshot is the canonical post-image used
-    by finance reconciliation.
-    """
-
-    __tablename__ = "wallet_ledger"
-    __table_args__ = (Index("idx_wallet_ledger_user_created", "user_id", "created_at"),)
-
-    id: int | None = Field(default=None, primary_key=True)
-    user_id: UUID = Field(
-        sa_column=Column(
-            PGUUID(as_uuid=True),
-            ForeignKey(_FK_USERS_ID, ondelete="CASCADE"),
-            nullable=False,
-        ),
-    )
-    kind: str = Field(nullable=False)
-    amount_cents: int = Field(nullable=False)
-    balance_after_cents: int = Field(nullable=False)
-    ref_table: str | None = Field(default=None)
-    ref_id: str | None = Field(default=None)
-    note: str | None = Field(default=None)
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),
         sa_column=Column(TIMESTAMP(timezone=True), nullable=False),

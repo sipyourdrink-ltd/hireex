@@ -37,6 +37,7 @@ from tenacity import (
 )
 
 from core.config import Settings
+from core.llm.errors import UserApiKeyMissingError  # noqa: F401  # re-exported
 from core.settings_store import load_user_settings
 
 log = logging.getLogger(__name__)
@@ -60,10 +61,8 @@ M = TypeVar("M", bound=BaseModel)
 # call's id even at concurrency 5+.
 #
 # The default ``(None, None, None)`` is the "no data captured yet"
-# sentinel — :func:`core.scoring.with_quote.score_and_persist_with_wallet`
-# treats a ``gen_id is None`` payload as "fall back to the catalog
-# rack rate", which is the pre-MT-892 behaviour. So callers that do
-# not invoke ``pop_last_call_meta`` keep their existing semantics.
+# sentinel; callers that do not invoke ``pop_last_call_meta`` are
+# unaffected.
 _LastCallMeta = tuple[int | None, int | None, str | None]
 _last_call_meta_var: contextvars.ContextVar[_LastCallMeta] = contextvars.ContextVar(
     "openrouter_last_call_meta",
@@ -80,35 +79,6 @@ class OpenRouterPayloadError(Exception):
     case as ``KeyError: 'choices'`` buried the root cause; now we raise
     this dedicated retryable exception with the provider's own message.
     """
-
-
-class UserApiKeyMissingError(RuntimeError):
-    """An LLM call was made for a user who has no model-provider key on file.
-
-    Calls made for a user run only on that user's own key; the operator's
-    ``OPENROUTER_API_KEY`` is never used in its place. Raised when a
-    backend is built for a user without a key, and on a call after the
-    user's key was removed. Not retryable: the user has to add a key in
-    settings first.
-    """
-
-    def __init__(
-        self, user_id: Any | None = None, *, lookup_failed: bool = False
-    ) -> None:
-        if lookup_failed:
-            message = (
-                "Could not load this user's model-provider API key, and the "
-                "operator key is not used in its place. If none is set, add "
-                "your model-provider API key in settings."
-            )
-        else:
-            message = (
-                "No model-provider API key on file for this user: add your "
-                "model-provider API key in settings."
-            )
-        super().__init__(message)
-        self.user_id = user_id
-        self.lookup_failed = lookup_failed
 
 
 class AllTiersExhausted(Exception):
@@ -200,92 +170,6 @@ def _schema_hash(response_model: type[BaseModel]) -> str:
     return digest
 
 
-def _resolve_chain_budget_cents() -> int:
-    """Sonar S4144 dedup helper — read the per-logical-request OR cap from
-    settings (or fall back to 5¢, ~one Sonnet call). Used by both
-    :meth:`OpenRouterBackend.complete_chain` and ``complete_text_chain``.
-    """
-    # Lazy import keeps the LLM module's hot import graph lean — the
-    # billing/config surface is only consumed by the budget cap.
-    from core.config import get_settings as _gs
-
-    return int(
-        getattr(_gs().openrouter, "fallback_chain_max_billable_cents", 5) or 5,
-    )
-
-
-# MT-894: agent fallback chain slugs that ship as defaults in
-# :class:`core.config.AgentLLMSettings` but are deliberately NOT in
-# :data:`core.billing.pricing.CATALOG` (the catalog is the SSOT for the
-# *paid* surface; expanding it with free-pool curation would couple the
-# probes to wallet-side drift tests). Mapping these slugs explicitly here
-# gives the chain budget walker a real ``tier_rack=0`` AND keeps the
-# audit hook from logging an ``unknown_model`` warning that the cost
-# canary cannot reconcile.
-#
-# An entry here is a *promise*: this slug is part of the OR free pool
-# (``:free`` suffix, no master-key billing). If a future agent chain
-# default needs paid coverage, it MUST be added to ``CATALOG`` first.
-_AGENT_FREE_FALLBACK_SLUGS: frozenset[str] = frozenset({
-    "openai/gpt-oss-120b:free",
-    "openai/gpt-oss-20b:free",
-    "inclusionai/ling-2.6-flash:free",
-    "inclusionai/ling-2.6-1t:free",
-    "tencent/hy3-preview:free",
-    "nvidia/nemotron-3-super-120b-a12b:free",
-    "nvidia/nemotron-3-nano-30b-a3b:free",
-    "z-ai/glm-4.5-air:free",
-    "minimax/minimax-m2.5:free",
-})
-
-
-def _tier_rack_cents(model: str) -> float:
-    """Look up the catalog rack rate for a tier (used by the budget cap).
-
-    MT-894: pre-fix this returned ``0.0`` on any catalog miss — a paid
-    BYOK-only ``:free`` slug or a typo in the agent chain looked free
-    on paper, the budget cap (5¢) became meaningless, and the master
-    key burned silently. The new policy:
-
-    * Catalog hit: return the row's ``rack_cents_per_call``.
-    * Catalog miss + slug in :data:`_AGENT_FREE_FALLBACK_SLUGS`: ``0.0``
-      (we own this slug; it is genuinely free).
-    * Catalog miss + ``:free`` suffix but NOT on the allow-list: log a
-      structured ``unknown_free_slug`` warning and return ``0.0`` so a
-      typo is visible without breaking the chain walker.
-    * Catalog miss + non-``:free`` suffix: return a conservative
-      ``inf``-like value (the chain budget cap itself) so the walker
-      bails before billing. Loud structured warning so the operator
-      sees the regression in flight.
-    """
-    from core.billing.pricing import PricingError, get_entry
-
-    try:
-        return float(get_entry(model).rack_cents_per_call)
-    except PricingError:
-        if model in _AGENT_FREE_FALLBACK_SLUGS:
-            return 0.0
-        if model.endswith(":free"):
-            slog.warning(
-                "openrouter.unknown_free_slug",
-                model=model,
-                note="slug not in CATALOG and not on agent free fallback list — "
-                "treated as free; add to _AGENT_FREE_FALLBACK_SLUGS or CATALOG.",
-            )
-            return 0.0
-        # Non-free slug not in CATALOG: return a value that always trips
-        # the chain budget cap so the walker refuses to bill. The cap
-        # itself is read at call sites; this constant is "the largest
-        # plausible cap". Plus log loudly.
-        slog.warning(
-            "openrouter.unknown_paid_slug",
-            model=model,
-            note="non-free slug not in CATALOG — refusing to bill; "
-            "add to CATALOG or remove from chain.",
-        )
-        return 1e9
-
-
 def _capture_last_call_meta(body: Any, usage: Any) -> None:
     """Sonar S4144 dedup helper — split id + per-call token shape into the
     per-Task ``_last_call_meta_var`` so :meth:`OpenRouterBackend._call` /
@@ -333,10 +217,6 @@ def _build_cache_key(
     )
     return "llm:resp:" + sha256(payload.encode("utf-8")).hexdigest()[:32]
 
-
-# MT-898: per-process dedup so the "default model is paid" warning
-# emits once per model slug.
-_DEFAULT_MODEL_PAID_WARNED: set[str] = set()
 
 # MT-898: per-instance bearer-refresh TTL. 30s is short enough that a
 # revoked BYOK key clears within half a minute on long-lived flows but
@@ -396,8 +276,7 @@ class OpenRouterBackend:
         self._stats_tokens: int = 0
         self._stats_retries: int = 0
         self._stats_cache_hits: int = 0
-        # MT-159: hold the actor id so the failed-tier audit row can be
-        # attributed to the right tenant (cost canary keys on user_id).
+        # Actor id: selects whose key is used for every wire call.
         self._user_id: Any | None = user_id
         # MT-898: the bearer is resolved per-call (not baked into
         # ``self._client.headers``) so revocation / rotation of a user's
@@ -416,8 +295,8 @@ class OpenRouterBackend:
         # MT-90: prefer the actor's user_settings row (MT-50). Zero-arg
         # ``load_user_settings()`` falls back to admin defaults and is
         # only used by daemons / boot probes that cannot thread a real
-        # actor. Routes always pass ``user_id`` so wallet attribution
-        # lands on the right tenant. MT-111: emit a structured warning on
+        # actor. Routes always pass ``user_id`` so the call runs on that
+        # user's own key. MT-111: emit a structured warning on
         # zero-arg construction so unscoped sites are grep-able.
         settings_lookup_failed = False
         try:
@@ -475,16 +354,6 @@ class OpenRouterBackend:
             self._base,
         )
 
-        # MT-897: warn loudly when the resolved default model is paid and
-        # the actor's plan cannot afford it. Pre-fix an absent-minded
-        # ``OPENROUTER_MODEL_DEFAULT=anthropic/claude-sonnet-4.6`` env on
-        # prod plan-gated every Free user with ZERO operator visibility —
-        # they saw "scoring..." indefinitely while the flow logged
-        # ``ScoringWithQuoteError: PlanGated`` once per cycle. The warning
-        # below fires ONCE per (slug, plan) combo per process, so a
-        # legitimate Pro override does not spam logs.
-        self._maybe_warn_default_model_paid(user_id)
-
         # MT-898: drop ``Authorization`` from the long-lived client default
         # headers — bearer is now injected per ``_client.post()`` call so
         # BYOK revocation / rotation lands within ``_BYOK_BEARER_TTL_S``
@@ -514,48 +383,6 @@ class OpenRouterBackend:
         else:
             configured = tuple(getattr(settings.agent.llm, "fallback_chain", ()))
             self._chain = configured or (self._default, self._fallback)
-
-    def _maybe_warn_default_model_paid(self, user_id: Any | None) -> None:
-        """MT-897: log a structured warning when ``_default`` is a paid model.
-
-        An env override to a paid model (``OPENROUTER_MODEL_DEFAULT``)
-        plan-gates every actor whose plan does not cover the model's
-        tier: ``quote_call`` raises ``PlanGated`` and their queue stays
-        unscored. The warning makes the misconfiguration visible on the
-        first backend ctor; the per-process dedup set (keyed on the slug)
-        keeps a deliberate override from spamming logs.
-
-        Best-effort: a catalog miss logs the gap and falls through — this
-        hook is observability, not a hard gate.
-        """
-        from core.billing.pricing import PricingError, get_entry
-
-        try:
-            entry = get_entry(self._default)
-        except PricingError:
-            slog.warning(
-                "openrouter.default_model_unknown",
-                model=self._default,
-                user_id=str(user_id) if user_id is not None else None,
-                note="model_default not in pricing CATALOG; quote_call "
-                "will raise on every paid path. Add to CATALOG or pin a "
-                "free-tier slug.",
-            )
-            return
-        if entry.tier_min == "free":
-            return  # Free-tier default; everyone can hit it.
-        if self._default in _DEFAULT_MODEL_PAID_WARNED:
-            return
-        _DEFAULT_MODEL_PAID_WARNED.add(self._default)
-        slog.warning(
-            "openrouter.default_model_paid",
-            model=self._default,
-            tier_min=entry.tier_min,
-            user_id=str(user_id) if user_id is not None else None,
-            note="OPENROUTER_MODEL_DEFAULT pinned to a paid model — every "
-            "actor whose plan does not cover the tier will be PlanGated. "
-            "Verify the env override is intended for this deploy.",
-        )
 
     async def _resolve_bearer(self) -> str:
         """Return the bearer token for the next wire call (MT-898).
@@ -634,30 +461,10 @@ class OpenRouterBackend:
         return {"Authorization": f"Bearer {await self._resolve_bearer()}"}
 
     async def complete(self, *, prompt: str, response_model: type[M]) -> M:
-        """Call the default model; fall back to the secondary on retryable failure.
-
-        MT-890: honours ``fallback_chain_max_billable_cents`` before
-        attempting the fallback tier.  The primary's 2-attempt tenacity
-        burns roughly ``rack x 2`` worth of wire calls; if that plus the
-        fallback's rack already exceeds the configured cap we bail with
-        the original exception rather than doubling paid spend on a
-        second doomed tier.
-        """
+        """Call the default model; fall back to the secondary on retryable failure."""
         try:
             return await self._call(prompt, response_model, model=self._default)
         except _RETRYABLE as exc:
-            primary_rack = _tier_rack_cents(self._default)
-            fallback_rack = _tier_rack_cents(self._fallback)
-            cap = _resolve_chain_budget_cents()
-            if round(primary_rack * 2) + fallback_rack > cap:
-                slog.warning(
-                    "openrouter_complete_budget_exhausted",
-                    default=self._default,
-                    fallback=self._fallback,
-                    spent_cents=round(primary_rack * 2),
-                    cap_cents=cap,
-                )
-                raise
             log.warning(
                 "primary model %s failed (%s); falling back to %s",
                 self._default,
@@ -723,28 +530,8 @@ class OpenRouterBackend:
         if not tiers:
             tiers = (self._default, self._fallback)
 
-        # MT-563: mirror the MT-86 chain-budget cap from ``complete_chain``.
-        # A 6-tier paid chain × 2-attempt tenacity could otherwise bill
-        # the master key 12 wire calls per logical request when every
-        # tier 502s. Cap defaults to 5¢ (one Sonnet call) and reads the
-        # same setting key as the JSON-coercing path so the operator
-        # tunes both via one knob. Extracted to ``_resolve_chain_budget_cents``
-        # so the two chain walkers stay in lock-step.
-        chain_budget_cents = _resolve_chain_budget_cents()
-        spent_cents = 0
-
         attempts: list[tuple[int, str, BaseException]] = []
         for tier_index, model in enumerate(tiers):
-            tier_rack = _tier_rack_cents(model)
-            if spent_cents + tier_rack > chain_budget_cents:
-                slog.warning(
-                    "openrouter_text_chain_budget_exhausted",
-                    tier_index=tier_index,
-                    model=model,
-                    spent_cents=spent_cents,
-                    cap_cents=chain_budget_cents,
-                )
-                break
             t0 = time.perf_counter()
             try:
                 call_coro = self._call_text(
@@ -761,8 +548,6 @@ class OpenRouterBackend:
                 else:
                     content, tokens = await call_coro
             except _RETRYABLE as exc:
-                # Budget burns regardless — OR billed the wire attempts.
-                spent_cents += round(tier_rack * 2)  # 2-attempt tenacity
                 duration_ms = int((time.perf_counter() - t0) * 1000)
                 slog.warning(
                     "openrouter_text_tier_failed",
@@ -773,16 +558,10 @@ class OpenRouterBackend:
                     exc_type=exc.__class__.__name__,
                 )
                 attempts.append((tier_index, model, exc))
-                # MT-159 / MT-563: persist the failed-tier row so the
-                # cost canary sees the master-key burn from text-chain
-                # walks too.
-                await self._audit_failed_tier(model=model, exc=exc)
                 continue
             except TimeoutError as exc:
-                # MT-939: per-tier wall-clock cap kicked. Burn the rack
-                # rate (the wire call is in flight even if we cancel
-                # the awaitable) and walk to the next tier.
-                spent_cents += round(tier_rack)
+                # MT-939: per-tier wall-clock cap kicked; walk to the
+                # next tier.
                 duration_ms = int((time.perf_counter() - t0) * 1000)
                 slog.warning(
                     "openrouter_text_tier_timeout",
@@ -792,7 +571,6 @@ class OpenRouterBackend:
                     timeout_s=per_tier_timeout_s,
                 )
                 attempts.append((tier_index, model, exc))
-                await self._audit_failed_tier(model=model, exc=exc)
                 continue
 
             # MT-939: a successful wire call still has to clear the
@@ -805,7 +583,6 @@ class OpenRouterBackend:
                 try:
                     validate(content)
                 except ValueError as exc:
-                    spent_cents += round(tier_rack)
                     duration_ms = int((time.perf_counter() - t0) * 1000)
                     slog.warning(
                         "openrouter_text_tier_validation_failed",
@@ -891,8 +668,7 @@ class OpenRouterBackend:
                     )
                     else 0
                 )
-                # MT-892: capture id + token split for ``consume_for_completion``
-                # callers (archetype / auto_profile / settings) — same per-Task
+                # MT-892: capture id + token split — same per-Task
                 # ``ContextVar`` plumbing as :meth:`_call`. See the module-level
                 # docstring on ``_last_call_meta_var`` for the rationale.
                 _capture_last_call_meta(body, usage)
@@ -930,55 +706,18 @@ class OpenRouterBackend:
 
         Raises:
             AllTiersExhausted: every tier exhausted its 2-attempt budget.
-
-        MT-159: every tier that hits the wire and fails is now audited
-        via :meth:`_audit_failed_tier`. The wallet path was billing the
-        user only for the winning tier; the OR master-key paid for every
-        tier that returned a 4xx/2xx-with-broken-body. The cost canary's
-        unfunded-gap telemetry stayed silent because no row existed for
-        the failed attempts. With the audit row, the canary surfaces the
-        master-key burn within one daily sweep instead of waiting for
-        the OR cap to trip.
         """
         tiers: tuple[str, ...] = tuple(chain) if chain is not None else self._chain
         if not tiers:
             # Legacy back-compat: mirror the 2-tier ``complete()`` chain.
             tiers = (self._default, self._fallback)
 
-        # MT-86: cap the cumulative billable wire spend across tiers so
-        # a flaky paid chain (Sonnet 502 → Haiku 502 → GPT-5-mini 200)
-        # cannot multiply per-logical-request OR cost. The cap defaults
-        # to 5¢ (about one Sonnet call) and is configurable via
-        # ``settings.openrouter.fallback_chain_max_billable_cents``.
-        # Budget is consumed on every WIRE call we attempted, not just
-        # billable success — failed attempts also burn OR's accounting.
-        # Extracted to ``_resolve_chain_budget_cents`` /
-        # ``_tier_rack_cents`` so the JSON path and the text path share
-        # one source of truth (Sonar S4144).
-        chain_budget_cents = _resolve_chain_budget_cents()
-        spent_cents = 0
-
         attempts: list[tuple[int, str, BaseException]] = []
         for tier_index, model in enumerate(tiers):
-            tier_rack = _tier_rack_cents(model)
-            # If this tier would push us over budget, bail early with a
-            # synthetic exhaustion rather than billing OR for a doomed
-            # logical request.
-            if spent_cents + tier_rack > chain_budget_cents:
-                slog.warning(
-                    "openrouter_chain_budget_exhausted",
-                    tier_index=tier_index,
-                    model=model,
-                    spent_cents=spent_cents,
-                    cap_cents=chain_budget_cents,
-                )
-                break
             t0 = time.perf_counter()
             try:
                 result = await self._call(prompt, response_model, model=model)
             except _RETRYABLE as exc:
-                # Budget burns regardless — OR billed the wire attempts.
-                spent_cents += round(tier_rack * 2)  # 2-attempt tenacity
                 duration_ms = int((time.perf_counter() - t0) * 1000)
                 slog.warning(
                     "openrouter_tier_failed",
@@ -989,10 +728,6 @@ class OpenRouterBackend:
                     exc_type=exc.__class__.__name__,
                 )
                 attempts.append((tier_index, model, exc))
-                # MT-159: persist the failed-tier row so the cost canary
-                # sees the master-key burn. Best-effort — the wallet
-                # write must not crash the chain walk.
-                await self._audit_failed_tier(model=model, exc=exc)
                 continue
             duration_ms = int((time.perf_counter() - t0) * 1000)
             slog.info(
@@ -1005,66 +740,6 @@ class OpenRouterBackend:
             return result
 
         raise AllTiersExhausted(attempts)
-
-    async def _audit_failed_tier(
-        self,
-        *,
-        model: str,
-        exc: BaseException,
-    ) -> None:
-        """Insert a ``model_calls(status='failed_tier')`` row (MT-159).
-
-        Uses the catalog's rack rate as a conservative
-        ``cost_cents_actual`` (we cannot reach OR's
-        ``fetch_generation_cost`` because the response was malformed or
-        the request 4xx'd before billing). ``cost_cents_charged=0``: the
-        user is never billed for failed tiers. Best-effort: a DB blip
-        must not crash the chain walk.
-        """
-        # Lazy imports keep the wallet / DB out of the LLM module's hot
-        # import graph; this audit hook is the only seam that needs them.
-        try:
-            from sqlalchemy import text as _text
-
-            from core.billing.pricing import PricingError, get_entry
-            from core.db.engine import get_session
-        except Exception:
-            return
-        if self._user_id is None:
-            return  # No tenant attribution possible.
-        try:
-            entry = get_entry(model)
-            rack = round(float(entry.rack_cents_per_call))
-            tier_min = entry.tier_min
-        except (PricingError, AttributeError, ValueError):
-            rack = 0
-            tier_min = "free"
-        repr_ = f"{type(exc).__name__}: {str(exc)[:200]}"
-        try:
-            async with get_session() as session:
-                await session.execute(
-                    _text(
-                        "INSERT INTO model_calls "
-                        "(user_id, model, cost_cents_actual, "
-                        " cost_cents_charged, tier_min, status) "
-                        "VALUES (:uid, :model, :rack, 0, :tier, "
-                        "        'failed_tier')",
-                    ),
-                    {
-                        "uid": str(self._user_id),
-                        "model": model,
-                        "rack": rack,
-                        "tier": tier_min,
-                    },
-                )
-                await session.commit()
-        except Exception:
-            log.debug(
-                "openrouter.audit_failed_tier_skipped model=%s err=%s",
-                model,
-                repr_,
-                exc_info=True,
-            )
 
     async def _call(
         self,
@@ -1163,15 +838,9 @@ class OpenRouterBackend:
                     with contextlib.suppress(TypeError, ValueError):
                         self._stats_tokens += int(usage.get("total_tokens", 0))
                 # MT-892: capture the OR generation id + per-call token
-                # split so the scoring worker's ``extract_meta`` hook can
-                # look up the AUTHORITATIVE per-call USD-cents via
-                # ``fetch_generation_cost(gen_id)``. Pre-MT-892 the wallet
-                # consume step fell back to the catalog rack rate (~0.45¢
-                # for Sonnet) on every paid call — a 5-50x under-
-                # attribution because real prompts are 5k-30k tokens and
-                # the catalog rack is anchored at the smallest typical
-                # shape. Stored on the per-Task ``ContextVar`` so the
-                # scoring fan-out's concurrent ``_score_one`` tasks do
+                # split so the scoring worker can record token usage on
+                # the score row. Stored on the per-Task ``ContextVar`` so
+                # the scoring fan-out's concurrent ``_score_one`` tasks do
                 # not clobber each other's meta.
                 _capture_last_call_meta(body, usage)
                 if _redis_cache is not None:
@@ -1188,18 +857,11 @@ class OpenRouterBackend:
         context. Resets the slot to ``(None, None, None)`` so a follow-up
         pop reflects only fresh activity.
 
-        Used by:
-            * :func:`core.scoring.with_quote.score_and_persist_with_wallet`'s
-              ``extract_meta`` hook to look up the authoritative per-call
-              USD-cents via ``fetch_generation_cost``.
-            * :func:`core.profile.archetype_classifier`'s
-              ``consume_for_completion`` debit so the wallet's
-              ``model_calls.cost_cents_actual`` carries the OR-side truth
-              instead of the catalog rack-rate floor.
+        Used by the scoring flow to record prompt / completion token
+        counts on ``job_scores``.
 
         Safe to call when no LLM call has run yet — returns the
-        ``(None, None, None)`` sentinel, which downstream consumers
-        treat as "no authoritative data; fall back to catalog rack".
+        ``(None, None, None)`` sentinel.
 
         Returns:
             Three-tuple ``(prompt_tokens, completion_tokens,

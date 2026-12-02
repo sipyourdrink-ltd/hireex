@@ -1,6 +1,6 @@
-"""Revenue + cost aggregates for the admin dashboard (MT-19).
+"""Revenue aggregates for the admin dashboard (MT-19).
 
-Six SQL aggregates over the existing billing + wallet substrate. Each
+SQL aggregates over the optional subscription billing substrate. Each
 result is a small int / Decimal — the dashboard renders one tile per
 metric. All queries are read-only and parameterised, with explicit
 ``LIMIT`` clauses where row-shaped results are returned. Cached behind
@@ -65,11 +65,11 @@ async def get_dashboard_snapshot(
     *,
     window_days: int = 30,
 ) -> dict[str, Any]:
-    """Return the six dashboard tiles as a flat dict.
+    """Return the dashboard tiles as a flat dict.
 
     Args:
         session: Per-request ``AsyncSession``. Read-only; no commit.
-        window_days: Look-back window for revenue / cost aggregates.
+        window_days: Look-back window for revenue aggregates.
             Default 30; the route accepts a query-string override.
 
     Returns:
@@ -78,10 +78,6 @@ async def get_dashboard_snapshot(
         * ``mrr_cents``                  — last-30d invoiced revenue.
         * ``paying_users``               — count of users on plus/pro.
         * ``churn_rate_30d``             — 0..1 float.
-        * ``wallet_float_cents``         — sum of wallet balances.
-        * ``or_cost_cents_actual``       — sum of model_calls cost.
-        * ``or_cost_cents_charged``      — sum of model_calls charged.
-        * ``implied_margin_cents``       — charged − actual.
         * ``window_days``                — echoed for the UI.
     """
     # MT-626: floor ``now`` to the cache-TTL boundary before subtracting
@@ -98,14 +94,9 @@ async def get_dashboard_snapshot(
     if cached is not None:
         return cached
 
-    # MT-205: collapse the previous six sequential round-trips into one
-    # CTE-driven query. ``window_calls`` materialises the in-window
-    # ``model_calls`` slice exactly once so the actual / charged sums
-    # share a single page read. The remaining tile aggregates
-    # (``paying_users``, ``wallet_float``, MRR, cancellations) are inline
-    # scalar subselects — the planner runs them in parallel with the CTE
-    # and we still get a single network round-trip on a cold cache
-    # instead of six.
+    # MT-205: one query with inline scalar subselects (``paying_users``,
+    # MRR, cancellations) so a cold cache costs a single network
+    # round-trip.
     #
     # MT-620: MRR sources from ``invoice_snapshots.amount_paid_cents``
     # (status IN ('paid','succeeded'), captured_at >= :since). The
@@ -114,11 +105,6 @@ async def get_dashboard_snapshot(
     # 500'd against live Postgres. ``cancellations`` keeps reading
     # ``subscription_snapshots.status`` (column exists).
     snapshot_sql = """
-    WITH window_calls AS (
-        SELECT cost_cents_actual, cost_cents_charged
-          FROM model_calls
-         WHERE created_at >= :since
-    )
     SELECT
         (SELECT COALESCE(SUM(amount_paid_cents), 0)
            FROM invoice_snapshots
@@ -130,11 +116,7 @@ async def get_dashboard_snapshot(
         (SELECT COUNT(DISTINCT user_id)
            FROM subscription_snapshots
           WHERE captured_at >= :since
-            AND status IN ('cancelled','expired'))                    AS cancellations,
-        (SELECT COALESCE(SUM(wallet_balance_cents), 0)
-           FROM users WHERE deleted_at IS NULL)                       AS wallet_float,
-        (SELECT COALESCE(SUM(cost_cents_actual),  0) FROM window_calls) AS or_cost_actual,
-        (SELECT COALESCE(SUM(cost_cents_charged), 0) FROM window_calls) AS or_cost_charged
+            AND status IN ('cancelled','expired'))                    AS cancellations
     """
     result = await session.execute(text(snapshot_sql), {"since": since})
     # ``one_or_none`` so an empty / stubbed session degrades to all-zero
@@ -144,19 +126,12 @@ async def get_dashboard_snapshot(
     mrr_cents = int(row.get("mrr_cents") or 0)
     paying_users = int(row.get("paying_users") or 0)
     cancellations = int(row.get("cancellations") or 0)
-    wallet_float = int(row.get("wallet_float") or 0)
-    or_cost_actual = int(row.get("or_cost_actual") or 0)
-    or_cost_charged = int(row.get("or_cost_charged") or 0)
 
     churn_rate = cancellations / paying_users if paying_users > 0 else 0.0
     snapshot: dict[str, Any] = {
         "mrr_cents": mrr_cents,
         "paying_users": paying_users,
         "churn_rate_30d": round(churn_rate, 4),
-        "wallet_float_cents": wallet_float,
-        "or_cost_cents_actual": or_cost_actual,
-        "or_cost_cents_charged": or_cost_charged,
-        "implied_margin_cents": or_cost_charged - or_cost_actual,
         "window_days": window_days,
     }
     _CACHE[cache_key] = snapshot

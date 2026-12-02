@@ -8,7 +8,8 @@ tracks ANCHOR_KEYS length, which is the authoritative audit surface.
 
 Policy enforced here (from the MT-08 amendment, amended by MT-25):
 
-1. Exactly 14 UPSELL_COPY entries (was 12 before MT-25).
+1. Exactly 12 UPSELL_COPY entries (14 after MT-25, minus the two
+   Pro-tasting keys removed with paid-model tasters).
 2. Each entry ≤ 120 characters.
 3. No exclamation marks (``!``).
 4. No imperative leads (``Try …`` / ``Get …`` / ``Buy …`` / etc.).
@@ -58,9 +59,9 @@ def copy_strings() -> list[str]:
     return [m.group("value") for m in _ENTRY.finditer(block)]
 
 
-def test_exactly_fourteen_entries(copy_strings: list[str]) -> None:
-    """MT-25 amends count to 14 (was 12; +match_index_free_to_plus, +post_apply_free_to_plus)."""
-    assert len(copy_strings) == 14, copy_strings
+def test_exactly_twelve_entries(copy_strings: list[str]) -> None:
+    """12 keys: MT-25 added two, the Pro-tasting pair was removed."""
+    assert len(copy_strings) == 12, copy_strings
 
 
 def test_each_string_under_120_chars(copy_strings: list[str]) -> None:

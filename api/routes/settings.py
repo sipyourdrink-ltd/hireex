@@ -493,10 +493,9 @@ async def _llm_generate(
     defines its own template + size cap. Callers receive the raw text
     — parsing and validation happens on commit.
 
-    MT-90: every wizard generator call now bills ``user_id``'s wallet,
-    not the admin's. The user's OpenRouter key + model overrides are
-    threaded into the backend constructor so the OR dashboard records
-    the spend against the actor.
+    Every generator call runs on ``user_id``'s own OpenRouter key and
+    model overrides; without a stored key the call fails with a 400
+    asking the user to add one.
     """
     if not template_path.exists():
         raise HTTPException(
@@ -517,9 +516,8 @@ async def _llm_generate(
     body = template.replace("<profile_toml>", profile_block)
     prompt = f"{guard}\n\n{body}"
 
-    # MT-90: bill the actor's wallet, not the admin's. ``get_settings_for_user``
-    # is keyed on email (legacy slug), while the OR backend uses the
-    # users-table UUID for the user_settings row + cost attribution.
+    # ``get_settings_for_user`` is keyed on email (legacy slug), while the
+    # OR backend uses the users-table UUID to read the caller's own key.
     settings = get_settings_for_user(user_email)
     backend = OpenRouterBackend(settings, user_id=user_id)
     try:
@@ -546,35 +544,13 @@ async def _llm_generate(
     finally:
         await backend.aclose()
 
-    # MT-28 / MT-230 (L3): debit the actor's wallet for the LLM call we
-    # just landed. ``consume_for_completion`` writes a ``model_calls``
-    # audit row (free models = 0¢ floor; paid = catalog floor or actual)
-    # and decrements the wallet on paid models. Without a session the
-    # billing helper opens its own and commits — preserves CLI usage
-    # paths while letting route-side callers thread a request session.
-    from core.billing.wallet import consume_for_completion
-
-    if session is not None:
-        await consume_for_completion(
-            session,
-            user_id=user_id,
-            kind=f"settings_generate.{key}",
-            model_used=model_used,
-            completion_tokens=int(tokens or 0),
-        )
-        await session.commit()
-    else:
-        from core.db.engine import get_session
-
-        async with get_session() as own_session:
-            await consume_for_completion(
-                own_session,
-                user_id=user_id,
-                kind=f"settings_generate.{key}",
-                model_used=model_used,
-                completion_tokens=int(tokens or 0),
-            )
-            await own_session.commit()
+    log.info(
+        "settings_generate_llm_ok key=%s model=%s tokens=%d",
+        key,
+        model_used,
+        int(tokens or 0),
+    )
+    del session
 
     # MT-562: panic if the LLM echoed an instruction-shaped sentinel —
     # a hostile profile_toml may have driven the model to emit
@@ -769,12 +745,7 @@ async def generate_file(
     NEVER writes to disk. The client shows the draft in a diff view
     and commits it via :func:`commit_file`.
 
-    MT-90: tokens billed against ``current_user``'s OpenRouter wallet.
-
-    MT-28 / MT-230 (L3): the request session is threaded into
-    ``_llm_generate`` so the post-call wallet debit lands a
-    ``model_calls`` audit row tagged with the actor + the active
-    generator surface (e.g. ``settings_generate.search_queries``).
+    The LLM call runs on ``current_user``'s own OpenRouter key.
     """
     generatable = _assert_generatable(key)
     profile_text = _load_profile_toml(current_user.id)

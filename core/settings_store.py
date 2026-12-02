@@ -248,6 +248,33 @@ def save_user_settings(user_id: UUID, data: dict[str, Any]) -> None:
     _run_async(_save)
 
 
+async def require_user_llm_key(session: Any, user_id: UUID | str) -> None:
+    """Raise :class:`UserApiKeyMissingError` unless the user stored a provider key.
+
+    LLM features run on the caller's own OpenRouter key only. Routes call
+    this before queueing background LLM work so the client gets an
+    immediate, actionable error instead of a silent background failure.
+
+    Args:
+        session: Active async DB session.
+        user_id: ``users.id`` of the caller.
+
+    Raises:
+        UserApiKeyMissingError: No non-empty ``user_settings.openrouter_api_key``.
+    """
+    from core.llm.errors import UserApiKeyMissingError
+
+    row = (
+        await session.execute(
+            text(
+                "SELECT openrouter_api_key FROM user_settings WHERE user_id = :uid",
+            ).bindparams(uid=user_id if isinstance(user_id, UUID) else UUID(str(user_id))),
+        )
+    ).first()
+    if row is None or not (row[0] or "").strip():
+        raise UserApiKeyMissingError(user_id)
+
+
 def _run_async(coro_fn) -> Any:
     """Run an async coroutine from sync context, handling running event loops.
 

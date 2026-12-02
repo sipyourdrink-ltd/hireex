@@ -6,8 +6,6 @@ Each row carries:
   (otherwise the route returns ``402 Payment Required``).
 * ``daily_cap``  — per-user-day INCR cap (``None`` = no cap). Counter
   is in :mod:`core.billing.caps`. ``429`` on overflow.
-* ``monthly_cap`` — reserved for MT-16's wallet quotas; not consumed
-  by this ticket.
 
 For caps that *widen* with tier, encode tier-specific rows by
 appending ``.<plan_slug>`` (e.g. ``score.rescore.plus``):
@@ -28,7 +26,6 @@ class FeatureRow(TypedDict, total=False):
 
     min_plan: Plan
     daily_cap: int | None  # ``None`` = no daily cap
-    monthly_cap: int | None  # reserved for MT-16 wallet metering
 
 
 # Per amendment 2026-04-25-b:
@@ -102,13 +99,6 @@ FEATURES: Final[dict[str, FeatureRow]] = {
     "profile.field.location.edit": {"min_plan": Plan.FREE, "daily_cap": None},
     "profile.field.core_stack.edit": {"min_plan": Plan.PLUS, "daily_cap": None},
     "profile.field.salary_floor.edit": {"min_plan": Plan.PLUS, "daily_cap": None},
-    # ---- OpenRouter wallet (MT-16 amendment) — paid-model permission per tier ----
-    # Free: top-up wallet allowed but *only* for Plus-tier models.
-    # Plus: unlimited Plus models, capped 10 Pro "tasters" per cycle (see
-    #       ``users.pro_taster_quota_used_in_cycle`` and amendment 2026-04-25-b).
-    # Pro:  unlimited everywhere.
-    "openrouter.allow_paid_models.plus": {"min_plan": Plan.FREE, "daily_cap": None},
-    "openrouter.allow_paid_models.pro": {"min_plan": Plan.PLUS, "daily_cap": None},
 }
 
 

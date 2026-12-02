@@ -67,12 +67,6 @@ def test_no_oncall_recipient_by_default() -> None:
     assert ObservabilitySettings().oncall_email == ""
 
 
-def test_cost_canary_has_no_built_in_recipient() -> None:
-    from core.maintenance import cost_canary
-
-    assert cost_canary._CANARY_EMAIL_TO == ""
-
-
 def _backend(monkeypatch: pytest.MonkeyPatch) -> OpenRouterBackend:
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-master")
     monkeypatch.setattr(

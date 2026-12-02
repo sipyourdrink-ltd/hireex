@@ -148,7 +148,7 @@ class _ProductIn(BaseModel):
 
     processor_slug: str = Field(min_length=1, max_length=64)
     hireex_slug: str = Field(min_length=1, max_length=128)
-    hireex_kind: str = Field(pattern=r"^(plan|topup|addon)$")
+    hireex_kind: str = Field(pattern=r"^(plan|addon)$")
     external_id: str = Field(min_length=1, max_length=256)
 
 
@@ -156,7 +156,7 @@ class _ProductPatch(BaseModel):
     """Body for ``PATCH /admin/billing/products/{id}`` — partial."""
 
     hireex_slug: str | None = Field(default=None, min_length=1, max_length=128)
-    hireex_kind: str | None = Field(default=None, pattern=r"^(plan|topup|addon)$")
+    hireex_kind: str | None = Field(default=None, pattern=r"^(plan|addon)$")
     external_id: str | None = Field(default=None, min_length=1, max_length=256)
 
 

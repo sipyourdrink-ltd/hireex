@@ -60,11 +60,9 @@ _SCORE_REUSE_AUDIT_DAYS: int = 30
 _WEBHOOK_INBOX_DAYS: int = 14
 # MT-196: high-write audit / metrics tables that previously grew without
 # bound. Windows chosen per the ticket:
-#   * ``model_calls``       — 365 d (matches the long-memory event window).
 #   * ``maintenance_runs``  — 90 d for ok=true, 365 d for ok=false.
 #   * ``admin_audit``       — 730 d (2 y) by default, operator-tunable
 #                             via ``HIREEX_OBSERVABILITY__ADMIN_AUDIT_RETENTION_DAYS``.
-_MODEL_CALLS_DAYS: int = 365
 _MAINTENANCE_RUNS_OK_DAYS: int = 90
 _MAINTENANCE_RUNS_FAIL_DAYS: int = 365
 _ADMIN_AUDIT_DEFAULT_DAYS: int = 730
@@ -367,23 +365,7 @@ async def run_retention_sweep(
 
     await _step("webhook_inbox", stats, _sweep_webhook_inbox)
 
-    # 5) MT-196: ``model_calls`` — flat 365 d. Cost reconciliation past
-    #    12 months is out of scope; finance gets a quarterly export.
-    async def _sweep_model_calls() -> int | None:
-        if not await _table_exists(session, "model_calls"):
-            log.info("retention.skip_missing_table table=model_calls")
-            return None
-        cutoff = eval_now - timedelta(days=_MODEL_CALLS_DAYS)
-        return await _batched_delete(
-            session,
-            table="model_calls",
-            ts_column="created_at",
-            cutoff=cutoff,
-        )
-
-    await _step("model_calls", stats, _sweep_model_calls)
-
-    # 6) MT-196: ``maintenance_runs`` — split by ok flag. Failures
+    # 5) MT-196: ``maintenance_runs`` — split by ok flag. Failures
     #    retained 4x longer so post-mortems can correlate.
     async def _sweep_maintenance_runs() -> int | None:
         if not await _table_exists(session, "maintenance_runs"):
@@ -409,7 +391,7 @@ async def run_retention_sweep(
 
     await _step("maintenance_runs", stats, _sweep_maintenance_runs)
 
-    # 7) MT-196: ``admin_audit`` — operator-tunable; defaults to 730 d.
+    # 6) MT-196: ``admin_audit`` — operator-tunable; defaults to 730 d.
     async def _sweep_admin_audit() -> int | None:
         if not await _table_exists(session, "admin_audit"):
             log.info("retention.skip_missing_table table=admin_audit")
@@ -438,7 +420,7 @@ async def run_retention_sweep(
 
     await _step("admin_audit", stats, _sweep_admin_audit)
 
-    # 8) MT-157: ``agent_dead_letter`` — flat 90 d. Operator post-mortem
+    # 7) MT-157: ``agent_dead_letter`` — flat 90 d. Operator post-mortem
     #    window for jobs that exhausted retries past RQ's 7-day failure
     #    registry. Insert rate is low (failed runs only); the bloat risk
     #    is bounded but real on a chronically-flaky upstream.

@@ -39,7 +39,7 @@ async def resolve_external_id(
         processor_slug: ``payment_processors.slug`` — typically
             obtained from ``adapter.slug`` or the ``is_active`` row.
         hireex_slug: Internal product slug, e.g. ``plan_plus``,
-            ``topup_5usd``, ``nerd_pack``.
+            ``nerd_pack``.
 
     Returns:
         The provider-specific external id (variant id, price id, sku).

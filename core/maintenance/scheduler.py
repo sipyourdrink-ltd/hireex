@@ -4,19 +4,12 @@ Boots inside the ``api-worker`` (RQ) process, not the API. Jobs:
 
     +---------------------------+----------------------+
     | retention_sweep           | daily 03:00 UTC      |
-    | authorising_sweep         | daily 03:45 UTC      |
-    | cost_canary               | daily 04:30 UTC      |
-    | refresh_free_pool         | daily 05:00 UTC      |
     | billing_reconcile         | daily 02:00 UTC      |
-    | monthly_credit_refill     | hourly :05           |
     | cap_recycler              | hourly :15           |
     | health_snapshot           | every 5 min          |
     | score_lock_sweep          | every 2 min (MT-912) |
     +---------------------------+----------------------+
 
-MT-158 staggered the four nightly chain jobs (retention →
-authorising → cost_canary → free_pool) so a slow retention sweep
-cannot race the cost canary on ``model_calls``.
 
 Every job runs through :func:`with_advisory_lock`, which:
 
@@ -80,12 +73,10 @@ class JobSpec:
     description: str = ""
     if_stops: str = ""
     # MT-973: ``register_in_scheduler`` is False for jobs whose APScheduler
-    # registration lives in their own module (currently only
-    # ``free_pool_worker``, which uses an ``IntervalTrigger(jitter=600)``
-    # — see :func:`core.maintenance.free_pool_worker.register_free_pool_job`).
-    # Such specs are still emitted on /admin/ops so the operator sees one
-    # complete catalogue, but :func:`start_scheduler` skips ``add_job`` for
-    # them to avoid double-registration.
+    # registration lives in their own module. Such specs are still emitted
+    # on /admin/ops so the operator sees one complete catalogue, but
+    # :func:`start_scheduler` skips ``add_job`` for them to avoid
+    # double-registration.
     register_in_scheduler: bool = True
 
 
@@ -99,16 +90,11 @@ def _job_specs() -> tuple[JobSpec, ...]:
     # Imports kept lazy on purpose so test collection stays cheap and so
     # MT-14 / MT-09's optional modules can defer-load on first tick. The
     # ``noqa: PLC0415`` exemptions are deliberate.
-    from core.billing.free_pool import refresh_free_pool
     from core.maintenance.alert_dispatcher import run_alert_dispatcher
-    from core.maintenance.authorising_sweep import run_authorising_sweep
     from core.maintenance.billing_reconcile import run_billing_reconcile
     from core.maintenance.caps import recycle_caps
-    from core.maintenance.cost_canary import run_cost_canary
     from core.maintenance.email_outbox_worker import run_email_outbox
-    from core.maintenance.free_pool_worker import run_free_pool_swap
     from core.maintenance.health_snapshot import run_health_snapshot
-    from core.maintenance.monthly_credit import run_monthly_credit_refill
     from core.maintenance.retention import run_retention_sweep
     from core.maintenance.scheduler_heartbeat import run_scheduler_heartbeat
     from core.maintenance.score_locks import run_score_lock_sweep
@@ -164,22 +150,6 @@ def _job_specs() -> tuple[JobSpec, ...]:
             ),
         ),
         JobSpec(
-            name="monthly_credit_refill",
-            hour=None,
-            minute="5",
-            second=None,
-            minute_interval=None,
-            body=run_monthly_credit_refill,
-            description=(
-                "Refills wallet credits and resets Pro-taster quotas on "
-                "billing-cycle rollover."
-            ),
-            if_stops=(
-                "Paying users never see their monthly credit refill; "
-                "quota stays at zero past anniversary."
-            ),
-        ),
-        JobSpec(
             name="health_snapshot",
             hour=None,
             minute=None,
@@ -193,59 +163,6 @@ def _job_specs() -> tuple[JobSpec, ...]:
             if_stops=(
                 "Admin dashboard freezes on its last sample; alerting "
                 "loses near-real-time visibility."
-            ),
-        ),
-        # MT-158: stagger to absorb a 30-min retention slip.
-        # New schedule: retention 03:00 → authorising 03:45 →
-        #               cost_canary 04:30 → free_pool 05:00.
-        # The canary detects yesterday's drift; an extra hour of latency
-        # is acceptable in exchange for not racing a long retention run.
-        JobSpec(
-            name="authorising_sweep",
-            hour="3",
-            minute="45",
-            second=None,
-            minute_interval=None,
-            body=run_authorising_sweep,
-            description=(
-                "Resolves model_calls rows stuck in 'authorising' for "
-                "more than an hour."
-            ),
-            if_stops=(
-                "Wallet pre-holds never release; users see locked credits "
-                "for failed LLM calls."
-            ),
-        ),
-        JobSpec(
-            name="cost_canary",
-            hour="4",
-            minute="30",
-            second=None,
-            minute_interval=None,
-            body=run_cost_canary,
-            description=(
-                "Daily check that yesterday's spend stayed within the "
-                "configured threshold."
-            ),
-            if_stops=(
-                "Silent overspend; cost-runaway klaxon never fires until "
-                "the next manual audit."
-            ),
-        ),
-        JobSpec(
-            name="refresh_free_pool",
-            hour="5",
-            minute="0",
-            second=None,
-            minute_interval=None,
-            body=refresh_free_pool,
-            description=(
-                "Rebuilds the cached free-tier OR model pool for the "
-                "extractor (daily nightly chain)."
-            ),
-            if_stops=(
-                "Stale free-pool snapshot; extractor still works but may "
-                "use yesterday's discarded slugs."
             ),
         ),
         # MT-195: cron failure dispatcher — runs alongside the 5-min
@@ -383,28 +300,6 @@ def _job_specs() -> tuple[JobSpec, ...]:
                 "Listings keep their stale verified_at; users see "
                 "expired postings as fresh."
             ),
-        ),
-        # MT-973: documented for /admin/ops surface. Scheduler registration
-        # for this body lives in
-        # :func:`core.maintenance.free_pool_worker.register_free_pool_job`
-        # (3 h IntervalTrigger with 10-min jitter), so we mark the spec
-        # ``register_in_scheduler=False`` to avoid double-booking.
-        JobSpec(
-            name="free_pool_worker",
-            hour=None,
-            minute=None,
-            second=None,
-            minute_interval=180,
-            body=run_free_pool_swap,
-            description=(
-                "Refreshes the dynamic top-5 free-tier OR model pool "
-                "every 3h with 10-min jitter."
-            ),
-            if_stops=(
-                "Extractor falls back to the MT-939 hardcoded chain "
-                "(still works, just stale)."
-            ),
-            register_in_scheduler=False,
         ),
     )
 
@@ -686,8 +581,8 @@ def start_scheduler(
 
     sched = AsyncIOScheduler(timezone="UTC")
     for spec in _job_specs():
-        # MT-973: free_pool_worker (and any other module that owns its
-        # APScheduler registration) opts out via ``register_in_scheduler``
+        # MT-973: a module that owns its APScheduler registration opts
+        # out via ``register_in_scheduler``
         # so we don't double-book the cron tick.
         if not spec.register_in_scheduler:
             continue
@@ -720,22 +615,6 @@ def start_scheduler(
             misfire_grace_time=900,
         )
         log.info("maint.scheduled name=%s", spec.name)
-
-    # MT-941: dynamic free-tier OR model pool — every 3 h ± 10-min
-    # jitter the worker pulls top-15 free models from OR, probes each
-    # against three reference prompts (extractor / scorer / archetype),
-    # writes a top-5 list of qualifiers to Redis. Runtime helper at
-    # :func:`core.llm.free_pool.runtime.get_free_chain` reads that key
-    # and falls back to the MT-939 hardcoded chain on miss / unreachable.
-    # Registered via the worker's own helper so the trigger config and
-    # job-id stay co-located with the implementation.
-    try:
-        from core.maintenance.free_pool_worker import register_free_pool_job
-
-        register_free_pool_job(sched)
-        log.info("maint.scheduled name=free_pool_worker")
-    except Exception as exc:
-        log.warning("maint.free_pool_worker.register_failed err=%s", exc)
 
     sched.start()
     log.info(

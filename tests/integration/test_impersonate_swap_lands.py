@@ -37,7 +37,6 @@ from jose import jwt
 import pytest
 
 from api.dependencies import get_db
-from api.deps import auth as auth_dep
 from api.deps.auth import get_current_user
 from core.config import Settings, get_settings
 from core.db.models import User
@@ -139,16 +138,6 @@ def _make_token(email: str) -> str:
 @pytest.fixture
 def session() -> _ImpersonateFakeSession:
     return _ImpersonateFakeSession()
-
-
-@pytest.fixture(autouse=True)
-def _stub_or_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Skip OR per-user key provisioning — needs network + advisory locks."""
-
-    async def _noop(*_a: Any, **_kw: Any) -> None:
-        return None
-
-    monkeypatch.setattr(auth_dep, "_ensure_openrouter_key", _noop)
 
 
 @pytest.fixture(autouse=True)

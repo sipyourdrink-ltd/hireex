@@ -638,7 +638,7 @@ async def create_db_and_tables() -> None:
 
     async with engine.begin() as conn:
         # Import all models here to ensure they're registered with SQLModel
-        from core.db.models import JobListing, OpenRouterKey  # noqa
+        from core.db.models import JobListing  # noqa
 
         await conn.run_sync(SQLModel.metadata.create_all)
 

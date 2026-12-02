@@ -55,7 +55,7 @@ def _patch_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("LEMONSQUEEZY_STORE_ID", "test-store-1")
     monkeypatch.setenv("LEMONSQUEEZY_PLUS_VARIANT_ID", "1001")
     monkeypatch.setenv("LEMONSQUEEZY_PRO_VARIANT_ID", "1002")
-    monkeypatch.setenv("LEMONSQUEEZY_TOPUP_5_VARIANT_ID", "")  # not seeded
+    monkeypatch.setenv("LEMONSQUEEZY_NERD_PACK_VARIANT_ID", "")  # not seeded
     _clear_user_caches()
     yield
     _clear_user_caches()
@@ -159,7 +159,7 @@ def test_checkout_returns_503_when_variant_unset(app: FastAPI) -> None:
     with TestClient(app) as client:
         r = client.post(
             "/billing/checkout",
-            json={"plan_or_topup": "topup_5"},
+            json={"plan_or_topup": "nerd_pack"},
         )
     assert r.status_code == 503
     assert "seed_lemonsqueezy" in r.json()["detail"]
@@ -460,8 +460,8 @@ def test_webhook_lock_contention_returns_409(
 
     Pre-fix: two concurrent identical deliveries both passed the inbox
     dedup gate (one inserted; the other read processed_at IS NULL and
-    re-dispatched), causing wallet.topup to credit twice or the refund
-    handler to debit twice. The advisory lock now serialises them; the
+    re-dispatched), causing a plan change to apply twice or the refund
+    handler to run twice. The advisory lock now serialises them; the
     second worker bails fast with 409 and LS retries with backoff after
     the first has committed processed_at.
     """

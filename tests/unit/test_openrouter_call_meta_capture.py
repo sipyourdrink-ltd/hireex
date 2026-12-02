@@ -2,22 +2,17 @@
 
 The backend writes ``(prompt_tokens, completion_tokens, generation_id)``
 into a per-asyncio-Task ``ContextVar`` after every successful HTTP-200
-``/chat/completions`` body parse. The scoring worker's ``extract_meta``
-hook (and ``consume_for_completion`` callers) pop the var to forward
-the id to ``fetch_generation_cost`` so ``model_calls.cost_cents_actual``
-carries the authoritative OR-side USD-cents instead of the catalog
-rack-rate floor.
-
-Pre-MT-892 the backend dropped ``body.get("id")`` on the floor and the
-wallet always saw ``None`` → ``round_cents_up(rack)`` floor. These
-tests pin the new contract so a future refactor cannot regress it.
+``/chat/completions`` body parse. The scoring worker pops the var to
+record token usage on the score row. These tests pin the contract so a
+future refactor cannot regress it.
 """
 
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 from pydantic import BaseModel
@@ -61,18 +56,37 @@ def _build_backend(monkeypatch: pytest.MonkeyPatch) -> Any:
     stub them for the unit-test surface so the backend can be built
     without real config / DB. The HTTP layer is patched per-test.
     """
+    from core.cache import redis_helper
     from core.llm.backends import openrouter as ormod
 
     monkeypatch.setattr(ormod, "load_user_settings", lambda *a, **k: {})
+    # Keep the tests hermetic: a reachable local Redis would otherwise
+    # serve a cached body from an earlier test and skip the wire call
+    # whose metadata these tests inspect.
+    monkeypatch.setattr(
+        redis_helper.cache,
+        "get_llm_response",
+        AsyncMock(return_value=None),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        redis_helper.cache,
+        "set_llm_response",
+        AsyncMock(return_value=None),
+        raising=False,
+    )
 
     class _Stub:
-        master_key = "sk-or-test-master"
-        management_key = ""
+        # Operator-run (``user_id=None``) construction reads the
+        # deployment key; user-scoped calls never do.
+        api_key = "sk-or-test-operator"
         base_url = "https://openrouter.ai/api/v1"
-        plus_pro_taster_quota = 0
+        model_default = "openai/gpt-5-mini"
+        model_fallback = "openai/gpt-5-mini"
 
     class _Settings:
         openrouter = _Stub()
+        agent = SimpleNamespace(llm=SimpleNamespace(fallback_chain=()))
 
     backend = ormod.OpenRouterBackend(
         _Settings(),  # type: ignore[arg-type]

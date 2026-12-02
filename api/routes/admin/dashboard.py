@@ -30,7 +30,7 @@ async def dashboard_get(
     """Return the cached dashboard snapshot (60s TTL).
 
     MT-628: the dashboard exposes the same class of privacy-sensitive
-    aggregates (MRR, paying users, wallet float, OR cost) that
+    aggregates (MRR, paying users) that
     ``users_list`` audits. Polling at ~30s without a paper trail let
     an offboarded admin scrape revenue snapshots silently. The audit
     row stays best-effort (``required=False``) — we never want a

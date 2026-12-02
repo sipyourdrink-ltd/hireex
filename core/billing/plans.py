@@ -76,8 +76,7 @@ AdvancedEdit = bool | Literal["partial"]
 class PlanEntry:
     """One row of the ``DEFAULT_PLANS`` table.
 
-    Price + cap fields plus the included monthly wallet credit
-    (``monthly_credit_cents``). ``price_cents`` is operator-set and
+    Price and per-day cap fields. ``price_cents`` is operator-set and
     defaults to ``0`` on every tier.
     """
 
@@ -88,12 +87,6 @@ class PlanEntry:
     agents: bool
     advanced_edit: AdvancedEdit
     retention_days: int
-    monthly_credit_cents: int
-    # MT-886: rollover cap — maximum monthly_credit_cents a user can
-    # accumulate across cycles (0 = no cap / use-it-or-lose-it).
-    # Set to 3× grant so unused credit rolls over but can't stack
-    # indefinitely. Free tier is 0 (no credit, no cap needed).
-    monthly_credit_rollover_cap_cents: int = 0
     # MT-25 Lever 6: Free tier freshness delay in hours.
     # Free users see only jobs posted ≥ this many hours ago; Plus/Pro see
     # postings instantly. 0 means no delay (Plus/Pro default).
@@ -111,7 +104,6 @@ DEFAULT_PLANS: Final[dict[str, PlanEntry]] = {
         agents=False,
         advanced_edit=False,
         retention_days=7,
-        monthly_credit_cents=0,
         posting_freshness_delay_hours=24,
     ),
     "plus": PlanEntry(
@@ -122,8 +114,6 @@ DEFAULT_PLANS: Final[dict[str, PlanEntry]] = {
         agents=False,
         advanced_edit="partial",
         retention_days=30,
-        monthly_credit_cents=500,
-        monthly_credit_rollover_cap_cents=1500,  # 3× grant (MT-886)
         posting_freshness_delay_hours=0,
     ),
     "pro": PlanEntry(
@@ -134,22 +124,9 @@ DEFAULT_PLANS: Final[dict[str, PlanEntry]] = {
         agents=True,
         advanced_edit=True,
         retention_days=180,
-        monthly_credit_cents=2500,
-        monthly_credit_rollover_cap_cents=7500,  # 3× grant (MT-886)
         posting_freshness_delay_hours=0,
     ),
 }
-
-
-# Plus → Pro "tasters" (MT-25 Lever 2: raised from 10 → 30 per cycle,
-# decaying across cycles to engineer upgrade pressure by month 3).
-# ``Settings.billing.plus_pro_taster_quota`` overrides the cycle-1 default.
-# ``Settings.billing.plus_pro_taster_decay`` carries the (30, 20, 10) tuple.
-PLUS_PRO_TASTER_QUOTA_DEFAULT: Final[int] = 30
-
-# Decay schedule: (cycle-1, cycle-2, cycle-3+). The cliff at cycle 3
-# converts "I get enough tastings" comfort into upgrade pressure.
-PLUS_PRO_TASTER_DECAY: Final[tuple[int, int, int]] = (30, 20, 10)
 
 
 # ---------------------------------------------------------------------------
@@ -182,7 +159,7 @@ async def _load_from_db(session: AsyncSession) -> dict[str, PlanEntry]:
             text(
                 "SELECT slug, price_cents, queries_max, runs_per_day, "
                 "ranked_jobs_per_day, agents, advanced_edit, "
-                "retention_days, monthly_credit_cents "
+                "retention_days "
                 "FROM pricing_config",
             ),
         )
@@ -207,7 +184,6 @@ async def _load_from_db(session: AsyncSession) -> dict[str, PlanEntry]:
             agents=bool(row["agents"]),
             advanced_edit=_parse_advanced_edit(row["advanced_edit"]),
             retention_days=row["retention_days"],
-            monthly_credit_cents=row["monthly_credit_cents"],
         )
     return merged
 
@@ -270,8 +246,6 @@ def invalidate_plan_cache() -> None:
 __all__ = [
     "DEFAULT_PLANS",
     "PLAN_ORDER",
-    "PLUS_PRO_TASTER_DECAY",
-    "PLUS_PRO_TASTER_QUOTA_DEFAULT",
     "Plan",
     "PlanEntry",
     "at_least",

@@ -127,8 +127,8 @@ async def classify_archetype_from_files(
     ``{"archetype": null}`` — never a 5xx — because a failed classifier
     must not block the wizard (T-506 acceptance).
 
-    MT-90: classifier LLM call bills the actor's wallet, not the
-    admin's, by passing ``current_user.id`` to the inner classifier.
+    The classifier LLM call runs on the caller's own OpenRouter key;
+    without one the route answers 400 asking the user to add a key.
     """
     if not files:
         raise HTTPException(status_code=422, detail="no files supplied")
@@ -182,13 +182,10 @@ async def classify_archetype_from_files(
     if not joined:
         return ClassifyArchetypeResponse(archetype=None)
 
-    # MT-90: build the backend with the actor's settings + UUID so the
-    # OR wallet attributes spend correctly. The classifier signature
-    # accepts a pre-built backend; we own the close so a stuck call
-    # cannot leak the HTTP client.
-    # MT-28 / MT-230 (L3): pass ``session`` + ``user_id`` so the
-    # classifier debits the actor's wallet on completion (was: master
-    # key, no audit row).
+    # Build the backend with the actor's settings + UUID so the call
+    # runs on the actor's own key. The classifier signature accepts a
+    # pre-built backend; we own the close so a stuck call cannot leak
+    # the HTTP client.
     backend = OpenRouterBackend(
         get_settings_for_user(current_user.email),
         user_id=current_user.id,
@@ -216,13 +213,8 @@ async def classify_archetype_text(
 ) -> ClassifyArchetypeResponse:
     """Text-only variant of the classifier for the paste-résumé flow.
 
-    MT-90: bills the actor's wallet (was admin's). Threads
-    ``current_user.id`` into the OpenRouterBackend so the OR dashboard
-    attributes spend correctly.
-
-    MT-28 / MT-230 (L3): the classifier debits the actor's wallet via
-    ``consume_for_completion`` on the same session so the
-    ``model_calls`` audit row lands per call.
+    Threads ``current_user.id`` into the OpenRouterBackend so the call
+    runs on the caller's own key.
     """
     text = body.text.strip()
     if not text:

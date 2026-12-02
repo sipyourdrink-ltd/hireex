@@ -156,7 +156,7 @@ def test_signature_known_event_without_timestamp_rejected() -> None:
     """
     body = b'{"meta":{"event_name":"subscription_created"}}'
     assert ls.verify_webhook(body, _sign(body)) is False
-    # ``order_created`` is the wallet-credit kind — even more critical.
+    # ``order_created`` writes invoice snapshots — same requirement.
     body = b'{"meta":{"event_name":"order_created"},"data":{"attributes":{}}}'
     assert ls.verify_webhook(body, _sign(body)) is False
 
@@ -223,12 +223,7 @@ class _Result:
         return self._row
 
     def mappings(self) -> Any:
-        # Minimal MappingResult shim — the only consumer in the
-        # webhook path is ``_sync_or_limit_for_user`` (MT-79) and it
-        # only calls ``.first()`` on the returned object. Returning
-        # ``None`` here keeps the belt-and-braces sync branch a no-op
-        # in the unit-test environment without requiring callers to
-        # populate full row mappings.
+        # Minimal MappingResult shim: consumers only call ``.first()``.
         class _M:
             def __init__(self, r: Any | None) -> None:
                 self._r = r
@@ -240,21 +235,6 @@ class _Result:
                     else {
                         "id": getattr(self._r, "id", None),
                         "plan": getattr(self._r, "plan", "free"),
-                        "wallet_balance_cents": getattr(
-                            self._r,
-                            "wallet_balance_cents",
-                            0,
-                        ),
-                        "monthly_credit_cents": getattr(
-                            self._r,
-                            "monthly_credit_cents",
-                            0,
-                        ),
-                        "openrouter_key_hash": getattr(
-                            self._r,
-                            "openrouter_key_hash",
-                            None,
-                        ),
                     }
                 )
 
@@ -358,14 +338,6 @@ async def test_subscription_created_flips_user_to_plus() -> None:
     assert user.plan == "plus"
     assert user.billing_subscription_id == "sub_123"
     assert user.billing_customer_id == "5550001"
-    # Regression — bughunt R2 (2026-04-25): the webhook MUST seed
-    # ``monthly_credit_cents`` and ``monthly_credit_resets_at`` on a
-    # plan transition so the refill cron picks the row up next cycle.
-    # Without the seed a brand-new Plus user gets $0 of included credit
-    # forever (the cron filters on ``resets_at IS NOT NULL``).
-    assert user.monthly_credit_cents == 500  # Plus plan allowance
-    assert user.monthly_credit_resets_at is not None
-    assert user.pro_taster_quota_used_in_cycle == 0
     # Exactly one snapshot row was added.
     assert len(session.added) == 1
     snap = session.added[0]
@@ -406,26 +378,6 @@ async def test_subscription_created_invalidates_dispatch_plan_cache(
 
     # Exactly one invalidation per plan transition, keyed on the user.
     assert invalidations == [str(user.id)]
-
-
-@pytest.mark.asyncio
-async def test_subscription_cancelled_clears_monthly_credit() -> None:
-    """Bughunt R2 regression — cancelling clears the credit window so
-    the refill cron stops granting plan-credit to a dropped user."""
-    user = _make_user(plan="plus")
-    user.monthly_credit_cents = 300
-    user.billing_subscription_id = "sub_cancel"
-    session = _FakeSession(user=user)
-    event = _sub_event(
-        user.id,
-        event_name="subscription_cancelled",
-        status="cancelled",
-        variant="Plus",
-    )
-    await ls.process_event(event, session)
-    assert user.plan == "free"
-    assert user.monthly_credit_cents == 0
-    assert user.monthly_credit_resets_at is None
 
 
 @pytest.mark.asyncio
@@ -617,54 +569,6 @@ async def test_order_created_subscription_kind_writes_invoice_only() -> None:
 
 
 @pytest.mark.asyncio
-async def test_order_created_wallet_topup_calls_wallet_topup(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """`kind == 'wallet_topup'` invokes :func:`core.billing.wallet.topup`
-    (MT-16 has shipped — the try/except ImportError scaffold is gone).
-
-    The fake session can't execute raw SQL, so monkeypatch the wallet
-    primitive to a stub and assert it was called with the right args.
-    """
-    from core.billing import wallet as _wallet
-
-    user = _make_user(plan="free")
-    session = _FakeSession(user=user)
-    captured: dict[str, Any] = {}
-
-    async def _stub_topup(
-        *,
-        session: Any,
-        user_id: UUID,
-        amount_cents: int,
-        external_order_id: str | None = None,
-    ) -> int:
-        captured["user_id"] = user_id
-        captured["amount_cents"] = amount_cents
-        captured["external_order_id"] = external_order_id
-        return amount_cents
-
-    monkeypatch.setattr(_wallet, "topup", _stub_topup)
-
-    event = {
-        "meta": {
-            "event_name": "order_created",
-            "webhook_id": "wh_order_topup",
-            "custom_data": {"user_id": str(user.id), "kind": "wallet_topup"},
-        },
-        "data": {
-            "id": "order_topup_5",
-            "attributes": {"status": "paid", "total": 500, "currency": "USD"},
-        },
-    }
-    result = await ls.process_event(event, session)
-    assert result["kind"] == "wallet_topup"
-    assert captured["user_id"] == user.id
-    assert captured["amount_cents"] == 500
-    assert captured["external_order_id"] == "order_topup_5"
-
-
-@pytest.mark.asyncio
 async def test_unknown_event_name_is_a_no_op() -> None:
     session = _FakeSession(user=None)
     result = await ls.process_event(
@@ -719,14 +623,12 @@ async def test_subscription_paused_drops_to_free_keeps_sub_id() -> None:
     Pause is a non-paying state — LS does not collect during pause.
     Keeping the user on Plus/Pro grants free paid service for the pause
     duration (up to 12 months on the LS default). We drop the plan to
-    Free and zero the monthly credit + OR cap, but PRESERVE
+    Free but PRESERVE
     ``billing_subscription_id`` so ``subscription_resumed`` (status=
     ``active``) re-applies the prior variant.
     """
     user = _make_user(plan="plus")
     user.billing_subscription_id = "sub_paused_42"
-    user.monthly_credit_cents = 500
-    user.openrouter_limit_cents = 500
     session = _FakeSession(user=user)
     event = _sub_event(
         user.id,
@@ -738,10 +640,6 @@ async def test_subscription_paused_drops_to_free_keeps_sub_id() -> None:
     await ls.process_event(event, session)
     assert user.plan == "free"
     assert user.billing_subscription_id == "sub_paused_42"  # preserved
-    assert user.monthly_credit_cents == 0
-    assert user.monthly_credit_resets_at is None
-    assert user.pro_taster_quota_used_in_cycle == 0
-    assert user.openrouter_limit_cents == 0
 
 
 @pytest.mark.asyncio
@@ -749,7 +647,6 @@ async def test_subscription_paused_resumed_cancelled_round_trip() -> None:
     """MT-521: paused → resumed → cancelled lands at the right plan each step."""
     user = _make_user(plan="plus")
     user.billing_subscription_id = "sub_round_trip"
-    user.monthly_credit_cents = 500
     session = _FakeSession(user=user)
 
     # 1) pause: plan→free, sub_id preserved.
@@ -787,7 +684,6 @@ async def test_subscription_paused_resumed_cancelled_round_trip() -> None:
     await ls.process_event(cancelled, session)
     assert user.plan == "free"
     assert user.billing_subscription_id is None
-    assert user.openrouter_limit_cents == 0
 
 
 @pytest.mark.asyncio
@@ -806,7 +702,6 @@ async def test_subscription_expired_drops_user_to_free() -> None:
     await ls.process_event(event, session)
     assert user.plan == "free"
     assert user.billing_subscription_id is None
-    assert user.monthly_credit_cents == 0
 
 
 @pytest.mark.asyncio
@@ -836,7 +731,6 @@ async def test_order_refunded_subscription_revokes_plan() -> None:
     assert result["kind"] == "subscription"
     assert result["plan"] == "free"
     assert user.plan == "free"
-    assert user.monthly_credit_cents == 0
     # Invoice snapshot should have negative amounts (ledger reversal).
     snap = session.added[0]
     assert snap.amount_paid_cents == -800
@@ -907,97 +801,6 @@ async def test_payment_success_records_net_tax_gross_split() -> None:
 
 
 @pytest.mark.asyncio
-async def test_order_refunded_wallet_topup_debit_unavailable(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """``order_refunded`` on wallet_topup logs and skips if MT-16 lacks debit."""
-    from core.billing import wallet as _wallet
-
-    user = _make_user(plan="free")
-    session = _FakeSession(user=user)
-
-    # Simulate wallet module present but missing the ``debit`` method.
-    if hasattr(_wallet, "debit"):
-        monkeypatch.delattr(_wallet, "debit")
-
-    event = {
-        "meta": {
-            "event_name": "order_refunded",
-            "webhook_id": "wh_topup_refund",
-            "custom_data": {"user_id": str(user.id), "kind": "wallet_topup"},
-        },
-        "data": {
-            "id": "ref_topup_1",
-            "attributes": {
-                "status": "refunded",
-                "total": 500,
-                "subtotal": 500,
-                "currency": "USD",
-            },
-        },
-    }
-    result = await ls.process_event(event, session)
-    # Must not raise; logs and records None for wallet_debited.
-    assert result["kind"] == "wallet_topup"
-    assert result["wallet_debited"] is None
-
-
-@pytest.mark.asyncio
-async def test_order_created_wallet_topup_captures_customer_id(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """MT-71: wallet-only top-up must persist ``billing_customer_id``.
-
-    Pre-fix: ``_handle_order_event`` ignored ``customer_id`` so users
-    whose first LS purchase was a wallet top-up could never reach the
-    portal (Manage billing button hidden, /billing/portal returned 409).
-    Fix copies the id via SQL UPDATE so the row is updated even though
-    the handler doesn't load the User into the ORM session.
-    """
-    from core.billing import wallet as _wallet
-
-    user = _make_user(plan="free")
-    session = _FakeSession(user=user)
-
-    async def _stub_topup(**_kw: Any) -> int:
-        return 0
-
-    monkeypatch.setattr(_wallet, "topup", _stub_topup)
-
-    event = {
-        "meta": {
-            "event_name": "order_created",
-            "webhook_id": "wh_topup_capture",
-            "custom_data": {"user_id": str(user.id), "kind": "wallet_topup"},
-        },
-        "data": {
-            "id": "order_topup_capture",
-            "attributes": {
-                "status": "paid",
-                "total": 2500,
-                "subtotal": 2500,
-                "currency": "USD",
-                "customer_id": 6660002,
-            },
-        },
-    }
-    await ls.process_event(event, session)
-
-    # The fake session captures every SQL execute; assert the UPDATE
-    # for billing_customer_id ran with the LS customer id.
-    capture_calls = [
-        (sql, params)
-        for sql, params in session.executed
-        if "billing_customer_id" in sql.lower() and "update" in sql.lower()
-    ]
-    assert capture_calls, "Expected one UPDATE on billing_customer_id"
-    _sql, params = capture_calls[0]
-    assert params is not None
-    assert params["cid"] == "6660002"
-    assert params["uid"] == str(user.id)
-
-
-@pytest.mark.asyncio
 async def test_order_created_subscription_kind_also_captures_customer_id() -> None:
     """MT-71: subscription-kind orders also stamp ``billing_customer_id``.
 
@@ -1038,76 +841,11 @@ async def test_order_created_subscription_kind_also_captures_customer_id() -> No
 
 
 @pytest.mark.asyncio
-async def test_order_refunded_wallet_topup_invokes_wallet_debit(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """MT-72: ``order_refunded`` on wallet_topup must call ``wallet.debit``.
-
-    Pre-fix: refund handler called a non-existent ``wallet.debit`` and
-    swallowed the AttributeError, leaving the customer with both the
-    refund AND the wallet credit. The fix lands ``wallet.debit`` as a
-    first-class primitive; this test pins that the handler invokes it
-    with the right args.
-    """
-    from core.billing import wallet as _wallet
-
-    user = _make_user(plan="free")
-    session = _FakeSession(user=user)
-    captured: dict[str, Any] = {}
-
-    async def _stub_debit(
-        *,
-        session: Any,
-        user_id: UUID,
-        amount_cents: int,
-        ref_table: str | None = None,
-        ref_id: str | None = None,
-        reason: str | None = None,
-    ) -> int:
-        captured["user_id"] = user_id
-        captured["amount_cents"] = amount_cents
-        captured["ref_table"] = ref_table
-        captured["ref_id"] = ref_id
-        captured["reason"] = reason
-        return 0
-
-    monkeypatch.setattr(_wallet, "debit", _stub_debit)
-
-    event = {
-        "meta": {
-            "event_name": "order_refunded",
-            "webhook_id": "wh_topup_refund_real",
-            "custom_data": {"user_id": str(user.id), "kind": "wallet_topup"},
-        },
-        "data": {
-            "id": "ref_topup_real",
-            "attributes": {
-                "status": "refunded",
-                "total": 2500,
-                "subtotal": 2500,
-                "currency": "USD",
-            },
-        },
-    }
-    result = await ls.process_event(event, session)
-    assert result["kind"] == "wallet_topup"
-    assert result["wallet_debited"] == 2500
-    assert captured["user_id"] == user.id
-    assert captured["amount_cents"] == 2500
-    assert captured["ref_id"] == "ref_topup_real"
-    assert captured["ref_table"] == "invoice_snapshots"
-    assert "refund:order_refunded:ref_topup_real" in (captured["reason"] or "")
-
-
-@pytest.mark.asyncio
 async def test_subscription_created_uses_created_at_not_renews_at() -> None:
     """MT-73: ``plan_started_at`` reads LS ``created_at``, not ``renews_at``.
 
     Pre-fix the handler stamped ``plan_started_at = renews_at`` (≈ now+30d
-    for a fresh monthly sub), pushing
-    :func:`core.billing.wallet._resolve_taster_quota` into negative-index
-    territory so a brand-new Plus user got ``decay[-1] == decay[2] == 10``
-    (the cycle-3 cliff) instead of the intended cycle-1 cap (30).
+    for a fresh monthly sub), i.e. a plan start in the future.
     """
     from datetime import UTC, datetime, timedelta
 

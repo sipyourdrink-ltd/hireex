@@ -8,8 +8,6 @@ default:
 
 * ``LEMONSQUEEZY_SEED_PRICE_PLUS_CENTS`` — Plus subscription (monthly)
 * ``LEMONSQUEEZY_SEED_PRICE_PRO_CENTS`` — Pro subscription (monthly)
-* ``LEMONSQUEEZY_SEED_PRICE_TOPUP_5_CENTS`` / ``..._TOPUP_10_CENTS`` /
-  ``..._TOPUP_25_CENTS`` / ``..._TOPUP_50_CENTS`` — one-time wallet top-ups
 * ``LEMONSQUEEZY_SEED_PRICE_NERD_PACK_CENTS`` — Nerd Pack addon (monthly)
 
 A product whose price variable is unset is skipped. The script writes
@@ -63,10 +61,6 @@ class _Spec:
 _PRODUCTS: tuple[tuple[str, str, bool], ...] = (
     ("plus", "HireEx Plus", True),
     ("pro", "HireEx Pro", True),
-    ("topup_5", "HireEx Wallet Top-up 5", False),
-    ("topup_10", "HireEx Wallet Top-up 10", False),
-    ("topup_25", "HireEx Wallet Top-up 25", False),
-    ("topup_50", "HireEx Wallet Top-up 50", False),
     # MT-51 Nerd Pack — paid sub-flag on Plus/Pro that unlocks read-only
     # views of the engineering surfaces. Standalone subscription variant.
     ("nerd_pack", "HireEx Nerd Pack", True),
@@ -265,17 +259,13 @@ def _write_runbook(rows: list[tuple[_Spec, str | None, bool]]) -> None:
         "`.env` under the matching `LEMONSQUEEZY_*_VARIANT_ID` names —",
         "the seed script intentionally does NOT touch `.env`.",
         "",
-        "| Plan / top-up | LS variant ID | Created on this run |",
+        "| Plan / add-on | LS variant ID | Created on this run |",
         "| --- | --- | --- |",
     ]
     env_pairs: list[str] = []
     env_name_for_key = {
         "plus": "LEMONSQUEEZY_PLUS_VARIANT_ID",
         "pro": "LEMONSQUEEZY_PRO_VARIANT_ID",
-        "topup_5": "LEMONSQUEEZY_TOPUP_5_VARIANT_ID",
-        "topup_10": "LEMONSQUEEZY_TOPUP_10_VARIANT_ID",
-        "topup_25": "LEMONSQUEEZY_TOPUP_25_VARIANT_ID",
-        "topup_50": "LEMONSQUEEZY_TOPUP_50_VARIANT_ID",
         "nerd_pack": "LEMONSQUEEZY_NERD_PACK_VARIANT_ID",
     }
     missing: list[_Spec] = []

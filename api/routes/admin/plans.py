@@ -51,7 +51,6 @@ async def plans_get(
                 "agents": entry.agents,
                 "advanced_edit": entry.advanced_edit,
                 "retention_days": entry.retention_days,
-                "monthly_credit_cents": entry.monthly_credit_cents,
             }
             for slug, entry in effective.items()
         },
@@ -68,7 +67,6 @@ class _PlanUpdateIn(BaseModel):
     agents: bool
     advanced_edit: str = Field(..., pattern=r"^(true|false|partial)$")
     retention_days: int = Field(..., ge=1)
-    monthly_credit_cents: int = Field(..., ge=0)
 
     @field_validator("advanced_edit")
     @classmethod
@@ -101,11 +99,11 @@ async def plans_update(
             "INSERT INTO pricing_config "
             "(slug, price_cents, queries_max, runs_per_day, "
             "ranked_jobs_per_day, agents, advanced_edit, "
-            "retention_days, monthly_credit_cents, "
+            "retention_days, "
             "updated_at, updated_by) "
             "VALUES (:slug, :price_cents, :queries_max, :runs_per_day, "
             ":ranked_jobs_per_day, :agents, :advanced_edit, "
-            ":retention_days, :monthly_credit_cents, "
+            ":retention_days, "
             "now(), :actor) "
             "ON CONFLICT (slug) DO UPDATE SET "
             "    price_cents          = EXCLUDED.price_cents, "
@@ -115,7 +113,6 @@ async def plans_update(
             "    agents               = EXCLUDED.agents, "
             "    advanced_edit        = EXCLUDED.advanced_edit, "
             "    retention_days       = EXCLUDED.retention_days, "
-            "    monthly_credit_cents = EXCLUDED.monthly_credit_cents, "
             "    updated_at           = now(), "
             "    updated_by           = EXCLUDED.updated_by",
         ).bindparams(
@@ -127,7 +124,6 @@ async def plans_update(
             agents=payload.agents,
             advanced_edit=payload.advanced_edit,
             retention_days=payload.retention_days,
-            monthly_credit_cents=payload.monthly_credit_cents,
             actor=str(actor.id),
         ),
     )
@@ -141,7 +137,6 @@ async def plans_update(
         payload={
             "price_cents": payload.price_cents,
             "runs_per_day": payload.runs_per_day,
-            "monthly_credit_cents": payload.monthly_credit_cents,
         },
         required=True,
     )

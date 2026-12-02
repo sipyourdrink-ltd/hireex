@@ -18,12 +18,11 @@ MT-550 + MT-556 (paired refactor):
   rather than the cross-tenant ``job_listings.is_being_scored`` flag.
   Two users scoring the same JD no longer block each other.
 * ``_score_one`` builds an ``llm_call`` thunk and routes through
-  :func:`core.scoring.with_quote.score_and_persist_with_wallet`, so
-  every paid scoring call decrements the wallet, lands a
-  ``model_calls`` audit row, and becomes eligible for the donor-reuse
-  short-circuit on Pro users.
+  :func:`core.scoring.per_user.score_and_persist`, which persists the
+  score and applies the donor-reuse short-circuit. Every LLM call runs
+  on the user's own OpenRouter key; nothing is metered or charged.
 * ``_save_scores_batch_impl`` collapses to the lock-cleanup contract
-  — persistence already happened inside the wrapper.
+  — persistence already happened inside ``score_and_persist``.
 * The legacy ``job_listings.is_being_scored`` column is no longer
   read or written from this flow; a follow-up ticket will retire it
   once every replica is on the new code path.
@@ -56,14 +55,10 @@ from core.config import (
 from core.db.engine import get_session
 from core.db.models import JobListing  # noqa: F401 (ORM side-effects)
 from core.llm.backends.openrouter import OpenRouterBackend
-from core.llm.free_pool.runtime import get_free_chain
+from core.llm.errors import UserApiKeyMissingError
 from core.scoring.engine import JobScorer
 from core.scoring.formulas import apply_scoring_formula
-from core.scoring.per_user import ScorePayload
-from core.scoring.with_quote import (
-    ScoringWithQuoteError,
-    score_and_persist_with_wallet,
-)
+from core.scoring.per_user import ScorePayload, score_and_persist
 
 logger = logging.getLogger(__name__)
 
@@ -161,9 +156,9 @@ async def _resolve_user_uuid_and_plan(
 ) -> tuple[UUID, str, bool, bool]:
     """Look up ``users.id`` + ``users.plan`` + admin/BYOK flags.
 
-    The wallet wrapper requires a ``UUID`` user_id and a plan slug to
-    gate Free × paid + the donor reuse short-circuit. MT-803-followup
-    additionally needs ``has_byok`` and ``is_admin`` so
+    The scoring path requires a ``UUID`` user_id and a plan slug for
+    the donor reuse short-circuit. MT-803-followup additionally needs
+    ``has_byok`` and ``is_admin`` so
     :func:`core.scoring.per_user.reuse_policy` can collapse the
     plan + BYOK + admin triple into the canonical
     ``(allow_reuse, shadow_rate)`` decision.
@@ -177,8 +172,7 @@ async def _resolve_user_uuid_and_plan(
             flow's public signature.
         run_logger: Run logger; used to surface a structured warning
             when the user can't be resolved (a Free synthetic fallback
-            is the safest behaviour — the wrapper will gate against
-            paid models on its own).
+            is the safest behaviour).
 
     Returns:
         ``(user_uuid, plan, has_byok, is_admin)`` — ``has_byok`` is
@@ -248,14 +242,12 @@ async def _resolve_user_uuid_and_plan(
 
     if row is None:
         run_logger.warning(
-            "flows.score.user_unresolved user_id=%r — wallet wrapper "
-            "will gate on the synthetic UUID; expect Free × paid to "
-            "raise PlanGated",
+            "flows.score.user_unresolved user_id=%r — using a synthetic "
+            "UUID; the backend will refuse to run without a user key",
             user_id,
         )
         # Synthesise a deterministic UUID from the user_id so the
-        # downstream queries don't NULL-fail. The wallet wrapper raises
-        # PlanGated on any paid model for this synthetic row.
+        # downstream queries don't NULL-fail.
         from uuid import NAMESPACE_DNS, uuid5
 
         return uuid5(NAMESPACE_DNS, str(user_id)), "free", False, False
@@ -267,74 +259,39 @@ async def _resolve_user_uuid_and_plan(
     return user_uuid, plan, has_byok, is_admin
 
 
-def _block_free_plan_paid_fallback(
-    backend: OpenRouterBackend,
-    run_logger: logging.Logger,
+async def _stamp_job_score_usage(
+    session: Any,
     *,
     user_id: str,
+    job_id: int,
+    model: str,
+    prompt_tokens: int | None,
+    completion_tokens: int | None,
 ) -> None:
-    """Pin ``backend._fallback`` to ``backend._default`` when fallback is paid.
+    """Record the model and token counts on the scored ``job_scores`` row.
 
-    MT-895: pre-fix the OpenRouter backend's tier-walker treats
-    ``httpx.HTTPStatusError`` (including 429 rate-limit responses) as a
-    free-fall-through trigger; a rate-limited free model would silently
-    roll over to ``model_fallback``. When that fallback is paid
-    (operator env override, stale ``user_settings`` row, or the dynamic
-    free pool returned empty so ``flows.score.score_jobs`` constructed
-    the backend with user-settings defaults), a single 429 burned the
-    master OR key on a paid model the user never paid for.
-    Re-pinning ``model_fallback`` to ``model_default`` collapses the
-    walk to a same-tier retry. When that exhausts, the backend raises
-    ``AllTiersExhausted`` / ``ScoringWithQuoteError`` — surfaced as a
-    502, never an unattributed paid wire call.
-    Pricing predicates are imported lazily so non-billing call sites
-    keep their import graph small.
-    Failure modes are fail-closed: an unknown catalog slug, a pricing
-    lookup that raises, or any other unexpected condition pins
-    ``model_fallback`` to ``model_default`` rather than risking the
-    paid-escalation path.
-    Args:
-        backend: live :class:`OpenRouterBackend` whose ``_fallback`` we
-            mutate. Read of ``_default`` / ``_fallback`` is a public-
-            enough seam (set in the constructor and used by
-            :meth:`OpenRouterBackend.complete`); we DO NOT touch the
-            backend's tenacity retry loop or any other internal.
-        run_logger: flow run logger; the WARNING line is grep-able for
-            the operator runbook.
-        user_id: actor identifier — included in the WARNING so a single
-            misconfigured tenant can be triaged without a sweep.
+    Usage is informational for the user (their own key pays the
+    provider); nothing is charged.
     """
-    try:
-        from core.billing.pricing import PricingError, is_free
-
-        try:
-            fallback_is_free = is_free(backend._fallback)
-        except PricingError:
-            # Unknown slug — treat as paid. The catalog gates real
-            # money, so an unknown model is a bigger red flag than a
-            # missing free pool entry; fail closed.
-            fallback_is_free = False
-    except Exception:
-        # Pricing lookup must never crash the flow; fail closed by
-        # pinning fallback = default if the catalog import itself
-        # raises (rare, but a misconfigured deploy could hit it).
-        run_logger.exception(
-            "flows.score.free_plan_fallback_check_failed user_id=%r",
-            user_id,
-        )
-        backend._fallback = backend._default
-        return
-
-    if not fallback_is_free:
-        run_logger.warning(
-            "flows.score.free_plan_paid_fallback_blocked "
-            "user_id=%r resolved_fallback=%r — pinning model_fallback "
-            "to model_default to prevent a rate-limit-driven free→paid "
-            "escalation (MT-895).",
-            user_id,
-            backend._fallback,
-        )
-        backend._fallback = backend._default
+    await session.execute(
+        text(
+            """
+            UPDATE job_scores
+               SET model_used = :model,
+                   prompt_tokens = :pt,
+                   completion_tokens = :ct
+             WHERE user_id = CAST(:uid AS uuid)
+               AND job_id = :jid
+            """,
+        ),
+        {
+            "model": model,
+            "pt": prompt_tokens,
+            "ct": completion_tokens,
+            "uid": user_id,
+            "jid": job_id,
+        },
+    )
 
 
 def _posting_age_days(job: dict) -> float | None:
@@ -378,7 +335,7 @@ def _make_llm_thunk(
 ) -> Any:
     """Build a zero-arg awaitable that runs ``scorer.score(job, profile)``.
 
-    The wallet wrapper expects ``Callable[[], Awaitable[ScorePayload]]``;
+    score_and_persist expects ``Callable[[], Awaitable[ScorePayload]]``;
     ``scorer.score`` returns the LLM ``JobScore`` schema. The thunk
     converts the latter into :class:`ScorePayload` so the wrapper's
     persistence path can stamp the canonical column shape.
@@ -389,9 +346,8 @@ def _make_llm_thunk(
     once per scoring tick from ``job["posting_date"]``.
 
     Returns:
-        A coroutine factory the wallet wrapper invokes inside its
-        transaction; raising bubbles up as the wrapper's
-        ``ScoringWithQuoteError``.
+        A coroutine factory score_and_persist invokes inside its
+        transaction; an exception propagates to ``_score_one``.
     """
 
     posting_age = _posting_age_days(job)
@@ -736,10 +692,9 @@ async def save_scores_batch(
     """Release the per-(user, job) ``is_in_flight`` claims after a batch.
 
     Persistence happens inside :func:`_score_one` via
-    :func:`score_and_persist_with_wallet`; this helper only flips the
-    mutex back to ``false`` so the next selection cycle can re-pick
-    rows the wrapper failed to upsert (network errors, timeouts,
-    insufficient funds).
+    :func:`score_and_persist`; this helper only flips the mutex back to
+    ``false`` so the next selection cycle can re-pick rows that failed
+    to upsert (network errors, timeouts, missing key).
     """
     return await _save_scores_batch_impl(
         successful_job_ids,
@@ -756,8 +711,8 @@ async def _save_scores_batch_impl(
 ) -> tuple[int, int]:
     """Clear ``job_scores.is_in_flight`` for ``(user_id, job_id)`` pairs (MT-556).
 
-    The wallet-aware wrapper :func:`score_and_persist_with_wallet`
-    persists the score columns inside its own transaction; the only
+    :func:`score_and_persist` persists the score columns inside its
+    own transaction; the only
     bookkeeping left is flipping the per-user mutex back to ``false``
     so the row falls out of the in-flight set. The shared
     ``job_listings.is_being_scored`` boolean is no longer touched.
@@ -912,8 +867,7 @@ async def score_jobs(
     short-circuits with a structured log line and returns the
     ``{scored: 0, failed: 0}`` totals. Admins do not have a personal
     shortlist; scoring jobs against ``admin@example.com``'s synthetic
-    profile would burn paid LLM calls against the master OpenRouter key
-    and produce noise the operator never reads. The admin still
+    profile would only produce noise the operator never reads. The admin still
     triggers ingest + can manage every other user's scoring via the
     /admin/jobs-browser surface, but their own queue is never scored.
     """
@@ -944,9 +898,7 @@ async def score_jobs(
 
     # MT-550 / MT-803 / reuse-policy: resolve UUID + plan + BYOK + admin
     # flags once per flow run so every per-row call reuses the same
-    # identity. The wallet wrapper requires a ``UUID`` user_id and the
-    # plan slug; the donor-reuse policy fn additionally consumes BYOK +
-    # admin so Pro+BYOK and admin runs go straight to the LLM path.
+    # identity. The donor-reuse policy fn consumes plan + BYOK + admin.
     # Materialise ``user_uuid_str`` once for every SQL helper below —
     # they bind ``:user_id`` / ``:uid`` into a ``CAST(... AS uuid)``
     # predicate, and pre-fix the flow handed the raw ``user`` (email-
@@ -963,41 +915,17 @@ async def score_jobs(
         f"plan={plan!r} has_byok={has_byok} is_admin={is_admin}",
     )
 
-    # MT-561: thread the resolved actor into the OR backend so the
-    # per-user sub-key (L4 cap) applies to every scoring run. Pre-fix
-    # the ctor fell through to ``load_user_settings()`` (admin defaults)
-    # for every flow-driven score and burned the master key without any
-    # per-user attribution.
-    #
-    # MT-941/2: for free-tier scoring (plan == "free", no BYOK, non-
-    # admin), thread the dynamic free pool into both the backend's
-    # ``ordered_chain`` AND the ``model_default``/``model_fallback``
-    # pair. ``JobScorer.score`` calls :meth:`OpenRouterBackend.complete`
-    # which keys on default+fallback (NOT the chain), so we have to
-    # rewire those to lift the worker-maintained ranking onto the hot
-    # path. Paid users keep the catalog-driven default+fallback so the
-    # PAID chain (different slugs from
-    # ``core.billing.pricing.py::CATALOG``) is untouched. ``ordered_chain``
-    # is set on every plan because :meth:`complete_chain` is also
-    # available to scoring callers and should mirror the same dynamic
-    # ranking when the plan permits free models.
-    free_chain = await get_free_chain()
-    is_free_plan = plan == "free" and not has_byok and not is_admin
-    if is_free_plan and free_chain:
-        backend = OpenRouterBackend(
-            settings,
-            user_id=user,
-            model_default=free_chain[0],
-            model_fallback=(free_chain[1] if len(free_chain) > 1 else free_chain[0]),
-            ordered_chain=free_chain,
-        )
-    else:
+    # Every scoring call runs on the user's own OpenRouter key. Without
+    # one there is nothing to do: log a clear message and stop.
+    try:
         backend = OpenRouterBackend(settings, user_id=user)
-
-    # MT-895: free→paid escalation guard. Delegates to the testable
-    # helper so the rate-limit invariant has a single source of truth.
-    if is_free_plan:
-        _block_free_plan_paid_fallback(backend, run_logger, user_id=user)
+    except UserApiKeyMissingError as exc:
+        run_logger.warning(
+            "flows.score.no_user_api_key user_id=%r — %s",
+            user,
+            exc,
+        )
+        return {"scored": 0, "failed": 0}
     run_logger.info(
         f"Scoring flow started | batch_size={batch_size} | max_concurrent={max_concurrent} | "
         f"model_default={backend._default} | "
@@ -1110,16 +1038,15 @@ async def score_jobs(
                     await proc_metrics.incr(_PROC_NAME, "duplicates", cache_hits)
 
             async def _score_one(job: dict) -> dict[str, Any]:
-                """Score one ``job`` via the wallet+donor wrapper (MT-550).
+                """Score one ``job`` via ``score_and_persist`` (MT-550).
 
                 Builds an ``llm_call`` thunk and routes through
-                :func:`score_and_persist_with_wallet`. The wrapper:
-                  * checks ``find_donor`` for a Pro user with shadow-off
-                    audit-clean reuse — copies the donor row instead of
-                    paying for the LLM;
-                  * otherwise runs the thunk, persists the score, and
-                    decrements the wallet (free models: zero charge).
-                Persistence happens inside the wrapper's session, so this
+                :func:`score_and_persist`, which:
+                  * checks ``find_donor`` for reuse-eligible users and
+                    copies the donor row instead of calling the LLM;
+                  * otherwise runs the thunk on the user's own key and
+                    persists the score.
+                Persistence happens inside the helper's session, so this
                 closure no longer returns a payload-shaped dict for
                 downstream upsert — only ``job_id`` + ``success`` flag.
                 """
@@ -1130,9 +1057,7 @@ async def score_jobs(
                     try:
                         async with get_session() as session:
                             # MT-915: stamp the ACTUAL user's UUID (not
-                            # admin bypass). Wallet's
-                            # ``SELECT FOR UPDATE FROM users WHERE id = :uid``
-                            # passes the MT-910 self-row policy; the
+                            # admin bypass). The
                             # ``job_scores`` upsert keys off ``user_id``
                             # which matches the stamped session var
                             # exactly. This is the second guard the
@@ -1145,40 +1070,17 @@ async def score_jobs(
                                 user_uuid_str,
                                 is_admin=False,
                             )
-                            # MT-892: thread the OpenRouter generation id +
-                            # per-call token split out of the backend so
-                            # the wallet wrapper can call
-                            # ``fetch_generation_cost`` and write the
-                            # authoritative per-call USD-cents into
-                            # ``model_calls.cost_cents_actual``. Pre-MT-892
-                            # the wrapper saw ``extract_meta=None`` here
-                            # and fell back to the catalog rack rate
-                            # (~0.45¢ for Sonnet) regardless of prompt
-                            # size — a 5-50× under-attribution vs the OR
-                            # ledger. The lambda captures ``backend`` from
-                            # the enclosing closure and pops the
-                            # per-asyncio-Task ``ContextVar`` populated
-                            # inside ``_call`` after the LLM HTTP-200
-                            # parses cleanly.
-                            (
-                                payload,
-                                origin,
-                                _receipt,
-                            ) = await score_and_persist_with_wallet(
+                            payload, origin = await score_and_persist(
                                 session,
                                 user_id=user_uuid,
                                 job_id=int(job_id),
                                 plan=plan,
                                 threshold=scoring_settings.user_sim_threshold,
                                 shadow=scoring_settings.user_sim_shadow,
-                                model=backend._default,
                                 llm_call=_make_llm_thunk(
                                     scorer,
                                     job,
                                     profile,
-                                ),
-                                extract_meta=lambda _payload: (
-                                    backend.pop_last_call_meta()
                                 ),
                                 min_audit_rows=(
                                     scoring_settings.user_sim_min_audit_rows
@@ -1189,6 +1091,16 @@ async def score_jobs(
                                 has_byok=has_byok,
                                 is_admin=is_admin,
                             )
+                            if not origin.startswith("copied_from_user_"):
+                                pt, ct, _gen_id = backend.pop_last_call_meta()
+                                await _stamp_job_score_usage(
+                                    session,
+                                    user_id=user_uuid_str,
+                                    job_id=int(job_id),
+                                    model=backend._default,
+                                    prompt_tokens=pt,
+                                    completion_tokens=ct,
+                                )
                             await session.commit()
 
                         # Staleness fix (2026-04-30): re-derive the
@@ -1225,31 +1137,10 @@ async def score_jobs(
                             "match_score": processed.get("match_score"),
                             "score_origin": origin,
                         }
-                    except ScoringWithQuoteError as exc:
-                        # The wrapper already attributed the error +
-                        # rolled back any taster increment; surface the
-                        # underlying cause for the proc log.
-                        cause = exc.__cause__ or exc
-                        error_msg = f"{cause.__class__.__name__}: {cause}"
-                        logger.exception("Error scoring job %s: %s", job_id, cause)
-                        _log_failure(run_logger, job, error_msg, debug)
-                        _emit_score_failure(job, error_msg)
-                        tokens, retries, cache_hits = backend.pop_call_stats()
-                        session_tokens_total += tokens
-                        await proc_metrics.incr(_PROC_NAME, "failed", 1)
-                        await proc_metrics.incr(_PROC_NAME, "errors", 1)
-                        await _emit_backend_stats(tokens, retries, cache_hits)
-                        latency_ms = int((time.perf_counter() - t0) * 1000)
-                        await proc_metrics.push_latency(_PROC_NAME, latency_ms)
-                        return {
-                            "job_id": job_id,
-                            "success": False,
-                            "error": error_msg,
-                        }
                     except Exception as exc:
-                        # Anything outside the LLM path (insufficient
-                        # funds, plan-gated, donor-load failure) bubbles
-                        # here. Treat as a failed row so the per-user
+                        # LLM failures, a removed user key or a
+                        # donor-load failure bubble here. Treat as a
+                        # failed row so the per-user
                         # mutex gets released on the next save batch.
                         error_msg = f"{exc.__class__.__name__}: {exc}"
                         logger.exception("Error scoring job %s: %s", job_id, exc)

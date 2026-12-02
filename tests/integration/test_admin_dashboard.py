@@ -66,9 +66,6 @@ class _DashSession:
             "mrr_cents": self.fixture["mrr_cents"],
             "paying_users": self.fixture["paying_users"],
             "cancellations": self.fixture["cancellations"],
-            "wallet_float": self.fixture["wallet_float_cents"],
-            "or_cost_actual": self.fixture["or_cost_actual"],
-            "or_cost_charged": self.fixture["or_cost_charged"],
         }
 
         class _Mappings:
@@ -140,9 +137,6 @@ def test_dashboard_mrr_query_returns_correct_cents() -> None:
         "mrr_cents": 9900,
         "paying_users": 12,
         "cancellations": 1,
-        "wallet_float_cents": 25000,
-        "or_cost_actual": 1500,
-        "or_cost_charged": 7500,
     }
     session = _DashSession(fixture)
     app = _build_app(session)
@@ -152,11 +146,6 @@ def test_dashboard_mrr_query_returns_correct_cents() -> None:
     body = r.json()
     assert body["mrr_cents"] == 9900
     assert body["paying_users"] == 12
-    assert body["wallet_float_cents"] == 25000
-    assert body["or_cost_cents_actual"] == 1500
-    assert body["or_cost_cents_charged"] == 7500
-    # Margin is charged − actual.
-    assert body["implied_margin_cents"] == 6000
     # Churn = cancellations / paying_users.
     assert body["churn_rate_30d"] == round(1 / 12, 4)
     assert body["window_days"] == 30
@@ -168,9 +157,6 @@ def test_dashboard_handles_zero_paying_users_without_div_zero() -> None:
         "mrr_cents": 0,
         "paying_users": 0,
         "cancellations": 0,
-        "wallet_float_cents": 0,
-        "or_cost_actual": 0,
-        "or_cost_charged": 0,
     }
     session = _DashSession(fixture)
     app = _build_app(session)
@@ -191,9 +177,6 @@ def test_dashboard_cache_hits_within_same_minute_bucket() -> None:
         "mrr_cents": 4242,
         "paying_users": 9,
         "cancellations": 0,
-        "wallet_float_cents": 0,
-        "or_cost_actual": 0,
-        "or_cost_charged": 0,
     }
 
     class _CountingSession(_DashSession):
@@ -236,9 +219,6 @@ def test_dashboard_mrr_query_uses_invoice_snapshots_not_phantom_cost_cents() -> 
         "mrr_cents": 12345,
         "paying_users": 5,
         "cancellations": 0,
-        "wallet_float_cents": 0,
-        "or_cost_actual": 0,
-        "or_cost_charged": 0,
     }
     session = _DashSession(fixture)
     app = _build_app(session)
@@ -276,9 +256,6 @@ def test_dashboard_get_writes_view_dashboard_audit_row() -> None:
         "mrr_cents": 100,
         "paying_users": 1,
         "cancellations": 0,
-        "wallet_float_cents": 0,
-        "or_cost_actual": 0,
-        "or_cost_charged": 0,
     }
     session = _DashSession(fixture)
     app = _build_app(session)

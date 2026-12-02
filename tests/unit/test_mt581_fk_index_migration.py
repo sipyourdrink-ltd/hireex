@@ -136,7 +136,10 @@ def test_partial_indexes_for_set_null_columns(migration_src: str) -> None:
 
 
 def test_models_declare_fk_indexes_to_match_migration() -> None:
-    """``core/db/models.py`` declares the same three indexes.
+    """``core/db/models.py`` declares the indexes that still apply.
+
+    ``idx_model_calls_job_id`` went away with the ``model_calls`` table
+    (migration ``2026_05_02_0002``).
 
     Per the ticket's autogenerate contract: ``models.py`` is the source
     of truth; future autogenerate diffs should report zero drift after
@@ -145,6 +148,5 @@ def test_models_declare_fk_indexes_to_match_migration() -> None:
     models_src = (
         Path(__file__).resolve().parents[2] / "core" / "db" / "models.py"
     ).read_text()
-    assert '"idx_model_calls_job_id"' in models_src
     assert '"idx_score_reuse_audit_job_id"' in models_src
     assert '"idx_job_listings_score_reused_from"' in models_src
