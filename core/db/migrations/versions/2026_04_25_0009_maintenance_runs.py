@@ -17,8 +17,8 @@ rollback is telemetry-only (no corpus rows touched).
 
 The down-revision is ``2026_04_25_0006`` because MT-09 (Lemon Squeezy
 billing) and any 0007/0008 maintenance heads have not landed in this
-branch as of 2026-04-25; the migration sits cleanly on top of MT-11's
-``agent_runs`` head.
+branch as of 2026-04-25; the migration sits cleanly on top of the
+MT-11 head.
 """
 
 from __future__ import annotations

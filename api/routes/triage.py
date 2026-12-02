@@ -40,7 +40,7 @@ The actual job body is :func:`core.runners.agent_runner.run_user_tick`
 — the curated ``agent.run_user_tick`` registry name. That is
 already the per-user discovery loop (search → ingest → score) and
 is idempotent: a second concurrent click while the first is still
-running short-circuits to the existing ``agent_runs`` row.
+running short-circuits to the existing run.
 """
 
 from __future__ import annotations
@@ -60,11 +60,22 @@ from api.dependencies import DBDep
 from api.deps.auth import get_current_user
 from core.cache.redis_helper import cache as _redis_cache
 from core.db.models import User
-from core.runners.dispatch import DispatchError, dispatch
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/triage", tags=["triage"])
+
+
+# excluded-pending-rewrite: the run dispatcher is removed. These stubs
+# keep the refresh handler importable; every refresh answers 503 until a
+# rewrite provides a new enqueue path.
+class DispatchError(NotImplementedError):
+    """Raised by the stub dispatcher below."""
+
+
+def dispatch(*_args: Any, **_kwargs: Any) -> str:
+    """Stub for the removed run dispatcher (excluded-pending-rewrite)."""
+    raise DispatchError("excluded-pending-rewrite: run dispatcher removed")
 
 
 # Health-rule thresholds (frozen by ticket §Acceptance §1).

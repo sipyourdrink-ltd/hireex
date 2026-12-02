@@ -103,51 +103,6 @@ def test_resolve_cap_metric_widens_with_tier() -> None:
 
 
 @pytest.mark.asyncio
-async def test_agent_start_403_for_free() -> None:
-    """``/agent/start`` is admin-only post-MT-334.
-
-    The plan gate is still in the dep stack (audited via
-    :func:`test_route_plan_gate_matrix`), but
-    :func:`require_engine_room_writes` runs first so a non-admin Free
-    user 403s on the lifecycle boundary instead of leaking plan info.
-    The 402-with-required_plan body shape is preserved for admin paths.
-    """
-    app.dependency_overrides[get_current_user] = lambda: _user_with_plan("free")
-    try:
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(
-            transport=transport,
-            base_url="http://test",
-        ) as client:
-            resp = await client.post("/agent/start")
-        assert resp.status_code == 403
-        assert "admin" in resp.json()["detail"].lower()
-    finally:
-        app.dependency_overrides.pop(get_current_user, None)
-
-
-@pytest.mark.asyncio
-async def test_agent_start_403_for_plus_nerd_pack() -> None:
-    """A Plus subscriber (Nerd-Pack tier) still 403s on /agent/start.
-
-    Mirrors the Free-tier case: ``require_engine_room_writes`` is the
-    outermost dep so any non-admin caller — Plus or Pro Nerd Pack —
-    cannot mutate the agent lifecycle. This is the MT-334 fix.
-    """
-    app.dependency_overrides[get_current_user] = lambda: _user_with_plan("plus")
-    try:
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(
-            transport=transport,
-            base_url="http://test",
-        ) as client:
-            resp = await client.post("/agent/start")
-        assert resp.status_code == 403
-    finally:
-        app.dependency_overrides.pop(get_current_user, None)
-
-
-@pytest.mark.asyncio
 async def test_settings_commit_score_prompt_402_for_plus() -> None:
     """``/settings/commit/score_prompt`` is Pro-only."""
     app.dependency_overrides[get_current_user] = lambda: _user_with_plan("plus")

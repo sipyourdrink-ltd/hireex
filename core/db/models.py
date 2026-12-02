@@ -1081,65 +1081,6 @@ class UserSession(SQLModel, table=True):
     )
 
 
-class AgentRun(SQLModel, table=True):
-    """One RQ job lifecycle row — owned by MT-11.
-
-    Captures the full timeline of a curated-registry job (daemon tick,
-    onboarding first-run, score fan-out) per user. Append-only audit
-    telemetry; the corpus tables (``job_listings``, ``job_scores``,
-    ``agent_*``) are untouched by this row's lifecycle.
-
-    Status transitions are linear: ``queued`` → ``running`` →
-    (``succeeded`` | ``failed`` | ``cancelled``). The runner writes
-    ``cancel_signaled = TRUE`` when ``/agent/stop`` publishes the
-    Redis pub/sub cancel; the worker observes it and flips
-    ``status = 'cancelled'`` at the next 300 ms tick boundary.
-    """
-
-    __tablename__ = "agent_runs"
-    __table_args__ = (
-        Index(
-            "idx_agent_runs_user_status_created",
-            "user_id",
-            "status",
-            "created_at",
-        ),
-        Index("idx_agent_runs_user_created", "user_id", "created_at"),
-    )
-
-    id: UUID = Field(
-        default_factory=uuid4,
-        sa_column=Column(PGUUID(as_uuid=True), primary_key=True),
-    )
-    user_id: UUID = Field(
-        sa_column=Column(
-            PGUUID(as_uuid=True),
-            ForeignKey(_FK_USERS_ID, ondelete="CASCADE"),
-            nullable=False,
-        ),
-    )
-    registry_name: str = Field(nullable=False)
-    # Stored as the underlying enum text — SQLModel maps the string to
-    # the Postgres ``agent_run_status`` ENUM via the migration.
-    status: str = Field(default="queued", nullable=False)
-    started_at: datetime | None = Field(
-        default=None,
-        sa_column=Column(TIMESTAMP(timezone=True)),
-    )
-    finished_at: datetime | None = Field(
-        default=None,
-        sa_column=Column(TIMESTAMP(timezone=True)),
-    )
-    exit_code: int | None = Field(default=None)
-    log_tail: str | None = Field(default=None)
-    pid: int | None = Field(default=None)
-    cancel_signaled: bool = Field(default=False, nullable=False)
-    created_at: datetime = Field(
-        default_factory=lambda: datetime.now(UTC),
-        sa_column=Column(TIMESTAMP(timezone=True), nullable=False),
-    )
-
-
 class BillingAccount(SQLModel, table=True):
     """1:1 billing-side projection of a HireEx ``users`` row (MT-09).
 

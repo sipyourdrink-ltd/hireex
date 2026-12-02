@@ -15,7 +15,7 @@ the operator can investigate after a fix lands.
 The table is additive-only:
 
 * ``id``           — surrogate PK.
-* ``run_id``       — UUID of the originating ``agent_runs`` row.
+* ``run_id``       — UUID of the originating run.
 * ``user_id``      — owning user (mirrored for fast per-tenant queries).
 * ``registry_name``— RQ registry name that was being executed.
 * ``exc_repr``     — repr of the terminal exception class + message.

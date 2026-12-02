@@ -34,7 +34,6 @@ from api.middleware.rate_limiter import (
 )
 from api.middleware.trace_id import TraceIdMiddleware
 from api.routes import (
-    agent,
     auth,
     auto_profile,
     billing,
@@ -450,7 +449,6 @@ def create_app() -> FastAPI:
     app.include_router(procs.router, dependencies=auth_dep)
     app.include_router(profile.router, dependencies=auth_dep)
     app.include_router(catalog.router, dependencies=auth_dep)
-    app.include_router(agent.router, dependencies=auth_dep)
     app.include_router(auto_profile.router, dependencies=auth_dep)
     app.include_router(stats.router, dependencies=auth_dep)
     app.include_router(onboarding.router, dependencies=auth_dep)

@@ -66,7 +66,6 @@ depends_on = None
 _USER_SCOPED_TABLES: tuple[str, ...] = (
     "job_scores",
     "score_reuse_audit",
-    "agent_runs",
     "billing_accounts",
     "subscription_snapshots",
     "entitlement_snapshots",

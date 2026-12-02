@@ -391,12 +391,9 @@ class AgentStatus(BaseModel):
     """Process-state snapshot returned by ``GET /agent/status``.
 
     MT-954: ``last_activity_at`` is the wall-clock UTC timestamp of the
-    most recent ``agent_runs`` row for the calling user (any registry,
-    any status). The user-facing ``AgentRunVisualizer`` uses it to
-    decide whether to keep cycling the casino-loop tiles or honesty-
-    collapse to a "last activity" line — gate sits at 24 h. The field
-    is APPEND-ONLY for the existing schema: older clients ignore it,
-    newer clients fall back to ``last_tick_ts`` when ``None``.
+    calling user's most recent activity. The field is APPEND-ONLY for
+    the existing schema: older clients ignore it, newer clients fall
+    back to ``last_tick_ts`` when ``None``.
     """
 
     running: bool
