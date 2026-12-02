@@ -39,6 +39,7 @@ from api.routes import (
     billing,
     billing_webhook,
     catalog,
+    discovery,
     health,
     jobs,
     me_match_index,
@@ -477,6 +478,8 @@ def create_app() -> FastAPI:
     app.include_router(onboarding.router, dependencies=auth_dep)
     # MT-803: user-visible ingest health pill + self-trigger refresh.
     app.include_router(triage.router, dependencies=auth_dep)
+    # Discovery-agent runs: start, stop, status, history, events, schedule.
+    app.include_router(discovery.router, dependencies=auth_dep)
     # MT-09: ``/billing/checkout`` + ``/billing/portal`` are user-scoped.
     # The webhook router is mounted above (public — HMAC-authenticated).
     app.include_router(billing.router, dependencies=auth_dep)
