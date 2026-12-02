@@ -1133,6 +1133,43 @@ class SearchQueriesSettings(BaseSettings):
     search: SearchSection = Field(default_factory=SearchSection)
 
 
+#: Profile sections and keys that describe psychological or health traits.
+#: The product does not collect them: they are dropped whenever a profile
+#: is loaded, so they are never stored back, shown, or sent to an LLM.
+EXCLUDED_PROFILE_SECTIONS: frozenset[str] = frozenset({"psych_traits"})
+EXCLUDED_PROFILE_KEYS: dict[str, frozenset[str]] = {
+    "personality": frozenset({"stress_tolerance"}),
+}
+
+
+def strip_excluded_profile_traits(data: Any) -> Any:
+    """Return ``data`` without psychological / health trait fields.
+
+    Older profiles may still carry a ``[psych_traits]`` section. Its
+    ``languages`` list is a plain profile fact and is lifted to the
+    top-level ``languages`` key when that key is absent; every other
+    entry is dropped. ``personality.stress_tolerance`` is dropped too.
+    Non-dict input is returned unchanged.
+    """
+    if not isinstance(data, dict):
+        return data
+    cleaned = dict(data)
+    legacy = cleaned.pop("psych_traits", None)
+    if (
+        isinstance(legacy, dict)
+        and legacy.get("languages")
+        and not cleaned.get("languages")
+    ):
+        cleaned["languages"] = legacy["languages"]
+    for section in EXCLUDED_PROFILE_SECTIONS:
+        cleaned.pop(section, None)
+    for section, keys in EXCLUDED_PROFILE_KEYS.items():
+        block = cleaned.get(section)
+        if isinstance(block, dict) and keys.intersection(block):
+            cleaned[section] = {k: v for k, v in block.items() if k not in keys}
+    return cleaned
+
+
 class CandidateProfile(BaseSettings):
     """Candidate profile configuration."""
 
@@ -1150,7 +1187,7 @@ class CandidateProfile(BaseSettings):
     skill_levels: dict = {}
     experience_history: dict = {}
     education_certs: dict = {}
-    psych_traits: dict = {}
+    languages: list = []
     filters: dict = {}
     constraints: dict = {}
     avoid_stack: dict = {}
@@ -1164,6 +1201,12 @@ class CandidateProfile(BaseSettings):
     deal_breakers: dict = {}
 
     model_config = SettingsConfigDict(extra="allow")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_excluded_traits(cls, data: Any) -> Any:
+        """Never load psychological / health trait fields."""
+        return strip_excluded_profile_traits(data)
 
 
 def _load_toml(path: Path) -> dict:

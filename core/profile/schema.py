@@ -239,10 +239,6 @@ class Personality(_Base):
         default="low",
         description="How much a steep learning curve should penalise a role ('low'/'medium'/'high')",
     )
-    stress_tolerance: str = Field(
-        default="low",
-        description="Self-assessed stress tolerance ('low'/'medium'/'high')",
-    )
     prefers_async_thinking: bool = Field(
         default=True,
         description="Prefers async / written communication over live meetings",
@@ -331,43 +327,6 @@ class Language(_Base):
     name: str = Field(default="", description="Language name")
     level: str = Field(
         default="", description="Proficiency (Native/Fluent/Conversational/Basic)"
-    )
-
-
-class PsychTraits(_Base):
-    """Psychological traits / preferences (``[psych_traits]``)."""
-
-    adhd: bool = Field(default=False, description="Self-identified ADHD")
-    stress_sensitivity: bool = Field(
-        default=False, description="Elevated stress sensitivity"
-    )
-    dislikes_24x7_oncall: bool = Field(
-        default=True,
-        description="Strong dislike of 24/7 on-call rotations",
-    )
-    prefers_llm_assisted_automation: bool = Field(
-        default=True,
-        description="Prefers LLM-assisted automation",
-    )
-    ai_assisted_developer: bool = Field(
-        default=True,
-        description="AI-assisted developer workflow",
-    )
-    overwhelmed_by: list[str] = Field(
-        default_factory=list,
-        description="Environments that lead to burnout",
-    )
-    triggers: list[str] = Field(
-        default_factory=list,
-        description="Interview / work formats that disqualify a role",
-    )
-    languages: list[Language] = Field(
-        default_factory=list,
-        description="Spoken languages + proficiency",
-    )
-    cultural_values: list[str] = Field(
-        default_factory=list,
-        description="Cultural values you want reflected in the team",
     )
 
 
@@ -488,6 +447,20 @@ class CandidateProfile(_Base):
     a 5 MB file to disk.
     """
 
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_excluded_traits(cls, data: Any) -> Any:
+        """Never accept psychological / health trait fields.
+
+        See :func:`core.config.strip_excluded_profile_traits`. Profiles
+        are permissive (``extra="allow"``), so without this a legacy
+        ``[psych_traits]`` section would ride through to storage and the
+        LLM prompts.
+        """
+        from core.config import strip_excluded_profile_traits
+
+        return strip_excluded_profile_traits(data)
+
     @model_validator(mode="after")
     def _bound_toml_size(self) -> CandidateProfile:
         """Reject profiles whose serialised TOML body exceeds 64 KiB."""
@@ -557,9 +530,9 @@ class CandidateProfile(_Base):
         default_factory=EducationCerts,
         description="Education & certifications",
     )
-    psych_traits: PsychTraits = Field(
-        default_factory=PsychTraits,
-        description="Psychological traits / preferences",
+    languages: list[Language] = Field(
+        default_factory=list,
+        description="Spoken languages + proficiency",
     )
     filters: Filters = Field(
         default_factory=Filters,
