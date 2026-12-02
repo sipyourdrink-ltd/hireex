@@ -172,7 +172,12 @@ async def read_settings(current_user: CurrentUser) -> SettingsPayload:
     return _public_settings(load_user_settings(current_user.id))
 
 
-@router.post("/settings", response_model=SettingsPayload)
+@router.post(
+    "/settings",
+    response_model=SettingsPayload,
+    # An impersonating admin must not set the user's keys or model.
+    dependencies=[Depends(forbid_llm_during_impersonation)],
+)
 async def write_settings(
     payload: SettingsPayload,
     current_user: CurrentUser,
@@ -181,8 +186,17 @@ async def write_settings(
 
     A pasted OpenRouter key (bring-your-own-key) is accepted on every
     plan; runtime calls then use it as the bearer. Keys are never echoed.
+    A Tavily key needs ``tavily_notice_acknowledged: true`` (422
+    ``notice_not_acknowledged`` otherwise), as on ``/settings/keys``.
     """
-    data = payload.model_dump()
+    if (payload.tavily_api_key or "").strip() and not payload.tavily_notice_acknowledged:
+        from api.routes.settings_llm import TAVILY_NOTICE
+
+        raise HTTPException(
+            422,
+            detail={"kind": "notice_not_acknowledged", "detail": TAVILY_NOTICE},
+        )
+    data = payload.model_dump(exclude={"tavily_notice_acknowledged"})
     save_user_settings(current_user.id, data)
     return _public_settings(load_user_settings(current_user.id))
 
