@@ -63,27 +63,27 @@ async def test_amain_passes_maintenance_session_to_advisory_lock(
         lambda: pytest.fail("MT-156 regression: CLI used get_session"),
     )
 
-    async def _fake_advisory_lock(
+    async def _fake_run_periodic_task(
         session_factory: Any,
-        spec: Any,
+        task: Any,
         **kwargs: Any,
     ) -> int:
         captured["factory"] = session_factory
-        captured["spec_name"] = spec.name
+        captured["task_id"] = task["task_id"]
         captured["kwargs"] = kwargs
         return 5  # rows_touched stand-in
 
-    monkeypatch.setattr(run_mod, "with_advisory_lock", _fake_advisory_lock)
+    monkeypatch.setattr(run_mod, "run_periodic_task", _fake_run_periodic_task)
 
-    spec = run_mod._find_spec("retention_sweep")
-    rc = await run_mod._amain(spec)
+    task = run_mod._find_task("retention_sweep")
+    rc = await run_mod._amain(task)
 
     assert rc == 0
     assert captured["factory"] is _fake_get_maintenance_session, (
         "MT-156: _amain must pass get_maintenance_session (BYPASSRLS) "
-        "to with_advisory_lock — got a different factory."
+        "to run_periodic_task — got a different factory."
     )
-    assert captured["spec_name"] == "retention_sweep"
+    assert captured["task_id"] == "retention_sweep"
 
 
 async def test_amain_returns_one_when_engine_refuses_runtime_role(
@@ -113,11 +113,11 @@ async def test_amain_returns_one_when_engine_refuses_runtime_role(
     )
 
     async def _should_never_run(*_a: object, **_k: object) -> int:
-        pytest.fail("CLI must short-circuit before with_advisory_lock")
+        pytest.fail("CLI must short-circuit before run_periodic_task")
         return 0
 
-    monkeypatch.setattr(run_mod, "with_advisory_lock", _should_never_run)
+    monkeypatch.setattr(run_mod, "run_periodic_task", _should_never_run)
 
-    spec = run_mod._find_spec("retention_sweep")
-    rc = await run_mod._amain(spec)
+    task = run_mod._find_task("retention_sweep")
+    rc = await run_mod._amain(task)
     assert rc == 1

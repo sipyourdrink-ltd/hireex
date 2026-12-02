@@ -1,13 +1,14 @@
-"""Clean-room maintenance job registry and Postgres advisory-lock runner."""
+"""Data-driven periodic task schedule and Postgres transaction-lease runner."""
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass
+from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from datetime import UTC, datetime
+import importlib
 import logging
-from typing import Any
+from types import TracebackType
+from typing import Any, Final, Literal, TypedDict
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,103 +18,108 @@ from core.db.engine import lock_scope
 logger = logging.getLogger("core.discovery.periodic")
 
 SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
+TaskHandler = Callable[..., Awaitable[int]]
 
 
-@dataclass(frozen=True, slots=True)
-class JobSpec:
-    """Metadata and callable for a periodic maintenance job."""
+class PeriodicTask(TypedDict):
+    """Descriptor for one recurring background maintenance task."""
 
-    name: str
-    lock_key: int
-    interval_seconds: int
-    runner: Callable[..., Awaitable[Any]]
-
-
-async def _run_retention(session: AsyncSession, **_kwargs: Any) -> int:
-    from core.maintenance.retention import run_retention_sweep
-
-    stats = await run_retention_sweep(session)
-    return int(getattr(stats, "rows_touched", 0))
+    task_id: str
+    lease_id: int
+    period_seconds: int
+    execute: TaskHandler
 
 
-async def _run_cap_recycler(
-    session: AsyncSession,
+# Declarative schedule table:
+#   task_id -> (lease_id, period_seconds, module_path, entrypoint_attr, uses_redis)
+_SCHEDULE_TABLE: Final[dict[str, tuple[int, int, str, str, bool]]] = {
+    "retention_sweep": (
+        8_741_300_001,
+        24 * 3600,
+        "core.maintenance.retention",
+        "run_retention_sweep",
+        False,
+    ),
+    "cap_recycler": (
+        8_741_300_002,
+        3600,
+        "core.maintenance.caps",
+        "recycle_caps",
+        True,
+    ),
+    "billing_reconcile": (
+        8_741_300_003,
+        24 * 3600,
+        "core.maintenance.billing_reconcile",
+        "run_billing_reconcile",
+        False,
+    ),
+    "health_snapshot": (
+        8_741_300_004,
+        300,
+        "core.maintenance.health_snapshot",
+        "run_health_snapshot",
+        False,
+    ),
+    "scheduler_heartbeat": (
+        8_741_300_005,
+        60,
+        "core.maintenance.scheduler_heartbeat",
+        "run_scheduler_heartbeat",
+        False,
+    ),
+}
+
+
+def _make_handler(
+    module_path: str,
+    entrypoint_attr: str,
     *,
-    client: Any = None,
-    **_kwargs: Any,
-) -> int:
-    del session
-    if client is None:
-        from core.cache.redis_helper import cache
+    uses_redis: bool,
+) -> TaskHandler:
+    """Create a lazy-importing coroutine adapter for one schedule table entry."""
 
-        await cache.connect()
-        client = cache.client
-    if client is None:
-        return 0
-    from core.maintenance.caps import recycle_caps
+    async def _invoke(
+        session: AsyncSession,
+        *,
+        client: Any = None,
+        **_kwargs: Any,
+    ) -> int:
+        module = importlib.import_module(module_path)
+        fn = getattr(module, entrypoint_attr)
+        if uses_redis:
+            del session
+            if client is None:
+                from core.cache.redis_helper import cache
 
-    stats = await recycle_caps(client)
-    return int(getattr(stats, "rows_touched", 0))
+                await cache.connect()
+                client = cache.client
+            if client is None:
+                return 0
+            stats = await fn(client)
+        else:
+            stats = await fn(session)
+        return int(getattr(stats, "rows_touched", 0))
 
-
-async def _run_billing_reconcile(session: AsyncSession, **_kwargs: Any) -> int:
-    from core.maintenance.billing_reconcile import run_billing_reconcile
-
-    stats = await run_billing_reconcile(session)
-    return int(getattr(stats, "rows_touched", 0))
-
-
-async def _run_health_snapshot(session: AsyncSession, **_kwargs: Any) -> int:
-    from core.maintenance.health_snapshot import run_health_snapshot
-
-    stats = await run_health_snapshot(session)
-    return int(getattr(stats, "rows_touched", 0))
+    return _invoke
 
 
-async def _run_heartbeat(session: AsyncSession, **_kwargs: Any) -> int:
-    from core.maintenance.scheduler_heartbeat import run_scheduler_heartbeat
-
-    stats = await run_scheduler_heartbeat(session)
-    return int(getattr(stats, "rows_touched", 0))
-
-
-def job_specs() -> tuple[JobSpec, ...]:
-    """Return all registered periodic maintenance jobs."""
-    return (
-        JobSpec(
-            name="retention_sweep",
-            lock_key=8_741_300_001,
-            interval_seconds=24 * 3600,
-            runner=_run_retention,
-        ),
-        JobSpec(
-            name="cap_recycler",
-            lock_key=8_741_300_002,
-            interval_seconds=3600,
-            runner=_run_cap_recycler,
-        ),
-        JobSpec(
-            name="billing_reconcile",
-            lock_key=8_741_300_003,
-            interval_seconds=24 * 3600,
-            runner=_run_billing_reconcile,
-        ),
-        JobSpec(
-            name="health_snapshot",
-            lock_key=8_741_300_004,
-            interval_seconds=300,
-            runner=_run_health_snapshot,
-        ),
-        JobSpec(
-            name="scheduler_heartbeat",
-            lock_key=8_741_300_005,
-            interval_seconds=60,
-            runner=_run_heartbeat,
-        ),
-    )
+def load_periodic_tasks() -> list[PeriodicTask]:
+    """Materialize all periodic tasks from the declarative schedule table."""
+    tasks: list[PeriodicTask] = []
+    for task_id, (lease_id, period_seconds, module_path, attr, uses_redis) in _SCHEDULE_TABLE.items():
+        tasks.append(
+            PeriodicTask(
+                task_id=task_id,
+                lease_id=lease_id,
+                period_seconds=period_seconds,
+                execute=_make_handler(module_path, attr, uses_redis=uses_redis),
+            )
+        )
+    return tasks
 
 
-def _is_postgres(session: AsyncSession) -> bool:
+def _dialect_is_postgres(session: AsyncSession) -> bool:
     try:
         bind = session.get_bind()
         return getattr(getattr(bind, "dialect", None), "name", "") == "postgresql"
@@ -121,109 +127,158 @@ def _is_postgres(session: AsyncSession) -> bool:
         return False
 
 
-async def with_advisory_lock(
-    session_factory: SessionFactory,
-    spec: JobSpec,
-    **body_kwargs: Any,
-) -> int | None:
-    """Run ``spec`` under a Postgres xact advisory lock and log to ``maintenance_runs``.
+class PostgresLease:
+    """Async context manager acquiring a transaction-scoped Postgres advisory lock.
 
-    Returns ``None`` when another replica already holds the lock; otherwise
-    returns the integer ``rows_touched`` reported by the job runner.
+    When entered, opens a DB session inside ``lock_scope`` and attempts
+    ``pg_try_advisory_xact_lock(:lease_id)`` (non-blocking). Callers check
+    ``lease.acquired`` before executing work and set ``lease.rows_touched``.
+    On exit, best-effort writes an audit entry to ``maintenance_runs`` and
+    commits the transaction when the lease was acquired.
     """
-    started_at = datetime.now(UTC)
-    async with session_factory() as session, lock_scope(session):
-        if _is_postgres(session):
-            lock_row = await session.execute(
-                text("SELECT pg_try_advisory_xact_lock(:key)"),
-                {"key": spec.lock_key},
-            )
-            if not bool(lock_row.scalar()):
-                logger.info("maintenance.lock_held job=%s", spec.name)
-                return None
 
-        status_str = "ok"
-        error_text: str | None = None
-        rows_touched = 0
+    def __init__(
+        self,
+        session_factory: SessionFactory,
+        task_id: str,
+        lease_id: int,
+    ) -> None:
+        self._session_factory = session_factory
+        self._task_id = task_id
+        self._lease_id = lease_id
+        self._stack: AsyncExitStack | None = None
+        self._started_at: datetime = datetime.now(UTC)
+        self.session: AsyncSession | None = None
+        self.acquired: bool = False
+        self.rows_touched: int = 0
+
+    async def __aenter__(self) -> PostgresLease:
+        self._started_at = datetime.now(UTC)
+        stack = AsyncExitStack()
+        self._stack = stack
         try:
-            rows_touched = int(await spec.runner(session, **body_kwargs))
-        except Exception as exc:
-            status_str = "error"
-            error_text = f"{type(exc).__name__}: {exc}"[:500]
-            logger.exception("maintenance.job_failed job=%s", spec.name)
-            await _record_maintenance_run(
-                session,
-                name=spec.name,
-                started_at=started_at,
-                status=status_str,
-                rows_touched=0,
-                error=error_text,
-            )
-            await session.commit()
+            session = await stack.enter_async_context(self._session_factory())
+            await stack.enter_async_context(lock_scope(session))
+            self.session = session
+
+            if _dialect_is_postgres(session):
+                row = await session.execute(
+                    text("SELECT pg_try_advisory_xact_lock(:lease_id)"),
+                    {"lease_id": self._lease_id},
+                )
+                self.acquired = bool(row.scalar())
+                if not self.acquired:
+                    logger.info("periodic.lease_contended task=%s", self._task_id)
+            else:
+                self.acquired = True
+        except BaseException:
+            await stack.aclose()
+            self._stack = None
             raise
+        return self
 
-        await _record_maintenance_run(
-            session,
-            name=spec.name,
-            started_at=started_at,
-            status=status_str,
-            rows_touched=rows_touched,
-            error=error_text,
-        )
-        await session.commit()
-        return rows_touched
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        _tb: TracebackType | None,
+    ) -> Literal[False]:
+        try:
+            if self.acquired and self.session is not None:
+                if exc is not None:
+                    logger.exception("periodic.task_failed task=%s", self._task_id)
+                    await self._write_audit(
+                        self.session,
+                        status="error",
+                        rows_touched=0,
+                        error=f"{type(exc).__name__}: {exc}"[:500],
+                    )
+                else:
+                    await self._write_audit(
+                        self.session,
+                        status="ok",
+                        rows_touched=self.rows_touched,
+                        error=None,
+                    )
+                await self.session.commit()
+        finally:
+            if self._stack is not None:
+                await self._stack.aclose()
+                self._stack = None
+            self.session = None
+        return False
+
+    async def _write_audit(
+        self,
+        session: AsyncSession,
+        *,
+        status: str,
+        rows_touched: int,
+        error: str | None,
+    ) -> None:
+        """Best-effort insert into ``maintenance_runs`` when that table exists."""
+        finished_at = datetime.now(UTC)
+        try:
+            await session.execute(
+                text(
+                    "INSERT INTO maintenance_runs "
+                    "(name, started_at, finished_at, status, rows_touched, error) "
+                    "VALUES (:name, :started_at, :finished_at, :status, :rows_touched, :error)"
+                ),
+                {
+                    "name": self._task_id,
+                    "started_at": self._started_at,
+                    "finished_at": finished_at,
+                    "status": status,
+                    "rows_touched": rows_touched,
+                    "error": error,
+                },
+            )
+        except Exception as audit_exc:
+            logger.debug(
+                "periodic.audit_insert_skipped task=%s err=%s",
+                self._task_id,
+                audit_exc,
+            )
 
 
-async def _record_maintenance_run(
-    session: AsyncSession,
-    *,
-    name: str,
-    started_at: datetime,
-    status: str,
-    rows_touched: int,
-    error: str | None,
-) -> None:
-    """Best-effort insert into ``maintenance_runs`` if the table is present."""
-    finished_at = datetime.now(UTC)
-    try:
-        await session.execute(
-            text(
-                "INSERT INTO maintenance_runs "
-                "(name, started_at, finished_at, status, rows_touched, error) "
-                "VALUES (:name, :started_at, :finished_at, :status, :rows_touched, :error)"
-            ),
-            {
-                "name": name,
-                "started_at": started_at,
-                "finished_at": finished_at,
-                "status": status,
-                "rows_touched": rows_touched,
-                "error": error,
-            },
-        )
-    except Exception as exc:
-        logger.debug("maintenance.audit_insert_skipped job=%s err=%s", name, exc)
+async def run_periodic_task(
+    session_factory: SessionFactory,
+    task: PeriodicTask,
+    **extra: Any,
+) -> int | None:
+    """Execute ``task`` exclusively under ``PostgresLease``.
+
+    Returns ``None`` when another replica holds the lease; otherwise returns
+    the integer count of touched rows.
+    """
+    async with PostgresLease(session_factory, task["task_id"], task["lease_id"]) as lease:
+        if not lease.acquired or lease.session is None:
+            return None
+        touched = int(await task["execute"](lease.session, **extra))
+        lease.rows_touched = touched
+        return touched
 
 
-def register_maintenance_jobs(
+def attach_periodic_tasks(
     scheduler: Any,
     *,
     session_factory: SessionFactory,
 ) -> None:
-    """Attach all registered maintenance jobs to an APScheduler instance."""
-    for spec in job_specs():
+    """Register every periodic task from ``load_periodic_tasks`` on APScheduler."""
+    for task in load_periodic_tasks():
 
-        async def _job_wrapper(job_spec: JobSpec = spec) -> None:
+        async def _scheduled_entry(entry: PeriodicTask = task) -> None:
             try:
-                await with_advisory_lock(session_factory, job_spec)
+                await run_periodic_task(session_factory, entry)
             except Exception:
-                logger.exception("maintenance.scheduled_failed job=%s", job_spec.name)
+                logger.exception("periodic.scheduled_failed task=%s", entry["task_id"])
 
         scheduler.add_job(
-            _job_wrapper,
+            _scheduled_entry,
             trigger="interval",
-            seconds=spec.interval_seconds,
-            id=f"maint_{spec.name}",
+            seconds=task["period_seconds"],
+            id=f"periodic_{task['task_id']}",
             max_instances=1,
             coalesce=True,
         )

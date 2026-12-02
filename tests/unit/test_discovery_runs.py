@@ -38,7 +38,12 @@ from core.discovery.models import (
     LimitKind,
     TriggerKind,
 )
-from core.discovery.periodic import JobSpec, job_specs, with_advisory_lock
+from core.discovery.periodic import (
+    PeriodicTask,
+    PostgresLease,
+    load_periodic_tasks,
+    run_periodic_task,
+)
 from core.discovery.service import enqueue_attempt, request_stop
 from core.discovery.worker import (
     claim_next_queued_attempt,
@@ -818,22 +823,27 @@ async def test_maintenance_scheduler_specs_and_advisory_lock(
     db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
 ) -> None:
     _, maker = db_env
-    specs = job_specs()
-    names = {s.name for s in specs}
-    assert {"retention_sweep", "cap_recycler", "health_snapshot", "scheduler_heartbeat"} <= names
+    tasks = load_periodic_tasks()
+    ids = {task["task_id"] for task in tasks}
+    assert {"retention_sweep", "cap_recycler", "health_snapshot", "scheduler_heartbeat"} <= ids
 
     ran: list[str] = []
 
-    async def _dummy_runner(_session: AsyncSession) -> int:
+    async def _dummy_handler(_session: AsyncSession) -> int:
         ran.append("ok")
         return 3
 
-    spec = JobSpec(
-        name="dummy_job",
-        lock_key=999_001,
-        interval_seconds=60,
-        runner=_dummy_runner,
-    )
-    touched = await with_advisory_lock(maker, spec)
+    task: PeriodicTask = {
+        "task_id": "dummy_job",
+        "lease_id": 999_001,
+        "period_seconds": 60,
+        "execute": _dummy_handler,
+    }
+    touched = await run_periodic_task(maker, task)
     assert touched == 3
     assert ran == ["ok"]
+
+    async with PostgresLease(maker, "dummy_ctx", 999_002) as lease:
+        assert lease.acquired is True
+        assert lease.session is not None
+        lease.rows_touched = 1

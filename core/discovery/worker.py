@@ -164,7 +164,7 @@ async def run_worker_forever(
     """Long-running worker process for the ``api-worker`` container."""
     from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
-    from core.discovery.periodic import register_maintenance_jobs
+    from core.discovery.periodic import attach_periodic_tasks
 
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -192,7 +192,7 @@ async def run_worker_forever(
         max_instances=1,
         coalesce=True,
     )
-    register_maintenance_jobs(scheduler, session_factory=session_factory)
+    attach_periodic_tasks(scheduler, session_factory=session_factory)
     scheduler.start()
     logger.info("discovery.worker.started poll_interval=%.1fs", poll_interval_seconds)
 

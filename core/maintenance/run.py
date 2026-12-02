@@ -23,9 +23,9 @@ import logging
 import sys
 
 from core.discovery.periodic import (
-    JobSpec,
-    job_specs as _job_specs,
-    with_advisory_lock,
+    PeriodicTask,
+    load_periodic_tasks,
+    run_periodic_task,
 )
 
 
@@ -34,20 +34,20 @@ log = logging.getLogger("core.maintenance.run")
 
 def _parse_argv(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="python -m core.maintenance.run")
-    valid = tuple(s.name for s in _job_specs())
+    valid = tuple(task["task_id"] for task in load_periodic_tasks())
     parser.add_argument("job", choices=valid)
     return parser.parse_args(argv)
 
 
-def _find_spec(name: str) -> JobSpec:
-    for spec in _job_specs():
-        if spec.name == name:
-            return spec
+def _find_task(name: str) -> PeriodicTask:
+    for task in load_periodic_tasks():
+        if task["task_id"] == name:
+            return task
     msg = f"unknown job name: {name}"
     raise KeyError(msg)
 
 
-async def _amain(spec: JobSpec) -> int:
+async def _amain(task: PeriodicTask) -> int:
     """Run one job synchronously; return the process exit code.
 
     MT-156: must use ``get_maintenance_session`` (BYPASSRLS), NOT
@@ -61,8 +61,9 @@ async def _amain(spec: JobSpec) -> int:
 
     from core.db.engine import get_maintenance_session
 
+    task_id = task["task_id"]
     body_kwargs: dict[str, object] = {}
-    if spec.name == "cap_recycler":
+    if task_id == "cap_recycler":
         from core.cache.redis_helper import cache
 
         await cache.connect()
@@ -77,21 +78,21 @@ async def _amain(spec: JobSpec) -> int:
     try:
         async with get_maintenance_session() as probe:
             role = (await probe.execute(text("SELECT current_user"))).scalar()
-        log.info("maint.cli.role=%s job=%s", role, spec.name)
+        log.info("maint.cli.role=%s job=%s", role, task_id)
     except RuntimeError:
         # get_maintenance_engine raised loudly because the role is the
         # runtime one — propagate as exit 1 with the original message.
-        log.exception("maintenance.run.bad_role name=%s", spec.name)
+        log.exception("maintenance.run.bad_role name=%s", task_id)
         return 1
 
     try:
-        result = await with_advisory_lock(
+        result = await run_periodic_task(
             get_maintenance_session,
-            spec,
+            task,
             **body_kwargs,
         )
     except Exception:
-        log.exception("maintenance.run.failed name=%s", spec.name)
+        log.exception("maintenance.run.failed name=%s", task_id)
         return 1
     if result is None:
         return 2  # lock-held — exit code 2 so callers can branch on it.
@@ -102,8 +103,8 @@ def main(argv: list[str] | None = None) -> int:
     """Synchronous CLI shim."""
     logging.basicConfig(level=logging.INFO)
     args = _parse_argv(argv)
-    spec = _find_spec(args.job)
-    return asyncio.run(_amain(spec))
+    task = _find_task(args.job)
+    return asyncio.run(_amain(task))
 
 
 if __name__ == "__main__":  # pragma: no cover — CLI entry-point

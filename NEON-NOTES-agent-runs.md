@@ -26,7 +26,7 @@ Migration `core/db/migrations/versions/2026_12_02_0001_discovery_attempts.py` ch
 - **`core/discovery/executor.py`**: executes an attempt against kept `core.sources` adapters and `flows.ingest.bulk_save_job_listings`, records per-source progress and structured events, isolates single-source errors, and responds promptly to stop signals (in-process `asyncio.Event` + DB `stop_requested_at`).
 - **`core/discovery/worker.py`**: `python -m core.discovery.worker` runs an `AsyncIOScheduler` (APScheduler, already in `pyproject.toml`) evaluating due `discovery_schedules` under a Postgres transaction advisory lock (`pg_try_advisory_xact_lock`), claiming queued attempts with `FOR UPDATE SKIP LOCKED`, and running periodic maintenance jobs.
 - **`core/discovery/dispatch.py`**: replaces the `excluded-pending-rewrite` stub in `api/routes/triage.py` so `POST /triage/refresh` enqueues a real `triage_refresh` attempt (idempotent when an attempt is already in flight).
-- **`core/discovery/periodic.py`** & **`core/maintenance/run.py`**: replaces the `excluded-pending-rewrite` maintenance scheduler stubs with `JobSpec`, `job_specs()`, `with_advisory_lock()`, and APScheduler registration.
+- **`core/discovery/periodic.py`** & **`core/maintenance/run.py`**: replaces the `excluded-pending-rewrite` maintenance scheduler stubs with `PeriodicTask` (`TypedDict`), data-driven `load_periodic_tasks()`, `PostgresLease` context manager / `run_periodic_task()`, and `attach_periodic_tasks()`.
 - **Compose**: re-enabled `api-worker` in `docker-compose.yml` and `deploy/vps/compose.yaml` pointing to `python -m core.discovery.worker`.
 
 ### API Endpoints (`api/routes/discovery.py`)
@@ -65,7 +65,7 @@ Admin routes (mounted under `/admin/discovery`, `require_admin`-gated, item 8):
 ## Stubs Replaced
 
 - `api/routes/triage.py`: `DispatchError` and `dispatch` stub -> `core.discovery.dispatch`
-- `core/maintenance/run.py`: `_job_specs` and `with_advisory_lock` stubs -> `core.discovery.periodic`
+- `core/maintenance/run.py`: earlier scheduler stubs -> `core.discovery.periodic` (`PeriodicTask`, `load_periodic_tasks`, `run_periodic_task`)
 - `tests/unit/test_maintenance_cli_session_factory.py`: removed `excluded-pending-rewrite` skip mark
 - `api/routes/admin/__init__.py`: mounted `discovery_module.admin_router`
 - `docker-compose.yml` & `deploy/vps/compose.yaml`: re-enabled `api-worker`
