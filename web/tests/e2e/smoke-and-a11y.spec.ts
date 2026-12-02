@@ -205,6 +205,60 @@ async function mockHireexApi(page: import("@playwright/test").Page) {
         }),
       });
     }
+    if (path === "/alerts/preferences") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          enabled: false,
+          topic_good_postings: true,
+          topic_discovery_issue: true,
+          topic_tracked_closed: true,
+          email_frequency: "never",
+          quiet_start_hour: 22,
+          quiet_end_hour: 8,
+          timezone: "UTC",
+          mail_configured_by_operator: false,
+          updated_at: "2026-12-02T18:00:00Z",
+        }),
+      });
+    }
+    if (path === "/alerts") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          total: 1,
+          limit: 10,
+          offset: 0,
+          has_more: false,
+          items: [
+            {
+              id: "alert-1",
+              kind: "good_postings_summary",
+              title: "New postings that fit your profile",
+              body: "Top matches: Backend Python Engineer at Kestrel Labs.",
+              target_path: "/",
+              done_at: null,
+              created_at: "2026-12-02T18:15:00Z",
+            },
+          ],
+        }),
+      });
+    }
+    if (path === "/admin/alerts/mail-health") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          configured: false,
+          working: false,
+          summary: "Outgoing mail is not configured, so no emails are being sent.",
+          last_attempt_at: null,
+          logs_hint: "docker compose logs api api-worker",
+        }),
+      });
+    }
     return route.fulfill({ status: 404, body: "{}" });
   });
 }
@@ -216,6 +270,8 @@ const ROUTES = [
   { path: "/sources", heading: "Sources & AI" },
   { path: "/applications", heading: "Applications" },
   { path: "/discovery", heading: "Discovery" },
+  { path: "/notifications", heading: "Notifications" },
+  { path: "/notifications/stopped", heading: "Email summaries stopped" },
   { path: "/data", heading: "Data & Privacy" },
   { path: "/status", heading: "Hireex is running" },
   { path: "/operator", heading: "Operator console" },

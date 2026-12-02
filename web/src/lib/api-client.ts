@@ -7,10 +7,13 @@
  */
 
 import {
+  SAMPLE_ALERT_PREFS,
+  SAMPLE_ALERTS,
   SAMPLE_ATTEMPTS,
   SAMPLE_ATTEMPT_EVENTS,
   SAMPLE_DISCOVERY_STATUS,
   SAMPLE_INVITATIONS,
+  SAMPLE_MAIL_HEALTH,
   SAMPLE_OPERATOR_OVERVIEW,
   SAMPLE_POSTINGS,
   SAMPLE_PROFILE,
@@ -18,6 +21,9 @@ import {
 } from "@/lib/sample-data";
 import type {
   AdminDiscoveryOverview,
+  AlertEntry,
+  AlertList,
+  AlertPreferences,
   CandidateProfileData,
   DiscoveryAttempt,
   DiscoveryAttemptEvent,
@@ -26,6 +32,7 @@ import type {
   DiscoveryStatus,
   InvitationRow,
   JobListResponse,
+  OperatorMailHealth,
   SettingsPayload,
   SourceDescriptor,
   UserAction,
@@ -497,4 +504,89 @@ export async function deleteAllUserData(
     return { ok: true, deleted_counts: res.data.deleted_counts };
   }
   return { ok: false, detail: res.detail };
+}
+
+export async function fetchAlertPreferences(): Promise<AlertPreferences> {
+  const res = await apiJson<AlertPreferences>("/alerts/preferences");
+  if (res.ok) {
+    return { ...res.data, is_sample: false };
+  }
+  return SAMPLE_ALERT_PREFS;
+}
+
+export async function saveAlertPreferences(
+  update: Partial<AlertPreferences>,
+): Promise<{ ok: boolean; prefs?: AlertPreferences }> {
+  const res = await apiJson<AlertPreferences>("/alerts/preferences", {
+    method: "PUT",
+    body: JSON.stringify(update),
+  });
+  return res.ok ? { ok: true, prefs: res.data } : { ok: false };
+}
+
+export async function fetchAlerts(params?: {
+  limit?: number;
+  offset?: number;
+}): Promise<AlertList> {
+  const limit = params?.limit ?? 10;
+  const offset = params?.offset ?? 0;
+  const res = await apiJson<AlertList>(
+    `/alerts?limit=${limit}&offset=${offset}`,
+  );
+  if (res.ok) {
+    return { ...res.data, is_sample: false };
+  }
+  const page = SAMPLE_ALERTS.slice(offset, offset + limit);
+  return {
+    items: page,
+    total: SAMPLE_ALERTS.length,
+    limit,
+    offset,
+    has_more: offset + page.length < SAMPLE_ALERTS.length,
+    is_sample: true,
+  };
+}
+
+export async function markAlertDone(
+  alertId: string,
+): Promise<{ ok: boolean; entry?: AlertEntry }> {
+  const res = await apiJson<AlertEntry>(`/alerts/${alertId}/done`, {
+    method: "POST",
+  });
+  return res.ok ? { ok: true, entry: res.data } : { ok: false };
+}
+
+export async function markAllAlertsDone(): Promise<{
+  ok: boolean;
+  marked_done?: number;
+}> {
+  const res = await apiJson<{ marked_done: number }>("/alerts/done-all", {
+    method: "POST",
+  });
+  return res.ok ? { ok: true, marked_done: res.data.marked_done } : { ok: false };
+}
+
+export async function stopEmailByToken(
+  token: string,
+): Promise<{ stopped: boolean; message: string }> {
+  const res = await apiJson<{ stopped: boolean; message: string }>(
+    `/alerts/stop-email?token=${encodeURIComponent(token)}`,
+    { method: "GET" },
+  );
+  if (res.ok) {
+    return res.data;
+  }
+  return {
+    stopped: false,
+    message:
+      "Could not reach the server to verify this link. You can also turn off email summaries in Notifications settings.",
+  };
+}
+
+export async function fetchOperatorMailHealth(): Promise<OperatorMailHealth> {
+  const res = await apiJson<OperatorMailHealth>("/admin/alerts/mail-health");
+  if (res.ok) {
+    return { ...res.data, is_sample: false };
+  }
+  return SAMPLE_MAIL_HEALTH;
 }

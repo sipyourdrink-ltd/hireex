@@ -274,3 +274,47 @@ export interface LocalModelConnectionResult {
   error_code?: string;
   status?: number;
 }
+
+export type EmailFrequency = "never" | "daily" | "weekly";
+
+export interface AlertPreferences {
+  enabled: boolean;
+  topic_good_postings: boolean;
+  topic_discovery_issue: boolean;
+  topic_tracked_closed: boolean;
+  email_frequency: EmailFrequency;
+  quiet_start_hour: number;
+  quiet_end_hour: number;
+  timezone: string;
+  mail_configured_by_operator: boolean;
+  updated_at: string;
+  is_sample?: boolean;
+}
+
+export interface AlertEntry {
+  id: string;
+  kind: "good_postings_summary" | "discovery_issue" | "tracked_closed";
+  title: string;
+  body: string;
+  target_path: string;
+  done_at: string | null;
+  created_at: string;
+}
+
+export interface AlertList {
+  items: AlertEntry[];
+  total: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+  is_sample?: boolean;
+}
+
+export interface OperatorMailHealth {
+  configured: boolean;
+  working: boolean;
+  summary: string;
+  last_attempt_at: string | null;
+  logs_hint: string;
+  is_sample?: boolean;
+}
