@@ -1,18 +1,27 @@
 /**
- * Dedicated client module for local-model configuration and probing (UI Rules §4).
+ * Dedicated client module for local-model status, connection testing, and LLM settings.
  *
- * Integration point: once the backend local-model endpoints land
- * (`/settings/local-model`, `/settings/local-model/models`,
- * `/settings/local-model/test`), this module routes through them directly.
- * Until those routes respond 2xx, `testLocalModelConnection` also supports
- * direct Ollama-compatible probing (`/api/tags`) when explicitly invoked or
- * returns a clear, calm diagnostic message.
+ * Backend contract:
+ * - `GET /api/local-models/status` (no body) ->
+ *     `{ mode: "local"|"own_key"|"none", available, base_url, model, reachable, message }`
+ * - `POST /api/local-models/test` with `{ base_url: str|null, model: str|null }` ->
+ *     `{ ok, message, models: [str] }` (422 `invalid_base_url`, 403 during impersonation)
+ * - `GET /settings/llm` & `PUT /settings/llm` ->
+ *     `{ mode: "local"|"own_key"|"none", local: { base_url, model }, own_key: { key_set } }`
+ *     (any API key is write-only and never stored in browser storage).
+ *
+ * When the backend is unreachable or returns 404/503, every function falls back
+ * cleanly to a calm no-AI state without throwing unhandled errors.
  */
 
 import type {
+  LlmMode,
+  LlmSettings,
+  LlmSettingsUpdate,
   LocalModelConfig,
   LocalModelConnectionResult,
   LocalModelItem,
+  LocalModelStatus,
 } from "@/lib/types";
 
 export const DEFAULT_LOCAL_MODEL_BASE_URL = "http://localhost:11434";
@@ -22,7 +31,27 @@ export type FetchLike = (
   init?: RequestInit,
 ) => Promise<Response>;
 
+export interface LocalModelClientOptions {
+  apiBase?: string;
+  fetcher?: FetchLike;
+}
+
 const STORAGE_KEY = "hireex.local_model.config.v1";
+
+function resolveApiBase(options?: LocalModelClientOptions): string {
+  return (
+    options?.apiBase ??
+    process.env.NEXT_PUBLIC_API_BASE ??
+    "http://localhost:8000"
+  ).replace(/\/+$/, "");
+}
+
+function coerceLlmMode(raw: unknown): LlmMode {
+  if (raw === "local" || raw === "own_key" || raw === "none") {
+    return raw;
+  }
+  return "none";
+}
 
 export function normalizeLocalModelBaseUrl(raw: string): string {
   const trimmed = (raw || "").trim().replace(/\/+$/, "");
@@ -87,7 +116,7 @@ function parseModelsPayload(payload: unknown): LocalModelItem[] {
     return [];
   }
   const obj = payload as Record<string, unknown>;
-  // Supports backend `{ models: [...] }`, Ollama `{ models: [{ name, size }] }`,
+  // Supports backend `{ models: [str] }`, Ollama `{ models: [{ name, size }] }`,
   // and OpenAI-compatible `{ data: [{ id }] }`.
   const list = Array.isArray(obj.models)
     ? obj.models
@@ -116,90 +145,174 @@ function parseModelsPayload(payload: unknown): LocalModelItem[] {
   return items;
 }
 
-export async function listLocalModels(
-  baseUrl: string,
-  options?: { apiBase?: string; fetcher?: FetchLike },
-): Promise<LocalModelItem[]> {
-  const normalized = normalizeLocalModelBaseUrl(baseUrl);
-  const fetcher = options?.fetcher ?? fetch;
-  const apiBase = (
-    options?.apiBase ??
-    process.env.NEXT_PUBLIC_API_BASE ??
-    "http://localhost:8000"
-  ).replace(/\/+$/, "");
-
-  const backendUrl = `${apiBase}/settings/local-model/models?base_url=${encodeURIComponent(normalized)}`;
+async function readErrorPayload(
+  resp: Response,
+): Promise<{ code?: string; message?: string }> {
   try {
-    const resp = await fetcher(backendUrl, {
+    const data = (await resp.json()) as Record<string, unknown>;
+    const detail = data.detail;
+    if (typeof detail === "string") {
+      return {
+        code: detail === "invalid_base_url" ? "invalid_base_url" : undefined,
+        message: detail,
+      };
+    }
+    if (detail && typeof detail === "object") {
+      const rec = detail as Record<string, unknown>;
+      return {
+        code: typeof rec.code === "string" ? rec.code : undefined,
+        message:
+          typeof rec.message === "string"
+            ? rec.message
+            : typeof rec.code === "string"
+              ? rec.code
+              : undefined,
+      };
+    }
+    return {
+      code: typeof data.code === "string" ? data.code : undefined,
+      message: typeof data.message === "string" ? data.message : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+export async function getLocalModelStatus(
+  options?: LocalModelClientOptions,
+): Promise<LocalModelStatus> {
+  const fetcher = options?.fetcher ?? fetch;
+  const apiBase = resolveApiBase(options);
+
+  try {
+    const resp = await fetcher(`${apiBase}/api/local-models/status`, {
       method: "GET",
       credentials: "include",
     });
     if (resp.ok) {
-      return parseModelsPayload(await resp.json());
+      const data = (await resp.json()) as Record<string, unknown>;
+      return {
+        mode: coerceLlmMode(data.mode),
+        available: Boolean(data.available),
+        base_url: typeof data.base_url === "string" ? data.base_url : null,
+        model: typeof data.model === "string" ? data.model : null,
+        reachable: typeof data.reachable === "boolean" ? data.reachable : null,
+        message:
+          typeof data.message === "string"
+            ? data.message
+            : "Local model status loaded.",
+      };
     }
   } catch {
-    // Fall through to direct local probe below.
+    // Fall through to calm no-AI fallback below.
   }
 
-  const directResp = await fetcher(`${normalized}/api/tags`, { method: "GET" });
-  if (!directResp.ok) {
-    throw new Error(
-      `Could not list models from ${normalized} (status ${directResp.status}). Check that your local model server is running.`,
-    );
-  }
-  return parseModelsPayload(await directResp.json());
+  return {
+    mode: "none",
+    available: false,
+    base_url: null,
+    model: null,
+    reachable: null,
+    message:
+      "No AI model is configured or the backend is offline. You can browse postings without AI or configure a local model.",
+  };
 }
 
 export async function testLocalModelConnection(
-  baseUrl: string,
-  model?: string,
-  options?: { apiBase?: string; fetcher?: FetchLike },
+  baseUrl?: string | null,
+  model?: string | null,
+  options?: LocalModelClientOptions,
 ): Promise<LocalModelConnectionResult> {
-  let normalized: string;
-  try {
-    normalized = normalizeLocalModelBaseUrl(baseUrl);
-  } catch (err) {
-    return {
-      ok: false,
-      message: err instanceof Error ? err.message : "Invalid base URL.",
-      models: [],
-    };
+  let normalized: string | null = null;
+  if (typeof baseUrl === "string" && baseUrl.trim() !== "") {
+    try {
+      normalized = normalizeLocalModelBaseUrl(baseUrl);
+    } catch (err) {
+      return {
+        ok: false,
+        message: err instanceof Error ? err.message : "Invalid base URL.",
+        models: [],
+        error_code: "invalid_base_url",
+      };
+    }
   }
 
+  const normalizedModel =
+    typeof model === "string" && model.trim() !== "" ? model.trim() : null;
+
   const fetcher = options?.fetcher ?? fetch;
-  const apiBase = (
-    options?.apiBase ??
-    process.env.NEXT_PUBLIC_API_BASE ??
-    "http://localhost:8000"
-  ).replace(/\/+$/, "");
+  const apiBase = resolveApiBase(options);
   const started = Date.now();
 
   try {
-    const resp = await fetcher(`${apiBase}/settings/local-model/test`, {
+    const resp = await fetcher(`${apiBase}/api/local-models/test`, {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ base_url: normalized, model: model || null }),
+      body: JSON.stringify({ base_url: normalized, model: normalizedModel }),
     });
+
     if (resp.ok) {
       const data = (await resp.json()) as Record<string, unknown>;
       const models = parseModelsPayload(data);
-      const ok = data.ok !== false;
+      const ok = Boolean(data.ok);
       const msg =
         typeof data.message === "string"
           ? data.message
           : ok
-            ? `Connected to ${normalized}. Found ${models.length} model(s).`
-            : `Could not reach ${normalized}.`;
+            ? `Connected${normalized ? ` to ${normalized}` : ""}. Found ${models.length} model(s).`
+            : `Could not reach ${normalized ?? "the saved local model server"}.`;
       return {
         ok,
         message: msg,
         models,
         latency_ms: Date.now() - started,
+        status: resp.status,
+      };
+    }
+
+    if (resp.status === 422) {
+      const err = await readErrorPayload(resp);
+      const code = err.code ?? "invalid_base_url";
+      const message =
+        err.message && err.message !== "invalid_base_url"
+          ? err.message
+          : "Invalid local model base URL. Enter an http:// or https:// address.";
+      return {
+        ok: false,
+        message,
+        models: [],
+        latency_ms: Date.now() - started,
+        error_code: code,
+        status: 422,
+      };
+    }
+
+    if (resp.status === 403) {
+      const err = await readErrorPayload(resp);
+      return {
+        ok: false,
+        message:
+          err.message ||
+          "Testing local model connections is disabled while impersonating another user.",
+        models: [],
+        latency_ms: Date.now() - started,
+        error_code: err.code ?? "impersonation_forbidden",
+        status: 403,
       };
     }
   } catch {
-    // Fall through to direct local check.
+    // Fall through to direct local check / calm offline fallback below.
+  }
+
+  if (!normalized) {
+    return {
+      ok: false,
+      message:
+        "Could not reach the Hireex backend to test the saved local model. Check that the API is running or enter a base URL.",
+      models: [],
+      latency_ms: Date.now() - started,
+    };
   }
 
   try {
@@ -214,11 +327,11 @@ export async function testLocalModelConnection(
     }
     const models = parseModelsPayload(await direct.json());
     const hasRequested =
-      !model || models.some((m) => m.name === model);
+      !normalizedModel || models.some((m) => m.name === normalizedModel);
     if (!hasRequested) {
       return {
         ok: false,
-        message: `Server at ${normalized} is reachable, but model "${model}" is not installed yet.`,
+        message: `Server at ${normalized} is reachable, but model "${normalizedModel}" is not installed yet.`,
         models,
         latency_ms: Date.now() - started,
       };
@@ -239,33 +352,174 @@ export async function testLocalModelConnection(
   }
 }
 
+export async function listLocalModels(
+  baseUrl?: string | null,
+  options?: LocalModelClientOptions,
+): Promise<LocalModelItem[]> {
+  const result = await testLocalModelConnection(baseUrl ?? null, null, options);
+  if (!result.ok && result.models.length === 0) {
+    throw new Error(result.message);
+  }
+  return result.models;
+}
+
+function parseLlmSettingsPayload(payload: unknown): LlmSettings {
+  const obj =
+    payload && typeof payload === "object"
+      ? (payload as Record<string, unknown>)
+      : {};
+  const localObj =
+    obj.local && typeof obj.local === "object"
+      ? (obj.local as Record<string, unknown>)
+      : {};
+  const ownKeyObj =
+    obj.own_key && typeof obj.own_key === "object"
+      ? (obj.own_key as Record<string, unknown>)
+      : {};
+
+  return {
+    mode: coerceLlmMode(obj.mode),
+    local: {
+      base_url:
+        typeof localObj.base_url === "string" && localObj.base_url.trim()
+          ? localObj.base_url.trim()
+          : DEFAULT_LOCAL_MODEL_BASE_URL,
+      model:
+        typeof localObj.model === "string" && localObj.model.trim()
+          ? localObj.model.trim()
+          : null,
+    },
+    own_key: {
+      key_set: Boolean(ownKeyObj.key_set),
+    },
+  };
+}
+
+export async function getLlmSettings(
+  options?: LocalModelClientOptions,
+): Promise<LlmSettings> {
+  const fetcher = options?.fetcher ?? fetch;
+  const apiBase = resolveApiBase(options);
+
+  try {
+    const resp = await fetcher(`${apiBase}/settings/llm`, {
+      method: "GET",
+      credentials: "include",
+    });
+    if (resp.ok) {
+      const parsed = parseLlmSettingsPayload(await resp.json());
+      persistLocalModelConfigLocally({
+        enabled: parsed.mode === "local",
+        base_url: parsed.local.base_url,
+        model: parsed.local.model ?? "",
+      });
+      return parsed;
+    }
+  } catch {
+    // Fall through to local no-AI fallback.
+  }
+
+  const saved = loadSavedLocalModelConfig();
+  return {
+    mode: saved.enabled ? "local" : "none",
+    local: {
+      base_url: saved.base_url || DEFAULT_LOCAL_MODEL_BASE_URL,
+      model: saved.model ? saved.model : null,
+    },
+    own_key: {
+      key_set: false,
+    },
+  };
+}
+
+export async function saveLlmSettings(
+  settings: LlmSettingsUpdate,
+  options?: LocalModelClientOptions,
+): Promise<LlmSettings> {
+  const normalizedBaseUrl = normalizeLocalModelBaseUrl(settings.local.base_url);
+  const normalizedModel =
+    typeof settings.local.model === "string" && settings.local.model.trim()
+      ? settings.local.model.trim()
+      : null;
+
+  // Never persist any write-only API key in localStorage.
+  persistLocalModelConfigLocally({
+    enabled: settings.mode === "local",
+    base_url: normalizedBaseUrl,
+    model: normalizedModel ?? "",
+  });
+
+  const wireBody: Record<string, unknown> = {
+    mode: settings.mode,
+    local: {
+      base_url: normalizedBaseUrl,
+      model: normalizedModel,
+    },
+    own_key: {
+      key_set: Boolean(settings.own_key.key_set || settings.own_key.api_key),
+      ...(settings.own_key.api_key ? { api_key: settings.own_key.api_key } : {}),
+    },
+  };
+
+  const fetcher = options?.fetcher ?? fetch;
+  const apiBase = resolveApiBase(options);
+
+  try {
+    const resp = await fetcher(`${apiBase}/settings/llm`, {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(wireBody),
+    });
+    if (resp.ok) {
+      const rawText = await resp.text();
+      if (rawText.trim()) {
+        return parseLlmSettingsPayload(JSON.parse(rawText));
+      }
+    }
+  } catch {
+    // Fall back gracefully when offline or backend route is unavailable.
+  }
+
+  return {
+    mode: settings.mode,
+    local: {
+      base_url: normalizedBaseUrl,
+      model: normalizedModel,
+    },
+    own_key: {
+      key_set: Boolean(settings.own_key.key_set || settings.own_key.api_key),
+    },
+  };
+}
+
 export async function saveLocalModelConfig(
   config: LocalModelConfig,
-  options?: { apiBase?: string; fetcher?: FetchLike },
+  options?: LocalModelClientOptions & { ownKeySet?: boolean },
 ): Promise<LocalModelConfig> {
   const normalized: LocalModelConfig = {
     enabled: Boolean(config.enabled),
     base_url: normalizeLocalModelBaseUrl(config.base_url),
     model: (config.model || "").trim(),
   };
-  persistLocalModelConfigLocally(normalized);
 
-  const fetcher = options?.fetcher ?? fetch;
-  const apiBase = (
-    options?.apiBase ??
-    process.env.NEXT_PUBLIC_API_BASE ??
-    "http://localhost:8000"
-  ).replace(/\/+$/, "");
+  const saved = await saveLlmSettings(
+    {
+      mode: normalized.enabled ? "local" : "none",
+      local: {
+        base_url: normalized.base_url,
+        model: normalized.model || null,
+      },
+      own_key: {
+        key_set: Boolean(options?.ownKeySet),
+      },
+    },
+    options,
+  );
 
-  try {
-    await fetcher(`${apiBase}/settings/local-model`, {
-      method: "PUT",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(normalized),
-    });
-  } catch {
-    // Saved locally even when backend local-model route is not yet mounted.
-  }
-  return normalized;
+  return {
+    enabled: saved.mode === "local",
+    base_url: saved.local.base_url,
+    model: saved.local.model ?? "",
+  };
 }

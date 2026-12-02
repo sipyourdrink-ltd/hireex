@@ -220,6 +220,8 @@ export interface InvitationRow {
   created_at: string;
 }
 
+export type LlmMode = "local" | "own_key" | "none";
+
 export interface LocalModelItem {
   name: string;
   size_label?: string;
@@ -231,9 +233,44 @@ export interface LocalModelConfig {
   model: string;
 }
 
+export interface LocalModelStatus {
+  mode: LlmMode;
+  available: boolean;
+  base_url: string | null;
+  model: string | null;
+  reachable: boolean | null;
+  message: string;
+}
+
+export interface LlmSettings {
+  mode: LlmMode;
+  local: {
+    base_url: string;
+    model: string | null;
+  };
+  own_key: {
+    key_set: boolean;
+  };
+}
+
+export interface LlmSettingsUpdate {
+  mode: LlmMode;
+  local: {
+    base_url: string;
+    model: string | null;
+  };
+  own_key: {
+    key_set: boolean;
+    /** Write-only API key; never returned by GET /settings/llm or stored locally. */
+    api_key?: string;
+  };
+}
+
 export interface LocalModelConnectionResult {
   ok: boolean;
   message: string;
   models: LocalModelItem[];
   latency_ms?: number;
+  error_code?: string;
+  status?: number;
 }

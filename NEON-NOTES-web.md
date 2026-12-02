@@ -13,12 +13,12 @@ Branch: `neon/web`
 
 - Dedicated client module: `web/src/lib/local-model-client.ts`
 - Default base URL: `http://localhost:11434` (`DEFAULT_LOCAL_MODEL_BASE_URL`)
-- Typed functions: `normalizeLocalModelBaseUrl`, `listLocalModels`, `testLocalModelConnection`, `saveLocalModelConfig`
-- Expected backend routes (added in parallel):
-  - `GET /settings/local-model/models?base_url=...`
-  - `POST /settings/local-model/test`
-  - `PUT /settings/local-model`
-- Until those backend routes respond 2xx, `testLocalModelConnection` and `listLocalModels` gracefully fall back to direct Ollama `/api/tags` probing and local storage persistence, showing calm instructions if unreachable.
+- Typed functions: `normalizeLocalModelBaseUrl`, `getLocalModelStatus`, `listLocalModels`, `testLocalModelConnection`, `getLlmSettings`, `saveLlmSettings`, `saveLocalModelConfig`
+- Wired backend contract:
+  - `GET /api/local-models/status` (no body -> `{ mode, available, base_url, model, reachable, message }`)
+  - `POST /api/local-models/test` (`{ base_url, model }` -> `{ ok, message, models }`; handles 422 `invalid_base_url` and 403 impersonation)
+  - `GET /settings/llm` & `PUT /settings/llm` (`{ mode, local: { base_url, model }, own_key: { key_set } }`; write-only key)
+- When offline or unmounted, every client function falls back cleanly to a calm no-AI state without throwing unhandled errors.
 - Shared UI component (`web/src/components/local-model-panel.tsx`) is mounted on both Onboarding (`/welcome`, Step 3) and Sources & AI (`/sources`).
 
 ## How Each Section of `ui-rules-20261202.md` Is Met, Screen by Screen
