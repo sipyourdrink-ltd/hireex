@@ -35,15 +35,18 @@ from api.middleware.rate_limiter import (
 )
 from api.middleware.trace_id import TraceIdMiddleware
 from api.routes import (
+    alerts,
     auth,
     auto_profile,
     billing,
     billing_webhook,
     catalog,
+    discovery,
     health,
     jobs,
     me_match_index,
     onboarding,
+    posting_fields,
     procs,
     profile,
     prompts,
@@ -56,6 +59,7 @@ from api.routes import (
     stats,
     triage,
     unsubscribe,
+    user_data,
     webhooks_resend,
 )
 from api.routes.admin import build_admin_router
@@ -469,6 +473,8 @@ def create_app() -> FastAPI:
     app.include_router(public_stats.router)
     # MT-160: RFC 8058 one-click unsubscribe — public, token-authenticated.
     app.include_router(unsubscribe.router)
+    # One-click calm notification email stop — public, HMAC token authenticated.
+    app.include_router(alerts.public_router)
     # MT-631: Resend delivery-event webhook — public, Svix-HMAC authenticated.
     # Must be mounted BEFORE any middleware that consumes the raw body so
     # signature verification operates on the exact bytes Resend sent.
@@ -494,11 +500,19 @@ def create_app() -> FastAPI:
     app.include_router(onboarding.router, dependencies=auth_dep)
     # MT-803: user-visible ingest health pill + self-trigger refresh.
     app.include_router(triage.router, dependencies=auth_dep)
+    # Discovery-agent runs: start, stop, status, history, events, schedule.
+    app.include_router(discovery.router, dependencies=auth_dep)
+    # Calm opt-in notifications: preferences, in-app list, mark done.
+    app.include_router(alerts.router, dependencies=auth_dep)
+    # Posting text structuring into backend fields with verbatim evidence.
+    app.include_router(posting_fields.router, dependencies=auth_dep)
     # MT-09: ``/billing/checkout`` + ``/billing/portal`` are user-scoped.
     # The webhook router is mounted above (public — HMAC-authenticated).
     app.include_router(billing.router, dependencies=auth_dep)
     # MT-25: ``/me/match_index`` — rolling Match Index for the current user.
     app.include_router(me_match_index.router, dependencies=auth_dep)
+    # User data export, full deletion, preferences, and fit feedback.
+    app.include_router(user_data.router, dependencies=auth_dep)
     # MT-19: ``/admin/*`` — six tabs gated by ``require_admin``. The
     # mode-toggle + destructive endpoints add an inner
     # ``Depends(require_ultra_admin)`` per-route.

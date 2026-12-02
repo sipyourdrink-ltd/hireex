@@ -84,6 +84,17 @@ install -d -m 755 -o "$APP_USER" -g "$APP_USER" "$DATA/users" "$DATA/state"
 ln -sfn "$DATA/users" /app/users
 ln -sfn "$DATA/state" /app/.hireex
 
+# A command given to the container (e.g. the discovery worker service in
+# docker-compose.yml) runs instead of the API, as the app user, against the
+# external database it is configured with. Lite mode needs no command.
+if [ "$#" -gt 0 ]; then
+    if [ -z "${HIREEX_DATABASE__URL:-}" ]; then
+        echo "A container command needs HIREEX_DATABASE__URL (an external database)." >&2
+        exit 1
+    fi
+    exec env HOME=/home/hireex setpriv --reuid="$APP_USER" --regid="$APP_USER" --init-groups -- "$@"
+fi
+
 if [ -z "${HIREEX_DATABASE__URL:-}" ]; then
     export HIREEX_LITE=1
     export HIREEX_AUTH__LOCAL_SINGLE_USER="${HIREEX_AUTH__LOCAL_SINGLE_USER:-true}"
