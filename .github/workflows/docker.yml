@@ -1,0 +1,118 @@
+name: Build and push image
+
+# 2026-08-15: the automatic triggers are off. HireEx stopped operating
+# on 1 August 2026 — there are no containers, no systemd units and no
+# timers left on the VPS, and deploy.yml is in operator-halt. This was
+# the last workflow that still fired on its own, and all it did was
+# spend ~5 min of Actions minutes per push building images for a
+# service nothing pulls.
+#
+# It is kept (rather than deleted) as ``workflow_dispatch`` only, so a
+# revival can rebuild images deliberately. The push trigger existed
+# because deploy.yml pins ``sha-<short>`` of the merged commit and
+# fails with ``image-not-found`` if the tag is missing (MT-942); if
+# auto-deploy is ever turned back on, this trigger has to come back
+# with it, in the same change.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/hireex-api
+          # MT-645: stop emitting ``latest`` on every green main build.
+          # The rolling ``:latest`` tag drifts forward continuously, so a
+          # ``compose pull`` without a pinned tag picked up whatever was
+          # newest — regardless of what was tested. ``latest`` is now
+          # reserved for explicit release-tagged builds (``v*`` tags via
+          # ``gh release create``); the deploy chain pins ``sha-<short>``.
+          tags: |
+            type=sha,format=short
+            type=ref,event=branch
+            type=ref,event=tag
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+
+      - uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: Dockerfile.api
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            BUILD_SHA=${{ github.sha }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+
+  web:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/hireex-web
+          # MT-645: stop emitting ``latest`` on every green main build.
+          # The rolling ``:latest`` tag drifts forward continuously, so a
+          # ``compose pull`` without a pinned tag picked up whatever was
+          # newest — regardless of what was tested. ``latest`` is now
+          # reserved for explicit release-tagged builds (``v*`` tags via
+          # ``gh release create``); the deploy chain pins ``sha-<short>``.
+          tags: |
+            type=sha,format=short
+            type=ref,event=branch
+            type=ref,event=tag
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+
+      - uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: web/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            BUILD_SHA=${{ github.sha }}
+            NEXT_PUBLIC_API_BASE=https://api.hireex.ai
+            NEXT_PUBLIC_APP_ORIGIN=https://app.hireex.ai
+            NEXT_PUBLIC_ENV=prod
+            NEXT_PUBLIC_TURNSTILE_SITE_KEY=0x4AAAAAADLCrm7ceacx8CWw
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web

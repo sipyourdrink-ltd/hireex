@@ -1,0 +1,45 @@
+"""Shared pytest fixtures for the HireEx test suite.
+
+MT-02 made every non-public route on ``api.main.app`` gated by
+``get_current_user``. Tests that exercise route logic (not the auth
+path itself) install a default override that returns a synthetic admin
+``User`` so the gate is transparent. Tests that build their own
+``FastAPI`` instances (``tests/integration/test_auth_*.py``) are
+unaffected — the override is applied to ``api.main.app`` only.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from uuid import uuid4
+
+import pytest
+
+from api.deps.auth import get_current_user
+from api.main import app
+from core.db.models import User
+
+
+def _stub_user() -> User:
+    """Return a synthetic admin used as the default identity in tests."""
+    return User(
+        id=uuid4(),
+        email="integration-test@example.com",
+        is_admin=True,
+        plan="free",
+    )
+
+
+@pytest.fixture(autouse=True)
+def _override_get_current_user() -> Iterator[None]:
+    """Bypass MT-02's auth gate on the shared ``api.main.app`` for tests.
+
+    Tests that explicitly want to exercise auth (e.g. ``test_auth_dep``,
+    ``test_auth_routes``) build their own ``FastAPI`` instances, so this
+    override on the shared app does not leak into them.
+    """
+    app.dependency_overrides[get_current_user] = _stub_user
+    try:
+        yield
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)

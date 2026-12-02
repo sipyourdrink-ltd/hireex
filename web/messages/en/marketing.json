@@ -1,0 +1,20 @@
+{
+  "hero": {
+    "title": "HireEx — personal multi-agent AI workspace.",
+    "subtitle": "A research agent reads, an analyst scores, a writer drafts, a reviewer pushes back — together they hand you a daily Briefing of professional opportunities, citations on every line."
+  },
+  "tier_table": {
+    "free_label": "Free",
+    "plus_label": "Plus",
+    "pro_label": "Pro",
+    "free_desc": "Daily Briefing of three opportunities, citations included. Manual triage.",
+    "plus_desc": "Thirty records, twice a day, with the writer agent's drafted introductions.",
+    "pro_desc": "Unlimited refresh, custom weights, deep reads, exclusive cited sources, overnight agent."
+  },
+  "pricing": {
+    "free_price": "Free",
+    "plus_price": "$9 / month",
+    "pro_price": "$29 / month",
+    "currency_note": "Prices in USD. Local checkout currency picked by your card."
+  }
+}

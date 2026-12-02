@@ -1,0 +1,116 @@
+/*
+ * Oat Milk — HireEx warm-human theme preset.
+ * Drop into web/src/styles/presets/oat-milk.css and import from globals.css.
+ * Activates via `:root[data-theme-preset="oat-milk"]` and `.dark:root[...]`.
+ *
+ * Palette doctrine:
+ *   cream paper  · #F4EEE2  — body
+ *   ink          · #1A1613  — near-black warm, NEVER pure black
+ *   terracotta   · #C65A3A  — primary accent, "next / reviewing" state
+ *   olive        · #5C6B3A  — positive / applied-band / supervisor-on
+ *   mustard      · #D6A545  — highlights, warnings, amber numbers
+ *   rose         · #B5574F  — destructive
+ *
+ * Type:
+ *   --font-display — Instrument Serif (editorial h1/h2, pull quotes, hero)
+ *   --font-sans    — Geist (body, UI, table cells)
+ *   --font-mono    — JetBrains Mono (scores, code, eyebrows)
+ */
+
+:root[data-theme-preset="oat-milk"] {
+  --radius: 0.625rem;
+
+  /* Surfaces */
+  --background:              hsl(38 42% 92%);   /* cream paper */
+  --foreground:              hsl(22 14% 10%);   /* ink */
+  --card:                    hsl(40 50% 96%);
+  --card-foreground:         hsl(22 14% 10%);
+  --popover:                 hsl(40 50% 96%);
+  --popover-foreground:      hsl(22 14% 10%);
+
+  /* Primary = ink (buttons, active tab, emphasis). */
+  --primary:                 hsl(22 14% 10%);
+  --primary-foreground:      hsl(40 50% 96%);
+
+  /* Secondary surfaces — slightly deeper cream */
+  --secondary:               hsl(38 32% 87%);
+  --secondary-foreground:    hsl(22 14% 10%);
+  --muted:                   hsl(38 32% 87%);
+  --muted-foreground:        hsl(32 10% 39%);
+  --accent:                  hsl(16 56% 50%);   /* terracotta */
+  --accent-foreground:       hsl(40 50% 96%);
+
+  --destructive:             hsl(6 39% 51%);
+  --destructive-foreground:  hsl(40 50% 96%);
+
+  --border:                  hsl(38 28% 79%);
+  --input:                   hsl(38 28% 79%);
+  --ring:                    hsl(16 56% 50%);
+
+  --sidebar:                 hsl(38 36% 89%);
+  --sidebar-foreground:      hsl(22 14% 10%);
+  --sidebar-border:          hsl(38 28% 79%);
+
+  /* Semantic tokens — HireEx-specific, used by score tier + pipeline status. */
+  --tier-applied:            hsl(76 30% 32%);  /* olive */
+  --tier-next:               hsl(16 56% 50%);  /* terracotta */
+  --tier-maybe:              hsl(38 62% 55%);  /* mustard */
+  --tier-skip:               hsl(32 10% 39%);  /* muted ink */
+
+  /* Chart palette — harmonised to the warm ground. */
+  --chart-1: oklch(0.62 0.13 36);   /* terracotta */
+  --chart-2: oklch(0.54 0.08 120);  /* olive */
+  --chart-3: oklch(0.72 0.12 76);   /* mustard */
+  --chart-4: oklch(0.52 0.09 20);   /* rose */
+  --chart-5: oklch(0.44 0.03 48);   /* ink-warm */
+
+  /* Type stack */
+  --font-display: "Instrument Serif", "Iowan Old Style", Georgia, serif;
+  --font-sans:    "Geist", "Inter", system-ui, sans-serif;
+  --font-mono:    "JetBrains Mono", ui-monospace, monospace;
+}
+
+/* Dark mode: warm espresso ground, cream ink. Sibling of the "Kiosk" direction
+ * from the redesign canvas — same DNA, darker. Activates when <html> has
+ * both the `dark` class and the preset attribute.
+ */
+.dark:root[data-theme-preset="oat-milk"] {
+  --background:              hsl(22 18% 8%);    /* espresso */
+  --foreground:              hsl(38 46% 90%);   /* cream */
+  --card:                    hsl(22 18% 12%);
+  --card-foreground:         hsl(38 46% 90%);
+  --popover:                 hsl(22 18% 12%);
+  --popover-foreground:      hsl(38 46% 90%);
+
+  --primary:                 hsl(38 46% 90%);
+  --primary-foreground:      hsl(22 18% 8%);
+
+  --secondary:               hsl(22 18% 14%);
+  --secondary-foreground:    hsl(38 46% 90%);
+  --muted:                   hsl(22 18% 14%);
+  --muted-foreground:        hsl(32 14% 55%);
+  --accent:                  hsl(18 72% 65%);  /* peach */
+  --accent-foreground:       hsl(22 18% 8%);
+
+  --destructive:             hsl(6 55% 62%);
+  --destructive-foreground:  hsl(22 18% 8%);
+
+  --border:                  hsl(22 18% 18%);
+  --input:                   hsl(22 18% 18%);
+  --ring:                    hsl(18 72% 65%);
+
+  --sidebar:                 hsl(22 18% 10%);
+  --sidebar-foreground:      hsl(38 46% 90%);
+  --sidebar-border:          hsl(22 18% 18%);
+
+  --tier-applied:            hsl(76 32% 58%);
+  --tier-next:               hsl(18 72% 65%);
+  --tier-maybe:              hsl(42 76% 60%);
+  --tier-skip:               hsl(32 14% 55%);
+
+  --chart-1: oklch(0.74 0.14 38);
+  --chart-2: oklch(0.70 0.12 124);
+  --chart-3: oklch(0.78 0.14 78);
+  --chart-4: oklch(0.68 0.14 18);
+  --chart-5: oklch(0.62 0.04 48);
+}

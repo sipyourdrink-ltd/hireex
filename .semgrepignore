@@ -1,0 +1,12 @@
+# Path-level exclusions for semgrep scans (.github/workflows/semgrep.yml).
+# Rule-level exclusions live in the workflow itself; this file only carries
+# path globs that no project rule should ever flag.
+
+# Vendored 3rd-party LinkedIn scraping library — uses pickle for cookie jar
+# persistence (legacy upstream choice). We don't modify the upstream code.
+core/sources/linkedin/open_linkedin_api/
+
+# Public email templates rendered by GoTrue (server-side, signed URLs); the
+# rule-level exclusion of ``var-in-href`` already covers them, but also pin
+# the path so future rule packs don't re-flag.
+web/public/email-templates/

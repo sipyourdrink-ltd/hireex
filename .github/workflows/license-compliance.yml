@@ -1,0 +1,140 @@
+name: License Compliance
+
+# Push-to-main on lockfile changes + weekly cron. We deliberately skip PRs
+# (Dependabot already gates new deps via the auto-merge workflow + this
+# job runs on the resulting main commit). Fails on GPL/AGPL/copyleft so a
+# rogue transitive dep can't poison the proprietary license stance.
+# MT-938: push + weekly cron commented out — minutes-budget protection.
+# Operator can run on demand via workflow_dispatch.
+on:
+  workflow_dispatch:
+  # push:
+  #   branches: [main]
+  #   paths:
+  #     - "pyproject.toml"
+  #     - "uv.lock"
+  #     - "web/package.json"
+  #     - "web/pnpm-lock.yaml"
+  #     - ".github/workflows/license-compliance.yml"
+  # schedule:
+  #   - cron: "0 6 * * 1"
+
+concurrency:
+  group: license-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: read-all
+
+jobs:
+  python-licenses:
+    name: pip-licenses
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install runtime deps + pip-licenses
+        run: |
+          uv sync --frozen
+          uv tool install pip-licenses
+
+      - name: Generate license report
+        run: |
+          uv tool run pip-licenses \
+            --format=json \
+            --with-urls \
+            --with-license-file \
+            --no-license-path \
+            --output-file=python-licenses.json
+
+      - name: Fail on copyleft licenses
+        run: |
+          python3 - <<'EOF'
+          import json, sys
+          with open("python-licenses.json") as fh:
+              data = json.load(fh)
+          # GPL/AGPL family + SSPL are incompatible with the proprietary
+          # NonCommercial-1.0 license HireEx ships under. LGPL is allowed
+          # because we only link dynamically.
+          banned = {
+              "GPL", "GPLv2", "GPLv3", "GPL-2.0", "GPL-3.0",
+              "AGPL", "AGPL-3.0", "AGPLv3",
+              "SSPL", "SSPL-1.0",
+              "GNU General Public License v2 (GPLv2)",
+              "GNU General Public License v3 (GPLv3)",
+              "GNU Affero General Public License v3",
+              "GNU Affero General Public License v3 or later (AGPLv3+)",
+          }
+          violations = []
+          for pkg in data:
+              lic = (pkg.get("License") or "").strip()
+              for tok in lic.replace(";", ",").split(","):
+                  if tok.strip() in banned:
+                      violations.append((pkg["Name"], pkg["Version"], lic))
+                      break
+          if violations:
+              print("::error::Copyleft licenses detected:")
+              for name, ver, lic in violations:
+                  print(f"  - {name}=={ver} -> {lic}")
+              sys.exit(1)
+          print(f"OK: scanned {len(data)} Python packages, no banned licenses.")
+          EOF
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: python-licenses
+          path: python-licenses.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  web-licenses:
+    name: license-checker (web)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: pnpm/action-setup@903f9c1a6ebcba6cf41d87230be49611ac97822e # v6.0.3
+        with:
+          version: 9
+
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: pnpm install (no scripts)
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Run license-checker
+        run: |
+          npx --yes license-checker@25.0.1 \
+            --production \
+            --json \
+            --out ../web-licenses.json
+          npx --yes license-checker@25.0.1 \
+            --production \
+            --failOn 'GPL;GPL-2.0;GPL-3.0;AGPL;AGPL-3.0;SSPL;SSPL-1.0'
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: web-licenses
+          path: web-licenses.json
+          if-no-files-found: ignore
+          retention-days: 30

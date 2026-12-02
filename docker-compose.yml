@@ -1,0 +1,316 @@
+# HireEx full stack — db + redis + api + web.
+#
+# One-command bootstrap: `./scripts/run_all.sh` (or `make all`).
+# For dev-mode (hot reload) the legacy split still works:
+#   scripts/dev_up.sh   # db + redis only
+#   scripts/run_back.sh # uvicorn on host
+#   scripts/run_front.sh
+#
+# Volume names (`db_data`, `redis_data`) are unchanged so existing data under
+# the compose-prefixed volumes (e.g. `rebirth_db_data`) keeps resolving.
+
+# Shared logging policy — caps json-file logs at 30 MiB / service so a runaway
+# log loop cannot fill the host disk (added 2026-04-25 per infra bug-hunt).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    container_name: hireex-db
+    image: supabase/postgres:15.1.1.70
+    restart: unless-stopped
+    logging: *default-logging
+    # Loopback-only bind: a mis-deploy of this dev file to a public host
+    # cannot expose Postgres to the internet (MT-218).
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_HOST: /var/run/postgresql
+      PGPORT: 5432
+      POSTGRES_PORT: 5432
+      PGPASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      PGDATABASE: ${POSTGRES_DB:-hireex}
+      POSTGRES_DB: ${POSTGRES_DB:-hireex}
+    volumes:
+      - db_data:/var/lib/postgresql/data:Z
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -h localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    container_name: hireex-redis
+    image: redis:7-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    # Loopback-only bind (MT-218).
+    ports:
+      - "127.0.0.1:6379:6379"
+    # MT-592 — production-safe persistence + memory ceiling.
+    #   --maxmemory-policy noeviction is intentional: the keyspace
+    #   carries rate-limit counters (or:provision_count, hireex:cap:*),
+    #   the Tavily wallet, the OR cooldown ring, and the RQ queue. ANY
+    #   eviction policy other than noeviction would silently reset a
+    #   user's daily cap and re-grant N free expensive calls — eviction
+    #   = profit leak. Reaching maxmemory will OOM-error new writes
+    #   instead of silently widening the cap window.
+    #   --save flags pair the AOF tail with periodic RDB snapshots so a
+    #   host-level crash loses ≤5 min of state instead of the whole AOF
+    #   tail. Belt-and-braces durability for a single-replica VPS.
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory
+      - ${REDIS_MAXMEMORY:-512mb}
+      - --maxmemory-policy
+      - noeviction
+      - --save
+      - "900 1"
+      - --save
+      - "300 10"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # MT-02 — Supabase GoTrue magic-link auth sidecar. Talks to the existing
+  # supabase-postgres ``db`` service over the compose network. SMTP wiring
+  # uses Resend (account B / hireex.ai) — credentials are loaded from .env
+  # by the operator at deploy time (see .env.example for the var names).
+  auth:
+    container_name: hireex-auth
+    image: supabase/gotrue:v2.151.0
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      GOTRUE_API_HOST: "0.0.0.0"
+      GOTRUE_API_PORT: "9999"
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://${GOTRUE_DB_USER:-gotrue}:${GOTRUE_DB_PASSWORD:-gotrue}@db:5432/${POSTGRES_DB:-hireex}?search_path=auth&sslmode=disable
+      GOTRUE_SITE_URL: ${HIREEX_PUBLIC_ORIGIN:-https://app.hireex.ai}
+      GOTRUE_URI_ALLOW_LIST: ${HIREEX_PUBLIC_ORIGIN:-https://app.hireex.ai},http://localhost:3000
+      GOTRUE_DISABLE_SIGNUP: "false"
+      GOTRUE_JWT_SECRET: ${GOTRUE_JWT_SECRET:-change-me-32+-bytes-of-base64}
+      # MT-933: bump the GoTrue access-token TTL from 1h → 24h. This stack
+      # uses the JWT itself as the session vehicle (HttpOnly cookie set by
+      # ``api/routes/auth.py::callback_post`` whose ``Max-Age`` is derived
+      # from the JWT's ``exp`` claim — see MT-60); there is no client-side
+      # refresh round-trip, so the access-token TTL is the de-facto session
+      # lifetime. 24h survives a tab close + lunch break without forcing
+      # the user back through the magic-link dance, which is the explicit
+      # acceptance bar in MT-933. Cap stays under the GoTrue refresh-token
+      # default (7d) so the longer-lived refresh token can still rotate
+      # the access token if/when the supabase-js client picks one up.
+      GOTRUE_JWT_EXP: "86400"
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "false"
+      # SMTP — Resend account B / hireex.ai domain. Defaults are sane so
+      # the file remains parseable without env loading; the operator
+      # populates RESEND_SMTP_*_HIREEX in .env at deploy time.
+      GOTRUE_SMTP_HOST: ${RESEND_SMTP_HOST_HIREEX:-smtp.resend.com}
+      GOTRUE_SMTP_PORT: ${RESEND_SMTP_PORT_HIREEX:-587}
+      GOTRUE_SMTP_USER: ${RESEND_SMTP_USER_HIREEX:-resend}
+      GOTRUE_SMTP_PASS: ${RESEND_SMTP_PASS_HIREEX:-}
+      GOTRUE_SMTP_ADMIN_EMAIL: ${RESEND_SMTP_FROM_HIREEX:-no-reply@hireex.ai}
+      GOTRUE_MAILER_URLPATHS_CONFIRMATION: /auth/callback
+      GOTRUE_MAILER_URLPATHS_RECOVERY: /auth/callback
+      GOTRUE_MAILER_URLPATHS_EMAIL_CHANGE: /auth/callback
+      GOTRUE_MAILER_URLPATHS_INVITE: /auth/callback
+      # MT-636: per-real-client bucket via ``X-Forwarded-For`` (the api
+      # container forwards the visitor's IP). Local dev keeps a small
+      # cap so a runaway loop is still bounded; prod compose lifts the
+      # ceiling because the bucket is now per-real-IP.
+      GOTRUE_RATE_LIMIT_EMAIL_SENT: "100"
+      GOTRUE_RATE_LIMIT_HEADER: "X-Forwarded-For"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9999/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  api:
+    container_name: hireex-api
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Container-side overrides: point at service DNS, not 127.0.0.1.
+      # MT-26: use app_user_login so RLS is enforced in dev too.
+      HIREEX_DATABASE__URL: postgresql+asyncpg://app_user_login:${APP_USER_LOGIN_PASSWORD:-app_user_login_dev}@db:5432/${POSTGRES_DB:-postgres}
+      # MT-594 — pin the cache to DB-0 explicitly (dev-prod parity).
+      # The RQ queue lives on DB-3 (HIREEX_REDIS__RQ_DB below) and that
+      # split is documented in core/cache/redis_helper.py.
+      REDIS_URL: redis://redis:6379/0
+      HIREEX_AUTO_PIPELINE: "true"
+      # MT-02 — auth wiring. ``HIREEX_AUTH__JWT_SECRET`` MUST match the
+      # GoTrue container's ``GOTRUE_JWT_SECRET`` (HS256 verification).
+      HIREEX_AUTH__GOTRUE_URL: http://auth:9999
+      HIREEX_AUTH__JWT_SECRET: ${GOTRUE_JWT_SECRET:-change-me-32+-bytes-of-base64}
+      HIREEX_AUTH__COOKIE_NAME: ${HIREEX_AUTH__COOKIE_NAME:-hireex-session}
+      HIREEX_AUTH__COOKIE_DOMAIN: ${HIREEX_AUTH__COOKIE_DOMAIN:-}
+      HIREEX_AUTH__COOKIE_SECURE: ${HIREEX_AUTH__COOKIE_SECURE:-true}
+      HIREEX_WEB__PUBLIC_ORIGIN: ${HIREEX_PUBLIC_ORIGIN:-https://app.hireex.ai}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      auth:
+        condition: service_healthy
+    # Loopback-only bind (MT-218).
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      # Live-editable prompts + settings, and persistent checkpoint state.
+      - ./config:/app/config
+      - ./prompts:/app/prompts
+      - ./.hireex:/app/.hireex
+    restart: unless-stopped
+    logging: *default-logging
+
+  # --------------------------------------------------------------------------
+  # api-worker — RQ worker for the per-user agent lifecycle (MT-11).
+  #
+  # Reuses the api image so a single ``docker compose build`` rebuilds
+  # both surfaces. The worker listens on queue ``hireex-ops`` in Redis
+  # DB-3 (DB-0 stays the cache); jobs are enqueued exclusively through
+  # ``core/runners/dispatch.dispatch`` against the curated registry in
+  # ``core/runners/job_registry.JOBS``.
+  #
+  # Single replica on the OVH VPS to start. RQ scales horizontally
+  # naturally (add replicas; the queue fan-outs across workers); the
+  # decision to lift past one replica lives in the ticket's "Out of
+  # scope" — revisit when concurrent active users > 50.
+  # --------------------------------------------------------------------------
+  api-worker:
+    container_name: hireex-api-worker
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    command: ["python", "-m", "core.runners.run_worker"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # MT-26: worker uses the same RLS-aware role as the API.
+      HIREEX_DATABASE__URL: postgresql+asyncpg://app_user_login:${APP_USER_LOGIN_PASSWORD:-app_user_login_dev}@db:5432/${POSTGRES_DB:-postgres}
+      DATABASE_URL: postgresql://app_user_login:${APP_USER_LOGIN_PASSWORD:-app_user_login_dev}@db:5432/${POSTGRES_DB:-postgres}
+      # MT-594 — pin the cache to DB-0 explicitly (dev-prod parity).
+      # The RQ queue lives on DB-3 (HIREEX_REDIS__RQ_DB below) and that
+      # split is documented in core/cache/redis_helper.py.
+      REDIS_URL: redis://redis:6379/0
+      HIREEX_REDIS__RQ_DB: "3"
+      HIREEX_AGENT__MAX_RUN_SECONDS: "14400"
+      HIREEX_AUTH__JWT_SECRET: ${GOTRUE_JWT_SECRET:-change-me-32+-bytes-of-base64}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./config:/app/config
+      - ./prompts:/app/prompts
+      - ./.hireex:/app/.hireex
+    restart: unless-stopped
+    logging: *default-logging
+    deploy:
+      replicas: 1
+
+  web:
+    container_name: hireex-web
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+      args:
+        # Inlined into the client bundle; browser hits the host-mapped api port.
+        NEXT_PUBLIC_API_BASE: http://localhost:8000
+    depends_on:
+      - api
+    # Loopback-only bind (MT-218).
+    ports:
+      - "127.0.0.1:3000:3000"
+    restart: unless-stopped
+    logging: *default-logging
+
+  # --------------------------------------------------------------------------
+  # db-backup — rolling pg_dump every 10 min into ./dev/archive/db-backups/.
+  #
+  # Lands after the A-18 TRUNCATE incident (2026-04-23) that wiped the live
+  # job_listings because the pre-isolation E2E suite targeted the shared DB.
+  # Cadence was bumped from 6h → 10min after a second incident the same day
+  # where a unit-test fixture (tests/unit/test_agent_signal_resolution.py)
+  # TRUNCATE'd the live agent_* tables because its default DSN pointed at the
+  # dev Postgres. We've now added a DSN guard in those fixtures AND kept a
+  # tight backup window so worst-case data loss is ≤10 min regardless.
+  # Retention: keep the 288 most recent dumps (~2 days at 10min cadence).
+  #
+  # Plain alpine + pg_dump sidecar; no Python toolchain, restarts with the
+  # stack, sleeps between cycles.
+  # --------------------------------------------------------------------------
+  db-backup:
+    container_name: hireex-db-backup
+    image: postgres:16-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGDATABASE: ${POSTGRES_DB:-postgres}
+      BACKUP_INTERVAL_SECONDS: "600"     # 10min
+      BACKUP_RETENTION: "288"             # ~2 days at 10min
+    volumes:
+      - ./dev/archive/db-backups:/backups
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        mkdir -p /backups
+        echo "[db-backup] retention=$${BACKUP_RETENTION} interval=$${BACKUP_INTERVAL_SECONDS}s"
+        while :; do
+          ts="$$(date -u +%Y%m%d_%H%M%S)"
+          out="/backups/hireex_$${ts}.sql.gz"
+          echo "[db-backup] $${ts} writing $${out}"
+          if pg_dump --no-owner --no-privileges \
+              --exclude-schema='pg_%' --exclude-schema='information_schema' \
+              | gzip -9 > "$${out}.tmp" \
+              && mv "$${out}.tmp" "$${out}"; then
+            echo "[db-backup] $${ts} ok ($$(stat -c%s "$${out}") bytes)"
+          else
+            rc=$$?
+            echo "[db-backup] $${ts} failed rc=$${rc}" >&2
+            rm -f "$${out}.tmp"
+          fi
+          # Rolling retention — keep the newest N.
+          ls -1t /backups/hireex_*.sql.gz 2>/dev/null \
+            | awk "NR>$${BACKUP_RETENTION}" \
+            | xargs -r rm -f || true
+          sleep "$${BACKUP_INTERVAL_SECONDS}"
+        done
+
+volumes:
+  db_data:
+  redis_data:

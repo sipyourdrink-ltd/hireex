@@ -1,0 +1,331 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"  # Fixed backend reference
+
+[tool.hatch.build.targets.wheel]
+# Project is a flat layout (no `src/`); ship the top-level modules directly.
+packages = ["core", "flows", "scripts", "config", "prompts"]
+
+[project]
+name = "hireex-rebirth"
+version = "0.1.0"
+description = "HireEx — personal multi-agent AI workspace; career intelligence is the first vertical. Research, analyst, writer, and reviewer agents read 13 cited sources, de-dupe, filter, and score opportunities against your profile so you wake up to a finished briefing."
+requires-python = ">=3.11"
+readme = "README.md"
+license = { text = "LicenseRef-HireEx-NonCommercial-1.0" }
+authors = [
+    { name = "HireEx" }
+]
+keywords = [
+    "ai-agent",
+    "multi-agent",
+    "agent-team",
+    "career-intelligence",
+    "llm",
+    "fastapi",
+    "nextjs",
+    "local-first",
+]
+
+dependencies = [
+    "sqlmodel>=0.0.18",
+    "pydantic>=2.6.0",
+    "pydantic-settings>=2.2.0",
+    "fastapi>=0.110.0",
+    "asyncpg>=0.29.0",
+    "alembic>=1.13.0",
+    "httpx>=0.27.0",
+    "tenacity>=8.2.0",
+    "jinja2>=3.1.0",
+    "typer>=0.12.0",
+    "rich>=13.7.0",
+    "python-dotenv>=1.0.0",
+    "tomli>=2.0.1",
+    "tomli_w>=1.0.0",
+    "pyyaml>=6.0",
+    "uvicorn[standard]>=0.30.0",
+    "structlog>=24.1.0",
+    "opentelemetry-api>=1.24.0",
+    "opentelemetry-sdk>=1.24.0",
+    "opentelemetry-instrumentation-sqlalchemy>=0.45b0",
+    "opentelemetry-instrumentation-httpx>=0.45b0",
+    "prometheus-client>=0.20.0",
+    "psutil>=5.9.0",
+    "pydantic-extra-types>=2.7.0",
+    "email-validator>=2.1.0",
+    "beautifulsoup4>=4.14.3",
+    "lxml>=6.1.0",
+    "playwright>=1.58.0",
+    "patchright>=1.58.2",
+    "rapidfuzz>=3.14.5",
+    "feedparser>=6.0.10",
+    "fastembed>=0.4.0",
+    "pgvector>=0.3.0",
+    # JobSpy ships 6 default-on sources (Indeed/Google/Glassdoor/ZipRecruiter
+    # /Bayt/Naukri); the extras indirection meant every Docker image
+    # without ``[jobspy]`` threw ``extras not installed`` on ingest start.
+    "python-jobspy>=1.1.80,<2.0.0",
+    "pandas>=2.0.0,<4.0.0",
+    # Resume ingestion (auto-profile flow). ``pypdf`` is pure Python with no
+    # system deps; ``python-docx`` handles .docx. Text / markdown paths need
+    # no extra runtime dependency.
+    "pypdf>=5.0.0",
+    "python-docx>=1.1.0",
+    # Required by FastAPI for ``UploadFile`` / multipart form decoding —
+    # consumed by the /settings/auto_profile endpoint.
+    "python-multipart>=0.0.20",
+    # MT-02: HS256 JWT decode for GoTrue-issued sessions. ``cryptography``
+    # extra brings the modern backend (avoids the unmaintained pyca/ecdsa
+    # path).
+    "python-jose[cryptography]>=3.3.0",
+    # MT-11: RQ-backed agent lifecycle. Listens on queue ``hireex-ops``
+    # in Redis DB-3 from the ``api-worker`` container. ``redis`` is
+    # already a transitive dep via ``py-key-value-aio[redis]``; pinning
+    # ``rq`` here also pins a compatible ``redis`` floor implicitly.
+    "rq>=1.16",
+    # MT-13: in-process scheduler boots inside the same ``api-worker``
+    # container to drive retention sweep, cap recycler, billing reconcile,
+    # monthly credit refill, and 5-min health-snapshot crons.
+    "apscheduler>=3.10,<4",
+    "scipy>=1.16.3",
+    # MT-650 (Prefect rip): the following packages were transitive deps
+    # of Prefect that we use directly. Declare them explicitly now that
+    # Prefect is gone so the venv build doesn't ImportError.
+    #   * ``cachetools`` — TTL caches in ``core.config`` +
+    #     ``core.admin.dashboard``.
+    #   * ``python-json-logger`` — JSON formatter in
+    #     ``core.observability.json_logging`` (boot path; FastAPI
+    #     refuses to import without it).
+    "cachetools>=5.3.0",
+    "python-json-logger>=2.0.7",
+    # MT-940: salvage layer for LLM-shaped JSON outputs (markdown fences,
+    # trailing commas, truncated tails, prose around the block). Wired
+    # into the auto-profile validator BEFORE the model fallback chain
+    # falls through to the next tier — saves ~5-15 s/call when tier 1
+    # returns a near-valid body wrapped in extra noise.
+    "json-repair>=0.30",
+]
+
+[project.urls]
+Homepage = "https://hireex.ai"
+Repository = "https://github.com/hireex/app"
+Documentation = "https://hireex.ai/docs"
+Issues = "https://hireex.ai/support"
+Support = "mailto:support@hireex.ai"
+
+[project.optional-dependencies]
+dev = [
+    "ruff>=0.4.0",
+    "mypy>=1.10.0",
+    "black>=24.4.0",
+    "pytest>=8.2.0",
+    "pytest-asyncio>=0.23.0",
+    "pytest-cov>=5.0.0",
+    "pytest-xdist>=3.6.0",
+    "pytest-mock>=3.14.0",
+    "pytest-timeout>=2.3.0",
+    "factory-boy>=3.3.0",
+    "freezegun>=1.5.0",
+    "respx>=0.21.0",
+    "fakeredis>=2.20.0",
+    "testcontainers[postgres]>=4.5.0",
+    "coverage[toml]>=7.5.0",
+    "pre-commit>=3.7.0",
+]
+docs = [
+    "mkdocs-material>=9.5.0",
+    "mkdocs-awesome-pages-plugin>=2.9.0",
+    "mkdocs-git-revision-date-localized-plugin>=1.2.0",
+]
+jobspy = [
+    # Kept as a no-op extras alias for backward-compat with
+    # ``pip install -e '.[jobspy]'`` — the runtime deps now live in the
+    # base ``dependencies`` list since JobSpy-backed sources are default-on.
+]
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort
+    "N",    # pep8-naming
+    "UP",   # pyupgrade
+    "ANN",  # flake8-annotations
+    "ASYNC", # flake8-async
+    "S",    # bandit
+    "B",    # flake8-bugbear
+    "A",    # flake8-builtins
+    "COM",  # flake8-commas
+    "C4",   # flake8-comprehensions
+    "DTZ",  # flake8-datetimez
+    "T20",  # flake8-print
+    "PT",   # flake8-pytest-style
+    "RET",  # flake8-return
+    "SIM",  # flake8-simplify
+    "ARG",  # flake8-unused-arguments
+    "PTH",  # flake8-use-pathlib
+    "PL",   # pylint
+    "TRY",  # tryceratops
+    "PERF", # perflint
+    "RUF",  # ruff-specific rules
+]
+# MT-17: high-volume, low-ROI rules downgraded to advisory until MT-18
+# baseline lands. Each entry below crossed >100 violations on the
+# post-auto-fix codebase (5,640 baseline → 2,106 residue) and would
+# otherwise block PR #16's python gate. Counts captured at the time
+# of the downgrade, see commit body.
+ignore = [
+    "ANN401",  # any-type
+    "S101",    # assert-used (common in tests)
+    "S311",    # suspicious-non-cryptographic-random-usage
+    "PLR0913", # too-many-arguments
+    "PLR0911", # too-many-return-statements
+    "PLR2004", # magic-value-comparison
+    "TRY003",  # raise-vanilla-args
+    # MT-17 noisy-rule downgrades — promote individually in MT-18
+    "COM812",  # missing-trailing-comma — 416 hits, conflicts with formatter
+    "PLC0415", # import-outside-top-level — 367 hits, deliberate lazy imports
+    "E501",    # line-too-long — 206 hits, formatter handles it where possible
+    "ANN001",  # missing-type-function-argument — 172 hits, MT-18 backfills
+    "ARG001",  # unused-function-argument — 138 hits, FastAPI deps trigger this
+]
+fixable = ["ALL"]
+unfixable = []
+
+[tool.ruff.lint.isort]
+known-first-party = ["core", "flows"]
+force-sort-within-sections = true
+combine-as-imports = true
+
+# MT-17: tests/** legitimately use unannotated fixtures, hardcoded
+# secrets, asserts, and pytest patterns that fire ANN/S/ARG/PT rules.
+# These are advisory there until the test surface is annotated in MT-18.
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "ANN",     # flake8-annotations (fixtures rarely annotate)
+    "ARG",     # unused-arguments (fixture-injection)
+    "PT018",   # pytest-composite-assertion
+    "PT019",   # pytest-fixture-param-without-value
+    "S105",    # hardcoded-password-string (test fixtures)
+    "S106",    # hardcoded-password-func-arg
+    "S108",    # hardcoded-temp-file
+    "RUF012",  # mutable-class-default (test data structures)
+]
+"scripts/**" = [
+    "T201",    # print is fine in CLI scripts
+    "T203",    # pprint is fine in CLI scripts
+    "ANN",     # CLI arg-parsing functions tolerate unannotated args
+]
+"alembic/**" = ["ALL"]
+"core/db/migrations/**" = ["ALL"]
+
+[tool.black]
+line-length = 88
+target-version = ["py311"]
+preview = true
+skip-string-normalization = false
+include = '\.pyi?$'
+extend-exclude = '''
+/(
+  migrations
+  | __pycache__
+  | \.venv
+  | \.git
+)/
+'''
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+python_files = "test_*.py"
+python_classes = "Test*"
+python_functions = "test_*"
+# MT-937: pin sys.path roots so ``from scripts import seed_initial_users``
+# resolves to the top-level ``scripts/`` package (no ``__init__.py``,
+# imported via importlib) instead of being shadowed by
+# ``tests/scripts/__init__.py``. Without this the CI ``python`` job
+# 500'd at collection on every PR.
+pythonpath = [".", "scripts"]
+addopts = """
+    --strict-markers
+    --strict-config
+    --cov=core
+    --cov=flows
+    --cov-report=term-missing:skip-covered
+    --cov-report=xml
+    --cov-report=html:htmlcov
+    --cov-fail-under=25
+    --tb=short
+    --durations=10
+    -v
+"""
+markers = [
+    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+    "integration: marks tests as integration tests",
+    "unit: marks tests as unit tests",
+    "e2e: end-to-end tests; REQUIRE an isolated disposable database. tests/e2e/conftest.py provisions hireex_e2e_<uuid8> per session and DROPs it at teardown. The suite will refuse to run against any DSN whose database name lacks a _e2e / _test suffix — this prevents a repeat of the incident where promote_agent_postings_to_ingest leaked rows into the operator's live job_listings table.",
+]
+filterwarnings = [
+    "error",
+    "ignore::UserWarning",
+    "ignore::DeprecationWarning",
+    "ignore::PendingDeprecationWarning",
+]
+timeout = 300
+
+[tool.mypy]
+python_version = "3.11"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+disallow_untyped_decorators = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_no_return = true
+warn_unreachable = true
+strict_equality = true
+show_error_codes = true
+show_column_numbers = true
+pretty = true
+
+[[tool.mypy.overrides]]
+module = [
+    "asyncpg.*",
+    "alembic.*",
+]
+ignore_missing_imports = true
+
+[tool.coverage.run]
+source = ["core", "flows"]
+omit = [
+    "*/tests/*",
+    "*/migrations/*",
+    "*/__pycache__/*",
+    "*/venv/*",
+    "*/.venv/*",
+]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+precision = 2
+exclude_lines = [
+    "pragma: no cover",
+    "def __repr__",
+    "raise AssertionError",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+    "class .*\\bProtocol\\):",
+    "@(abc\\.)?abstractmethod",
+]
+
+[tool.coverage.html]
+directory = "htmlcov" 

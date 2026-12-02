@@ -1,0 +1,58 @@
+{
+  "plans.runs_per_day": {
+    "en": "Hard cap on full agent ticks (POST /agent/start) the user can fire per UTC day. Resets at midnight UTC; counted even when the dispatcher refuses an idempotent re-enqueue.",
+    "ru": "Жёсткий лимит на запуски агента (POST /agent/start) для пользователя в сутки UTC. Сбрасывается в полночь UTC; учитывается даже при идемпотентном отказе диспатчера."
+  },
+  "plans.ranked_jobs_per_day": {
+    "en": "Maximum scored jobs the user is allowed to view per day. Empty / null means unlimited (Pro tier). Enforced in /jobs reads, not at score time, so spillover is invisible until the user opens the list.",
+    "ru": "Максимум оценённых вакансий, доступных пользователю в день. Пусто/null — без ограничений (Pro). Проверяется при чтении /jobs, не при скоринге."
+  },
+  "plans.monthly_credit_cents": {
+    "en": "Wallet top-up granted at the start of each billing cycle, in cents. Unspent credit rolls over until the cycle close — the next renewal overwrites the balance, it is not additive.",
+    "ru": "Пополнение кошелька на каждый биллинг-цикл, в центах. Неизрасходованный остаток сохраняется до конца цикла; при продлении баланс перезаписывается, не суммируется."
+  },
+  "plans.advanced_edit": {
+    "en": "Controls the engine-room prompt-edit surface. 'full' grants raw prompt + temperature edits; 'partial' allows tone/length only; '—' hides the editor entirely (default for Free).",
+    "ru": "Управляет доступом к расширенному редактору промпта. 'full' — правка сырого промпта и температуры; 'partial' — только тон/длина; '—' редактор скрыт (по умолчанию на Free)."
+  },
+  "plans.retention_days": {
+    "en": "How many days job rows + scores are kept before the nightly retention sweep deletes them. Lower retention = lower DB cost but the user loses history. Cannot be 0.",
+    "ru": "Сколько дней хранятся вакансии и оценки до ночной чистки. Меньше = дешевле БД, но пользователь теряет историю. Не может быть 0."
+  },
+  "webhooks.signing_secret": {
+    "en": "HMAC secret the upstream provider (Lemon Squeezy / Resend) signs payloads with. Rotate by editing the provider-side secret AND posting the new value here in the same flip — verification is hard-fail.",
+    "ru": "HMAC-секрет, которым внешний провайдер (Lemon Squeezy / Resend) подписывает события. При ротации меняйте на стороне провайдера и тут одним переключением — проверка строгая."
+  },
+  "webhooks.last_event_id": {
+    "en": "Most recent event ID the inbox successfully ingested. If this stops advancing while the provider keeps sending, the next-id idempotency window may be stuck — check the dead-letter queue.",
+    "ru": "Идентификатор последнего успешно принятого события. Если он перестал расти, а провайдер шлёт — возможно, окно идемпотентности зависло; смотрите DLQ."
+  },
+  "settings.feature_flag": {
+    "en": "Boolean kill-switch read at request time. Default value lives in core/config.py; the override here takes effect within ~30 s on every API process (no restart needed).",
+    "ru": "Булев kill-switch, читаемый в рантайме. Дефолт — в core/config.py; правка применяется за ~30 с во всех инстансах API (без рестарта)."
+  },
+  "users.impersonate": {
+    "en": "Issues a short-lived session cookie that scopes the operator to the target user's account for ~15 min. All actions are audit-logged with the operator's actor email; do not use as a shortcut for routine reads.",
+    "ru": "Выдаёт короткоживущий cookie-сессию (~15 мин) от имени выбранного пользователя. Все действия логируются с email оператора; не используйте для рутинных просмотров."
+  },
+  "users.reset_wallet": {
+    "en": "Sets wallet_balance_cents back to the plan's monthly_credit_cents. Does NOT refund external charges — refunds happen at the LS / Stripe side. Audit row + receipt entry are written.",
+    "ru": "Сбрасывает wallet_balance_cents к monthly_credit_cents плана. Внешние списания НЕ возвращаются (это делается в LS/Stripe). Пишется audit-row и чек."
+  },
+  "users.refresh_or_key": {
+    "en": "Rotates the user's OpenRouter sub-account API key. Useful when an upstream key leak is suspected; the old key is revoked at OR within ~10 s and any in-flight scores will retry on the new key.",
+    "ru": "Ротирует ключ OpenRouter sub-account пользователя. Применять при подозрении на утечку; старый ключ отзывается в OR за ~10 с, идущие скоры повторятся с новым."
+  },
+  "pricing.markup_floor": {
+    "en": "Minimum markup multiplier over OR rack rate, applied per scored job before charging the wallet. Below this floor you are losing money on every score; alert thresholds default to 1.10.",
+    "ru": "Минимальный множитель наценки над rack-rate OR на каждый scored job до списания с кошелька. Ниже — вы платите за пользователя; алерт-порог по умолчанию 1.10."
+  },
+  "pricing.charged_cents": {
+    "en": "Cents actually deducted from the user's wallet for this scoring run, post-markup. The diff against the OR cost is your contribution margin and what the canary watches.",
+    "ru": "Центы, фактически списанные с кошелька пользователя за один скоринг, после наценки. Разница с OR-costом — маржа, её и мониторит canary."
+  },
+  "monitoring.cost_canary_threshold": {
+    "en": "$/h burn rate that flips the cost-canary surface from green to red. Set conservatively: a single tenant ramping up can briefly cross 2x the steady-state baseline before auto-throttle kicks in.",
+    "ru": "Порог $/час, при котором cost-canary становится красным. Ставьте консервативно: один разогнавшийся пользователь может на короткое время выйти в 2x от baseline до авто-троттлинга."
+  }
+}

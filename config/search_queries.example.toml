@@ -1,0 +1,169 @@
+#######################################
+#         JOB SEARCH QUERIES          #
+#######################################
+#
+# Copy this file to `search_queries.toml` and tune to your own
+# positioning. The live file is gitignored; only this .example
+# template ships in the repo.
+#
+# The config is consumed by `core/config.get_search_queries()` (loaded
+# at startup) and by the ingest flow (`flows/ingest.py`).
+#
+# `[ladders.<name>]` groups semantically-related job titles that
+# LinkedIn indexes separately but are interchangeable for the
+# candidate. Each ladder has a `sampling` strategy:
+#
+#   - "all"          run every keyword each cycle (high coverage, more calls)
+#   - "round_robin"  pick one keyword per cycle (low volume, cheap refresh)
+#
+# `[search.linkedin.defaults]` surfaces LinkedIn's own filter params
+# (`f_TPR` / `f_E` / `f_WT` / easy-apply / under-10-applicants)
+# through to `core/sources/linkedin/api.py::LinkedInAdapter.search_jobs`.
+# These take effect unless the ingest call overrides them.
+#
+# `[search.linkedin.locations]` declares the geographic fan-out.
+# `flows/ingest.py` iterates every configured location per query.
+#
+# `[[search_queries]]` is a flat back-compat list derived from the
+# ladders at config-load time; callers that iterate queries directly
+# still work.
+
+#######################################
+#              DEFAULTS               #
+#######################################
+
+[search.linkedin.defaults]
+# past week (LinkedIn f_TPR=r<seconds>; 604800s = 7d)
+listed_at_hours = 168
+# LinkedIn f_E: 3=associate, 4=mid-senior, 5=director
+experience_levels = [3, 4, 5]
+# LinkedIn f_WT: 2=remote, 3=hybrid. remote-first = both; remote_only
+# fan-out narrows this to [2] at call time.
+workplace_types = [2, 3]
+# LinkedIn f_AL: easy-apply filter — off by default (wider net)
+easy_apply = false
+# LinkedIn f_JIYN: only postings with < 10 applicants — high apply-rate.
+under_10_applicants = true
+
+#######################################
+#             LOCATIONS               #
+#######################################
+
+[search.linkedin.locations]
+# Consumed by flows/ingest.py to fan out one query across N locations.
+# Order matters: top entry is the primary bucket used when a caller
+# passes a single location only.
+primary = [
+    # Pick the regions you want LinkedIn to fan-out across. Each entry
+    # is a LinkedIn region-handle string (must match the geoId table in
+    # `flows/ingest.py::LOCATION_TO_GEO_ID`). Current supported set:
+    #   EU / UK / DE / NL / FR / ES / IE / CH / AT / BE / PT /
+    #   SE / DK / NO / FI / US / CA / AU / NZ / SG / JP / IL
+    "European Union",
+    "United Kingdom",
+    # Uncomment any you want to widen the net. Each extra location
+    # multiplies the per-cycle LinkedIn call count by (keywords × 1).
+    # "Germany", "Netherlands", "France", "Spain",
+    # "Ireland", "Switzerland", "Austria", "Belgium", "Portugal",
+    # "Sweden", "Denmark", "Norway", "Finland",
+    # "United States", "Canada", "Australia", "Singapore",
+    # "Israel",
+]
+# `remote_only` narrows f_WT to [2]; `remote_first` keeps hybrid (3)
+# as a soft fallback.
+remote_mode = "remote_only"
+# Per-location override: locations here keep f_WT=3 (hybrid) even
+# when `remote_mode = "remote_only"`. Use for regions where a
+# desk-adjacent role can still clear a comp floor (e.g. top-tier IL
+# hybrid ≥ 50K NIS). The scoring prompt's dealbreakers downrank
+# low-comp hybrid outputs.
+hybrid_allowed_locations = []
+# LinkedIn geoId handles forwarded opportunistically as `geo_ids`.
+#   91000000   Europe, Middle East and Africa
+#   90009551   European Union
+#   101165590  United Kingdom
+#   101282230  Germany
+#   102890719  Netherlands
+#   105015875  France
+#   105646813  Spain
+include_geo_ids = [
+    91000000,
+    90009551,
+    101165590,
+]
+# Geography gate — used by scoring/filters for sanity checking,
+# not by the search fan-out itself. Configure to your own rules.
+penalized = ["<region you'd rather avoid but not reject>"]
+dealbreaker_on_site_only = ["<city you refuse to work on-site in>"]
+
+#######################################
+#              LADDERS                #
+#######################################
+#
+# Every ladder defaults `location = "Remote"`. Real geographic fan-out
+# happens via `[search.linkedin.locations].primary`; per-ladder
+# `location` is the fallback used only when the fan-out list is empty.
+
+# tier1 — highest-signal titles for your primary target role.
+[ladders.tier1_direct_hit]
+sampling = "all"
+location = "Remote"
+keywords = [
+    "<Primary target title, e.g. Forward Deployed Engineer>",
+    "<Secondary target title>",
+]
+
+# tier2 — proximal titles (adjacent stack or sub-domain).
+[ladders.tier2_proximal]
+sampling = "all"
+location = "Remote"
+keywords = [
+    "<Proximal title 1>",
+    "<Proximal title 2>",
+]
+
+# tier3 — domain-wedge titles (round-robin to keep refresh cheap).
+[ladders.tier3_domain_wedge]
+sampling = "round_robin"
+location = "Remote"
+keywords = [
+    "<Domain-specific title>",
+]
+
+# tier4 — generalist fallback. Round-robin to avoid flooding results.
+[ladders.tier4_adjacent]
+sampling = "round_robin"
+location = "Remote"
+keywords = [
+    "Software Engineer",
+    "Backend Engineer",
+]
+
+#######################################
+#   DERIVED FLAT LIST (back-compat)   #
+#######################################
+#
+# Post-sampling flattening of the ladders above. Every entry defaults
+# to "Remote" so the legacy single-location path stays on-strategy.
+# Callers that want the full fan-out should consume
+# `[search.linkedin.locations].primary` (see `flows/ingest.py`).
+
+# ---- tier1_direct_hit (all) ----
+[[search_queries]]
+keywords = "<Primary target title>"
+location = "Remote"
+
+# ---- tier2_proximal (all) ----
+[[search_queries]]
+keywords = "<Proximal title 1>"
+location = "Remote"
+
+# ---- tier3_domain_wedge (round_robin representative) ----
+[[search_queries]]
+keywords = "<Domain-specific title>"
+location = "Remote"
+
+# ---- tier4_adjacent (round_robin representative) ----
+[[search_queries]]
+keywords = "Software Engineer"
+location = "Remote"

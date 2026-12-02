@@ -1,0 +1,26 @@
+Miguel Santos — Senior Linux Systems Engineer
+
+Summary
+-------
+15 years of Linux systems work: kernel tuning, networking, storage,
+and bare-metal fleet automation. Comfortable in the guts of systemd,
+iptables / nftables, cgroups, eBPF, and ZFS. Current role: owning a
+300-node Debian fleet for a multi-tenant hosting provider.
+
+Core stack
+----------
+- Linux internals: systemd, cgroups v2, namespaces, bpftrace, perf
+- Networking: iptables, nftables, tc, BGP (FRR), OSPF, HAProxy, nginx
+- Configuration management: Ansible, SaltStack, Bash / Python scripting
+- Storage: ZFS, LVM, NFS, iSCSI, Borg / Restic backup pipelines
+- Virtualisation: KVM + libvirt, Proxmox, VMware ESXi
+- Hardening: SELinux, AppArmor, CIS benchmarks, auditd
+- Monitoring: Zabbix, Nagios, Prometheus (consumer)
+
+Selected work
+-------------
+- Kernel-module triage on a 2.3M-pps DDoS event; wrote the playbook
+  that auto-drops the offending CIDR via BGP flowspec.
+- Designed the disaster-recovery pipeline: hourly ZFS snapshots,
+  daily Borg backups, monthly off-site restore drill.
+- Authored the hardening Ansible role used across all 300 nodes.

@@ -1,0 +1,79 @@
+# MT-213 — pgbouncer overlay (opt-in; NOT enabled by default).
+#
+# Today's deploy is a single API replica behind a single Postgres,
+# 100 max_connections, ~12 in use steady-state — pgbouncer would be
+# pure ops overhead with no win. This overlay exists so the day the
+# operator decides to add a 2nd API replica or sees pg_stat_activity
+# climb past ~50, the cutover is a one-line ``-f`` flag away rather
+# than a multi-day refactor:
+#
+#   docker compose -f docker-compose.yml -f compose.pgbouncer.yml up -d
+#
+# CAVEAT (MT-513): the runtime DSN below pins ``pool_mode = session``
+# because the app's RLS session vars (``app.current_user_id``, set via
+# ``set_config(..., false)``) are session-scoped and would leak across
+# transaction-pool tenants. The app-side DISCARD ALL checkin listener
+# (MT-513) is defence-in-depth; it cannot cover the mid-request
+# backend-swap that transaction-pool would introduce. Until the
+# session-vars migrate to ``set_config(..., true)`` (transaction-
+# local), keep ``POOL_MODE=session``.
+#
+# When you flip a 2nd API replica live, update HIREEX_DATABASE__URL +
+# HIREEX_DATABASE__MAINTENANCE_URL on the app/worker services to
+# point at ``pgbouncer:6432`` instead of ``db:5432``. The smoke test
+# is documented in dev/runbooks/pgbouncer-cutover.md.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  pgbouncer:
+    container_name: hireex-pgbouncer
+    image: edoburu/pgbouncer:1.22.0
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_USER: ${PGBOUNCER_USER:-app_user_login}
+      DB_PASSWORD: ${PGBOUNCER_PASSWORD:-${APP_USER_LOGIN_PASSWORD:-app_user_login_dev}}
+      DB_NAME: ${POSTGRES_DB:-postgres}
+      # MT-513 — session pool mode. Transaction-pool requires the RLS
+      # session-vars to be transaction-local (set_config(..., true));
+      # we are NOT there yet. Flipping to transaction here without that
+      # migration would leak app.current_user_id across users.
+      POOL_MODE: session
+      # 1000 client conns × 25 server conns / db is the canonical
+      # starting point from the MT-213 ticket. Raise pool size first
+      # if pg_stat_activity stays high after cutover; raise
+      # MAX_CLIENT_CONN if the operator's workload genuinely opens
+      # more than 1000 concurrent app connections (unlikely on a 2-
+      # replica deploy).
+      MAX_CLIENT_CONN: "1000"
+      DEFAULT_POOL_SIZE: "25"
+      RESERVE_POOL_SIZE: "5"
+      RESERVE_POOL_TIMEOUT: "3"
+      AUTH_TYPE: scram-sha-256
+      # MT-513 — wipe session state on connection return. With session
+      # pool mode this only fires when pgbouncer reaps an idle backend,
+      # but it pairs with the engine-side checkin listener for belt-
+      # and-braces safety against a future transaction-pool flip.
+      SERVER_RESET_QUERY: DISCARD ALL
+      LOG_CONNECTIONS: "1"
+      LOG_DISCONNECTIONS: "1"
+    # Loopback-only bind (mirrors db / api / web in compose.yaml).
+    ports:
+      - "127.0.0.1:6432:6432"
+    healthcheck:
+      # ``psql`` is not in the edoburu image; use ``pgbouncer -V`` as
+      # a liveness probe and rely on pgbouncer's auto-reconnect to db.
+      test: ["CMD-SHELL", "pgbouncer --version >/dev/null"]
+      interval: 10s
+      timeout: 3s
+      retries: 5

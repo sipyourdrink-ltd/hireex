@@ -1,0 +1,109 @@
+# HireEx — public Compose bundle.
+# Pulls prebuilt images from GHCR; no source checkout, no toolchain.
+# Usage:
+#   curl -fsSL https://hireex.ai/compose.public.yml -o compose.public.yml
+#   docker compose -f compose.public.yml up -d --pull always
+
+# Shared logging policy — caps json-file logs at 30 MiB / service so a runaway
+# log loop cannot fill the host disk.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    # MT-218: refuse to start when creds are not supplied; previous defaults
+    # ("hireex"/"hireex") let a self-hoster ship a public Postgres on day 1.
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+    volumes: [hireex-db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER"]
+      interval: 5s
+      retries: 20
+    logging: *default-logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # MT-592 — production-safe persistence + memory ceiling.
+    #   noeviction is intentional: rate-limit counters, daily caps and
+    #   the Tavily wallet MUST NOT be evicted (eviction = silent profit
+    #   leak — the cap window resets and the user re-uses the cap). At
+    #   maxmemory new writes return OOM error so the operator notices.
+    #   --appendonly + --save N M = AOF tail + periodic RDB snapshot;
+    #   on a single-VPS deployment this is the cheapest durability
+    #   pair we can ship without sentinel/replication.
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory
+      - ${REDIS_MAXMEMORY:-512mb}
+      - --maxmemory-policy
+      - noeviction
+      - --save
+      - "900 1"
+      - --save
+      - "300 10"
+    volumes: [hireex-redis:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+    logging: *default-logging
+
+  api:
+    image: ghcr.io/hireex/api:latest
+    restart: unless-stopped
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      REDIS_URL: redis://redis:6379/0
+      HIREEX_HOME: /data
+    volumes: [hireex-data:/data]
+    ports: ["8000:8000"]
+    healthcheck:
+      test: ["CMD-SHELL", "python -c 'import urllib.request,sys; sys.exit(0 if urllib.request.urlopen(\"http://localhost:8000/healthz\",timeout=3).status==200 else 1)'"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    logging: *default-logging
+
+  web:
+    image: ghcr.io/hireex/web:latest
+    restart: unless-stopped
+    depends_on:
+      api: {condition: service_started}
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+      # Cloudflare Turnstile siteverify secret. The PUBLIC sitekey is
+      # baked into the JS bundle at build time (workflows/docker.yml
+      # build-args). The SECRET stays runtime-only so it never lands in
+      # image layers. Set TURNSTILE_SECRET_KEY in the VPS .env next to
+      # this compose file; compose substitutes ${...} from there.
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+    ports: ["3000:3000"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/ >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    logging: *default-logging
+
+volumes:
+  hireex-db:
+  hireex-redis:
+  hireex-data:

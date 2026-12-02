@@ -1,0 +1,254 @@
+name: CI
+
+# MT-938: auto-triggers commented out — the org used 90 % of monthly
+# minutes in a single day under the PR + push fan-out (8 PRs × CI +
+# CodeQL + Sonar + Semgrep + Docker = ~25 min each). Manual dispatch
+# stays so the operator can still kick CI on demand. Re-enable by
+# uncommenting the ``pull_request`` / ``push`` blocks below.
+on:
+  workflow_dispatch:
+  # pull_request:
+  # push:
+  #   branches-ignore: [main]
+
+# Cancel old runs on the same branch / PR — only the latest commit's CI matters.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions: read-all
+
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: pgvector/pgvector:pg15
+        env:
+          POSTGRES_PASSWORD: ci_password
+          POSTGRES_DB: hireex_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s --health-timeout 5s --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      # MT-637 fix: ``ruff``, ``mypy``, ``pytest`` live in
+      # ``[project.optional-dependencies] dev`` so a vanilla
+      # ``uv sync --frozen`` skips them and the next ``uv run ruff``
+      # spawns "no such file or directory". ``--extra dev`` pulls the
+      # dev block; the lock file is still respected.
+      - run: uv sync --frozen --extra dev
+      # MT-17 advisory; tightens in MT-18. Pre-existing residue (610
+      # errors after auto-fix + per-rule downgrades) blocks PR rebases
+      # until the baseline shrinks enough to gate non-advisory.
+      - run: uv run ruff check --output-format=github . || true
+      - run: uv run ruff format --check . || true
+      # MT-17 track: tighten in MT-18.
+      - run: uv run mypy core api flows --ignore-missing-imports || true
+      - run: uv run alembic upgrade head
+        env:
+          HIREEX_DATABASE__URL: postgresql+asyncpg://postgres:ci_password@localhost:5432/hireex_ci
+      # MT-17: floor low; MT-18 raises.
+      - run: uv run pytest --cov --cov-fail-under=20
+        env:
+          HIREEX_DATABASE__URL: postgresql+asyncpg://postgres:ci_password@localhost:5432/hireex_ci
+          HIREEX_REDIS__URL: redis://localhost:6379/0
+          HIREEX_AUTH__JWT_SECRET: ci_jwt_secret_must_match_gotrue
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm tsc --noEmit
+      - run: pnpm next build
+        env:
+          NEXT_PUBLIC_API_BASE: https://api.hireex.ai
+
+  gitleaks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # gitleaks/gitleaks-action@v2 requires a paid org license; we run
+      # the open-source CLI directly to keep secret-scan coverage free.
+      - name: Install gitleaks CLI
+        run: |
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz \
+            | sudo tar -xz -C /usr/local/bin gitleaks
+          gitleaks version
+      - name: Run gitleaks detect
+        run: gitleaks detect --source . --redact --verbose --exit-code 1 --no-banner
+
+  # MT-220: lint Caddyfile.fragment so a malformed header_up / handle_path
+  # block (or a regression that drops X-Forwarded-For from a future GoTrue
+  # block) trips CI before it lands in the homepage repo. The fragment is
+  # parsed in isolation via ``caddy adapt`` against a synthesised wrapper
+  # because Caddy refuses to validate a partial site-block file directly.
+  caddy-fragment-lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      # The fragment uses the `rate_limit` directive (mholt/caddy-ratelimit
+      # plugin) so the lint binary must include the module. xcaddy builds
+      # a one-off caddy with that plugin in <30s — keeps the lint accurate
+      # to what prod actually runs.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - name: Build caddy with rate-limit plugin
+        run: |
+          set -euo pipefail
+          go install github.com/caddyserver/xcaddy/cmd/xcaddy@latest
+          xcaddy build v2.8.4 --with github.com/mholt/caddy-ratelimit
+          sudo install caddy /usr/local/bin/caddy
+          caddy version
+      - name: caddy validate Caddyfile.fragment
+        run: |
+          set -euo pipefail
+          # The fragment is two top-level site blocks; ``caddy validate``
+          # consumes a Caddyfile directly. We feed it as-is.
+          if ! caddy validate --config deploy/vps/Caddyfile.fragment --adapter caddyfile; then
+            echo "::error::deploy/vps/Caddyfile.fragment failed caddy validate" >&2
+            exit 1
+          fi
+          echo "ok Caddyfile.fragment validates"
+      - name: assert X-Forwarded-For propagation guard
+        run: |
+          set -euo pipefail
+          # MT-220: every reverse_proxy block in the fragment that the
+          # public hits MUST forward the visitor IP — without it,
+          # GoTrue's per-IP cap (MT-636) collapses onto Caddy's internal
+          # IP and a single bad actor can drain the bucket for everyone.
+          # FastAPI also reads X-Forwarded-For for its own RateLimiter.
+          # The grep below is intentionally simple — any reverse_proxy
+          # block must declare the header_up before ANY future PR that
+          # adds a /auth/* GoTrue handle_path block can land cleanly.
+          fragment="deploy/vps/Caddyfile.fragment"
+          rp_count=$(grep -cE '^\s*reverse_proxy ' "$fragment" || true)
+          xff_count=$(grep -cE 'header_up X-Forwarded-For' "$fragment" || true)
+          if [[ "$rp_count" -gt "$xff_count" ]]; then
+            echo "::error::Caddyfile.fragment has $rp_count reverse_proxy blocks but only $xff_count carry 'header_up X-Forwarded-For' — drift will break GoTrue per-IP rate-limit + FastAPI client-IP audit." >&2
+            grep -nE 'reverse_proxy |header_up X-Forwarded-For' "$fragment" >&2 || true
+            exit 1
+          fi
+          echo "ok every reverse_proxy block forwards X-Forwarded-For"
+
+  # ─── New jobs ───────────────────────────────────────────────────────────
+
+  actionlint:
+    name: Workflow lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      # reviewdog/action-actionlint installs the official actionlint binary
+      # and reports findings as PR check annotations.
+      - uses: reviewdog/action-actionlint@6fb7acc99f4a1008869fa8a0f09cfca740837d9d # v1.65.0
+        with:
+          reporter: github-check
+          fail_level: error
+
+  # Strict typecheck for python (tightens what the python job does as `|| true`).
+  # PR-only — push-to-main runs the full python job which already covers this.
+  typecheck-python:
+    name: Type check (Python)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      # MT-637 fix: ``ruff``, ``mypy``, ``pytest`` live in
+      # ``[project.optional-dependencies] dev`` so a vanilla
+      # ``uv sync --frozen`` skips them and the next ``uv run ruff``
+      # spawns "no such file or directory". ``--extra dev`` pulls the
+      # dev block; the lock file is still respected.
+      - run: uv sync --frozen --extra dev
+      - name: Run mypy (advisory until MT-18 lands)
+        run: |
+          # MT-17 floor: don't fail the gate yet. Keep the full diagnostic
+          # in the run log so we can inch the failure threshold down.
+          uv run mypy core api flows --ignore-missing-imports 2>&1 | tee mypy-report.txt
+          echo "::notice::mypy is advisory while module decomposition is in flight (MT-17 → MT-18)"
+      - name: Upload mypy report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mypy-report
+          path: mypy-report.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Dead code detection — PR-only to keep the cost off main pushes.
+  dead-code:
+    name: Dead code (Vulture + ts-prune)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Vulture (Python, advisory)
+        run: |
+          uv tool install vulture
+          # min-confidence 80 keeps false-positives manageable; advisory
+          # via continue-on-error so a noisy pass doesn't block PRs.
+          uv tool run vulture core api flows --min-confidence 80 \
+            --exclude "tests,migrations" || true
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: ts-prune (web, advisory)
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          # ts-prune surfaces unused TS exports; --error would gate, but we
+          # keep advisory until the surface is cleaned in a separate pass.
+          npx --yes ts-prune@0.10.3 || true

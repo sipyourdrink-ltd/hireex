@@ -1,0 +1,27 @@
+# Per-ATS list of public board slugs.
+# The slug is the last path segment of the board URL —
+#   https://boards.greenhouse.io/anthropic → "anthropic".
+# Keep the list tight; every entry = one HTTP call per ingest cycle.
+#
+# ``config/ats_companies.toml`` (gitignored, per-deployment) wins over
+# this file. If the private file is missing, the lists below are used
+# as a fallback so a fresh install still surfaces something from the
+# ATS adapters on the first ingest cycle.
+#
+# Add / remove slugs freely. Slugs must be verified against the live
+# board — an unknown slug returns 404 and logs a warning every cycle.
+
+[greenhouse]
+slugs = [
+    # Applied-AI / frontier labs (verified alive as of 2026-04-23).
+    "smartcatplatforminc",  # Smartcat — AI translation platform (Sr. AI First Developer, AI Translation NLP, FDE, …).
+]
+
+[lever]
+slugs = []
+
+[ashby]
+slugs = []
+
+[workable]
+slugs = []

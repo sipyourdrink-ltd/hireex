@@ -1,0 +1,183 @@
+name: Dependency Security
+
+# Weekly cron + push-to-main only. PR runs would burn ~3-5 min/PR which
+# isn't worth it on the free tier — Dependabot already raises CVE-driven
+# bumps via security advisories.
+# MT-938: push + weekly cron commented out — minutes-budget protection.
+# Dependabot security advisories still raise CVE-driven bumps directly,
+# so the cron-side coverage isn't strictly required. Operator can run
+# the full sweep on demand via workflow_dispatch.
+on:
+  workflow_dispatch:
+  # push:
+  #   branches: [main]
+  #   paths:
+  #     - "pyproject.toml"
+  #     - "uv.lock"
+  #     - "web/package.json"
+  #     - "web/pnpm-lock.yaml"
+  #     - ".github/workflows/dependency-security.yml"
+  # schedule:
+  #   - cron: "0 5 * * 1"
+
+concurrency:
+  group: dependency-security-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: read-all
+
+jobs:
+  pip-audit:
+    name: pip-audit (Python)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install pip-audit
+        run: uv tool install pip-audit
+
+      - name: Run pip-audit (advisory)
+        id: audit
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          # --strict ensures the run fails when any advisory is found; we keep
+          # continue-on-error so the rest of the workflow can post the issue.
+          uv export --no-hashes --frozen 2>/dev/null > /tmp/requirements.txt
+          uv tool run pip-audit \
+            --requirement /tmp/requirements.txt \
+            --format json \
+            --output pip-audit.json \
+            --strict
+          echo "audit_status=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Upload pip-audit report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pip-audit-report
+          path: pip-audit.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Open issue on failure (scheduled main only)
+        if: >
+          steps.audit.outcome == 'failure' &&
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            let body = '## pip-audit found vulnerable Python dependencies\n\n';
+            try {
+              const report = JSON.parse(fs.readFileSync('pip-audit.json', 'utf8'));
+              body += '```json\n' + JSON.stringify(report, null, 2).slice(0, 6000) + '\n```\n';
+            } catch (e) {
+              body += `(failed to parse pip-audit.json: ${e.message})\n`;
+            }
+            body += `\nRun: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+
+            const { data: openIssues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: 'security,dependencies',
+              per_page: 10,
+            });
+            const existing = openIssues.find(i => i.title.startsWith('[security] pip-audit:'));
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body: `Re-triggered on commit ${context.sha}\n\n${body}`,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title: `[security] pip-audit: vulnerable Python deps detected`,
+                body,
+                labels: ['security', 'dependencies'],
+              });
+            }
+
+  npm-audit:
+    name: npm audit (web)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: pnpm/action-setup@903f9c1a6ebcba6cf41d87230be49611ac97822e # v6.0.3
+        with:
+          version: 9
+
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: pnpm install (no scripts)
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Run pnpm audit (advisory)
+        id: audit
+        continue-on-error: true
+        run: |
+          # --audit-level high ensures we fail on high+critical only; the
+          # JSON output captures the full picture for triage.
+          pnpm audit --json > ../pnpm-audit.json || true
+          pnpm audit --audit-level=high
+        shell: bash
+
+      - name: Upload pnpm-audit report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pnpm-audit-report
+          path: pnpm-audit.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Open issue on failure (scheduled main only)
+        if: >
+          steps.audit.outcome == 'failure' &&
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const body = `pnpm audit reported high+ severity issues for web/.\n\n` +
+              `Run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const { data: openIssues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: 'security,dependencies',
+              per_page: 10,
+            });
+            const existing = openIssues.find(i => i.title.startsWith('[security] pnpm-audit:'));
+            if (!existing) {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title: `[security] pnpm-audit: vulnerable web deps detected`,
+                body,
+                labels: ['security', 'dependencies'],
+              });
+            }

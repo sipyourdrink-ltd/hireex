@@ -1,0 +1,25 @@
+Alex Example
+Staff Software Engineer — Berlin, DE (remote)
+
+Summary
+Backend + platform engineer with 9 years building Python services, async
+systems, and data pipelines. Ships end-to-end; values observability and
+boring infra over clever abstractions.
+
+Core skills
+- Python 3.11+, FastAPI, Pydantic v2, asyncio
+- Postgres, Redis, Kafka
+- Docker, Kubernetes (small clusters)
+- CI/CD on GitHub Actions and GitLab CI
+
+Experience
+- Lead Backend Engineer, Widgets GmbH (2022-now): owned the billing
+  platform end-to-end; cut p95 latency from 800ms to 140ms.
+- Senior SWE, Foobar Systems (2018-2022): rewrote ingest pipeline in
+  asyncio; reduced pager volume 40%.
+
+Education
+BSc Computer Science, TU Berlin, 2016
+
+Target roles: Staff Backend Engineer, Platform Engineer, Applied AI
+Engineer. Remote-EMEA preferred. Floor: EUR 110k.
