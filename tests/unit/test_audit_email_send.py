@@ -44,7 +44,7 @@ async def test_audit_email_send_writes_canonical_payload() -> None:
     await audit_email_send(
         sess,  # type: ignore[arg-type]
         actor_user_id="00000000-0000-0000-0000-000000000aaa",
-        actor_email="ops@hireex.ai",
+        actor_email="ops@example.com",
         target_email="user@example.com",
         sent=True,
         reason="ok",
@@ -55,7 +55,7 @@ async def test_audit_email_send_writes_canonical_payload() -> None:
     row = sess.calls[0]
     assert row["action"] == "send_invite"
     assert row["target"] == "user@example.com"
-    assert row["actor_email"] == "ops@hireex.ai"
+    assert row["actor_email"] == "ops@example.com"
     payload_json = row["payload"]
     assert isinstance(payload_json, str)
     import json as _json
@@ -76,7 +76,7 @@ async def test_audit_email_send_records_retry_after_on_rate_limit() -> None:
     await audit_email_send(
         sess,  # type: ignore[arg-type]
         actor_user_id=None,
-        actor_email="ops@hireex.ai",
+        actor_email="ops@example.com",
         target_email="user@example.com",
         sent=False,
         reason="rate_limited",
@@ -102,7 +102,7 @@ async def test_audit_email_send_records_suppression() -> None:
     await audit_email_send(
         sess,  # type: ignore[arg-type]
         actor_user_id="00000000-0000-0000-0000-000000000aaa",
-        actor_email="ops@hireex.ai",
+        actor_email="ops@example.com",
         target_email="off@list.com",
         sent=False,
         reason="suppressed",

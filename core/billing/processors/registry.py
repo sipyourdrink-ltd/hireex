@@ -52,6 +52,17 @@ class PaymentProcessorNotFound(Exception):  # noqa: N818 — name pinned by spec
     """Raised when no adapter matches a slug or no row is active."""
 
 
+class BillingDisabled(PaymentProcessorNotFound):
+    """Raised instead of building an adapter while billing is disabled.
+
+    ``HIREEX_BILLING__PROVIDER=none`` (the default) means no payment
+    processor is ever constructed. Subclassing
+    :class:`PaymentProcessorNotFound` keeps every existing caller's
+    "no processor" handling (404 on the webhook route, an error entry in
+    the admin health grid) correct without a new branch.
+    """
+
+
 # Adapter classes register themselves via :meth:`__init_subclass__` on
 # :class:`PaymentProcessor`. We patch the ABC AFTER it is defined to
 # keep ``base.py`` free of registry-side state.
@@ -118,9 +129,14 @@ def _build(slug: str, config: dict[str, Any]) -> PaymentProcessor:
     """Construct a fresh adapter instance for ``slug``.
 
     Raises:
+        BillingDisabled: ``HIREEX_BILLING__PROVIDER`` is ``none``.
         PaymentProcessorNotFound: No adapter class registered for the
             slug. Usually means the package failed to auto-import.
     """
+    from core.billing.provider import BILLING_DISABLED_DETAIL, billing_enabled
+
+    if not billing_enabled():
+        raise BillingDisabled(BILLING_DISABLED_DETAIL)
     cls = REGISTRY.get(slug)
     if cls is None:
         # Trigger one-shot lazy import in case the adapters package was
@@ -138,7 +154,15 @@ def _build(slug: str, config: dict[str, Any]) -> PaymentProcessor:
 
 
 def _get_cached(slug: str, config: dict[str, Any]) -> PaymentProcessor:
-    """Return a cached adapter or build + cache one."""
+    """Return a cached adapter or build + cache one.
+
+    The billing switch is checked before the cache so an adapter built
+    while billing was enabled is never handed out after it is disabled.
+    """
+    from core.billing.provider import BILLING_DISABLED_DETAIL, billing_enabled
+
+    if not billing_enabled():
+        raise BillingDisabled(BILLING_DISABLED_DETAIL)
     key = (slug, _config_hash(config))
     now = _now()
     with _cache_lock:
@@ -289,6 +313,7 @@ def get(slug: str, *, config: dict[str, Any] | None = None) -> PaymentProcessor:
 
 __all__ = [
     "REGISTRY",
+    "BillingDisabled",
     "PaymentProcessorNotFound",
     "clear_cache",
     "get",

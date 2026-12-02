@@ -36,7 +36,7 @@ def _patch_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     """Wire ``LEMONSQUEEZY_*`` env so the dispatcher resolves variants."""
     monkeypatch.setenv("LEMONSQUEEZY_API_KEY", "test-api-key")
     monkeypatch.setenv("LEMONSQUEEZY_WEBHOOK_SECRET", _SECRET)
-    monkeypatch.setenv("LEMONSQUEEZY_STORE_ID", "355869")
+    monkeypatch.setenv("LEMONSQUEEZY_STORE_ID", "test-store-1")
     monkeypatch.setenv("LEMONSQUEEZY_PLUS_VARIANT_ID", "1001")
     monkeypatch.setenv("LEMONSQUEEZY_PRO_VARIANT_ID", "1002")
     _clear_user_caches()

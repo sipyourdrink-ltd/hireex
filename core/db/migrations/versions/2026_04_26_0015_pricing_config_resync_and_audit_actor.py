@@ -37,7 +37,8 @@ def upgrade() -> None:
     # Part 1 — MT-132: pricing_config seed resync
     # ------------------------------------------------------------------
     # Only touch rows the operator has not edited (``updated_by IS NULL``).
-    # Matches DEFAULT_PLANS in core/billing/plans.py:99-103.
+    # Matches DEFAULT_PLANS in core/billing/plans.py; prices stay 0
+    # (operator-set).
     op.execute(
         """
         UPDATE pricing_config
@@ -55,7 +56,7 @@ def upgrade() -> None:
     op.execute(
         """
         UPDATE pricing_config
-           SET price_cents = 900,
+           SET price_cents = 0,
                queries_max = 3,
                runs_per_day = 2,
                ranked_jobs_per_day = 30,
@@ -69,7 +70,7 @@ def upgrade() -> None:
     op.execute(
         """
         UPDATE pricing_config
-           SET price_cents = 2900,
+           SET price_cents = 0,
                queries_max = NULL,
                runs_per_day = 4,
                ranked_jobs_per_day = NULL,

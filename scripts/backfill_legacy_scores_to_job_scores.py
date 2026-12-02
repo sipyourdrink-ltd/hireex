@@ -9,7 +9,7 @@ What it does
 ------------
 Copies every scored row from ``job_listings`` (``unified_score IS NOT
 NULL``) into ``job_scores`` under a single owner identifier. The owner
-defaults to ``admin@hireex.ai`` — the legacy single-user
+defaults to ``admin@example.com`` — the legacy single-user
 data owner — but can be overridden via ``--owner-email``. The insert
 uses ``ON CONFLICT (user_id, job_id) DO NOTHING`` so re-running is
 free.
@@ -29,10 +29,10 @@ Operator usage
 ::
 
     uv run python scripts/backfill_legacy_scores_to_job_scores.py \\
-        --owner-email admin@hireex.ai --dry-run
+        --owner-email admin@example.com --dry-run
 
     uv run python scripts/backfill_legacy_scores_to_job_scores.py \\
-        --owner-email admin@hireex.ai
+        --owner-email admin@example.com
 
 The script logs (via ``structlog``) the number of source rows scanned
 and the number of new rows inserted (already-present rows are skipped
@@ -212,7 +212,7 @@ def main(
                 "seeded operator user owns the 6,589 backfilled rows."
             ),
         ),
-    ] = "admin@hireex.ai",
+    ] = "admin@example.com",
     dry_run: Annotated[
         bool,
         typer.Option(

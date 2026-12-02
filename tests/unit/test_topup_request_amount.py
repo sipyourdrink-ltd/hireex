@@ -14,6 +14,11 @@ the 400 path scrubs the operator hint.
 
 from __future__ import annotations
 
+import importlib.util
+from pathlib import Path
+import sys
+from types import ModuleType
+
 from pydantic import ValidationError
 import pytest
 
@@ -41,16 +46,46 @@ def test_topup_request_rejects_zero_and_negative() -> None:
             TopupRequest(amount_usd=bad)
 
 
-def test_seeder_includes_topup_50_spec() -> None:
-    """MT-526: the $50 variant must be in the seeder so an operator
-    re-run actually creates the LS variant id, not silently skips it."""
-    from scripts.seed_lemonsqueezy import _SPECS
+def _seed_module() -> ModuleType:
+    """Load ``scripts/seed_lemonsqueezy.py`` by path.
 
-    keys = {spec.key for spec in _SPECS}
-    assert "topup_50" in keys, (
-        "seed_lemonsqueezy._SPECS must include topup_50 — without it "
-        "every $50 click 400s at /wallet/topup"
+    ``scripts`` can resolve to ``tests/scripts`` depending on collection
+    order, so the module is loaded from its file instead of by name.
+    """
+    path = Path(__file__).resolve().parents[2] / "scripts" / "seed_lemonsqueezy.py"
+    spec = importlib.util.spec_from_file_location("_seed_lemonsqueezy_under_test", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses resolve the module by name
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_seeder_includes_topup_50_product() -> None:
+    """MT-526: the topup_50 product must be in the seeder so an operator
+    re-run actually creates the LS variant id, not silently skips it."""
+    _PRODUCTS = _seed_module()._PRODUCTS  # noqa: N806
+
+    by_key = {key: (name, is_sub) for key, name, is_sub in _PRODUCTS}
+    assert "topup_50" in by_key, (
+        "seed_lemonsqueezy._PRODUCTS must include topup_50 — without it "
+        "every 50-unit click 400s at /wallet/topup"
     )
-    spec_50 = next(s for s in _SPECS if s.key == "topup_50")
-    assert spec_50.price_cents == 5000
-    assert not spec_50.is_subscription
+    assert by_key["topup_50"][1] is False
+
+
+def test_seeder_prices_come_from_env_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No product price is hard-coded: unset env vars skip the product."""
+    seed = _seed_module()
+
+    for key, _name, _is_sub in seed._PRODUCTS:
+        monkeypatch.delenv(seed._price_env_name(key), raising=False)
+    specs, skipped = seed._specs_from_env()
+    assert specs == []
+    assert set(skipped) == {key for key, _n, _s in seed._PRODUCTS}
+
+    monkeypatch.setenv(seed._price_env_name("topup_50"), "1234")
+    specs, _skipped = seed._specs_from_env()
+    assert [(s.key, s.price_cents) for s in specs] == [("topup_50", 1234)]

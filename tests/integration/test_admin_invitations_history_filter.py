@@ -107,7 +107,7 @@ class _FilterFakeSession:
 def _admin_user() -> User:
     return User(
         id=uuid4(),
-        email="admin@hireex.ai",
+        email="admin@example.com",
         is_admin=True,
         is_ultra_admin=False,  # MT-19: junior admin can browse
         plan="free",
@@ -120,7 +120,7 @@ def _build_app(session: Any, user: User) -> FastAPI:
 
     def _settings_override() -> Settings:
         s = Settings()
-        s.admin.ultra_admins = ["admin@hireex.ai"]
+        s.admin.ultra_admins = ["admin@example.com"]
         return s
 
     async def _db_override() -> AsyncIterator[Any]:
@@ -355,7 +355,7 @@ def test_reinvite_from_history_hits_admin_invite_endpoint() -> None:
     session = _InviteFakeSession(preexisting={"reinvite@example.com": "rejected"})
     user = User(
         id=uuid4(),
-        email="admin@hireex.ai",
+        email="admin@example.com",
         is_admin=True,
         is_ultra_admin=True,
         plan="free",
@@ -367,7 +367,7 @@ def test_reinvite_from_history_hits_admin_invite_endpoint() -> None:
         s = Settings()
         s.auth.gotrue_url = "http://gotrue.test"
         s.auth.gotrue_anon_key = "anon-test"
-        s.admin.ultra_admins = ["admin@hireex.ai"]
+        s.admin.ultra_admins = ["admin@example.com"]
         s.admin.bulk_chunk_size = 100
         s.admin.bulk_chunk_pause_seconds = 0
         s.resend.api_key = ""

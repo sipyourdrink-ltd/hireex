@@ -165,44 +165,10 @@ async def write_settings(
 ) -> SettingsPayload:
     """Persist the submitted settings and echo the merged result.
 
-    MT-566: validate the BYOK key against the caller's plan BEFORE
-    persisting it. Pre-fix the form accepted any pasted key, the row
-    saved a value, and runtime calls silently fell back to the master
-    key — the user thought their key was active but every call billed
-    our master pool. Now non-Pro users get a 4xx and the key is never
-    saved; the Pro plan-lookup path still surfaces a 503 on a DB blip
-    so a transient error does not silently demote a real Pro user.
+    A pasted OpenRouter key (bring-your-own-key) is accepted on every
+    plan; runtime calls then use it as the bearer.
     """
     data = payload.model_dump()
-    pasted_byok = (data.get("openrouter_api_key") or "").strip()
-    if pasted_byok:
-        from core.llm.backends.openrouter import _user_plan_for_byok
-
-        try:
-            user_plan = _user_plan_for_byok(current_user.id)
-        except Exception as exc:
-            log.warning(
-                "settings.byok_plan_lookup_failed user_id=%s err=%s",
-                current_user.id,
-                exc,
-            )
-            raise HTTPException(
-                status_code=503,
-                detail=(
-                    "Could not validate your Pro plan to accept BYOK; "
-                    "try again in a minute."
-                ),
-            ) from exc
-        if user_plan != "pro":
-            raise HTTPException(
-                status_code=403,
-                detail=(
-                    "BYOK requires the Pro plan; the key was rejected and "
-                    "not saved. Upgrade to Pro to use your own OpenRouter "
-                    "key, or remove the key field to use the included "
-                    "wallet-billed routing."
-                ),
-            )
     save_user_settings(current_user.id, data)
     return SettingsPayload(**load_user_settings(current_user.id))
 

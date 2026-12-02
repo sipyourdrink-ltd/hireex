@@ -1,8 +1,9 @@
 """Public Lemon Squeezy webhook endpoint (MT-09).
 
 ``POST /webhooks/billing`` does the absolute minimum on the hot path,
-per the ticket's "outbox + inbox pattern" (Kreon-port):
+per the "outbox + inbox pattern":
 
+0. Reject with 404 unless ``HIREEX_BILLING__PROVIDER=lemonsqueezy``.
 1. Read the **raw** request body — signature verification needs the
    exact bytes, including whitespace LS sent.
 2. HMAC-SHA256 verify against ``LEMONSQUEEZY_WEBHOOK_SECRET``. Bad
@@ -36,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.dependencies import get_db
 from core.billing import lemonsqueezy as ls
 from core.billing.lemonsqueezy import BillingSignatureError
+from core.billing.provider import lemonsqueezy_enabled
 from core.db.engine import lock_scope
 
 logger = logging.getLogger(__name__)
@@ -221,7 +223,15 @@ async def billing_webhook(
     request: Request,
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    """Handle one Lemon Squeezy webhook delivery."""
+    """Handle one Lemon Squeezy webhook delivery.
+
+    Rejected with 404 unless ``HIREEX_BILLING__PROVIDER=lemonsqueezy``.
+    """
+    if not lemonsqueezy_enabled():
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            "billing_disabled",
+        )
     body = await request.body()
     sig = request.headers.get("x-signature") or request.headers.get("X-Signature")
     try:

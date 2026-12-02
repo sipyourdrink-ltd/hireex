@@ -49,7 +49,7 @@ async def _seed_company_and_greenhouse_posting(
         ),
         {
             "uuid": uuid4(),
-            "name": "CrossSource Ltd",
+            "name": "CrossSource Inc",
             "domain": "crosssource.example.com",
             "careers": "https://crosssource.example.com/careers",
             "now": now,
@@ -80,7 +80,7 @@ async def _seed_company_and_greenhouse_posting(
     await session.commit()
     return CompanyDTO(
         uuid=company_uuid,
-        name_canonical="CrossSource Ltd",
+        name_canonical="CrossSource Inc",
         domain="crosssource.example.com",
         hiring_probability=0.5,
         status="tracked",

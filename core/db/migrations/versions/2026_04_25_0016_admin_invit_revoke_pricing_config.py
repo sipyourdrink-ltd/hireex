@@ -61,7 +61,8 @@ def upgrade() -> None:
     )
 
     # Seed from DEFAULT_PLANS so the operator sees current values on
-    # first visit rather than an empty table.
+    # first visit rather than an empty table. Prices are seeded as 0;
+    # the operator sets real prices in the admin pricing tab.
     op.execute(
         """
         INSERT INTO pricing_config
@@ -70,8 +71,8 @@ def upgrade() -> None:
              retention_days, monthly_credit_cents)
         VALUES
             ('free',  0,    1,    1, 20,   false, 'false',   7,   0),
-            ('plus',  900,  3,    2, 30,   false, 'partial', 30,  500),
-            ('pro',   2400, NULL, 4, NULL, true,  'true',    180, 2500)
+            ('plus',  0,    3,    2, 30,   false, 'partial', 30,  500),
+            ('pro',   0,    NULL, 4, NULL, true,  'true',    180, 2500)
         ON CONFLICT (slug) DO NOTHING
         """,
     )

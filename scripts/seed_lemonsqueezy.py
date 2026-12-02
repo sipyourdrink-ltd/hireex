@@ -1,29 +1,31 @@
-"""Idempotent Lemon Squeezy seeder for HireEx (MT-09).
+"""Idempotent Lemon Squeezy seeder (MT-09).
 
-Lists existing variants in the configured store and creates the five
-HireEx pricing artefacts when missing:
+Lists existing variants in the operator's own store and creates the
+HireEx products that are missing. Nothing is hard-coded: the API key and
+store id come from ``LEMONSQUEEZY_API_KEY`` / ``LEMONSQUEEZY_STORE_ID``,
+and every product price comes from its own env var (in cents) with no
+default:
 
-* Plus subscription: $9 / month (USD)
-* Pro  subscription: $24 / month (USD)
-* Wallet top-ups (one-time): $5 / $10 / $25
+* ``LEMONSQUEEZY_SEED_PRICE_PLUS_CENTS`` — Plus subscription (monthly)
+* ``LEMONSQUEEZY_SEED_PRICE_PRO_CENTS`` — Pro subscription (monthly)
+* ``LEMONSQUEEZY_SEED_PRICE_TOPUP_5_CENTS`` / ``..._TOPUP_10_CENTS`` /
+  ``..._TOPUP_25_CENTS`` / ``..._TOPUP_50_CENTS`` — one-time wallet top-ups
+* ``LEMONSQUEEZY_SEED_PRICE_NERD_PACK_CENTS`` — Nerd Pack addon (monthly)
 
-The script writes the resulting variant IDs to
-``dev/runbooks/lemonsqueezy-variant-ids.md`` (template). The operator
-copies them into ``pr/.env`` under the ``LEMONSQUEEZY_*_VARIANT_ID``
-names — the seed script never edits ``.env`` directly (per ticket
-prohibition: "do NOT read or paste real values from pr/.env").
+A product whose price variable is unset is skipped. The script writes
+the resulting variant IDs to ``dev/runbooks/lemonsqueezy-variant-ids.md``
+(template); the operator copies them into ``.env`` under the
+``LEMONSQUEEZY_*_VARIANT_ID`` names. The script never edits ``.env``.
 
 Usage::
 
     uv run python scripts/seed_lemonsqueezy.py
 
-Re-running the script is safe — it never duplicates variants and
-mirrors the Kreon ``seed_stripe_products.py`` cadence (compare names
-case-insensitively, create only when nothing matches).
+Re-running the script is safe — it never duplicates variants (names are
+compared case-insensitively; it creates only when nothing matches).
 
-Per ticket §"hard prohibitions": no real LS API calls in tests; this
-script is intentionally `__main__`-gated so importing it does NOT
-trigger network IO.
+No real LS API calls run in tests; this script is ``__main__``-gated so
+importing it does NOT trigger network IO.
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 import logging
+import os
 from pathlib import Path
 import sys
 from typing import Any
@@ -42,9 +45,10 @@ from core.config import get_settings
 logger = logging.getLogger("seed_lemonsqueezy")
 
 
-# The five HireEx-specific products. Names are matched case-
-# insensitively against ``data.attributes.name`` on existing LS
-# variants so a re-run is a no-op.
+# HireEx products. Names are matched case-insensitively against
+# ``data.attributes.name`` on existing LS variants so a re-run is a
+# no-op. Prices are NOT part of the spec: each one is read from
+# ``LEMONSQUEEZY_SEED_PRICE_<KEY>_CENTS`` at run time (no default).
 @dataclass(frozen=True, slots=True)
 class _Spec:
     """One target variant — name + price + recurrence."""
@@ -55,22 +59,49 @@ class _Spec:
     is_subscription: bool
 
 
-_SPECS: tuple[_Spec, ...] = (
-    _Spec("plus", "HireEx Plus", 900, True),
-    _Spec("pro", "HireEx Pro", 2400, True),
-    _Spec("topup_5", "HireEx Wallet Top-up $5", 500, False),
-    _Spec("topup_10", "HireEx Wallet Top-up $10", 1000, False),
-    _Spec("topup_25", "HireEx Wallet Top-up $25", 2500, False),
-    # MT-526: $50 was promised by the wallet route + UI but missing from
-    # the seeder, so an operator-run still left ``topup_50`` mapping to
-    # ``None`` and every $50 click 400'd at the route boundary.
-    _Spec("topup_50", "HireEx Wallet Top-up $50", 5000, False),
+# (key, product name, is_subscription)
+_PRODUCTS: tuple[tuple[str, str, bool], ...] = (
+    ("plus", "HireEx Plus", True),
+    ("pro", "HireEx Pro", True),
+    ("topup_5", "HireEx Wallet Top-up 5", False),
+    ("topup_10", "HireEx Wallet Top-up 10", False),
+    ("topup_25", "HireEx Wallet Top-up 25", False),
+    ("topup_50", "HireEx Wallet Top-up 50", False),
     # MT-51 Nerd Pack — paid sub-flag on Plus/Pro that unlocks read-only
-    # views of the engineering surfaces. Standalone subscription variant
-    # (one-line UX); the 15 % bundle discount is rendered marketing-side
-    # and can be wired to a separate "bundle" variant later.
-    _Spec("nerd_pack", "HireEx Nerd Pack", 199, True),
+    # views of the engineering surfaces. Standalone subscription variant.
+    ("nerd_pack", "HireEx Nerd Pack", True),
 )
+
+
+def _price_env_name(key: str) -> str:
+    """Return the env var holding the price (cents) for product ``key``."""
+    return f"LEMONSQUEEZY_SEED_PRICE_{key.upper()}_CENTS"
+
+
+def _specs_from_env() -> tuple[list[_Spec], list[str]]:
+    """Build the product specs from env; return ``(specs, skipped_keys)``.
+
+    Raises:
+        ValueError: A price variable is set but is not a non-negative
+            integer.
+    """
+    specs: list[_Spec] = []
+    skipped: list[str] = []
+    for key, name, is_subscription in _PRODUCTS:
+        raw = os.environ.get(_price_env_name(key), "").strip()
+        if not raw:
+            skipped.append(key)
+            continue
+        try:
+            price = int(raw)
+        except ValueError as exc:
+            raise ValueError(
+                f"{_price_env_name(key)} must be an integer number of cents",
+            ) from exc
+        if price < 0:
+            raise ValueError(f"{_price_env_name(key)} must be >= 0")
+        specs.append(_Spec(key, name, price, is_subscription))
+    return specs, skipped
 
 
 _RUNBOOK_PATH = Path("dev/runbooks/lemonsqueezy-variant-ids.md")
@@ -231,7 +262,7 @@ def _write_runbook(rows: list[tuple[_Spec, str | None, bool]]) -> None:
         "# Lemon Squeezy variant IDs (HireEx)",
         "",
         "Generated by `scripts/seed_lemonsqueezy.py`. Copy these into",
-        "`pr/.env` under the matching `LEMONSQUEEZY_*_VARIANT_ID` names —",
+        "`.env` under the matching `LEMONSQUEEZY_*_VARIANT_ID` names —",
         "the seed script intentionally does NOT touch `.env`.",
         "",
         "| Plan / top-up | LS variant ID | Created on this run |",
@@ -244,6 +275,7 @@ def _write_runbook(rows: list[tuple[_Spec, str | None, bool]]) -> None:
         "topup_5": "LEMONSQUEEZY_TOPUP_5_VARIANT_ID",
         "topup_10": "LEMONSQUEEZY_TOPUP_10_VARIANT_ID",
         "topup_25": "LEMONSQUEEZY_TOPUP_25_VARIANT_ID",
+        "topup_50": "LEMONSQUEEZY_TOPUP_50_VARIANT_ID",
         "nerd_pack": "LEMONSQUEEZY_NERD_PACK_VARIANT_ID",
     }
     missing: list[_Spec] = []
@@ -259,7 +291,7 @@ def _write_runbook(rows: list[tuple[_Spec, str | None, bool]]) -> None:
     lines.extend(
         [
             "",
-            "## Env block (paste into `pr/.env`)",
+            "## Env block (paste into `.env`)",
             "",
             "```env",
             *env_pairs,
@@ -279,9 +311,8 @@ def _write_runbook(rows: list[tuple[_Spec, str | None, bool]]) -> None:
         )
         for spec in missing:
             recurrence = "monthly subscription" if spec.is_subscription else "one-time"
-            price_dollars = spec.price_cents / 100
             lines.append(
-                f"- **{spec.name}** — ${price_dollars:.2f} {recurrence}",
+                f"- **{spec.name}** — {spec.price_cents} cents, {recurrence}",
             )
         lines.append("")
     _RUNBOOK_PATH.write_text("\n".join(lines), encoding="utf-8")
@@ -292,10 +323,24 @@ async def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     cfg = get_settings().billing
     if not cfg.api_key:
-        logger.error("LEMONSQUEEZY_API_KEY missing — set it in pr/.env first.")
+        logger.error("LEMONSQUEEZY_API_KEY missing — set it in .env first.")
         return 2
     if not cfg.store_id:
-        logger.error("LEMONSQUEEZY_STORE_ID missing — set it in pr/.env first.")
+        logger.error("LEMONSQUEEZY_STORE_ID missing — set it in .env first.")
+        return 2
+    try:
+        specs, skipped = _specs_from_env()
+    except ValueError as exc:
+        logger.error("%s", exc)
+        return 2
+    for key in skipped:
+        logger.info(
+            "skip %s — %s is not set", key, _price_env_name(key),
+        )
+    if not specs:
+        logger.error(
+            "No product prices configured; set LEMONSQUEEZY_SEED_PRICE_*_CENTS.",
+        )
         return 2
 
     rows: list[tuple[_Spec, str | None, bool]] = []
@@ -306,7 +351,7 @@ async def main() -> int:
             cfg.api_key,
             cfg.store_id,
         )
-        for spec in _SPECS:
+        for spec in specs:
             variant_id, created = await _resolve_or_create(
                 client,
                 cfg.api_base,

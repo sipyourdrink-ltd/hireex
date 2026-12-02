@@ -58,11 +58,11 @@ def _app(sess: _Sess, *, ultra: bool = True,
          helper: GotrueSendResult | None = None,
          capture: dict[str, Any] | None = None) -> FastAPI:
     app = FastAPI(); app.include_router(build_admin_router())
-    user = User(id=uuid4(), email="admin@hireex.ai",
+    user = User(id=uuid4(), email="admin@example.com",
                 is_admin=True, is_ultra_admin=True, plan="free")
 
     def _settings() -> Settings:
-        s = Settings(); s.admin.ultra_admins = ["admin@hireex.ai"]; return s
+        s = Settings(); s.admin.ultra_admins = ["admin@example.com"]; return s
 
     async def _db() -> AsyncIterator[Any]: yield sess
 

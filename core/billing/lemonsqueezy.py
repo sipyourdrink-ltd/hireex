@@ -1,11 +1,9 @@
 """Lemon Squeezy provider client + webhook dispatcher (MT-09).
 
-Why Lemon Squeezy and not Stripe: ticket amendment 2026-04-25-c. LS is
-a Merchant of Record that supports Israeli founders without a US/UK/EU
-entity (~5% + $0.50 per transaction take). LS was acquired by Stripe in
-2024 — migration to native Stripe later (post-Atlas LLC) is on a
-documented path, not a rebuild. Hence the public surface here mirrors
-the original Stripe sketch in the ticket body verbatim:
+Optional: used only when ``HIREEX_BILLING__PROVIDER=lemonsqueezy``
+(the default is ``none``, billing disabled). Lemon Squeezy is a
+Merchant of Record; the public surface mirrors a Stripe-style client so
+another provider can slot in later without a rebuild:
 
     create_checkout_session(user, plan_or_topup, return_url) -> URL
     create_portal_session(user, return_url) -> URL

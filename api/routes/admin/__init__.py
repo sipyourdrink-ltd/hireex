@@ -17,18 +17,15 @@ from fastapi import APIRouter
 
 from api.routes.admin import (
     agent_monitor as agent_monitor_module,
-    ai_workbench as ai_workbench_module,
     auth_monitoring as auth_monitoring_module,
     billing as billing_module,
     dashboard as dashboard_module,
     docs as docs_module,
-    growth as growth_module,
     invitations as invitations_module,
     jobs as jobs_module,
     kpis as kpis_module,
     maintenance as maintenance_module,
     monitoring as monitoring_module,
-    ops as ops_module,
     plans as plans_module,
     pricing as pricing_module,
     settings as settings_module,
@@ -78,25 +75,15 @@ def build_admin_router() -> APIRouter:
     # MT-872: ``/admin/kpis`` — six growth/drain tiles + two 30-day
     # series feeding the admin KPI tab. Read-only, audit-logged.
     router.include_router(kpis_module.router)
-    # MT-870: ``/admin/ai/chat`` — admin AI workbench one-shot chat
-    # proxy backed by ``OpenRouterBackend.complete_text_chain`` + the
-    # worker-maintained free-tier pool. No persistence MVP — every
-    # request is independent.
-    router.include_router(ai_workbench_module.router)
-    # MT-871: ``/admin/ops/*`` — read-only catalogue of in-process
-    # maintenance jobs + last-N runs from ``maintenance_runs`` + manual
-    # fire-and-forget trigger. Cron editing lives in a follow-up.
-    router.include_router(ops_module.router)
+    # excluded-pending-rewrite: the admin AI workbench (``/admin/ai/*``)
+    # and the maintenance-ops catalogue (``/admin/ops/*``) routers are not
+    # part of this tree. Their endpoints are cut until a clean rewrite
+    # lands; nothing else registers or imports them.
     # MT-954: ``/admin/agent-monitor`` — operator-facing TRUTH view of
     # the coordinator (queue depth, last 50 agent_runs, recent errors).
     # Sister surface to the user-facing visualizer on /score, but
     # honest about cache-hit ticks vs real work — no theatrical layer.
     router.include_router(agent_monitor_module.router)
-    # MT-927/928/929 (batch V): ``/admin/growth/*`` — operator-facing
-    # toggles for the three growth campaigns (referrals, anti-churn,
-    # quarterly Pro). Skeleton MVP — turning a flag on flips the gate
-    # in the campaign module's body without a redeploy.
-    router.include_router(growth_module.router)
     return router
 
 

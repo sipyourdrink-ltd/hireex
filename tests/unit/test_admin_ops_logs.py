@@ -21,6 +21,9 @@ from core.config import Settings, get_settings
 from core.db.models import User
 
 
+pytestmark = pytest.mark.skip(reason="excluded-pending-legal: api.routes.admin.ops is not in this tree")
+
+
 class _Result:
     def __init__(self, rows: list | None = None, first_row: tuple | None = None) -> None:
         self._rows, self._first = rows or [], first_row
@@ -66,7 +69,7 @@ class _Session:
 def _app(session: Any) -> FastAPI:
     app = FastAPI()
     app.include_router(build_admin_router())
-    user = User(id=uuid4(), email="admin@hireex.ai", is_admin=True,
+    user = User(id=uuid4(), email="admin@example.com", is_admin=True,
                 is_ultra_admin=True, plan="pro")
 
     async def _db() -> AsyncIterator[Any]:

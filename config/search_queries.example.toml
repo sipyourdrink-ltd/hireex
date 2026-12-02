@@ -2,9 +2,9 @@
 #         JOB SEARCH QUERIES          #
 #######################################
 #
-# Copy this file to `search_queries.toml` and tune to your own
-# positioning. The live file is gitignored; only this .example
-# template ships in the repo.
+# GENERIC SAMPLE. Copy this file to `search_queries.toml` and
+# replace the placeholder titles with your own. The live file is
+# gitignored; only this .example template ships in the repo.
 #
 # The config is consumed by `core/config.get_search_queries_for_user()`
 # and by the ingest CLI (`__main__.py ingest`).
@@ -33,10 +33,8 @@
 # by the prefilter / scorer. Keep the list short: every extra entry
 # repeats each query once more per cycle.
 primary = [
-    "European Union",
-    "United Kingdom",
-    # "Germany", "Netherlands", "France", "Spain",
-    # "United States", "Canada",
+    "Remote",
+    # Add regions as needed, e.g. "<Country>", "<Region>".
 ]
 
 #######################################
@@ -52,7 +50,7 @@ primary = [
 sampling = "all"
 location = "Remote"
 keywords = [
-    "<Primary target title, e.g. Forward Deployed Engineer>",
+    "<Primary target title, e.g. Backend Engineer>",
     "<Secondary target title>",
 ]
 

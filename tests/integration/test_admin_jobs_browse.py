@@ -118,7 +118,7 @@ class _JobsFakeSession:
 def _admin_user() -> User:
     return User(
         id=uuid4(),
-        email="admin@hireex.ai",
+        email="admin@example.com",
         is_admin=True,
         is_ultra_admin=True,
         plan="free",
@@ -133,7 +133,7 @@ def _build_app(session: _JobsFakeSession, user: User) -> FastAPI:
         s = Settings()
         s.auth.gotrue_url = "http://gotrue.test"
         s.auth.gotrue_anon_key = "anon-test"
-        s.admin.ultra_admins = ["admin@hireex.ai"]
+        s.admin.ultra_admins = ["admin@example.com"]
         s.resend.api_key = ""
         return s
 
@@ -353,7 +353,7 @@ def test_admin_jobs_browse_blocks_non_admin() -> None:
 
     def _settings_override() -> Settings:
         s = Settings()
-        s.admin.ultra_admins = ["admin@hireex.ai"]
+        s.admin.ultra_admins = ["admin@example.com"]
         return s
 
     async def _db_override() -> AsyncIterator[Any]:

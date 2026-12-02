@@ -36,7 +36,7 @@ log = logging.getLogger(__name__)
 _SYNTHETIC_USERS: list[dict[str, str]] = [
     {
         "id": "00000000-mt15-0001-0000-000000000001",
-        "email": "synthetic_senior_backend@hireex.dev",
+        "email": "synthetic_senior_backend@example.com",
         "display_name": "Synthetic — Senior Backend",
         "blurb": (
             "Senior Backend Engineer, 8y. Python/Go, Postgres + Kafka + K8s. Built "
@@ -46,7 +46,7 @@ _SYNTHETIC_USERS: list[dict[str, str]] = [
     },
     {
         "id": "00000000-mt15-0002-0000-000000000002",
-        "email": "synthetic_frontend@hireex.dev",
+        "email": "synthetic_frontend@example.com",
         "display_name": "Synthetic — Frontend",
         "blurb": (
             "Frontend Engineer, 5y. React, TypeScript, Next.js, design-system work. "
@@ -56,7 +56,7 @@ _SYNTHETIC_USERS: list[dict[str, str]] = [
     },
     {
         "id": "00000000-mt15-0003-0000-000000000003",
-        "email": "synthetic_sre@hireex.dev",
+        "email": "synthetic_sre@example.com",
         "display_name": "Synthetic — SRE/Platform",
         "blurb": (
             "SRE / Platform, 6y. AWS + Terraform + K8s, Prometheus/Grafana, on-call "
@@ -66,7 +66,7 @@ _SYNTHETIC_USERS: list[dict[str, str]] = [
     },
     {
         "id": "00000000-mt15-0004-0000-000000000004",
-        "email": "synthetic_data_scientist@hireex.dev",
+        "email": "synthetic_data_scientist@example.com",
         "display_name": "Synthetic — Data Scientist",
         "blurb": (
             "Data Scientist, 4y. Python, Pandas, scikit-learn, light PyTorch. "
@@ -76,7 +76,7 @@ _SYNTHETIC_USERS: list[dict[str, str]] = [
     },
     {
         "id": "00000000-mt15-0005-0000-000000000005",
-        "email": "synthetic_product_manager@hireex.dev",
+        "email": "synthetic_product_manager@example.com",
         "display_name": "Synthetic — Product Manager",
         "blurb": (
             "Product Manager, 7y. B2B SaaS, growth + retention surfaces. Strong on "

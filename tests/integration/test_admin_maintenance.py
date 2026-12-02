@@ -43,7 +43,7 @@ def app() -> FastAPI:
 
     actor = User(
         id=uuid4(),
-        email="admin@hireex.ai",
+        email="admin@example.com",
         plan="free",
         is_admin=True,
         is_ultra_admin=True,
@@ -53,6 +53,8 @@ def app() -> FastAPI:
         s = Settings()
         s.resend.api_key = "re_test_key"
         s.resend.api_base = "http://resend.test"
+        # No sender default ships; the operator sets RESEND_FROM.
+        s.resend.from_address = "HireEx <no-reply@example.com>"
         return s
 
     async def _db_override() -> AsyncIterator[Any]:
@@ -135,7 +137,7 @@ def test_test_send_503_when_api_key_missing() -> None:
 
     actor = User(
         id=uuid4(),
-        email="admin@hireex.ai",
+        email="admin@example.com",
         plan="free",
         is_admin=True,
         is_ultra_admin=True,

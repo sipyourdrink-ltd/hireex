@@ -1,16 +1,16 @@
 # Getting started
 
-HireEx is a multi-tenant SaaS at **app.hireex.ai**. This guide covers both signing up as an end user and setting up a fresh development environment.
+HireEx is a self-hosted, multi-user web app. This guide covers both signing up as an end user of a deployment and setting up a fresh development environment.
 
 ---
 
-## For end users: Sign up at app.hireex.ai
+## For end users: Sign up on your deployment
 
-1. **Go to [app.hireex.ai](https://app.hireex.ai)** and click "Sign up".
+1. **Open your deployment's URL** (for example `https://app.example.com`) and click "Sign up".
 2. **Enter your email** and click the magic-link button. Check your inbox for the GoTrue authentication link (sent via Resend).
 3. **Click the link** to confirm your email and create your account. You're on the Free tier by default.
 4. **Configure your profile:**
-   - Open [app.hireex.ai/settings](https://app.hireex.ai/settings).
+   - Open `/settings` on your deployment.
    - Add an OpenRouter API key (free tier available at [openrouter.ai](https://openrouter.ai)) or bring your own provider (BYOK).
    - Set your archetype, job sources, and scoring preferences.
 5. **Upload your resume** on the dashboard and start the pipeline. The app will fetch job postings, score them against your profile, and show results in real time.
@@ -194,7 +194,7 @@ See [docs/configuration.md](configuration.md) for:
 
 1. Confirm Resend credentials in `.env`: `RESEND_SMTP_PASS_HIREEX` must match the account key
 2. Check GoTrue logs: `docker compose logs auth`
-3. Verify sender address: `RESEND_SMTP_FROM_HIREEX=no-reply@hireex.ai`
+3. Verify the sender address: `RESEND_SMTP_FROM_HIREEX` must be an address on a domain verified in your Resend account (e.g. `no-reply@example.com`)
 
 **"Scoring fails with LLM error"**
 

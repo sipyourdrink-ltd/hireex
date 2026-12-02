@@ -179,7 +179,7 @@ async def test_mt80_concurrent_first_login_provisions_once(
 
 
 # --------------------------------------------------------------------------- #
-# MT-83 — BYOK bypass blocked for non-Pro users
+# BYOK — honoured on every plan
 # --------------------------------------------------------------------------- #
 
 
@@ -213,71 +213,21 @@ def _stub_user_settings(
     )
 
 
-def _stub_user_plan(monkeypatch: pytest.MonkeyPatch, *, plan: str) -> None:
-    """Patch the helper that resolves a user's plan for the BYOK gate."""
-    monkeypatch.setattr(
-        backend_mod,
-        "_user_plan_for_byok",
-        lambda _uid: plan,
-    )
-
-
 @pytest.mark.asyncio
-async def test_mt83_free_user_byok_falls_back_to_master_key(
+@pytest.mark.parametrize("plan_label", ["free", "plus", "pro"])
+async def test_byok_honoured_on_every_plan(
     or_settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
+    plan_label: str,
 ) -> None:
-    """Free user pasted BYOK → backend constructs with master bearer.
-
-    Crucial: a non-Pro caller must never carry their own OR key on the
-    wire; otherwise our wallet (L3) and per-user sub-key (L4) caps are
-    silently bypassed.
-    """
-    _stub_user_settings(monkeypatch, byok_key="sk-or-v1-USER-PASTED")
-    _stub_user_plan(monkeypatch, plan="free")
-
-    # MT-83 raises BYOKNotAllowed for non-Pro callers (MT-566 fail-closed
-    # gate), so the ctor never lands a bearer. The original test asserted
-    # on the legacy ``self._client.headers`` shape; with MT-898 the
-    # bearer has moved to per-call refresh anyway.
-    from core.llm.backends.openrouter import BYOKNotAllowed
-
-    with pytest.raises(BYOKNotAllowed):
-        OpenRouterBackend(or_settings, user_id=uuid4())
-
-
-@pytest.mark.asyncio
-async def test_mt83_plus_user_byok_falls_back_to_master_key(
-    or_settings: Settings,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Plus user pasted BYOK → still ignored. Pro is the only tier."""
-    _stub_user_settings(monkeypatch, byok_key="sk-or-v1-USER-PASTED")
-    _stub_user_plan(monkeypatch, plan="plus")
-
-    # MT-83 raises BYOKNotAllowed for non-Pro callers — same rationale
-    # as the Free variant above.
-    from core.llm.backends.openrouter import BYOKNotAllowed
-
-    with pytest.raises(BYOKNotAllowed):
-        OpenRouterBackend(or_settings, user_id=uuid4())
-
-
-@pytest.mark.asyncio
-async def test_mt83_pro_user_byok_honoured(
-    or_settings: Settings,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Pro user pasted BYOK → bearer carries the user's own key."""
-    _stub_user_settings(monkeypatch, byok_key="sk-or-v1-PRO-PASTED")
-    _stub_user_plan(monkeypatch, plan="pro")
+    """A pasted BYOK key is the bearer on every plan (no Pro-only gate)."""
+    _stub_user_settings(monkeypatch, byok_key=f"sk-or-v1-{plan_label}-PASTED")
 
     backend = OpenRouterBackend(or_settings, user_id=uuid4())
     try:
-        # MT-898: bearer is now resolved per-call. Assert on the cached
-        # value the refresh hook will use — the legacy
-        # ``backend._client.headers`` no longer carries Authorization.
-        assert backend._bearer_cached == "sk-or-v1-PRO-PASTED"
+        # MT-898: bearer is resolved per-call. Assert on the cached
+        # value the refresh hook will use.
+        assert backend._bearer_cached == f"sk-or-v1-{plan_label}-PASTED"
         assert backend._bearer_kind_cached == "byok"
     finally:
         await backend.aclose()
@@ -285,23 +235,12 @@ async def test_mt83_pro_user_byok_honoured(
 
 @pytest.mark.asyncio
 @respx.mock
-async def test_mt83_free_user_byok_does_not_reach_wire(
+async def test_free_user_byok_reaches_wire(
     or_settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """End-to-end: a Free user's BYOK key is NEVER sent to OR.
-
-    MT-566 hardened the gate so the ctor raises ``BYOKNotAllowed``
-    before any wire call can fire. The original assertion (master
-    key reached the wire) silently demoted a non-Pro caller to the
-    master key — the fix is to refuse the backend entirely. The
-    respx route stays here unattached so an accidental wire call
-    still surfaces (it would log a respx unmatched-request error).
-    """
-    from core.llm.backends.openrouter import BYOKNotAllowed
-
+    """End-to-end: a Free user's own key is the bearer sent to OpenRouter."""
     _stub_user_settings(monkeypatch, byok_key="sk-or-v1-USER-PASTED")
-    _stub_user_plan(monkeypatch, plan="free")
 
     route = respx.post("https://openrouter.ai/api/v1/chat/completions").mock(
         return_value=httpx.Response(
@@ -314,14 +253,17 @@ async def test_mt83_free_user_byok_does_not_reach_wire(
         ),
     )
 
-    with pytest.raises(BYOKNotAllowed):
-        OpenRouterBackend(
-            or_settings,
-            user_id=uuid4(),
-            ordered_chain=("primary",),
-        )
-    # Wire was never touched — no header to inspect, just assert no
-    # call landed.
+    backend = OpenRouterBackend(
+        or_settings,
+        user_id=uuid4(),
+        ordered_chain=("primary",),
+    )
+    try:
+        assert await backend._auth_header() == {
+            "Authorization": "Bearer sk-or-v1-USER-PASTED",
+        }
+    finally:
+        await backend.aclose()
     assert route.call_count == 0
 
 

@@ -33,6 +33,10 @@ from core.billing import processor_dispatch as _pd
 from core.billing.processors import registry as _registry
 from core.billing.processors.adapters.manual import ManualAdapter
 
+
+# Billing is off by default; the webhook route rejects every delivery until a provider is set.
+pytestmark = pytest.mark.usefixtures("billing_manual")
+
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------

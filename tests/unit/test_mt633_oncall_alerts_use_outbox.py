@@ -40,11 +40,11 @@ class _Settings:
     class _Resend:
         api_key = "sk-resend-fake"
         api_base = "https://api.resend.com"
-        from_address = "HireEx <no-reply@hireex.ai>"
-        reply_to = "hello@hireex.ai"
+        from_address = "HireEx <no-reply@example.com>"
+        reply_to = "hello@example.com"
 
     class _Observability:
-        oncall_email = "oncall@hireex.ai"
+        oncall_email = "oncall@example.com"
 
     resend = _Resend()
     observability = _Observability()

@@ -26,7 +26,7 @@ async def test_required_mode_reraises_on_failure() -> None:
         await write_audit(
             session,
             actor_user_id="00000000-0000-0000-0000-000000000001",
-            actor_email="admin@hireex.ai",
+            actor_email="admin@example.com",
             action="soft_delete_user",
             target="bob@example.com",
             payload={},
@@ -43,7 +43,7 @@ async def test_best_effort_swallows_failure() -> None:
     await write_audit(
         session,
         actor_user_id="00000000-0000-0000-0000-000000000001",
-        actor_email="admin@hireex.ai",
+        actor_email="admin@example.com",
         action="list_users",
         target=None,
         payload={"q": "alice"},
@@ -57,14 +57,14 @@ async def test_actor_email_persists_in_bind_params() -> None:
     await write_audit(
         session,
         actor_user_id="00000000-0000-0000-0000-000000000001",
-        actor_email="admin@hireex.ai",
+        actor_email="admin@example.com",
         action="send_invite",
         target="alice@example.com",
         payload={"sent": True},
     )
     bound_text = session.execute.await_args.args[0]
     compiled: dict[str, Any] = bound_text.compile().params
-    assert compiled["actor_email"] == "admin@hireex.ai"
+    assert compiled["actor_email"] == "admin@example.com"
     assert compiled["actor"] == "00000000-0000-0000-0000-000000000001"
     assert compiled["action"] == "send_invite"
 
@@ -87,7 +87,7 @@ def test_merge_impersonation_payload_no_real_user() -> None:
     """When the actor isn't impersonating, payload is left untouched."""
 
     class _Actor:
-        email = "admin@hireex.ai"
+        email = "admin@example.com"
 
     out = merge_impersonation_payload(_Actor(), {"key": 1})
     assert out == {"key": 1}
@@ -97,12 +97,12 @@ def test_merge_impersonation_payload_with_real_user() -> None:
     """MT-139: when ``_real_user`` is set, payload names BOTH actors."""
 
     class _Real:
-        email = "ultra@hireex.ai"
+        email = "ultra@example.com"
 
     class _Target:
         email = "bob@example.com"
         _real_user = _Real()
 
     out = merge_impersonation_payload(_Target(), {})
-    assert out["impersonated_by"] == "ultra@hireex.ai"
+    assert out["impersonated_by"] == "ultra@example.com"
     assert out["impersonated_target_email"] == "bob@example.com"

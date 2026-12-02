@@ -14,7 +14,7 @@ What we cover:
 * The script aborts when ``HIREEX_DATABASE__URL`` is unset and no
   ``.env`` file exists in the repo root.
 * The orchestrator points the score backfill at
-  ``user@hireex.ai`` (the operator-user identity that owns the
+  ``user@example.com`` (the operator-user identity that owns the
   6,589 backfilled rows per MT-20 §2).
 """
 
@@ -177,7 +177,7 @@ def test_dry_run_targets_operator_user_email_for_backfill() -> None:
     assert res.returncode == 0
     output = res.stdout + res.stderr
     assert "scripts.backfill_legacy_scores_to_job_scores" in output
-    assert '--user-email "user@hireex.ai"' in output
+    assert '--user-email "user@example.com"' in output
     assert "scripts.seed_initial_users" in output
 
 

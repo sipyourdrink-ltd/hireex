@@ -8,7 +8,7 @@ by ``api.deps.auth.get_current_user`` — see MT-02.
 CORS allow-list:
 
 * Production: only ``settings.web.public_origin`` (e.g.
-  ``https://app.hireex.ai``).
+  ``https://app.example.com``).
 * Dev (``settings.web.cors_dev=True``): also accepts
   ``http://localhost:3000`` / ``http://127.0.0.1:3000`` so a local
   Next.js dev server can hit the API without TLS.

@@ -155,7 +155,7 @@ def _build_app(session: _LiveModeSession) -> FastAPI:
         s.auth.gotrue_anon_key = "anon-test"
         s.auth.cookie_secure = False
         s.auth.cookie_domain = None
-        s.web.public_origin = "https://app.hireex.ai"
+        s.web.public_origin = "https://app.example.com"
         s.admin.ultra_admins = []
         s.resend.api_key = ""
         return s

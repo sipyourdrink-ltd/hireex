@@ -21,7 +21,7 @@ suppression + outbox retry semantics fire identically.
 day if the operator rescored on a flag-flip, the per-user batch
 fanned out across companies, or the api-worker container restarted
 during the cron window. Multiple sends → spam complaints →
-``mail.hireex.ai`` reputation tax. The fix lives in two places:
+sending-domain reputation tax. The fix lives in two places:
 
 * ``user_notification_log`` row inserted in the same txn as the
   outbox enqueue (migration ``2026_04_27_0009``); the next call

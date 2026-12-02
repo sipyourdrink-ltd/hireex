@@ -1,7 +1,7 @@
 """MT-700-followup — ``load_user_settings`` must resolve email → UUID.
 
 Background (commit a65e315):
-    The CLI ``__main__.py ingest --user-id admin@hireex.ai`` shape
+    The CLI ``__main__.py ingest --user-id admin@example.com`` shape
     threaded the raw email through to asyncpg as a VARCHAR. Postgres
     refused the ``users.id (uuid) = $1::varchar`` compare with
     ``operator does not exist: uuid = character varying`` and the CLI

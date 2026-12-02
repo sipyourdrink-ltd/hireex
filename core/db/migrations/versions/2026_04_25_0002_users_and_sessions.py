@@ -126,18 +126,6 @@ def upgrade() -> None:
         ["user_id"],
     )
 
-    # Seed the two admin users idempotently. ``gen_random_uuid()`` fills
-    # the PK via the column default; ``ON CONFLICT (email) DO NOTHING``
-    # keeps re-runs free of churn (the orchestrator amendment forbids
-    # generating UUIDs in the seed body).
-    for email in ("admin@hireex.ai", "user@hireex.ai"):
-        op.execute(
-            sa.text(
-                "INSERT INTO users (email, is_admin, plan) "
-                "VALUES (:email, TRUE, 'free') "
-                "ON CONFLICT (email) DO NOTHING",
-            ).bindparams(email=email),
-        )
 
 
 def downgrade() -> None:

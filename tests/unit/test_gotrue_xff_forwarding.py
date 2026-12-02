@@ -109,7 +109,7 @@ async def test_send_gotrue_otp_includes_xff(monkeypatch: pytest.MonkeyPatch) -> 
     )
     settings = SimpleNamespace(
         auth=cfg,
-        web=SimpleNamespace(public_origin="https://app.hireex.ai"),
+        web=SimpleNamespace(public_origin="https://app.example.com"),
     )
 
     await auth_module._send_gotrue_otp(

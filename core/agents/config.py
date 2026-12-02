@@ -96,9 +96,15 @@ class AgentDedup(BaseSettings):
 
 
 class AgentAudit(BaseSettings):
-    """HMAC-chain secret for ``agent_audit_entries`` (§11)."""
+    """HMAC-chain secret for ``agent_audit_entries`` (§11).
 
-    hmac_secret: str = "dev-only-change-me"  # noqa: S105 — dev default
+    Env-only (``AGENT_AUDIT_HMAC_SECRET``); there is no default. The
+    audit writer resolves the key through
+    :func:`core.agents.audit.hmac_secret_from_env`, which raises when the
+    variable is unset.
+    """
+
+    hmac_secret: str = ""
 
     model_config = SettingsConfigDict(
         env_prefix="AGENT_AUDIT_",

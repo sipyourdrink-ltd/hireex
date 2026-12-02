@@ -295,8 +295,7 @@ class JobFacets(BaseModel):
 class SettingsPayload(BaseModel):
     """Writable user settings mirrored in ``config/user_settings.json``.
 
-    ``backend`` is a ``Literal`` today; the CLI-agent backend exists as a
-    stub in ``core/llm/backends/cli_agent.py`` but is not selectable in v1.
+    ``backend`` is a ``Literal``: OpenRouter is the only scoring backend.
 
     Optional fields (``openrouter_api_key``, ``tavily_api_key``,
     ``prefilter_model``) let a fresh install be fully configured

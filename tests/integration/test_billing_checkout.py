@@ -40,6 +40,10 @@ from api.routes.billing_webhook import router as webhook_router
 from core.config import _clear_user_caches
 from core.db.models import User
 
+
+# Billing is off by default (HIREEX_BILLING__PROVIDER=none); these tests exercise the Lemon Squeezy routes.
+pytestmark = pytest.mark.usefixtures("billing_lemonsqueezy")
+
 _WEBHOOK_SECRET = "test-webhook-secret-min-32-bytes-please"
 
 
@@ -48,7 +52,7 @@ def _patch_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Wire the LS env vars + clear the per-user settings TTL cache."""
     monkeypatch.setenv("LEMONSQUEEZY_API_KEY", "test-api-key")
     monkeypatch.setenv("LEMONSQUEEZY_WEBHOOK_SECRET", _WEBHOOK_SECRET)
-    monkeypatch.setenv("LEMONSQUEEZY_STORE_ID", "355869")
+    monkeypatch.setenv("LEMONSQUEEZY_STORE_ID", "test-store-1")
     monkeypatch.setenv("LEMONSQUEEZY_PLUS_VARIANT_ID", "1001")
     monkeypatch.setenv("LEMONSQUEEZY_PRO_VARIANT_ID", "1002")
     monkeypatch.setenv("LEMONSQUEEZY_TOPUP_5_VARIANT_ID", "")  # not seeded
@@ -124,7 +128,7 @@ def test_checkout_happy_path_returns_ls_url(app: FastAPI) -> None:
                         "type": "checkouts",
                         "id": "ck_xyz",
                         "attributes": {
-                            "url": "https://pay.hireex.ai/checkout/abc123",
+                            "url": "https://pay.example.com/checkout/abc123",
                         },
                     },
                 },
@@ -136,7 +140,7 @@ def test_checkout_happy_path_returns_ls_url(app: FastAPI) -> None:
                 json={"plan_or_topup": "plus"},
             )
     assert r.status_code == 200, r.text
-    assert r.json()["url"] == "https://pay.hireex.ai/checkout/abc123"
+    assert r.json()["url"] == "https://pay.example.com/checkout/abc123"
 
 
 def test_checkout_rejects_unknown_token(app: FastAPI) -> None:
@@ -185,7 +189,7 @@ def test_checkout_attaches_existing_customer_relationship(app: FastAPI) -> None:
                     "type": "checkouts",
                     "id": "ck_xyz",
                     "attributes": {
-                        "url": "https://pay.hireex.ai/checkout/abc",
+                        "url": "https://pay.example.com/checkout/abc",
                     },
                 },
             },
@@ -230,7 +234,7 @@ def test_checkout_omits_customer_when_none_recorded(app: FastAPI) -> None:
                 "data": {
                     "type": "checkouts",
                     "id": "ck_first",
-                    "attributes": {"url": "https://pay.hireex.ai/checkout/x"},
+                    "attributes": {"url": "https://pay.example.com/checkout/x"},
                 },
             },
         )
@@ -284,7 +288,7 @@ def test_portal_happy_path(app: FastAPI) -> None:
                         "id": user.billing_customer_id,
                         "attributes": {
                             "urls": {
-                                "customer_portal": "https://pay.hireex.ai/billing/p/secret",
+                                "customer_portal": "https://pay.example.com/billing/p/secret",
                             },
                         },
                     },
@@ -295,7 +299,7 @@ def test_portal_happy_path(app: FastAPI) -> None:
             r = client.post("/billing/portal", json={})
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["url"].startswith("https://pay.hireex.ai/billing/p/secret")
+    assert body["url"].startswith("https://pay.example.com/billing/p/secret")
     assert "return_url=" in body["url"]
 
 

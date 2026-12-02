@@ -1,6 +1,6 @@
 # Privacy and data
 
-HireEx is a multi-tenant SaaS at **app.hireex.ai**. All user data lives in our managed Postgres database and object storage. This document describes what we hold, where, how long, and how it's protected.
+HireEx is a self-hosted, multi-user web app. All user data lives in the operator's Postgres database and object storage. This document describes what we hold, where, how long, and how it's protected.
 
 ---
 
@@ -32,7 +32,7 @@ Assumed location: S3 or equivalent object store (search `core/storage/` or grep 
 ### Email metadata
 
 - **GoTrue (auth container):** Stores magic-link tokens and email verification state. Tokens expire after 24 hours.
-- **Resend (account B, hireex.ai domain):** Stores transactional email metadata (delivery status, bounce reason, sent_at). Operator-configurable retention via Resend dashboard.
+- **Resend (the operator's account and sending domain):** Stores transactional email metadata (delivery status, bounce reason, sent_at). Operator-configurable retention via Resend dashboard.
 
 ### Redis (ephemeral)
 
@@ -128,7 +128,7 @@ Only official, unauthenticated endpoints are used: no third-party account creden
 
 ### Third-party platforms
 
-- **Lemon Squeezy** — subscription events (subscribe, upgrade, cancel, invoice) are sent as webhooks to `api.hireex.ai/webhooks/lemonsqueezy`. Customer email, plan, and subscription id are visible in the webhook payload.
+- **Lemon Squeezy** — subscription events (subscribe, upgrade, cancel, invoice) are sent as webhooks to the deployment's `/webhooks/billing` endpoint (only when `HIREEX_BILLING__PROVIDER=lemonsqueezy`). Customer email, plan, and subscription id are visible in the webhook payload.
 - **GitHub** — CI/CD logs are visible to repo collaborators only (private repo).
 
 ---
@@ -238,7 +238,7 @@ These are stored in `user_settings` and are always encrypted in transit (HTTPS).
 
 4. **Resume storage location** — unclear if user-uploaded PDFs are kept in Postgres BYTEA or offloaded to S3. Audit needed.
 
-5. **Data retention policy document** — no public-facing page at hireex.ai/privacy that covers the per-plan retention windows. Draft needed.
+5. **Data retention policy document** — no public-facing privacy page that covers the per-plan retention windows. Draft needed.
 
 6. **IP logging** — do we store IP addresses in `admin_audit` or `model_calls`? Audit needed for GDPR compliance (Israel data-residency considerations).
 
@@ -248,9 +248,9 @@ These are stored in `user_settings` and are always encrypted in transit (HTTPS).
 
 **Policy checklist for operator:**
 
-- [ ] Privacy policy published at hireex.ai/privacy (must cover third-party sub-processors)
+- [ ] Privacy policy published on the deployment (must cover third-party sub-processors)
 - [ ] Data retention policy published (or linked from privacy policy)
-- [ ] Refund policy published at hireex.ai/refund (Lemon Squeezy terms apply)
+- [ ] Refund policy published on the deployment, if billing is enabled
 - [ ] GDPR Data Processing Agreement available (if EU users expected)
 - [ ] Israel data residency compliance confirmed with Supabase + Upstash
 - [ ] Regular backup restore tests (weekly minimum)

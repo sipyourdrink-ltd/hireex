@@ -52,7 +52,7 @@ def _user(
     if real_actor_admin is not None or real_actor_ultra is not None:
         user._real_user = SimpleNamespace(  # type: ignore[attr-defined]
             id=uuid4(),
-            email="admin@hireex.ai",
+            email="admin@example.com",
             is_admin=bool(real_actor_admin),
             is_ultra_admin=bool(real_actor_ultra),
         )

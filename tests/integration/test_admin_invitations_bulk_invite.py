@@ -48,7 +48,7 @@ from tests.integration.test_admin_invitations_invite import (
 def _ultra_admin() -> User:
     return User(
         id=uuid4(),
-        email="admin@hireex.ai",
+        email="admin@example.com",
         is_admin=True,
         is_ultra_admin=True,
         plan="free",
@@ -63,7 +63,7 @@ def _build_app(session: Any, user: User) -> FastAPI:
         s = Settings()
         s.auth.gotrue_url = "http://gotrue.test"
         s.auth.gotrue_anon_key = "anon-test"
-        s.admin.ultra_admins = ["admin@hireex.ai"]
+        s.admin.ultra_admins = ["admin@example.com"]
         s.admin.bulk_chunk_size = 100
         s.admin.bulk_chunk_pause_seconds = 0
         s.resend.api_key = ""

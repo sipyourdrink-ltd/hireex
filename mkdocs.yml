@@ -1,8 +1,6 @@
 site_name: HireEx
 site_description: One-user job-scoring tool with LLM ranking and a Next.js dashboard.
-site_url: https://hireex.ai/docs
-# repo_url: hidden — private
-# repo_name: hidden
+# site_url / repo_url: set to wherever you host the docs and the source.
 edit_uri: edit/main/docs/
 
 docs_dir: docs

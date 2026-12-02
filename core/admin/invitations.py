@@ -75,7 +75,7 @@ async def upsert_pending(
     """
     # ``:ip::inet`` cast — asyncpg sends bind values as varchar, and
     # Postgres' ``inet`` column refuses an implicit varchar→inet coercion
-    # on INSERT. Verified live 2026-04-25 against ``user@hireex.ai``: the
+    # on INSERT. Verified 2026-04-25 against ``user@example.com``: the
     # preflight branch 500'd with ``DatatypeMismatchError: column "ip" is
     # of type inet but expression is of type character varying``. The
     # explicit cast makes asyncpg send the bind as text and lets Postgres

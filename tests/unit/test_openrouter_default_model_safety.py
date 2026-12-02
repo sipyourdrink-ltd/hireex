@@ -6,8 +6,8 @@ per cycle, and the user's queue stayed empty for the rest of time.
 
 The fix is to log a structured warning at backend ctor time so the
 operator notices the misconfiguration on the first request. The warning
-fires once per (slug, plan) combo per process so a legitimate Pro
-override does not spam logs.
+fires once per model slug per process so a deliberate override does not
+spam logs.
 
 Captures are taken via :func:`structlog.testing.capture_logs` because
 the warnings ride structlog's binder, not stdlib ``logging`` (so
@@ -43,7 +43,7 @@ def _stub_user(
     model_default: str,
     plan: str,
 ) -> None:
-    """Pin ``load_user_settings`` + ``_user_plan_for_byok`` for the ctor."""
+    """Pin ``load_user_settings`` for the ctor (``plan`` is informational)."""
     monkeypatch.setattr(
         backend_mod,
         "load_user_settings",
@@ -54,11 +54,7 @@ def _stub_user(
             "base_url": "https://openrouter.ai/api/v1",
         },
     )
-    monkeypatch.setattr(
-        backend_mod,
-        "_user_plan_for_byok",
-        lambda _uid: plan,
-    )
+    del plan  # the warning no longer looks up the actor's plan
 
 
 def _events_with_key(events: list[dict[str, Any]], event_name: str) -> list[dict[str, Any]]:
@@ -87,13 +83,12 @@ def test_paid_default_for_free_user_logs_structured_warning(
     paid = paid_events[0]
     assert paid.get("model") == "anthropic/claude-sonnet-4.6"
     assert paid.get("tier_min") == "pro"
-    assert paid.get("plan") == "free"
 
 
 def test_paid_default_warning_dedupes_per_combo(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Two ctors with the same (slug, plan) emit only one warning."""
+    """Two ctors with the same paid slug emit only one warning."""
     _stub_user(
         monkeypatch,
         model_default="anthropic/claude-sonnet-4.6",
@@ -106,8 +101,7 @@ def test_paid_default_warning_dedupes_per_combo(
 
     paid_events = _events_with_key(events, "openrouter.default_model_paid")
     # Exactly one warning across the two ctors — the dedup is keyed on
-    # (slug, plan) so a legitimate Pro override (different plan) would
-    # still emit. Same-combo repetition must NOT spam logs.
+    # the slug, so repetition must NOT spam logs.
     assert len(paid_events) == 1, (
         f"expected exactly 1 dedup'd warning; got {len(paid_events)}: {paid_events!r}"
     )

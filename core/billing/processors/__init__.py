@@ -37,12 +37,14 @@ from core.billing.processors.base import (
 )
 from core.billing.processors.catalog import resolve_external_id
 from core.billing.processors.registry import (
+    BillingDisabled,
     PaymentProcessorNotFound,
     get,
     get_active,
 )
 
 __all__ = [
+    "BillingDisabled",
     "CheckoutSession",
     "NormalisedEvent",
     "PaymentProcessor",

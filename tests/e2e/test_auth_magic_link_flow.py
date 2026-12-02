@@ -134,7 +134,7 @@ def _settings_override() -> Settings:
     s.auth.cookie_secure = False
     s.auth.cookie_domain = None
     s.auth.cookie_name = "hireex-session"
-    s.web.public_origin = "https://app.hireex.ai"
+    s.web.public_origin = "https://app.example.com"
     s.admin.mode = "live"
     return s
 

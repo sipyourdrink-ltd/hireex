@@ -14,7 +14,7 @@ Without a per-user / per-day cap, an operator triggering
 fresh scores gets a digest, possibly within minutes of the daily
 cron's send. A user receiving 3 "your shortlist is ready" emails on
 the same day marks one as spam → Resend logs the complaint →
-reputation hit on the entire ``mail.hireex.ai`` domain.
+reputation hit on the entire sending domain.
 
 This migration adds the persistence layer for the fix:
 

@@ -3,7 +3,7 @@
 The bug: ``daily_shortlist_mail.send_for_user`` re-sent the digest on
 every score-flow flag-flip / batch fan-out / cron drift; users got 2-3
 "your shortlist is ready" emails on the same day, marked one as spam,
-poisoned the ``mail.hireex.ai`` reputation.
+poisoned the ``mail.example.com`` reputation.
 
 The fix:
 
@@ -174,7 +174,7 @@ def stub_settings(monkeypatch: pytest.MonkeyPatch) -> None:
         "Settings",
         (),
         {
-            "web": type("Web", (), {"public_origin": "https://app.hireex.ai"})(),
+            "web": type("Web", (), {"public_origin": "https://app.example.com"})(),
         },
     )()
     monkeypatch.setattr(daily_shortlist_mail, "get_settings", lambda: fake)

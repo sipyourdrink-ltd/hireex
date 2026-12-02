@@ -65,8 +65,9 @@ async def run_billing_reconcile(
     """Run a single billing drift-detection pass.
 
     Delegates to :func:`core.billing.lemonsqueezy.reconcile_active_subscriptions`
-    when the module is in the tree; otherwise returns a zero-state
-    snapshot so the scheduler can still tick.
+    when the module is in the tree and the Lemon Squeezy provider is
+    configured; otherwise returns a zero-state snapshot so the
+    scheduler can still tick.
 
     Args:
         session: live :class:`AsyncSession`.
@@ -78,41 +79,13 @@ async def run_billing_reconcile(
         log.info("maintenance.billing_reconcile.skip reason=provider_missing")
         return BillingReconcileStats(rows_touched=0, available=False)
 
-    # MT-885: surface any user with a stale BYOK key (plan != 'pro' but
-    # user_settings.openrouter_api_key IS NOT NULL).  This is a drift
-    # indicator only — no auto-correction, per MT-885 out-of-scope note.
-    try:
-        from sqlalchemy import text as _text
+    # Billing is opt-in (``HIREEX_BILLING__PROVIDER``, default ``none``);
+    # the Lemon Squeezy drift check only runs for that provider.
+    from core.billing.provider import lemonsqueezy_enabled
 
-        stale_rows = (
-            await session.execute(
-                _text(
-                    "SELECT u.id, u.plan "
-                    "  FROM users u "
-                    "  JOIN user_settings us ON us.user_id = u.id "
-                    " WHERE u.plan != 'pro' "
-                    "   AND us.openrouter_api_key IS NOT NULL "
-                    "   AND us.openrouter_api_key != '' "
-                    " LIMIT 500",
-                ),
-            )
-        ).fetchall()
-        if stale_rows:
-            log.warning(
-                "maintenance.billing_reconcile.byok_stale_keys count=%d "
-                "— users with BYOK set but plan != pro; triage via "
-                "user_settings.openrouter_api_key",
-                len(stale_rows),
-            )
-            for row in stale_rows:
-                log.warning(
-                    "maintenance.billing_reconcile.byok_stale_key "
-                    "user_id=%s plan=%s",
-                    row[0],
-                    row[1],
-                )
-    except Exception:
-        log.debug("maintenance.billing_reconcile.byok_check_failed", exc_info=True)
+    if not lemonsqueezy_enabled():
+        log.info("maintenance.billing_reconcile.skip reason=billing_disabled")
+        return BillingReconcileStats(rows_touched=0, available=False)
 
     rows = await _reconcile_active_subscriptions(session)
     # MT-79: ``_reconcile_active_subscriptions`` was upgraded from

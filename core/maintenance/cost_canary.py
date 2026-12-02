@@ -101,10 +101,21 @@ def _resolve_thresholds() -> tuple[int, int]:
         )
     return daily, cumulative
 
-# Email destination. Default is the security alias from the ticket;
-# operators override via ``HIREEX_RESEND__SECURITY_ALIAS`` on a fresh
-# deploy. Empty string disables the email send (log-only mode).
-_CANARY_EMAIL_TO: str = "security@hireex.ai"
+# Email destination override (test seam). Empty by default: the live
+# destination is the operator's on-call address
+# (``HIREEX_OBSERVABILITY__ONCALL_EMAIL`` / ``HIREEX_COST_CANARY__EMAIL``).
+# When neither is set the email send is disabled (log-only mode).
+_CANARY_EMAIL_TO: str = ""
+
+
+def _canary_destination() -> str:
+    """Return the alert recipient, or ``""`` when none is configured."""
+    if _CANARY_EMAIL_TO:
+        return _CANARY_EMAIL_TO
+    try:
+        return (get_settings().observability.oncall_email or "").strip()
+    except Exception:
+        return ""
 
 # MT-219: outbound-email volume canary. Above this many ``email_outbox``
 # rows enqueued in a 24 h window we assume a runaway loop or an abuse
@@ -369,7 +380,7 @@ async def _send_resend_email(
     cumulative_threshold_cents: int = 0,
     cumulative_breach: bool = False,
 ) -> bool:
-    """Enqueue a Resend email to the security alias; return ``True`` on attempt.
+    """Enqueue a Resend email to the on-call address; return ``True`` on attempt.
 
     MT-160 + MT-162: routes through ``email_outbox`` so a transient
     Resend hiccup does not lose the klaxon. Short-circuits to ``False``
@@ -386,7 +397,8 @@ async def _send_resend_email(
     if not cfg.api_key:
         log.info("cost_canary.email.skip reason=no_resend_key")
         return False
-    if not _CANARY_EMAIL_TO:
+    destination = _canary_destination()
+    if not destination:
         log.info("cost_canary.email.skip reason=no_destination")
         return False
 
@@ -441,7 +453,7 @@ async def _send_resend_email(
     try:
         return await send_email(
             get_settings(),
-            to=_CANARY_EMAIL_TO,
+            to=destination,
             subject=subject,
             body="\n".join(text_lines),
             html="\n".join(html_lines),
@@ -494,11 +506,12 @@ async def _send_email_volume_alert(
 ) -> bool:
     """Page the operator when outbound-email volume crosses the cap.
 
-    Same delivery path as the unfunded klaxon (Resend → security alias
+    Same delivery path as the unfunded klaxon (Resend → on-call address
     via ``email_outbox``). Short-circuits when Resend is unconfigured.
     """
     cfg = get_settings().resend
-    if not cfg.api_key or not _CANARY_EMAIL_TO:
+    destination = _canary_destination()
+    if not cfg.api_key or not destination:
         log.info("cost_canary.email_volume.email.skip")
         return False
     subject = (
@@ -516,7 +529,7 @@ async def _send_email_volume_alert(
     try:
         return await send_email(
             get_settings(),
-            to=_CANARY_EMAIL_TO,
+            to=destination,
             subject=subject,
             body=body,
             html=f"<pre>{body}</pre>",

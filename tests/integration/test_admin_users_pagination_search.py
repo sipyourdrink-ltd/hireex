@@ -137,7 +137,7 @@ def _row(email: str) -> dict[str, Any]:
 def _admin() -> User:
     return User(
         id=uuid4(),
-        email="admin@hireex.ai",
+        email="admin@example.com",
         is_admin=True,
         is_ultra_admin=True,
         plan="free",
@@ -150,7 +150,7 @@ def _build_app(session: Any, user: User) -> FastAPI:
 
     def _settings() -> Settings:
         s = Settings()
-        s.admin.ultra_admins = ["admin@hireex.ai"]
+        s.admin.ultra_admins = ["admin@example.com"]
         return s
 
     async def _db() -> AsyncIterator[Any]:

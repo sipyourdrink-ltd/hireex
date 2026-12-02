@@ -91,7 +91,7 @@ def load_user_settings(user_id: UUID | None = None) -> dict[str, Any]:
 
     # MT-700-followup: callers thread either a UUID (the modern code
     # path) or an email-shaped string (the typer __main__.py CLI's
-    # ``--user-id admin@hireex.ai`` shape). asyncpg infers Python
+    # ``--user-id admin@example.com`` shape). asyncpg infers Python
     # strings as VARCHAR, which Postgres refuses to compare against the
     # UUID column ("operator does not exist: uuid = character varying"
     # on prod 2026-04-29). Resolve email → UUID inline so both shapes

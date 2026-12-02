@@ -100,13 +100,6 @@ title_blacklist = [
     "webgl",
 ]
 company_blacklist = [
-    "Google",
-    "Mindrift",
-    "Copperleaf Technologies Inc.",
-    "OpenAI",
-    "DLOCAL",
-    "GitLab",
-    "LangChain",
     "Anthropic",
 ]
 
@@ -176,9 +169,6 @@ w_cost = 1.5
 [agent.tools]
 tavily_enabled = false
 tavily_api_key = ""
-
-[agent.audit]
-hmac_secret = "dev-only-change-me"
 
 [agent.signals]
 funding_rss = true

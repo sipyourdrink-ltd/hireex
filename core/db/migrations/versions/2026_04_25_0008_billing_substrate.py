@@ -4,11 +4,10 @@ Revision ID: 2026_04_25_0008
 Revises:    2026_04_25_0006
 Create Date: 2026-04-25
 
-Wave 4-2 / MT-09 — self-serve billing for HireEx via Lemon Squeezy
-(Merchant of Record, supports Israeli founders without a US/UK/EU
-entity; see ticket amendment 2026-04-25-c).
+Wave 4-2 / MT-09 — optional self-serve billing for HireEx via a
+Merchant-of-Record provider (Lemon Squeezy adapter).
 
-Ports the table shapes from Kreon's ``004_billing_substrate_foundation``
+Ports the table shapes from an earlier ``004_billing_substrate_foundation``
 and ``006_outbox_events_and_webhook_inbox`` migrations, renaming
 ``org_id`` → ``user_id`` (HireEx is single-tenant per user) and trimming
 fields the v1 surface does not need (pricing books, plans table —
@@ -40,7 +39,7 @@ depends_on = None
 def upgrade() -> None:
     """Create the six new billing-substrate tables (additive only)."""
     # 1. ``billing_accounts`` — 1:1 with ``users``. The ``provider``
-    #    column lets us pivot to native Stripe later (post-Atlas LLC)
+    #    column lets a deployment switch to another provider later
     #    without renaming the table; ``external_customer_id`` mirrors
     #    ``users.billing_customer_id`` for join-free reconciliation.
     op.execute(

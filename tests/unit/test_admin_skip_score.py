@@ -75,7 +75,7 @@ async def test_user_is_admin_true_when_is_admin_flag_set(
         "get_session",
         lambda: _SessionCtx(session),
     )
-    assert await score_module._user_is_admin("admin@hireex.ai") is True
+    assert await score_module._user_is_admin("admin@example.com") is True
 
 
 @pytest.mark.asyncio
@@ -89,7 +89,7 @@ async def test_user_is_admin_true_when_is_ultra_admin_flag_set(
         "get_session",
         lambda: _SessionCtx(session),
     )
-    assert await score_module._user_is_admin("admin@hireex.ai") is True
+    assert await score_module._user_is_admin("admin@example.com") is True
 
 
 @pytest.mark.asyncio
@@ -177,7 +177,7 @@ async def test_score_jobs_skips_admin_user(
 
     monkeypatch.setattr(score_module, "OpenRouterBackend", _explode)
 
-    totals = await score_module.score_jobs(user_id="admin@hireex.ai")
+    totals = await score_module.score_jobs(user_id="admin@example.com")
     assert totals == {"scored": 0, "failed": 0}
 
 

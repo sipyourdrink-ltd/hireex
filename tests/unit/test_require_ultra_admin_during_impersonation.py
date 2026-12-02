@@ -26,7 +26,7 @@ import pytest
 from api.deps.admin import require_ultra_admin
 
 
-def _settings(allowlist: tuple[str, ...] = ("admin@hireex.ai",)) -> SimpleNamespace:
+def _settings(allowlist: tuple[str, ...] = ("admin@example.com",)) -> SimpleNamespace:
     """Minimal Settings stub exposing ``settings.admin.ultra_admins``."""
     return SimpleNamespace(admin=SimpleNamespace(ultra_admins=list(allowlist)))
 
@@ -49,7 +49,7 @@ def test_real_actor_ultra_admin_passes_during_impersonation() -> None:
     saw ``user.email = "target@example.com"`` and rejected, leaving
     the operator stuck.
     """
-    user = _user("target@example.com", real_actor_email="admin@hireex.ai")
+    user = _user("target@example.com", real_actor_email="admin@example.com")
     out = asyncio.run(require_ultra_admin(user, _settings()))  # type: ignore[arg-type]
     assert out is user
 
@@ -89,6 +89,6 @@ def test_ultra_admin_no_impersonation_unchanged() -> None:
 
     Pre-MT-935 behaviour preserved when ``_real_user`` is absent.
     """
-    user = _user("admin@hireex.ai")  # no impersonation
+    user = _user("admin@example.com")  # no impersonation
     out = asyncio.run(require_ultra_admin(user, _settings()))  # type: ignore[arg-type]
     assert out is user

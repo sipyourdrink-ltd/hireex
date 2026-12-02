@@ -203,7 +203,7 @@ class _ProductsFakeSession:
 def _ultra_admin_user() -> User:
     return User(
         id=uuid4(),
-        email="admin@hireex.ai",
+        email="admin@example.com",
         is_admin=True,
         is_ultra_admin=True,
         plan="pro",
@@ -213,7 +213,7 @@ def _ultra_admin_user() -> User:
 def _regular_admin_user() -> User:
     return User(
         id=uuid4(),
-        email="regular@hireex.ai",
+        email="regular@example.com",
         is_admin=True,
         is_ultra_admin=False,
         plan="pro",
@@ -226,7 +226,7 @@ def _build_app(session: Any, user: User, *, ultra_override: bool = True) -> Fast
 
     def _settings() -> Settings:
         s = Settings()
-        s.admin.ultra_admins = ["admin@hireex.ai"]
+        s.admin.ultra_admins = ["admin@example.com"]
         return s
 
     async def _db() -> AsyncIterator[Any]:
