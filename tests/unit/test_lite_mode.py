@@ -199,7 +199,9 @@ async def test_setup_status_and_root(
     row: dict[str, Any] = {"source_enabled": {"remoteok": True, "lever": False}}
     monkeypatch.setattr(setup, "load_user_settings", lambda user_id=None: dict(row))
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://localhost:8080"
+    ) as client:
         status = await client.get("/setup/status")
         root = await client.get("/")
         row.update({"backend": "ollama", "llm_local_model": "llama3.2"})
@@ -226,7 +228,9 @@ async def test_root_serves_a_bundled_web_build(
     monkeypatch.setenv("HIREEX_WEB_DIR", str(tmp_path))
     app = create_app()
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://localhost:8080"
+    ) as client:
         root = await client.get("/")
         health = await client.get("/healthz")
     assert root.status_code == 200
@@ -335,7 +339,7 @@ async def test_lite_starts_and_discovers_without_keys_or_ai_calls(
         async with app.router.lifespan_context(app):
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(
-                transport=transport, base_url="http://test"
+                transport=transport, base_url="http://localhost:8080"
             ) as client:
                 assert (await client.get("/healthz")).status_code == 200
 
@@ -462,6 +466,16 @@ def _patch_score_flow_edges(
 
     monkeypatch.setattr(ats, "load_companies_with_seed", _slugs)
     monkeypatch.setattr(ats, "_polite_sleep", _instant)
+    # Inside the container host.docker.internal is the host gateway; here
+    # it resolves to loopback so the SSRF check sees a real address.
+    real_getaddrinfo = socket.getaddrinfo
+
+    def _resolve(host: Any, *args: Any, **kwargs: Any) -> Any:
+        if host == "host.docker.internal":
+            host = "127.0.0.1"
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    monkeypatch.setattr(local.socket, "getaddrinfo", _resolve)
     # The user's own settings: local mode on their Ollama server.
     monkeypatch.setattr(ormod, "load_user_settings", lambda *_a, **_k: dict(_LITE_ROW))
     monkeypatch.setattr(

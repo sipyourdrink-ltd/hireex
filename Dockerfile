@@ -34,8 +34,7 @@
 
 FROM python:3.12-slim-trixie AS runtime
 
-LABEL org.opencontainers.image.title="HireEx" \
-      org.opencontainers.image.source="https://github.com/sipyourdrink-ltd/hireex-oss"
+LABEL org.opencontainers.image.title="HireEx"
 
 # PostgreSQL 17 + pgvector and Redis from the Debian archive; tini reaps
 # processes and forwards signals.

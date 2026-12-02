@@ -7,7 +7,7 @@ in a named Docker volume.
 
 ## Quickstart
 
-1. `git clone https://github.com/sipyourdrink-ltd/hireex-oss && cd hireex-oss`
+1. Clone this repository and `cd` into it.
 2. `docker build -t hireex .`
 3. `docker run -d --name hireex -p 127.0.0.1:8080:8080 --add-host=host.docker.internal:host-gateway -v hireex-data:/data hireex`
 
@@ -31,6 +31,18 @@ safe only while the port is published on loopback (`-p 127.0.0.1:...`), as
 in the commands above. Do not publish a lite container on a public address;
 use the multi-user deployment (external PostgreSQL, Redis and GoTrue) for
 that.
+
+- **Host check.** The API answers 400 to any request whose `Host` header is
+  not `localhost`, `127.0.0.1` or `[::1]`, so a web page cannot reach it
+  through DNS rebinding. A name you reach it by on purpose can be added with
+  `HIREEX_AUTH__ALLOWED_HOSTS` (comma-separated, no ports).
+- **Remote or LAN access** is an explicit opt-in,
+  `HIREEX_AUTH__ALLOW_REMOTE=true`, and it requires login: with the no-login
+  single-user mode still on, the container refuses to start. Set
+  `HIREEX_AUTH__LOCAL_SINGLE_USER=false` and configure the auth service.
+- **Other images.** The published API image carries this entrypoint too:
+  without `HIREEX_DATABASE__URL` it starts this no-login single-user
+  instance, so a multi-user deployment always sets the database URL.
 
 ## Local models (Ollama)
 
@@ -73,11 +85,22 @@ GET  /setup/status
          "sources_enabled": [str], "steps": [...]}
 ```
 
-The two `/local` endpoints fetch a URL you supply. They accept only
-`http`/`https` without credentials, query or fragment, never follow
-redirects, do not use proxy settings from the environment, and time out
-within seconds (60 s for the test generation). In lite and self-hosted mode
-they are expected to reach your own machine.
+The `/settings/llm/local/*` and `/api/local-models/*` endpoints and the
+local backend reach an Ollama address. They accept only `http`/`https`
+without credentials, query or fragment, never follow redirects, do not use
+proxy settings from the environment, and time out within seconds (60 s for
+the test generation). Before every request the host name is resolved and
+each address is checked: link-local addresses (169.254.0.0/16, fe80::/10,
+where cloud metadata lives) and `fd00:ec2::254` are refused with 422
+`blocked_address`, also when a name resolves to them.
+
+Who sets the address:
+
+- **Lite (single user):** you do, in settings; it is expected to reach your
+  own machine.
+- **Multi-user install:** only the operator, with `HIREEX_LOCAL_LLM_BASE_URL`.
+  Users choose a model only; any other address answers 403
+  `local_base_url_operator_only`, and a previously stored one is ignored.
 
 ## Keys
 
