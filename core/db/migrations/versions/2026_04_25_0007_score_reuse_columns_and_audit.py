@@ -1,7 +1,7 @@
 """MT-07: profile-embedding column on ``users``, score-reuse audit table.
 
 Revision ID: 2026_04_25_0007
-Revises: 2026_04_25_0006
+Revises: 2026_04_25_0005
 Create Date: 2026-04-25
 
 Ticket: ``dev/tickets/open/2026-04-25-mt-07-score-reuse-similar-users.md``.
@@ -31,7 +31,7 @@ from __future__ import annotations
 from alembic import op
 
 revision = "2026_04_25_0007"
-down_revision = "2026_04_25_0006"
+down_revision = "2026_04_25_0005"
 branch_labels = None
 depends_on = None
 

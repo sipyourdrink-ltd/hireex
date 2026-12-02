@@ -1,7 +1,7 @@
 """MT-910 / MT-919 / MT-915 — RLS for ``users`` + ``agent_job_postings``.
 
 Revision ID: 2026_05_01_0007
-Revises:    2026_05_01_0005
+Revises:    2026_05_01_0003
 Create Date: 2026-05-01
 
 * ``users`` (MT-910): self-row policy keyed off ``id`` (PK), mirrors
@@ -18,7 +18,7 @@ from __future__ import annotations
 from alembic import op
 
 revision: str = "2026_05_01_0007"
-down_revision: str | None = "2026_05_01_0005"
+down_revision: str | None = "2026_05_01_0003"
 branch_labels = None
 depends_on = None
 

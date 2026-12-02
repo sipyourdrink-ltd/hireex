@@ -1,7 +1,7 @@
 """Batch W (MT-930/932/963) — per-user scoring preference columns on ``users``.
 
 Revision ID: 2026_05_01_0009
-Revises:    2026_05_01_0005
+Revises:    2026_05_01_0003
 Create Date: 2026-05-01
 
 Adds three nullable columns that drive the deterministic re-rank applied
@@ -29,7 +29,7 @@ from alembic import op
 
 
 revision: str = "2026_05_01_0009"
-down_revision: str | None = "2026_05_01_0005"
+down_revision: str | None = "2026_05_01_0003"
 branch_labels = None
 depends_on = None
 
