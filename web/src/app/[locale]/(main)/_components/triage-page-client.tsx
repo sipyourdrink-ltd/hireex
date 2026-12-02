@@ -392,8 +392,8 @@ function readTriageDensity(): "compact" | "comfortable" {
 }
 
 /** Greet using the HANDOFF default; userName falls back to "there" when
- *  the backend has nothing on file (multi-tenant SaaS — the seed used
- *  to be "Alex" from the single-user local app, retired post-MT-19). */
+ *  the backend has nothing on file (multi-tenant SaaS — the single-user
+ *  local app's hard-coded name was retired post-MT-19). */
 const DEFAULT_USER_NAME = "there";
 
 /** Per-plan canonical daily ranked-jobs cap. Mirrors

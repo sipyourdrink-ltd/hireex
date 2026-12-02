@@ -134,9 +134,9 @@ class HardNo(_Base):
         default=False,
         description="Clinical trials / pharma without AI framing is a hard no",
     )
-    onsite_tel_aviv_no_remote: bool = Field(
+    onsite_no_remote_option: bool = Field(
         default=False,
-        description="On-site Tel Aviv without remote option is a hard no",
+        description="On-site role without a remote option is a hard no",
     )
     primary_language_go: bool = Field(
         default=False,
@@ -194,7 +194,7 @@ class PositiveModifiers(_Base):
         default_factory=list,
         description="Companies you'd accept at a premium",
     )
-    bernstein_thesis_signals: list[str] = Field(
+    thesis_signals: list[str] = Field(
         default_factory=list,
         description="Keyword signals tied to the candidate's thesis",
     )
@@ -405,9 +405,9 @@ class GeographyGate(_Base):
         default="",
         description="Geographies that disqualify a role",
     )
-    israel_policy: str = Field(
+    region_policy: str = Field(
         default="",
-        description="Israel-specific filter policy (e.g. 'insurance-only, 48K NIS floor')",
+        description="Free-text filter policy for a specific region",
     )
 
 

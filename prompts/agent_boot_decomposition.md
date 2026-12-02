@@ -38,8 +38,8 @@ Rules the output MUST follow:
 
 1. `seed_companies`: pick 6-15 real company domains that match the
    profile's `preferences.favourite_domains` and
-   `preferences.positive_modifiers` (frontier labs, legal-AI wedge,
-   open-core DevSecOps, agent platforms, AI observability). Use true
+   `preferences.positive_modifiers` (whichever buckets the profile
+   fills, e.g. `company_whitelist`, `title_exact_match`). Use true
    apex domains (e.g. `anthropic.com`, not `www.anthropic.com` or
    job-board slugs). Supply a short `reason`.
 2. `seed_queries`: for every title in `candidate_profile.target_roles`
@@ -66,9 +66,8 @@ Rules the output MUST follow:
 
 Geography gate: the profile's `constraints.geography` names a
 primary/penalized/dealbreaker tri-state; do NOT emit seed_queries or
-seed_companies that violate the dealbreaker. Remote-EMEA is primary,
-on-site US is penalized, on-site Tel Aviv without remote is a
-dealbreaker.
+seed_companies that violate the dealbreaker. Read the three states
+from the profile itself; do not assume a default region.
 
 Style: produce minified JSON only. Keep each `reason`, `trigger`,
 `action`, and `intent` ≤ 120 characters. No trailing commas. UTF-8.

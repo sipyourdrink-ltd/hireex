@@ -7,6 +7,9 @@ recipient until the operator configures them through the environment.
 
 from __future__ import annotations
 
+from pathlib import Path
+import tomllib
+
 import pytest
 
 from core.config import (
@@ -17,8 +20,11 @@ from core.config import (
     Settings,
     WebSettings,
 )
+from core.filters.stoplists import Stoplists
 from core.llm.backends import openrouter as backend_mod
 from core.llm.backends.openrouter import OpenRouterBackend
+
+_SHIPPED_SETTINGS = Path(__file__).resolve().parents[2] / "config" / "settings.toml"
 
 _OPERATOR_ENV = (
     "HIREEX_ADMIN__ULTRA_ADMINS",
@@ -98,3 +104,16 @@ async def test_openrouter_referer_from_operator_setting(
         assert backend._client.headers["HTTP-Referer"] == "https://app.example.com"
     finally:
         await backend.aclose()
+
+
+def test_shipped_company_stoplist_is_empty(tmp_path: Path) -> None:
+    """The shipped settings.toml names no company; operators add their own."""
+    with _SHIPPED_SETTINGS.open("rb") as fh:
+        raw = tomllib.load(fh)
+    assert raw["filters"]["company_blacklist"] == []
+
+    stoplists = Stoplists.load(
+        settings_path=_SHIPPED_SETTINGS,
+        reject_path=tmp_path / "rejected.json",
+    )
+    assert stoplists.company_blacklist == set()

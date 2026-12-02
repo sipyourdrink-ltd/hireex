@@ -796,7 +796,7 @@ export type CandidateProfile = {
       neutral?: string;
       penalized?: string;
       dealbreaker?: string;
-      israel_policy?: string;
+      region_policy?: string;
       [k: string]: unknown;
     };
     salary?: {

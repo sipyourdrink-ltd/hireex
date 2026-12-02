@@ -32,8 +32,8 @@
 # But the VPS also runs the SHARED HOMEPAGE STACK off the homepage
 # repo's compose, plus the OS / kernel overhead. Real-world ceiling:
 #
-#   homepage stack (caddy + caddy-ratelimit + access logs, plus the
-#     other landings — bernstein-landing / hireex-landing): ≈ 400-700 MB
+#   homepage stack (caddy + caddy-ratelimit + access logs, plus any
+#     other static sites on the host): ≈ 400-700 MB
 #   Ubuntu 24.04 kernel + journald + ssh + ufw + Docker daemon: ≈ 600-900 MB
 #   transient pg_dump + gzip + gpg peak (every 600 s): adds ≈ 100 MB
 #   redis BGREWRITEAOF fork (transient 2x of resident): adds up to 192 MB

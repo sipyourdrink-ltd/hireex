@@ -65,7 +65,7 @@ If you need to think, do it silently — only the wrapped JSON is read.
    NEVER invent a salary floor or a geography dealbreaker out of thin
    air — leave the dict empty if the resume is silent.
 3. If the resume mentions compensation expectations ("seeking $200k",
-   "floor £110k", "48K NIS/mo"), fill the appropriate currency slot in
+   "floor £90k", "€6k/month"), fill the appropriate currency slot in
    `constraints.salary.floor` / `target_min` / `target_max`.
 4. If it mentions remote/hybrid preferences or a preferred geography,
    populate `constraints.preferred_work_modes` and
@@ -95,103 +95,92 @@ constraints  avoid_stack  domain_focus
 
 ## One-shot example (structure only — not content)
 
-A candidate profile looks like this (snippet — structure is
-load-bearing, wording and names are placeholders):
+A candidate profile looks like this (a fictional snippet — structure is
+load-bearing, wording and names are placeholders). Keys that the example
+does not show follow the schema list above; leave them out unless the
+resume states them directly:
 
 ```json
 {
   "candidateProfile": {
-    "identity": "Applied AI Systems Engineer (full-stack), Senior, remote-EMEA",
-    "summary": "Ships production LLM systems end-to-end across Python/FastAPI backends and Next.js operator UIs. Focus: orchestration, retrieval, tool-calling, evals. Operator-facing, not research-facing.",
-    "total_years": 6,
-    "target_roles": ["Forward Deployed Engineer", "Applied AI Engineer"],
+    "identity": "Backend Engineer, Senior, remote",
+    "summary": "Builds and operates Python web services and data pipelines for an example company. Owns services from design to production. Wants a senior individual-contributor backend role.",
+    "total_years": 7,
+    "target_roles": ["Backend Engineer", "Platform Engineer"],
     "proof_stack": [
-      {"name": "Bernstein", "type": "multi-agent orchestrator",
-       "tagline": "Python multi-agent orchestrator",
-       "signals": ["~9K monthly downloads", "21 adapters", "Apache-2.0"]}
+      {"name": "Example Project", "type": "web service",
+       "tagline": "Example service that schedules report generation",
+       "signals": ["example measurable outcome", "open source"]}
     ]
   },
-  "core": {"tools": ["Python 3.12+ (FastAPI, async)",
-                      "Next.js / React / TypeScript",
-                      "Postgres (asyncpg, SQLModel)",
-                      "LLM orchestration (tool-calling, MCP/A2A)"]},
-  "secondary": {"tools": ["Go (read-only)", "Kubernetes / Helm",
-                           "Terraform (moderate IaC)"]},
-  "exploratory": {"tools": ["deep ML research / training (out of scope)",
-                             "24/7 SRE ops"]},
+  "core": {"tools": ["Python (FastAPI, asyncio)",
+                      "PostgreSQL",
+                      "Docker"]},
+  "secondary": {"tools": ["TypeScript", "Kubernetes"]},
+  "exploratory": {"tools": ["Rust (learning)"]},
   "transferable_skills": {
-    "tools": ["Grafana", "Datadog", "Prometheus", "OpenTelemetry"],
+    "tools": ["Grafana", "Prometheus"],
     "max_ramp_weeks": 4,
-    "mappings": {"observability_stacks":
-                 "transferable across Grafana/Datadog/Prometheus"}
+    "mappings": {"metrics_dashboards":
+                 "transferable across Grafana/Prometheus"}
   },
-  "management": {"people_lead": false, "max_team_size": 10,
-                  "want_architect_role": false, "technical_lead": false,
+  "management": {"people_lead": false, "max_team_size": 5,
+                  "want_architect_role": false, "technical_lead": true,
                   "mentoring": true},
-  "hard_no": {"on_call_24x7": true, "ic2_software_engineer_ii": true,
-               "defense_classified": true},
+  "hard_no": {"on_call_24x7": true, "defense_classified": true},
   "preferences": {
-    "preferred_domains": ["AI infrastructure",
-                          "legal / trustworthy AI",
-                          "agent platforms"],
-    "avoid_domains": ["pure ML research", "IT admin / sysadmin"],
-    "work_style": "remote-first, async, operator-facing IC",
-    "preferred_work_modes": ["remote", "hybrid_with_visa_path"],
-    "reject_phrases": ["24/7 on-call", "IC2"]
+    "preferred_domains": ["developer tools", "data infrastructure"],
+    "avoid_domains": ["gambling"],
+    "work_style": "remote-first, async",
+    "preferred_work_modes": ["remote", "hybrid"],
+    "reject_phrases": ["24/7 on-call"]
   },
   "weights": {"penalty_weight": 1.0, "risk_weight": 1.0,
-               "friction_weight": 0.9},
-  "personality": {"learning_curve_penalty": "low",
-                   "stress_tolerance": "low",
-                   "prefers_async_thinking": true},
+               "friction_weight": 1.0},
   "skill_levels": {
-    "python": {"level": "Senior", "years": 6, "notes": "FastAPI, async"},
-    "typescript": {"level": "Senior", "years": 2,
-                    "notes": "Next.js / React full-stack"}
+    "python": {"level": "Senior", "years": 7, "notes": "FastAPI, asyncio"},
+    "typescript": {"level": "Mid", "years": 2, "notes": "React"}
   },
   "experience_history": {"roles": [
-    {"title": "Applied AI Systems Engineer",
-     "company": "Bernstein (self-directed)",
-     "start_year": 2025, "end_year": 2026,
-     "highlights": ["~9K PyPI monthly downloads",
-                    "21 CLI-agent adapters",
-                    "Apache-2.0 open source"]}
+    {"title": "Senior Backend Engineer",
+     "company": "Example Corp",
+     "start_year": 2021, "end_year": null,
+     "highlights": ["example measurable outcome"]},
+    {"title": "Backend Engineer",
+     "company": "Sample Inc",
+     "start_year": 2018, "end_year": 2021,
+     "highlights": ["example measurable outcome"]}
   ]},
   "education_certs": {
-    "degrees": [{"degree": "BSc CS",
+    "degrees": [{"degree": "BSc Computer Science",
                   "institution": "Example University",
-                  "year": 2016}],
-    "certs": [{"name": "AWS Cloud Workshops",
-                "provider": "Onsite", "year": 2024}]
+                  "year": 2018}],
+    "certs": [{"name": "Example Cloud Certification",
+                "provider": "Example Provider", "year": 2023}]
   },
-  "psych_traits": {"adhd": false, "dislikes_24x7_oncall": true,
-                    "languages": [{"name": "English",
-                                    "level": "Fluent"}],
-                    "cultural_values": ["Inventive but pragmatic"]},
-  "filters": {"exclude_roles": ["IC2", "Junior / Graduate"],
-               "notes": "Target seniority: Senior IC, not Staff/Principal."},
+  "filters": {"exclude_roles": ["Junior", "Intern"],
+               "notes": "Target seniority: Senior IC."},
   "constraints": {
-    "preferred_work_modes": ["remote", "hybrid_with_visa_path"],
-    "reject_phrases": ["24/7 on-call", "mandatory pager rotation"],
+    "preferred_work_modes": ["remote", "hybrid"],
+    "reject_phrases": ["24/7 on-call"],
     "geography": {
-      "preferred": "remote-EMEA",
-      "primary_regions": ["Remote", "European Union", "United Kingdom"],
-      "acceptable_with_visa": ["UK Skilled Worker", "DE Blue Card"],
-      "penalized": "on-site US",
-      "dealbreaker": "on-site Tel Aviv without remote option"
+      "preferred": "remote",
+      "primary_regions": ["Region A", "Region B"],
+      "acceptable_with_visa": [],
+      "penalized": "on-site outside Region A",
+      "dealbreaker": ""
     },
     "salary": {
-      "floor": {"EUR": 95000, "GBP": 80000, "USD": 150000},
-      "target_min": {"EUR": 140000, "GBP": 120000, "USD": 160000},
-      "target_max": {"EUR": 200000, "GBP": 255000, "USD": 230000},
+      "floor": {"USD": 100000},
+      "target_min": {"USD": 120000},
+      "target_max": {"USD": 150000},
       "stretch": "above target_max"
     }
   },
-  "avoid_stack": {"go": "primary_language", "cpp": "primary_language"},
+  "avoid_stack": {"cobol": "primary_language"},
   "domain_focus": {
-    "primary": ["ai_infrastructure", "agent_platforms",
-                 "legal_trustworthy_ai"],
-    "avoid": ["defense_classified", "pure_ml_research"]
+    "primary": ["developer_tools", "data_infrastructure"],
+    "avoid": ["gambling"]
   }
 }
 ```

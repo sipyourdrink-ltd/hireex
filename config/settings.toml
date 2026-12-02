@@ -56,52 +56,15 @@ max_tokens = 4000
 
 [filters]
 fuzz_threshold = 35
+# Sample title stoplist: case-insensitive substrings that drop a job by its
+# title. Operators edit this list for their own deployment.
 title_blacklist = [
-    "qa engineer",
-    "test automation",
-    "selenium",
-    "sdet",
-    "sysadmin",
-    "helpdesk",
-    "support engineer",
-    "technician",
     "intern",
-    "graduate program",
-    "junior",
     "trainee",
     "apprentice",
-    "werkstudent",
-    "engineering manager",
-    "people manager",
-    "vp engineering",
-    "vp of engineering",
-    "head of engineering",
-    "director of engineering",
-    "sales engineer",
-    "solution sales",
-    "account executive",
-    "account manager",
-    "recruiter",
-    "hr manager",
-    "supply planner",
-    "business analyst",
-    "php",
-    "wordpress",
-    ".net developer",
-    "salesforce developer",
-    "salesforce consultant",
-    "sap consultant",
-    "servicenow",
-    "rpa developer",
-    "ai trainer",
-    "freelance ai trainer",
-    "game developer",
-    "unreal engine",
-    "webgl",
 ]
-company_blacklist = [
-    "Anthropic",
-]
+# Company stoplist ships empty; operators add company names here.
+company_blacklist = []
 
 [api]
 host = "0.0.0.0"

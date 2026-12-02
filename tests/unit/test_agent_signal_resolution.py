@@ -268,17 +268,17 @@ async def test_step1_creates_new_dormant_company(
 
 @pytest.mark.asyncio
 async def test_step2_alias_match(session: AsyncSession) -> None:
-    """``Bernstein Labs announced...`` matches a company with that alias."""
+    """``Zeta Labs announced...`` matches a company with that alias."""
     existing = await _insert_company(
         session,
-        name_canonical="Bernstein",
-        domain="bernstein.io",
-        aliases=["Bernstein Labs"],
+        name_canonical="Zeta",
+        domain="zeta.example.com",
+        aliases=["Zeta Labs"],
     )
     signal = await _insert_signal(
         session,
         source_channel="hn_who_hiring",
-        raw_text="Bernstein Labs announced a new hiring round.",
+        raw_text="Zeta Labs announced a new hiring round.",
     )
     outcome = await resolve_signal(signal, session=session, plan=None)
 
