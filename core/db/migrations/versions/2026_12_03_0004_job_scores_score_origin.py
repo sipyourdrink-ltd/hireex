@@ -1,6 +1,6 @@
 """Add ``job_scores.score_origin`` where a fresh database lacks it.
 
-Revision ID: 2026_12_03_0001
+Revision ID: 2026_12_03_0004
 Revises:    2026_12_02_0001
 Create Date: 2026-12-03
 
@@ -24,7 +24,7 @@ from __future__ import annotations
 from alembic import op
 
 
-revision: str = "2026_12_03_0001"
+revision: str = "2026_12_03_0004"
 down_revision: str | None = "2026_12_02_0001"
 branch_labels = None
 depends_on = None
