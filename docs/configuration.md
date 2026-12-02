@@ -113,7 +113,6 @@ Billing is disabled by default. With `HIREEX_BILLING__PROVIDER=none` no payment 
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `TAVILY_API_KEY` | *(optional; leave blank to disable)* | Tavily web-search API key (agent tool A-13). Requires `[agent.tools].tavily_enabled=true` in settings.toml |
 | `AGENT_AUDIT_HMAC_SECRET` | *(required for the agent)* | HMAC key for the agent audit chain; no default, audit writes raise until it is set |
 
 ### Logging
@@ -143,7 +142,7 @@ Replaces the single `.hireex/config.json` file from the laptop era. Every settin
 | `dedup_cosine_threshold` | float \| null | null | /settings (semantic dedup sensitivity) |
 | `dedup_similar_threshold` | float \| null | null | /settings (string-match dedup sensitivity) |
 | `openrouter_api_key` | string \| null | null | /settings (BYOK) |
-| `tavily_api_key` | string \| null | null | /settings (for agent web search) |
+| `tavily_api_key` | string \| null | null | /settings (the only key agent web search uses; no key, no web search) |
 
 **`source_enabled` default:**
 

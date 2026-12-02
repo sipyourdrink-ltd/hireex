@@ -34,10 +34,11 @@ credit and sub-key columns on `users`, and the cost columns on `job_scores`).
 
 ## Tavily
 
-Agent web research runs on the operator's Tavily key (or the user's own key
-when set) with per-user and global daily caps held in Redis
-(`core/agents/tavily_wallet.py`, a call counter, not a money balance). Usage is
-never charged to the user. See `tavily.md`.
+Agent web research runs only on the Tavily key the user stored in their own
+settings; there is no installation-wide key (`TAVILY_API_KEY` is ignored).
+Without a user key the feature is off. Per-user and global daily call caps are
+held in Redis (`core/agents/tavily_wallet.py`, a call counter, not a money
+balance). See `tavily.md`.
 
 ## Optional subscription plans
 

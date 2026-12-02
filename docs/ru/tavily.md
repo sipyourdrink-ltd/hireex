@@ -39,7 +39,7 @@ Tavily — опциональный инструмент веб-поиска в 
 Каждое место вызова создаёт строку `audit.write("tavily.called" | "tavily.skipped", {reason})`.
 Причина пропуска — одна из:
 
-* `no_key` — ключ Tavily не найден (ни в env, ни в `user_settings.json`).
+* `no_key` — у пользователя нет своего ключа Tavily в настройках (общего ключа установки нет; `TAVILY_API_KEY` игнорируется).
 * `cost_cap` — зарезервировано для будущего ограничения по стоимости.
 * `budget_exhausted` — достигнут лимит на тик.
 * `cache_hit` — строка зонда уже есть для этой компании в окне 14 д.
@@ -66,7 +66,7 @@ AGENT_TAVILY_TICK_CALL_CAP=20
 docker compose restart api
 ```
 
-При запуске координатор выведет ровно одно событие `tavily.ready {source, key_hint}` или `tavily.unavailable {reason}` — для подтверждения, откуда взялся ключ.
+При запуске координатор выведет ровно одно событие `tavily.ready {source: "user", key_hint}` или `tavily.unavailable {reason, detail}` — для подтверждения, есть ли ключ у пользователя.
 
 ## Ожидаемые расходы при настройках по умолчанию
 
@@ -104,7 +104,8 @@ GET /agent/tools/tavily/metrics
 → {
     name: "tavily",
     status: "ready" | "not_configured",
-    source: "env" | "settings" | "pydantic" | null,
+    source: "user" | null,
+    detail: null | "Web search is off: add your own Tavily API key ...",
     flags: { tavily_enabled, boot_decomp, fire_query_augment, tick_call_cap },
     metrics: { calls, errors, tokens_out, latency_ms_p50, last_called_at }
   }
@@ -116,7 +117,7 @@ GET /agent/tools/tavily/metrics
 
 Инструмент всегда можно безопасно отключить:
 
-* Уберите `TAVILY_API_KEY` из `.env` и `user_settings` — каждое место вызова выдаст `tavily.skipped {reason: "no_key"}` и вернётся к ветке без Tavily.
+* Удалите ключ пользователя из его настроек — каждое место вызова выдаст `tavily.skipped {reason: "no_key"}` и вернётся к ветке без Tavily.
 * Задайте `AGENT_TAVILY_BOOT_DECOMP=false` / `AGENT_TAVILY_FIRE_QUERY_AUGMENT=false`, чтобы выключить только новые места вызова, не затрагивая Path C / Path D.
 * Задайте `AGENT_TAVILY_TICK_CALL_CAP=0`, чтобы отклонять все вызовы Tavily на уровне бюджета тика, сохранив при этом возможность инициализации адаптера (полезно для постепенного отката).
 

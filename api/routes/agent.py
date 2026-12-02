@@ -1080,7 +1080,10 @@ async def logs_stream_for_run(
 
 
 @router.get("/tools/tavily/metrics")
-async def tavily_tool_metrics(request: Request) -> dict[str, Any]:
+async def tavily_tool_metrics(
+    request: Request,
+    user: CurrentUserDep,
+) -> dict[str, Any]:
     """Return the current Tavily tool-metrics hash + config snapshot.
 
     Shape::
@@ -1088,7 +1091,8 @@ async def tavily_tool_metrics(request: Request) -> dict[str, Any]:
         {
           "name": "tavily",
           "status": "ready" | "not_configured",
-          "source": "env" | "settings" | "pydantic" | null,
+          "source": "user" | null,
+          "detail": null | "Web search is off: add your own Tavily ...",
           "flags": {
             "tavily_enabled": true,
             "boot_decomp": false,
@@ -1104,20 +1108,20 @@ async def tavily_tool_metrics(request: Request) -> dict[str, Any]:
           }
         }
 
-    Status is ``"not_configured"`` when no Tavily key resolves —
-    matches the ticket's operator-facing acceptance text ("the tool
-    status block shows 'Tavily: not configured'"). The ``metrics``
-    object is empty when no call has landed yet.
+    Status is ``"not_configured"`` when the signed-in user has no
+    Tavily key of their own; ``detail`` then says so. There is no
+    installation-wide key. The ``metrics`` object is empty when no call
+    has landed yet.
     """
     # Lazy import — pulling ``core.agents.tool_metrics`` at module-scope
     # is safe (the module has no DB/LLM deps) but keep it deferred to
     # match the other lazy imports in this router.
-    from core.agents.config import AgentTools
+    from core.agents.config import TAVILY_NO_USER_KEY_MESSAGE, AgentTools
     from core.agents.tool_metrics import read_metrics
 
-    # Resolve the key from the live config (same path the coordinator
-    # uses). Re-resolve on every scrape so a freshly-pasted /settings
-    # key takes effect without a backend restart.
+    # Flags come from the live config; the key is the caller's own,
+    # re-resolved on every scrape so a freshly-pasted /settings key takes
+    # effect without a backend restart.
     try:
         from core.config import _default_user_id, get_settings_for_user
 
@@ -1126,13 +1130,14 @@ async def tavily_tool_metrics(request: Request) -> dict[str, Any]:
         ).agent_config.tools
     except Exception:
         tools = AgentTools()
-    resolved = tools.resolve_tavily_key_with_source()
+    resolved = tools.resolve_tavily_key_with_source(user.id)
     del request  # signature parity
     metrics = await read_metrics("tavily.search")
     return {
         "name": "tavily",
         "status": "ready" if resolved is not None else "not_configured",
         "source": resolved[1] if resolved is not None else None,
+        "detail": None if resolved is not None else TAVILY_NO_USER_KEY_MESSAGE,
         "flags": {
             "tavily_enabled": tools.tavily_enabled,
             "boot_decomp": tools.tavily_boot_decomp,

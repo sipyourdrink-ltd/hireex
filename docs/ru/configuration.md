@@ -113,7 +113,6 @@
 
 | Переменная | Default | Назначение |
 |---|---|---|
-| `TAVILY_API_KEY` | *(опц.)* | Tavily web-search (A-13). Требует `[agent.tools].tavily_enabled=true` |
 
 ### Logging
 
