@@ -32,10 +32,19 @@ import type {
 } from "@/lib/types";
 
 export function getApiBase(): string {
-  return (process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8000").replace(
-    /\/+$/,
-    "",
-  );
+  const configured = process.env.NEXT_PUBLIC_API_BASE;
+  if (configured !== undefined && configured !== "") {
+    return configured.replace(/\/+$/, "");
+  }
+  // In browser deployments (e.g. VPS behind Caddy), default to same-origin relative URLs.
+  if (
+    typeof window !== "undefined" &&
+    window.location?.origin &&
+    window.location.origin !== "null"
+  ) {
+    return "";
+  }
+  return "http://localhost:8000";
 }
 
 /**
@@ -60,8 +69,8 @@ export function getSourceAttribution(
   };
   const label = labels[key] || (source ? source : "Direct source");
   const href = postingUrl || null;
-  // Remote OK requires no `nofollow` on its link.
-  const rel = key === "remoteok" ? "noopener noreferrer" : "noopener noreferrer";
+  // Remote OK requires no `nofollow` (and benefits from referral attribution).
+  const rel = key === "remoteok" ? "noopener" : "noopener noreferrer";
   return { label, href, rel };
 }
 
@@ -418,4 +427,71 @@ export async function checkApiHealth(): Promise<{
     detail:
       "Backend API is not responding yet. Start it with `make all` or `docker compose up -d`.",
   };
+}
+
+export interface UserPreferencesData {
+  followed_companies: string[];
+  keywords: string[];
+  enabled_sources: Record<string, boolean>;
+}
+
+export async function fetchUserPreferences(): Promise<{
+  ok: boolean;
+  data?: UserPreferencesData;
+}> {
+  const res = await apiJson<UserPreferencesData>("/me/data/preferences");
+  return res.ok ? { ok: true, data: res.data } : { ok: false };
+}
+
+export async function saveUserPreferences(
+  prefs: UserPreferencesData,
+): Promise<{ ok: boolean; detail?: string }> {
+  const res = await apiJson<UserPreferencesData>("/me/data/preferences", {
+    method: "PUT",
+    body: JSON.stringify(prefs),
+  });
+  return res.ok ? { ok: true } : { ok: false, detail: res.detail };
+}
+
+export async function postFitFeedback(
+  postingId: number,
+  roleTitle: string,
+  note: string,
+): Promise<{ ok: boolean; detail?: string }> {
+  const res = await apiJson<{ saved: boolean }>("/me/data/feedback", {
+    method: "POST",
+    body: JSON.stringify({
+      posting_id: postingId,
+      role_title: roleTitle,
+      note,
+    }),
+  });
+  return res.ok ? { ok: true } : { ok: false, detail: res.detail };
+}
+
+export async function exportAllUserData(): Promise<
+  | { ok: true; data: Record<string, unknown> }
+  | { ok: false; detail: string }
+> {
+  const res = await apiJson<Record<string, unknown>>("/me/data/export");
+  if (res.ok) {
+    return { ok: true, data: res.data };
+  }
+  return { ok: false, detail: res.detail };
+}
+
+export async function deleteAllUserData(
+  confirm: string,
+): Promise<{ ok: boolean; detail?: string; deleted_counts?: Record<string, number> }> {
+  const res = await apiJson<{
+    deleted: boolean;
+    deleted_counts?: Record<string, number>;
+  }>("/me/data", {
+    method: "DELETE",
+    body: JSON.stringify({ confirm }),
+  });
+  if (res.ok) {
+    return { ok: true, deleted_counts: res.data.deleted_counts };
+  }
+  return { ok: false, detail: res.detail };
 }

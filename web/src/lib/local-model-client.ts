@@ -39,11 +39,21 @@ export interface LocalModelClientOptions {
 const STORAGE_KEY = "hireex.local_model.config.v1";
 
 function resolveApiBase(options?: LocalModelClientOptions): string {
-  return (
-    options?.apiBase ??
-    process.env.NEXT_PUBLIC_API_BASE ??
-    "http://localhost:8000"
-  ).replace(/\/+$/, "");
+  if (options?.apiBase !== undefined) {
+    return options.apiBase.replace(/\/+$/, "");
+  }
+  const configured = process.env.NEXT_PUBLIC_API_BASE;
+  if (configured !== undefined && configured !== "") {
+    return configured.replace(/\/+$/, "");
+  }
+  if (
+    typeof window !== "undefined" &&
+    window.location?.origin &&
+    window.location.origin !== "null"
+  ) {
+    return "";
+  }
+  return "http://localhost:8000";
 }
 
 function coerceLlmMode(raw: unknown): LlmMode {

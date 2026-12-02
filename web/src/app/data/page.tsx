@@ -6,6 +6,8 @@ import { Download, Shield, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   Table,
   TableBody,
@@ -14,7 +16,12 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { fetchDiscoveryAttempts, fetchProfile } from "@/lib/api-client";
+import {
+  deleteAllUserData,
+  exportAllUserData,
+  fetchDiscoveryAttempts,
+  fetchProfile,
+} from "@/lib/api-client";
 import { SAMPLE_SOURCES } from "@/lib/sample-data";
 import { useWorkspace } from "@/lib/workspace-context";
 
@@ -24,17 +31,17 @@ export default function DataPrivacyPage() {
     followedCompanies,
     keywords,
     jobOverrides,
-    replaceJobOverrides,
     localModel,
     aiKeyConfigured,
     tavilyOptedIn,
     tavilyKeyConfigured,
     clearAllLocalData,
-    showUndo,
   } = useWorkspace();
 
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [exportPreview, setExportPreview] = useState<string | null>(null);
+  const [deleteConfirm, setDeleteConfirm] = useState("");
+  const [deleting, setDeleting] = useState(false);
 
   const activeBoards = SAMPLE_SOURCES.filter(
     (s) => enabledSources[s.name],
@@ -76,20 +83,35 @@ export default function DataPrivacyPage() {
   ];
 
   const handleExport = async () => {
-    const [profileRes, attemptsRes] = await Promise.all([
-      fetchProfile(),
-      fetchDiscoveryAttempts({ limit: 50, offset: 0 }),
-    ]);
-    const bundle = {
-      exported_at: new Date().toISOString(),
-      product: "Hireex",
-      profile: profileRes.profile,
-      followed_companies: followedCompanies,
-      keywords,
-      enabled_sources: enabledSources,
-      application_tracking: jobOverrides,
-      discovery_attempts: attemptsRes.items,
-    };
+    const serverExport = await exportAllUserData();
+    let bundle: Record<string, unknown>;
+    if (serverExport.ok) {
+      bundle = {
+        ...serverExport.data,
+        browser_workspace: {
+          followed_companies: followedCompanies,
+          keywords,
+          enabled_sources: enabledSources,
+          application_tracking: jobOverrides,
+        },
+      };
+    } else {
+      const [profileRes, attemptsRes] = await Promise.all([
+        fetchProfile(),
+        fetchDiscoveryAttempts({ limit: 50, offset: 0 }),
+      ]);
+      bundle = {
+        exported_at: new Date().toISOString(),
+        product: "Hireex",
+        is_sample_fallback: true,
+        profile: profileRes.profile,
+        followed_companies: followedCompanies,
+        keywords,
+        enabled_sources: enabledSources,
+        application_tracking: jobOverrides,
+        discovery_attempts: attemptsRes.items,
+      };
+    }
     const json = JSON.stringify(bundle, null, 2);
     setExportPreview(json);
 
@@ -104,17 +126,29 @@ export default function DataPrivacyPage() {
     } catch {
       // jsdom / restricted environments still see the preview below.
     }
-    setStatusMessage("Export generated with your profile, tracking notes, and discovery history.");
+    setStatusMessage(
+      serverExport.ok
+        ? "Full server and workspace export generated (profile, CV, settings, discovery attempts, job actions, alerts, and posting fields)."
+        : "Backend API is offline; exported this browser's local workspace and sample data.",
+    );
   };
 
-  const handleDeleteAll = () => {
-    const prevOverrides = { ...jobOverrides };
+  const handleDeleteAll = async () => {
+    if (deleteConfirm.trim() !== "DELETE") {
+      setStatusMessage('Type "DELETE" in the confirmation box to delete all your data.');
+      return;
+    }
+    setDeleting(true);
+    const res = await deleteAllUserData("DELETE");
     clearAllLocalData();
     setExportPreview(null);
-    setStatusMessage("All local workspace data and saved notes have been cleared.");
-    showUndo("Cleared your local Hireex workspace data.", () => {
-      replaceJobOverrides(prevOverrides);
-    });
+    setDeleteConfirm("");
+    setDeleting(false);
+    setStatusMessage(
+      res.ok
+        ? "All server data (profile, CV, settings, keys, discovery attempts, job actions, alerts, and posting fields) and local browser data have been deleted."
+        : "Backend API could not be reached; cleared local browser data only. Re-run once the API is connected to erase server records.",
+    );
   };
 
   return (
@@ -205,14 +239,26 @@ export default function DataPrivacyPage() {
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
             <p className="text-muted-foreground">
-              Clears your saved profile overrides, private notes, followed
-              companies, and stored provider settings in this workspace. You can
-              undo immediately from the top bar if you clicked by mistake.
+              Permanently deletes your server-side profile, CV files, settings,
+              stored API keys, discovery attempts, job actions, notifications,
+              posting fields, and this browser&apos;s local data.
             </p>
+            <div className="space-y-1.5">
+              <Label htmlFor="delete-all-confirm">
+                Type DELETE to confirm permanent deletion
+              </Label>
+              <Input
+                id="delete-all-confirm"
+                value={deleteConfirm}
+                placeholder="DELETE"
+                onChange={(e) => setDeleteConfirm(e.target.value)}
+              />
+            </div>
             <Button
               type="button"
               variant="outline"
               size="sm"
+              disabled={deleting || deleteConfirm.trim() !== "DELETE"}
               onClick={handleDeleteAll}
             >
               <Trash2 className="mr-1.5 h-4 w-4" aria-hidden={true} />

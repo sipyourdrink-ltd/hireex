@@ -54,6 +54,7 @@ from api.routes import (
     stats,
     triage,
     unsubscribe,
+    user_data,
     webhooks_resend,
 )
 from api.routes.admin import build_admin_router
@@ -485,6 +486,8 @@ def create_app() -> FastAPI:
     app.include_router(billing.router, dependencies=auth_dep)
     # MT-25: ``/me/match_index`` — rolling Match Index for the current user.
     app.include_router(me_match_index.router, dependencies=auth_dep)
+    # User data export, full deletion, preferences, and fit feedback.
+    app.include_router(user_data.router, dependencies=auth_dep)
     # MT-19: ``/admin/*`` — six tabs gated by ``require_admin``. The
     # mode-toggle + destructive endpoints add an inner
     # ``Depends(require_ultra_admin)`` per-route.

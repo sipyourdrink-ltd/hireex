@@ -26,6 +26,7 @@ import {
   getActionLabel,
   getSourceAttribution,
   postBulkJobAction,
+  postFitFeedback,
   postJobAction,
 } from "@/lib/api-client";
 import type { JobRow, UserAction } from "@/lib/types";
@@ -243,22 +244,40 @@ export default function PostingsPage() {
 
   const handleSaveNote = async () => {
     if (!selectedJob) return;
-    const action: UserAction = selectedJob.user_action ?? "next";
-    await handleSingleStatus(selectedJob, action, currentNoteDraft.trim() || null);
+    const prevSnapshot = { ...jobOverrides };
+    const cleanNote = currentNoteDraft.trim() || null;
+    updateJobOverride(selectedJob.id, {
+      user_action_reason: cleanNote,
+    });
+    if (selectedJob.user_action) {
+      await postJobAction(selectedJob.id, selectedJob.user_action, cleanNote);
+    }
+    showUndo(
+      `Saved private note for "${selectedJob.role_title}" without changing its status.`,
+      () => replaceJobOverrides(prevSnapshot),
+    );
   };
 
-  const handleDisagree = () => {
+  const handleDisagree = async () => {
     if (!selectedJob) return;
     const prevSnapshot = { ...jobOverrides };
+    const note =
+      disagreeText.trim() || "Marked as not a fit for my preferences.";
     updateJobOverride(selectedJob.id, {
       disagreed: true,
-      disagreement_note:
-        disagreeText.trim() || "Marked as not a fit for my preferences.",
+      disagreement_note: note,
     });
+    const res = await postFitFeedback(
+      selectedJob.id,
+      selectedJob.role_title,
+      note,
+    );
     setDisagreeOpen(false);
     setDisagreeText("");
     showUndo(
-      `Recorded your feedback for "${selectedJob.role_title}". Future fit explanations will account for it.`,
+      res.ok
+        ? `Saved your feedback for "${selectedJob.role_title}" to your account.`
+        : `Recorded your feedback for "${selectedJob.role_title}" locally (connect the API to sync it).`,
       () => replaceJobOverrides(prevSnapshot),
     );
   };

@@ -170,7 +170,17 @@ describe("Hireex web interface (Spec items 1-12 & UI Rules)", () => {
     );
     await user.click(screen.getByRole("button", { name: /Save feedback/i }));
     expect(
-      screen.getByText(/Recorded your feedback/i),
+      await screen.findByText(/your feedback/i),
+    ).toBeInTheDocument();
+
+    // F7-6: Saving a private note on an untracked posting must not change its status to Shortlisted.
+    await user.type(
+      screen.getByLabelText(/Private note/i),
+      "Interesting architecture team",
+    );
+    await user.click(screen.getByRole("button", { name: /Save note/i }));
+    expect(
+      await screen.findByText(/without changing its status/i),
     ).toBeInTheDocument();
   });
 
@@ -221,7 +231,7 @@ describe("Hireex web interface (Spec items 1-12 & UI Rules)", () => {
     expect(screen.getByText(/Idle/i)).toBeInTheDocument();
   });
 
-  it("Item 8: Data & Privacy exports JSON, clears local data with Undo, and lists outside services", async () => {
+  it("Item 8: Data & Privacy exports JSON, requires typed DELETE confirmation for server delete, and lists outside services", async () => {
     const user = userEvent.setup();
     renderWithWorkspace(<DataPrivacyPage />);
 
@@ -234,11 +244,18 @@ describe("Hireex web interface (Spec items 1-12 & UI Rules)", () => {
       expect(screen.getByLabelText(/Export preview/i)).toBeInTheDocument(),
     );
 
-    await user.click(screen.getByRole("button", { name: /Delete all my data/i }));
+    // Delete button stays disabled until user types DELETE.
+    const delBtn = screen.getByRole("button", { name: /Delete all my data/i });
+    expect(delBtn).toBeDisabled();
+    await user.type(
+      screen.getByLabelText(/Type DELETE to confirm/i),
+      "DELETE",
+    );
+    expect(delBtn).toBeEnabled();
+    await user.click(delBtn);
     expect(
-      screen.getByText(/Cleared your local Hireex workspace data/i),
+      await screen.findByText(/cleared local browser data|have been deleted/i),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Undo/i })).toBeInTheDocument();
   });
 
   it("Item 9: Comfort controls — theme toggle, density switch, hide fit scores, and skip link", async () => {

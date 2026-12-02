@@ -15,7 +15,9 @@ import {
   fetchDiscoveryStatus,
   fetchSettings,
   fetchSources,
+  fetchUserPreferences,
   saveSettings,
+  saveUserPreferences,
   updateDiscoverySchedule,
 } from "@/lib/api-client";
 import { SAMPLE_SOURCES } from "@/lib/sample-data";
@@ -58,7 +60,8 @@ export default function SourcesPage() {
       fetchSources(),
       fetchSettings(),
       fetchDiscoveryStatus(),
-    ]).then(([srcRes, setRes, discRes]) => {
+      fetchUserPreferences(),
+    ]).then(([srcRes, setRes, discRes, prefRes]) => {
       if (!active) return;
       setSources(srcRes.sources);
       setIsSample(srcRes.is_sample || setRes.is_sample);
@@ -72,11 +75,28 @@ export default function SourcesPage() {
       if (setRes.settings.tavily_api_key) {
         setTavilyKeyConfigured(true);
       }
+      if (prefRes.ok && prefRes.data) {
+        if (prefRes.data.followed_companies.length > 0) {
+          setFollowedCompanies(prefRes.data.followed_companies);
+        }
+        if (prefRes.data.keywords.length > 0) {
+          setKeywords(prefRes.data.keywords);
+        }
+        if (Object.keys(prefRes.data.enabled_sources).length > 0) {
+          setEnabledSources(prefRes.data.enabled_sources);
+        }
+      }
     });
     return () => {
       active = false;
     };
-  }, [setAiKeyConfigured, setTavilyKeyConfigured]);
+  }, [
+    setAiKeyConfigured,
+    setEnabledSources,
+    setFollowedCompanies,
+    setKeywords,
+    setTavilyKeyConfigured,
+  ]);
 
   const handleSaveAll = async () => {
     setSaveMessage(null);
@@ -88,12 +108,22 @@ export default function SourcesPage() {
       tavilyOptedIn && (Boolean(tavilyKey.trim()) || tavilyKeyConfigured);
     if (tavilyOptedIn && tavilyKey.trim()) {
       setTavilyKeyConfigured(true);
+    } else if (!tavilyOptedIn) {
+      setTavilyKeyConfigured(false);
+      setTavilyKey("");
     }
 
-    await updateDiscoverySchedule({
-      enabled: scheduleEnabled,
-      cadence_minutes: cadenceMinutes,
-    });
+    await Promise.all([
+      updateDiscoverySchedule({
+        enabled: scheduleEnabled,
+        cadence_minutes: cadenceMinutes,
+      }),
+      saveUserPreferences({
+        followed_companies: followedCompanies,
+        keywords,
+        enabled_sources: enabledSources,
+      }),
+    ]);
 
     const payload: SettingsPayload = {
       backend: "openrouter",
@@ -102,7 +132,8 @@ export default function SourcesPage() {
       base_url: settings?.base_url ?? "https://openrouter.ai/api/v1",
       prefilter_model: settings?.prefilter_model ?? null,
       openrouter_api_key: openRouterKey.trim() || null,
-      tavily_api_key: tavilyOptedIn ? tavilyKey.trim() || null : null,
+      // Explicitly send empty string on opt-out so backend clears the stored key (F7-7).
+      tavily_api_key: tavilyOptedIn ? tavilyKey.trim() || null : "",
       source_enabled: enabledSources,
       auto_pipeline: scheduleEnabled,
     };
@@ -110,7 +141,7 @@ export default function SourcesPage() {
     const res = await saveSettings(payload);
     setSaveMessage(
       res.ok
-        ? "Sources, schedule, and provider settings saved."
+        ? "Sources, followed companies, keywords, schedule, and provider settings saved."
         : `Saved locally in this browser. ${hasOrKey || hasTavilyKey ? "Connect the backend API to sync provider keys." : "Connect the backend API to sync settings."}`,
     );
   };
