@@ -195,12 +195,13 @@ async def test_boot_with_flag_on_fires_one_call_per_new_company(
 ) -> None:
     """``AGENT_TAVILY_BOOT_DECOMP=true`` → one augmentor call per seed company.
 
-    The test patches :func:`boot_decomposition_fresh_news` on the
+    The owning user has a stored Tavily key, the only key production
+    uses. The test patches :func:`boot_decomposition_fresh_news` on the
     augmentor module so every call is recorded without touching the
     Tavily HTTP adapter. Proves the coordinator wires through the
-    config flag + invokes the augmentor per seed company.
+    config flag + invokes the augmentor per seed company for that user.
     """
-    monkeypatch.setenv("TAVILY_API_KEY", "tvly-abc")
+    _patch_user_key(monkeypatch, "tvly-abc")
     monkeypatch.setenv("AGENT_TAVILY_BOOT_DECOMP", "true")
     import core.agents.tavily_augment as aug_mod
 
@@ -213,8 +214,9 @@ async def test_boot_with_flag_on_fires_one_call_per_new_company(
         budget: Any,
         audit: Any,
         session_factory: Any = None,
+        user_id: str | None = None,
     ) -> list[Any]:
-        calls.append({"company_domain": company_domain})
+        calls.append({"company_domain": company_domain, "user_id": user_id})
         return []
 
     monkeypatch.setattr(
@@ -237,7 +239,7 @@ async def test_boot_with_flag_on_fires_one_call_per_new_company(
         expansion_rules=[],
         negative_filters=[],
     )
-    coord, _ = _make_coord(cfg, spy)
+    coord, _ = _make_coord(cfg, spy, user_id=_USER_ID)
     monkeypatch.setattr(coord, "_boot_probe", AsyncMock(return_value=plan))
 
     await coord.boot()
@@ -245,6 +247,65 @@ async def test_boot_with_flag_on_fires_one_call_per_new_company(
     # One call per seed company — proves the coordinator iterated the plan.
     assert len(calls) == 2
     assert {c["company_domain"] for c in calls} == {"alpha.com", "beta.co"}
+    assert {c["user_id"] for c in calls} == {_USER_ID}
+    assert any(e["event"] == "tavily.ready" for e in spy.events)
+
+
+async def test_boot_with_flag_on_and_only_env_keys_fires_no_tavily_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Installation env keys alone never reach Tavily, even with the flag on.
+
+    ``TAVILY_API_KEY`` and ``AGENT_TOOLS_TAVILY_API_KEY`` are set, the
+    owning user has no stored key, and the real augmentor runs: every
+    seed company is skipped as ``no_key`` and no Tavily client is built.
+    """
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-installation-env")
+    monkeypatch.setenv("AGENT_TOOLS_TAVILY_API_KEY", "tvly-installation-tools")
+    monkeypatch.setenv("AGENT_TAVILY_BOOT_DECOMP", "true")
+    _patch_user_key(monkeypatch, None)
+    from core.agents.adapters import tavily as tavily_adapter
+
+    tavily_calls: list[Any] = []
+
+    class _SpyTavily:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            tavily_calls.append(("construct", kwargs.get("api_key")))
+
+        async def search(self, query: str, **_kwargs: Any) -> list[Any]:
+            tavily_calls.append(("search", query))
+            return []
+
+    monkeypatch.setattr(tavily_adapter, "TavilyWebSearch", _SpyTavily)
+
+    spy = _AuditSpy()
+    cfg = AgentConfig(enabled=True, tools=AgentTools())
+    assert cfg.tools.tavily_boot_decomp is True
+    plan = BootPlan(
+        seed_companies=[
+            SeedCompany(domain="alpha.example", reason="test"),
+            SeedCompany(domain="beta.example", reason="test"),
+        ],
+        seed_queries=[],
+        signal_channels=[],
+        expansion_rules=[],
+        negative_filters=[],
+    )
+    coord, _ = _make_coord(cfg, spy, user_id=_USER_ID)
+    monkeypatch.setattr(coord, "_boot_probe", AsyncMock(return_value=plan))
+
+    await coord.boot()
+
+    assert tavily_calls == []
+    skipped = [
+        e
+        for e in spy.events
+        if e["event"] == "tavily.skipped" and e["ref_ids"].get("site") == "boot_decomp"
+    ]
+    assert [e["ref_ids"]["reason"] for e in skipped] == ["no_key", "no_key"]
+    assert not any(e["event"] == "tavily.called" for e in spy.events)
+    assert not any(e["event"] == "tavily.ready" for e in spy.events)
+    assert "tvly-installation" not in repr(spy.events)
 
 
 async def test_boot_with_flag_off_never_calls_augmentor(
