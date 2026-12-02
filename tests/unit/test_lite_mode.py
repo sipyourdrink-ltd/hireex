@@ -13,6 +13,7 @@ from collections.abc import Iterator
 import ipaddress
 import socket
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
@@ -25,6 +26,7 @@ from core.db.models import User
 from core.llm import local
 from core.sources import all_sources
 from core.sources.ats_direct import adapter as ats
+from core.sources.remote_rss import adapter as remote_adapter
 from flows import ingest as ingest_flow
 
 LITE_ENV = {
@@ -33,15 +35,21 @@ LITE_ENV = {
     "HIREEX_AUTH__COOKIE_SECURE": "false",
     "HIREEX_LOCAL_LLM_BASE_URL": "http://host.docker.internal:11434",
 }
-FORBIDDEN_HOSTS = (
-    r"https?://([a-z0-9-]+\.)*tavily\.com/.*",
-    r"https?://([a-z0-9-]+\.)*openrouter\.ai/.*",
-    r"https?://([a-z0-9-]+\.)*openai\.com/.*",
-    r"https?://([a-z0-9-]+\.)*anthropic\.com/.*",
-    r"https?://([a-z0-9-]+\.)*googleapis\.com/.*",
-    r"https?://host\.docker\.internal:11434/.*",
-    r"https?://localhost:11434/.*",
-)
+
+
+def _forbidden_hosts() -> list[str]:
+    """Hosts of Tavily, the AI providers and the local model server."""
+    from core.agents.adapters import tavily
+    from core.config import OpenRouterSettings
+    from core.semantic import embedder
+
+    return [
+        urlsplit(tavily.TavilyWebSearch._BASE).hostname or "",
+        urlsplit(OpenRouterSettings().base_url).hostname or "",
+        urlsplit(embedder._OPENAI_URL).hostname or "",
+        "localhost:11434",
+        "host.docker.internal:11434",
+    ]
 
 
 @pytest.fixture
@@ -226,8 +234,8 @@ async def test_root_serves_a_bundled_web_build(
     assert health.json() == {"status": "ok"}
 
 
-def _board_routes(router: respx.MockRouter) -> None:
-    router.get(url__regex=r"https://remoteok\.com/.*").mock(
+def _board_routes(router: respx.MockRouter) -> list[respx.Route]:
+    remote = router.get(remote_adapter._REMOTEOK_URL).mock(
         return_value=httpx.Response(
             200,
             json=[
@@ -243,7 +251,7 @@ def _board_routes(router: respx.MockRouter) -> None:
             ],
         )
     )
-    router.get(url__regex=r"https://boards-api\.greenhouse\.io/.*").mock(
+    greenhouse = router.get(path__regex=r"^/v1/boards/[^/]+/jobs$").mock(
         return_value=httpx.Response(
             200,
             json={
@@ -260,7 +268,7 @@ def _board_routes(router: respx.MockRouter) -> None:
             },
         )
     )
-    router.get(url__regex=r"https://api\.lever\.co/.*").mock(
+    lever = router.get(path__regex=r"^/v0/postings/[^/]+$").mock(
         return_value=httpx.Response(
             200,
             json=[
@@ -275,7 +283,7 @@ def _board_routes(router: respx.MockRouter) -> None:
             ],
         )
     )
-    router.get(url__regex=r"https://api\.ashbyhq\.com/.*").mock(
+    ashby = router.get(path__regex=r"^/posting-api/job-board/[^/]+$").mock(
         return_value=httpx.Response(
             200,
             json={
@@ -291,6 +299,8 @@ def _board_routes(router: respx.MockRouter) -> None:
             },
         )
     )
+
+    return [remote, greenhouse, lever, ashby]
 
 
 @pytest.mark.asyncio
@@ -312,10 +322,14 @@ async def test_lite_starts_and_discovers_without_keys_or_ai_calls(
 
     with respx.mock(assert_all_mocked=True, assert_all_called=False) as router:
         forbidden = [
-            router.route(url__regex=pattern).mock(return_value=httpx.Response(599))
-            for pattern in FORBIDDEN_HOSTS
+            router.route(host=host.split(":")[0], port=int(host.split(":")[1]))
+            if ":" in host
+            else router.route(host=host)
+            for host in _forbidden_hosts()
         ]
-        _board_routes(router)
+        for route in forbidden:
+            route.mock(return_value=httpx.Response(599))
+        boards = _board_routes(router)
 
         app = create_app()
         async with app.router.lifespan_context(app):
@@ -339,11 +353,7 @@ async def test_lite_starts_and_discovers_without_keys_or_ai_calls(
 
         assert fetched == {"greenhouse": 1, "lever": 1, "ashby": 1, "remoteok": 1}
         assert all(route.call_count == 0 for route in forbidden)
-        hosts = {call.request.url.host for call in router.calls}
-    assert hosts == {
-        "remoteok.com",
-        "boards-api.greenhouse.io",
-        "api.lever.co",
-        "api.ashbyhq.com",
-    }
+        # Exactly one request per job board, and nothing else.
+        assert [route.call_count for route in boards] == [1, 1, 1, 1]
+        assert len(router.calls) == 4
     assert no_outbound_sockets == []

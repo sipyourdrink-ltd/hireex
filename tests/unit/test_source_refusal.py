@@ -14,6 +14,7 @@ import respx
 
 from core.sources.ats_direct import adapter as ats
 from core.sources.base import SourceUnavailable
+from core.sources.remote_rss import adapter as remote_adapter
 from core.sources.remote_rss.adapter import RemoteOKAdapter
 from flows import ingest as ingest_flow
 
@@ -31,7 +32,7 @@ def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize("status", [403, 429])
 async def test_remoteok_refusal_is_unavailable_without_retry(status: int) -> None:
     with respx.mock(assert_all_mocked=True, assert_all_called=False) as router:
-        route = router.get(url__regex=r"https://remoteok\.com/.*").mock(
+        route = router.get(remote_adapter._REMOTEOK_URL).mock(
             return_value=httpx.Response(status)
         )
         adapter = RemoteOKAdapter()
@@ -56,7 +57,7 @@ async def test_ats_refusal_stops_the_source(
 
     monkeypatch.setattr(ats, "load_companies_with_seed", _slugs)
     with respx.mock(assert_all_mocked=True, assert_all_called=False) as router:
-        router.get(url__regex=r"https://boards-api\.greenhouse\.io/.*").mock(
+        router.get(path__regex=r"^/v1/boards/[^/]+/jobs$").mock(
             return_value=httpx.Response(status)
         )
         adapter = ats.GreenhouseAdapter()

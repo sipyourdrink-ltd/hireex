@@ -8,11 +8,13 @@ no request body may contain a canary.
 from __future__ import annotations
 
 import json
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
 import respx
 
+from core.agents.adapters import tavily as tavily_adapter
 from core.agents.adapters.web_search import get_enabled_web_search
 from core.agents.config import AgentConfig, AgentTools
 from core.agents.tavily_augment import (
@@ -69,7 +71,7 @@ async def test_tavily_queries_never_carry_profile_text() -> None:
         tools=AgentTools(tavily_boot_decomp=True, tavily_fire_query_augment=True)
     )
     with respx.mock(assert_all_mocked=True, assert_all_called=False) as router:
-        router.post(url__regex=r"https://api\.tavily\.com/search").mock(
+        router.post(tavily_adapter.TavilyWebSearch._ENDPOINT).mock(
             return_value=httpx.Response(200, json={"results": []})
         )
         await boot_decomposition_fresh_news(
@@ -112,9 +114,9 @@ async def test_without_a_user_key_no_tavily_request_is_made(
         tools=AgentTools(tavily_boot_decomp=True, tavily_fire_query_augment=True)
     )
     with respx.mock(assert_all_mocked=True, assert_all_called=False) as router:
-        route = router.post(url__regex=r"https://api\.tavily\.com/.*").mock(
-            return_value=httpx.Response(200, json={"results": []})
-        )
+        route = router.route(
+            host=urlsplit(tavily_adapter.TavilyWebSearch._BASE).hostname
+        ).mock(return_value=httpx.Response(200, json={"results": []}))
         out = await boot_decomposition_fresh_news(
             company_domain="acme.example.com", config=cfg, budget=None, user_id=USER
         )

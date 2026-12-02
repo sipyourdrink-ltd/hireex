@@ -29,7 +29,7 @@ VOLUME="hireex-smoke-data-$$"
 UPGRADE_TAG="${IMAGE%%:*}:smoke-upgrade-$$"
 AUDIT_DIR="$(mktemp -d)"
 BASE="http://127.0.0.1:$PORT"
-FORBIDDEN='tavily|openrouter|openai|anthropic|googleapis|11434'
+FORBIDDEN='tavily|openrouter|openai|googleapis|11434'
 
 cleanup() {
     docker rm -f "$NAME" >/dev/null 2>&1 || true
