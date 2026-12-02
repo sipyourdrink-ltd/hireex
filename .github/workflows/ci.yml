@@ -198,7 +198,7 @@ jobs:
 
   # Dead code detection — PR-only to keep the cost off main pushes.
   dead-code:
-    name: Dead code (Vulture + ts-prune)
+    name: Dead code (Vulture)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     if: github.event_name == 'pull_request'

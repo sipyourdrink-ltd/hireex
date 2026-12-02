@@ -2,12 +2,13 @@
 
 Pre-MT-802 ``flows.verify_jobs.verify_jobs`` was implemented but never
 wired into ``core/maintenance/scheduler.py``, so prod had 6,590 listings
-and 0 verified rows. This adapter is the missing entry-point the
-scheduler's ``_register_jobs`` calls every 6 hours.
+and 0 verified rows. This adapter was the entry-point the scheduler's
+``_register_jobs`` called every 6 hours; that scheduler is removed
+(excluded-pending-rewrite).
 
 Why a thin adapter and not a direct call:
-  * ``with_advisory_lock`` in :mod:`core.maintenance.scheduler` resolves
-    ``spec.body(session)`` for every job. ``flows.verify_jobs.verify_jobs``
+  * ``with_advisory_lock`` in the removed ``core.maintenance.scheduler``
+    resolved ``spec.body(session)`` for every job. ``flows.verify_jobs.verify_jobs``
     accepts ``(batch_size, max_concurrent, dry_run)`` instead — it owns
     its own ``get_session()`` calls inside the per-row helpers because
     the HTTP fan-out runs concurrently and a single session per row is

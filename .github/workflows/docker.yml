@@ -1,10 +1,8 @@
 name: Build and push image
 
-# Manual-only (``workflow_dispatch``): builds the API and web images
-# and pushes them to the GitHub Container Registry of the repository
-# owner. The web image is built with local-default public URLs; a
-# deployment that serves other origins rebuilds it with its own
-# NEXT_PUBLIC_* build args.
+# Manual-only (``workflow_dispatch``): builds the API image and pushes
+# it to the GitHub Container Registry of the repository owner. The web
+# image job is removed with the web app (see the note at the end).
 on:
   workflow_dispatch:
 

@@ -93,7 +93,6 @@ _SessionStop = Literal[
 ]
 
 
-
 # excluded-pending-rewrite: the extraction cascade (core.agents.extraction)
 # is removed. This placeholder keeps the coordinator constructible; any
 # extraction call raises until a rewrite.
@@ -102,7 +101,10 @@ class ExtractionCascade:
 
     async def extract(self, *_args: Any, **_kwargs: Any) -> Any:
         """Raise: extraction is excluded pending a rewrite."""
-        raise NotImplementedError("excluded-pending-rewrite: extraction cascade removed")
+        raise NotImplementedError(
+            "excluded-pending-rewrite: extraction cascade removed"
+        )
+
 
 class AgentDisabledError(RuntimeError):
     """Raised when ``[agent].enabled = false`` and a ``run_*`` is requested."""

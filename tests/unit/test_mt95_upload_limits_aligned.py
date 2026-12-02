@@ -19,4 +19,3 @@ from api.routes import auto_profile, onboarding
 def test_classify_archetype_per_file_cap_matches_auto_profile() -> None:
     """The ``/onboarding/classify_archetype`` cap must equal ``auto_profile``."""
     assert onboarding._MAX_BYTES_PER_FILE == auto_profile.MAX_BYTES_PER_FILE
-

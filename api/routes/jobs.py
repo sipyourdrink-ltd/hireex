@@ -51,7 +51,6 @@ _WORK_TYPE_WHITELIST: frozenset[str] = frozenset(
 # MT-608: ``q`` substring filter cap. Long ILIKE patterns don't help
 # (operators never paste a 10 KB blob) and an unbounded text field
 # would amplify the seq-scan cost on ``role_title`` / ``company_title``.
-# Mirrors ``api/routes/agent.py:_Q_MAX_LENGTH``.
 _Q_MAX_LENGTH: int = 128
 
 
@@ -63,7 +62,7 @@ def _ilike_escape(term: str) -> str:
     any char match" — surfacing the wrong rows and amplifying the
     seq-scan cost into a CPU-bound DoS on long ``_``/``%`` strings.
     The wrapping ``%...%`` that makes the filter a substring search is
-    added by the caller. Mirrors ``api/routes/agent.py:_ilike_escape``.
+    added by the caller.
     """
     return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 

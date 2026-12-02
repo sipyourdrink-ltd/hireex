@@ -1,7 +1,8 @@
 """Sentry/Glitchtip SDK init (MT-191).
 
-A single ``init_sentry()`` call wired from ``api.main.create_app`` and
-``core.runners.run_worker``. The SDK uses Sentry's wire format which
+A single ``init_sentry()`` call wired from ``api.main.create_app`` (the
+RQ worker entry point that also called it is removed,
+excluded-pending-rewrite). The SDK uses Sentry's wire format which
 Glitchtip mirrors verbatim — operators can swap a SaaS Sentry DSN for a
 self-hosted Glitchtip DSN without touching code.
 

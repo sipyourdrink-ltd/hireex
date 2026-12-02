@@ -1,10 +1,9 @@
-# HireEx full stack — db + redis + api + web.
+# HireEx full stack — db + redis + auth + api + db-backup.
 #
 # One-command bootstrap: `./scripts/run_all.sh` (or `make all`).
 # For dev-mode (hot reload) the legacy split still works:
 #   scripts/dev_up.sh   # db + redis only
 #   scripts/run_back.sh # uvicorn on host
-#   scripts/run_front.sh
 #
 # Volume names (`db_data`, `redis_data`) are unchanged so existing data under
 # the compose-prefixed volumes (e.g. `rebirth_db_data`) keeps resolving.
@@ -187,18 +186,7 @@ services:
     logging: *default-logging
 
   # --------------------------------------------------------------------------
-  # api-worker — RQ worker for the per-user agent lifecycle (MT-11).
-  #
-  # Reuses the api image so a single ``docker compose build`` rebuilds
-  # both surfaces. The worker listens on queue ``hireex-ops`` in Redis
-  # DB-3 (DB-0 stays the cache); jobs are enqueued exclusively through
-  # ``core/runners/dispatch.dispatch`` against the curated registry in
-  # ``core/runners/job_registry.JOBS``.
-  #
-  # Single replica on the OVH VPS to start. RQ scales horizontally
-  # naturally (add replicas; the queue fan-outs across workers); the
-  # decision to lift past one replica lives in the ticket's "Out of
-  # scope" — revisit when concurrent active users > 50.
+  # api-worker — former RQ worker for the per-user agent lifecycle (MT-11).
   # --------------------------------------------------------------------------
   # excluded-pending-rewrite: the RQ worker entry point
   # (core.runners.run_worker) and the maintenance scheduler are removed;

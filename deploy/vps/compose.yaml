@@ -7,8 +7,9 @@
 #
 # Topology
 #   Network: deploy_hireex (external; Caddy is also attached to it). The
-#   shared homepage Caddy reverse-proxies app.example.com → web:3000 and
-#   api.example.com → api:8000. No service in this stack publishes a public
+#   shared homepage Caddy reverse-proxies api.example.com → api:8000; the
+#   app.example.com → web:3000 route has no upstream since the web app is
+#   removed (excluded-pending-rewrite). No service in this stack publishes a public
 #   port; Caddy is the only edge.
 #
 # Image tag strategy (MT-645)
@@ -24,10 +25,12 @@
 #
 # Memory budget (MT-644)
 #
-# This stack declares (sum ≈ 3.51 GiB):
-#   db 1g | redis 256m | auth 128m | api 1g | api-worker 512m
-#   web 512m | db-backup 128m  (pre-MT-643 was 64m; raised to fit
-#                                gpg + gzip working set, MT-644)
+# This stack declares (sum ≈ 2.5 GiB):
+#   db 1g | redis 256m | auth 128m | api 1g
+#   db-backup 128m  (pre-MT-643 was 64m; raised to fit
+#                    gpg + gzip working set, MT-644)
+# The removed api-worker and web services (512m each) are commented out
+# below (excluded-pending-rewrite).
 #
 # But the VPS also runs the SHARED HOMEPAGE STACK off the homepage
 # repo's compose, plus the OS / kernel overhead. Real-world ceiling:
@@ -38,11 +41,9 @@
 #   transient pg_dump + gzip + gpg peak (every 600 s): adds ≈ 100 MB
 #   redis BGREWRITEAOF fork (transient 2x of resident): adds up to 192 MB
 #
-# 8 GiB total - 3.5 GiB declared - 1.0 GiB cross-repo - 0.8 GiB OS =
-#   ≈ 2.7 GiB headroom, NOT 4.5 GiB. The OOM-killer picks the largest
-# cgroup (api or api-worker) when transients align; api-worker
-# enables MALLOC_ARENA_MAX=2 below to cut glibc per-thread arena
-# bloat under retry storms (MT-644). vps-bootstrap.md adds 2 GiB of
+# 8 GiB total - 2.5 GiB declared - 1.0 GiB cross-repo - 0.8 GiB OS =
+#   ≈ 3.7 GiB headroom, NOT 5.5 GiB. The OOM-killer picks the largest
+# cgroup (api) when transients align. vps-bootstrap.md adds 2 GiB of
 # swap on VPS-1 as the soft brake.
 #
 # Post-deploy migration step
@@ -132,10 +133,6 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    # NOTE: auth must NOT depend on web — that would create the cycle
-    # api → auth → web → api (web depends on api, api depends on auth).
-    # GoTrue fetches templates lazily at email-send time, not at startup,
-    # so a 5–10 s window where auth is up before web is acceptable.
     environment:
       GOTRUE_API_HOST: "0.0.0.0"
       GOTRUE_API_PORT: "9999"
@@ -217,8 +214,7 @@ services:
       # container serves Next.js static assets out of ``web/public/``,
       # so dropping the templates under ``web/public/email-templates/``
       # makes them reachable at ``http://web:3000/email-templates/*``
-      # from inside the deploy network. ``depends_on.web`` (above) makes
-      # auth wait for web's healthcheck so a cold deploy doesn't race.
+      # from inside the deploy network.
       # MT-369 will add locale-aware paths (en/he/ru); for v1 we ship
       # English only — GoTrue has no native ``Accept-Language`` plumb.
       # excluded-pending-rewrite: the templates were served by the removed
@@ -296,7 +292,8 @@ services:
       # on the live DB and update HIREEX_DATABASE__URL in the GH secret /
       # /srv/hireex/deploy/.env before deploying this compose revision.
       HIREEX_DATABASE__URL: postgresql+asyncpg://app_user_login:${APP_USER_LOGIN_PASSWORD}@db:5432/${POSTGRES_DB}
-      # MT-24: alembic + maintenance scheduler use the privileged DSN.
+      # MT-24: alembic uses the privileged DSN (the maintenance scheduler
+      # that also used it is removed: excluded-pending-rewrite).
       # supabase/postgres ships postgres as a *non-superuser* — `CREATE
       # ROLE` etc lives on supabase_admin (superuser, same password as
       # POSTGRES_PASSWORD per the supabase image's init script).

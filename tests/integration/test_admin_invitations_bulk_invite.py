@@ -24,6 +24,7 @@ from uuid import uuid4
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import httpx
+import pytest
 import respx
 
 from api.dependencies import get_db
@@ -39,6 +40,10 @@ from core.db.models import User
 from tests.integration.test_admin_invitations_invite import (
     _InviteFakeSession,
 )
+
+# excluded-pending-rewrite: the email catalogs are removed; these tests run
+# the mail paths on the raw-key fallback of ``core.i18n.t``.
+pytestmark = pytest.mark.usefixtures("i18n_raw_key_fallback")
 
 # ---------------------------------------------------------------------------
 # App fixture

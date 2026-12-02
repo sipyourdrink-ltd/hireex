@@ -23,6 +23,7 @@ from uuid import uuid4
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import httpx
+import pytest
 import respx
 
 from api.dependencies import get_db
@@ -31,6 +32,10 @@ from api.deps.auth import get_current_user, require_admin
 from api.routes.admin import build_admin_router
 from core.config import Settings, get_settings
 from core.db.models import User
+
+# excluded-pending-rewrite: the email catalogs are removed; these tests run
+# the mail paths on the raw-key fallback of ``core.i18n.t``.
+pytestmark = pytest.mark.usefixtures("i18n_raw_key_fallback")
 
 # ---------------------------------------------------------------------------
 # Fake session — minimal shim covering the SQL the invite route fires.

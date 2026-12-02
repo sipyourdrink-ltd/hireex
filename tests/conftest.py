@@ -58,6 +58,18 @@ def _agent_audit_secret(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("AGENT_AUDIT_HMAC_SECRET", "test-only-agent-audit-secret")
 
 
+@pytest.fixture
+def i18n_raw_key_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let ``core.i18n.t`` return the raw key for a missing catalog entry.
+
+    excluded-pending-rewrite: the email catalogs were removed with the web
+    app, so every lookup misses. Under pytest a missing key raises; modules
+    that exercise mail-sending paths opt in to the production fallback
+    explicitly with this fixture.
+    """
+    monkeypatch.setenv("HIREEX_I18N_STRICT", "0")
+
+
 def _enable_billing(monkeypatch: pytest.MonkeyPatch, provider: str) -> None:
     """Switch ``HIREEX_BILLING__PROVIDER`` on for one test (default is ``none``)."""
     from core.billing.processors import registry

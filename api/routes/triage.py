@@ -36,11 +36,10 @@ Two endpoints power the user-visible pipeline-health pill on ``/today``:
   Plus 5/day, Pro unlimited. Over-cap returns 429 with
   ``Retry-After`` set to seconds-until-UTC-midnight.
 
-The actual job body is :func:`core.runners.agent_runner.run_user_tick`
-— the curated ``agent.run_user_tick`` registry name. That is
-already the per-user discovery loop (search → ingest → score) and
-is idempotent: a second concurrent click while the first is still
-running short-circuits to the existing run.
+excluded-pending-rewrite: the job runner that executed the
+``agent.run_user_tick`` job is removed, so the route answers 503
+before it touches the daily quota until a rewrite restores an
+enqueue path.
 """
 
 from __future__ import annotations
@@ -67,8 +66,12 @@ router = APIRouter(prefix="/triage", tags=["triage"])
 
 
 # excluded-pending-rewrite: the run dispatcher is removed. These stubs
-# keep the refresh handler importable; every refresh answers 503 until a
+# keep the refresh handler importable; while ``_DISPATCH_AVAILABLE`` is
+# False every refresh answers 503 before the quota is consumed, until a
 # rewrite provides a new enqueue path.
+_DISPATCH_AVAILABLE: bool = False
+
+
 class DispatchError(NotImplementedError):
     """Raised by the stub dispatcher below."""
 
@@ -91,9 +94,8 @@ _REFRESH_CAPS: dict[str, int | None] = {
     "pro": None,  # unlimited
 }
 
-# Job name routed to the worker. ``agent.run_user_tick`` is the
-# curated per-user discovery+ingest loop (see
-# :mod:`core.runners.agent_runner`).
+# Job name routed to the worker: the per-user discovery+ingest loop
+# (excluded-pending-rewrite: no runner executes it in this tree).
 _REFRESH_JOB_NAME: str = "agent.run_user_tick"
 
 
@@ -406,12 +408,19 @@ async def refresh(
     returns 429 with ``Retry-After`` (seconds until UTC midnight)
     so the pill can show a "try again tomorrow" hint.
 
-    The job body is :func:`core.runners.agent_runner.run_user_tick`
-    — the per-user discovery loop. It is registered as
-    ``agent.run_user_tick`` in :mod:`core.runners.job_registry`,
-    and dispatch is idempotent: a second click while the first run
-    is still queued/running short-circuits to the existing run id.
+    excluded-pending-rewrite: while no dispatcher is available the
+    route returns 503 before the quota check, so a refresh that
+    cannot run does not spend the caller's daily budget.
     """
+    if not _DISPATCH_AVAILABLE:
+        logger.error(
+            "triage.refresh_unavailable user=%s",
+            user.id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="refresh enqueue failed",
+        )
     plan = (user.plan or "free").lower()
     cap = _REFRESH_CAPS.get(plan, _REFRESH_CAPS["free"])
     now = datetime.now(UTC)

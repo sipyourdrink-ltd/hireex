@@ -1,4 +1,4 @@
-# Dependabot config — three ecosystems live in this repo.
+# Dependabot config — two ecosystems live in this repo.
 #
 # 2026-08-15: version updates are OFF. `open-pull-requests-limit: 0` is
 # the documented way to stop them per ecosystem, and it keeps the rest
@@ -12,7 +12,7 @@
 # service is worse than a stale lockfile. Security advisories are
 # unaffected: Dependabot alerts are a repo setting, not this file.
 #
-# To restore: set the three limits back to 5.
+# To restore: set the two limits back to 5.
 #
 # Auto-merge for patch + minor flows through .github/workflows/dependabot-auto-merge.yml.
 version: 2

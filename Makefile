@@ -62,8 +62,8 @@ dev: ## Bring up the dev stack (Postgres + Redis) and run Alembic migrations
 	@printf "$(BLUE)Bringing up HireEx dev stack...$(RESET)\n"
 	bash scripts/dev_up.sh
 
-all: ## Full stack (db + redis + api + web) in one command
-	@printf "$(BLUE)Bringing up full HireEx stack (db + redis + api + web)...$(RESET)\n"
+all: ## Full stack (db + redis + auth + api + db-backup) in one command
+	@printf "$(BLUE)Bringing up full HireEx stack (db + redis + auth + api + db-backup)...$(RESET)\n"
 	bash scripts/run_all.sh
 
 back: ## Terminal 1: backend — docker stack + alembic + FastAPI (reload) on :8000

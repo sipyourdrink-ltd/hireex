@@ -38,6 +38,7 @@ async def with_advisory_lock(*_args: Any, **_kwargs: Any) -> Any:
     """Stub for the removed advisory-lock wrapper (excluded-pending-rewrite)."""
     raise NotImplementedError("excluded-pending-rewrite: maintenance scheduler removed")
 
+
 log = logging.getLogger("core.maintenance.run")
 
 

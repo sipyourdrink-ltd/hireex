@@ -7,9 +7,9 @@ re-querying every ``agent_*`` table.
 
 Single-tenant in v1 (``user_id=None`` is the production default — see
 the docstring on :func:`core.agents.health.capture_health_snapshot`).
-The advisory-lock pattern lives in the scheduler glue
-(:mod:`core.maintenance.scheduler`), so this module is just the SQL
-caller.
+The advisory-lock pattern lived in the removed scheduler glue
+(``core.maintenance.scheduler``, excluded-pending-rewrite), so this
+module is just the SQL caller.
 """
 
 from __future__ import annotations

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Any, Final
 
@@ -33,8 +34,9 @@ DEFAULT_LOCALE: Final[str] = "en"
 # `<repo>/core/i18n/messages.py` and `<repo>/web/messages/<lang>/...`,
 # so two `parent` calls land on the repo root.
 # excluded-pending-rewrite: ``web/`` is removed, so these catalogs are
-# missing and ``t()`` falls back to the raw key until a rewrite restores
-# the backend email copy.
+# missing until a rewrite restores the backend email copy. Until then
+# ``t()`` logs every lookup at ERROR and returns the raw key; under tests
+# it raises :class:`MissingMessageError` instead (see ``_strict_lookups``).
 _REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[2]
 _MESSAGES_ROOT: Final[Path] = _REPO_ROOT / "web" / "messages"
 
@@ -43,6 +45,24 @@ _MESSAGES_ROOT: Final[Path] = _REPO_ROOT / "web" / "messages"
 _BACKEND_NAMESPACES: Final[tuple[str, ...]] = ("email",)
 
 _CATALOG: dict[str, dict[str, Any]] = {}
+
+# ``1``/``true`` forces a missing key to raise; ``0``/``false`` forces the
+# logged raw-key fallback. Unset: raise only while pytest runs a test.
+_STRICT_ENV: Final[str] = "HIREEX_I18N_STRICT"
+
+
+class MissingMessageError(LookupError):
+    """Raised by :func:`t` for a missing key when lookups are strict."""
+
+
+def _strict_lookups() -> bool:
+    """Return whether a missing key must raise instead of falling back."""
+    raw = os.environ.get(_STRICT_ENV, "").strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return "PYTEST_CURRENT_TEST" in os.environ
 
 
 def _load_catalog() -> dict[str, dict[str, Any]]:
@@ -124,9 +144,13 @@ def t(lang: str, key: str, **vars: Any) -> str:
 
     Returns:
         The localised string, or the English fallback, or the key itself
-        as a last resort. ``str.format`` is wrapped so a malformed
-        placeholder does not bubble up — we log and return the raw
-        template instead.
+        as a last resort (logged at ERROR). ``str.format`` is wrapped so
+        a malformed placeholder does not bubble up — we log and return
+        the raw template instead.
+
+    Raises:
+        MissingMessageError: The key is in no catalog and lookups are
+            strict (under pytest, or ``HIREEX_I18N_STRICT=1``).
     """
     locale = lang if lang in SUPPORTED_LOCALES else DEFAULT_LOCALE
     template = _CATALOG.get(locale, {}).get(key)
@@ -134,7 +158,9 @@ def t(lang: str, key: str, **vars: Any) -> str:
         # Fallback to English so an untranslated key still ships text.
         template = _CATALOG.get(DEFAULT_LOCALE, {}).get(key)
     if template is None:
-        log.warning("i18n key missing: %s", key)
+        if _strict_lookups():
+            raise MissingMessageError(f"i18n key missing: {key}")
+        log.error("i18n key missing: %s", key)
         return key
     if not vars:
         return str(template)

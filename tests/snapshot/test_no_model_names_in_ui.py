@@ -37,10 +37,11 @@ _MODEL_TOKENS = (
     "openai",
 )
 
-# Source roots the snapshot scans. The frontend live-text bundle
-# (`web/src`), the locale catalogs, the Python profile templates, and
-# the prompt files. Adding a new user-visible surface here is the
-# expected place to extend the snapshot's reach.
+# Source roots the snapshot scans: the Python profile templates. The
+# frontend live-text bundle and the locale catalogs it also scanned were
+# removed with the web app (excluded-pending-rewrite). Adding a new
+# user-visible surface here is the expected place to extend the
+# snapshot's reach.
 _SCAN_ROOTS = (REPO_ROOT / "core" / "profile",)
 
 # Files allowed to contain the brand tokens — these are plumbing or
