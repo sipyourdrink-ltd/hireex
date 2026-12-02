@@ -325,71 +325,52 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  # MT-11 + MT-13 — RQ worker for per-user agent jobs and APScheduler boot.
-  # excluded-pending-rewrite: the RQ worker entry point
-  # (core.runners.run_worker) and the maintenance scheduler are removed;
-  # the service stays commented out until a rewrite.
-  # api-worker:
-  #   image: ghcr.io/${IMAGE_REGISTRY:-sipyourdrink-ltd}/hireex-api:${IMAGE_TAG:?MT-645 IMAGE_TAG is unset; refusing to fall back to the moving latest tag - set sha-<short> via deploy.yml or .env}
-  #   container_name: hireex-api-worker
-  #   <<: *restart_policy
-  #   mem_limit: 512m
-  #   depends_on:
-  #     api:
-  #       condition: service_healthy
-  #     redis:
-  #       condition: service_healthy
-  #   env_file:
-  #     - path: ./.env
-  #       required: true
-  #   environment:
-  #     # MT-26: worker also connects via the RLS-aware role.
-  #     HIREEX_DATABASE__URL: postgresql+asyncpg://app_user_login:${APP_USER_LOGIN_PASSWORD}@db:5432/${POSTGRES_DB}
-  #     # MT-151: maintenance scheduler MUST connect as a BYPASSRLS role,
-  #     # otherwise retention / cost-canary / monthly-credit / etc. all see
-  #     # zero rows under the RLS-gated runtime DSN. Mirror the api block.
-  #     HIREEX_DATABASE__MAINTENANCE_URL: postgresql+asyncpg://supabase_admin:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
-  #     REDIS_URL: redis://redis:6379/0
-  #     HIREEX_REDIS__URL: redis://redis:6379/0
-  #     HIREEX_AUTH__JWT_SECRET: ${GOTRUE_JWT_SECRET}
-  #     # MT-644: cap glibc malloc to a single arena per worker. Default
-  #     # is ``8 * cpu_count`` arenas, each pre-reserving ~64 MB of vmem
-  #     # under fragmentation; the resulting working set on api-worker
-  #     # under a retry storm (multiple httpx clients held during a
-  #     # fallback chain) routinely punches through the 512 m mem_limit
-  #     # and the OOM-killer cycles the container. Setting
-  #     # ``MALLOC_ARENA_MAX=2`` constrains the glibc allocator to two
-  #     # arenas (1 + a thread overflow) which fits the actual concurrent
-  #     # demand of an asyncio + RQ + APScheduler combo and keeps RSS
-  #     # within the cgroup cap.
-  #     MALLOC_ARENA_MAX: "2"
-  #   command: ["uv", "run", "python", "-m", "core.runners.run_worker"]
-  #   networks: [deploy_hireex]
-  #   logging:
-  #     driver: json-file
-  #     options:
-  #       max-size: "10m"
-  #       max-file: "3"
+  # Discovery-agent background worker and maintenance scheduler.
+  api-worker:
+    image: ghcr.io/${IMAGE_REGISTRY:-sipyourdrink-ltd}/hireex-api:${IMAGE_TAG:?MT-645 IMAGE_TAG is unset; refusing to fall back to the moving latest tag - set sha-<short> via deploy.yml or .env}
+    container_name: hireex-api-worker
+    <<: *restart_policy
+    mem_limit: 512m
+    depends_on:
+      api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - path: ./.env
+        required: true
+    environment:
+      HIREEX_DATABASE__URL: postgresql+asyncpg://app_user_login:${APP_USER_LOGIN_PASSWORD}@db:5432/${POSTGRES_DB}
+      HIREEX_DATABASE__MAINTENANCE_URL: postgresql+asyncpg://supabase_admin:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      REDIS_URL: redis://redis:6379/0
+      HIREEX_REDIS__URL: redis://redis:6379/0
+      HIREEX_AUTH__JWT_SECRET: ${GOTRUE_JWT_SECRET}
+      MALLOC_ARENA_MAX: "2"
+    command: ["uv", "run", "python", "-m", "core.discovery.worker"]
+    networks: [deploy_hireex]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
-  # excluded-pending-rewrite: the web app (web/) is removed; this service
-  # stays commented out until a rewrite.
-  # web:
-  #   image: ghcr.io/${IMAGE_REGISTRY:-sipyourdrink-ltd}/hireex-web:${IMAGE_TAG:?MT-645 IMAGE_TAG is unset; refusing to fall back to the moving latest tag - set sha-<short> via deploy.yml or .env}
-  #   container_name: hireex-web
-  #   <<: *restart_policy
-  #   mem_limit: 512m
-  #   depends_on:
-  #     api:
-  #       condition: service_healthy
-  #   environment:
-  #     NODE_ENV: production
-  #     HOSTNAME: 0.0.0.0
-  #     PORT: "3000"
-  #   networks:
-  #     deploy_hireex:
-  #       aliases: [web]
-  #   healthcheck:
-  #     test: ["CMD-SHELL", "wget -qO- http://localhost:3000/ >/dev/null 2>&1 || exit 1"]
+  web:
+    image: ghcr.io/${IMAGE_REGISTRY:-sipyourdrink-ltd}/hireex-web:${IMAGE_TAG:?MT-645 IMAGE_TAG is unset; refusing to fall back to the moving latest tag - set sha-<short> via deploy.yml or .env}
+    container_name: hireex-web
+    <<: *restart_policy
+    mem_limit: 512m
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: "3000"
+    networks:
+      deploy_hireex:
+        aliases: [web]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/status >/dev/null 2>&1 || exit 1"]
   #     # Faster checks so docker compose up --wait sees "Healthy" within
   #     # the deploy.yml --wait-timeout 180 budget. Next.js standalone
   #     # cold-starts in ~5–10 s, so 5 s start_period + 5 s interval +

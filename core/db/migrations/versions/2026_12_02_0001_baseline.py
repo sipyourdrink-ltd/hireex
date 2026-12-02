@@ -20,8 +20,11 @@ What this revision creates
   member of ``app_user``; runtime DSN). ``app_user_login`` keeps the
   BYPASSRLS attribute the previous history gave it for the score worker.
   No passwords are set; the operator sets them.
-* 37 tables: every table in ``SQLModel.metadata`` (``core/db/models.py``)
-  plus the tables the kept code reads and writes through raw SQL
+* 37 tables: every table ``SQLModel.metadata`` (``core/db/models.py``)
+  declared when the history was replaced (later revisions add their own
+  tables and columns, starting with the local-model columns of
+  ``2026_12_02_0001``) plus the tables the kept code reads and writes
+  through raw SQL
   (admin audit, invitations, settings, pricing config, payment
   processors, e-mail outbox and suppressions, job embeddings,
   maintenance run tables, notification log). Column types, defaults,
@@ -1487,9 +1490,7 @@ _TABLES: dict[str, tuple[str, ...]] = {
                 dedup_similar_threshold real,
                 openrouter_api_key text,
                 tavily_api_key text,
-                updated_at timestamp with time zone DEFAULT now() NOT NULL,
-                llm_local_base_url text,
-                llm_local_model text
+                updated_at timestamp with time zone DEFAULT now() NOT NULL
             );
         """,
         """

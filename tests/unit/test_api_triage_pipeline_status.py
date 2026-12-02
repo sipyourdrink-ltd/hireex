@@ -586,6 +586,8 @@ async def test_refresh_route_503_does_not_consume_quota(
         return "run-id-after-503"
 
     monkeypatch.setattr("api.routes.triage.dispatch", _fake_dispatch)
+    # The discovery dispatcher is on by default; switch it off here.
+    monkeypatch.setattr("api.routes.triage._DISPATCH_AVAILABLE", False)
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(

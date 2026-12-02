@@ -65,8 +65,28 @@ jobs:
           HIREEX_REDIS__URL: redis://localhost:6379/0
           HIREEX_AUTH__JWT_SECRET: ci_jwt_secret_must_match_gotrue
 
-  # excluded-pending-rewrite: the web app (web/) is removed; its build job
-  # returns with a rewrite.
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.23.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run lint
+      - run: pnpm run typecheck
+      - run: pnpm test
 
   gitleaks:
     runs-on: ubuntu-24.04

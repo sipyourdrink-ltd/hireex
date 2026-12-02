@@ -65,13 +65,21 @@ def _script() -> ScriptDirectory:
     return ScriptDirectory.from_config(Config(str(_REPO_ROOT / "alembic.ini")))
 
 
-def test_history_is_one_baseline_revision() -> None:
-    """Exactly one revision, with no parent, and it is the head."""
-    revisions = list(_script().walk_revisions())
-    assert len(revisions) == 1, [r.revision for r in revisions]
-    baseline = revisions[0]
-    assert baseline.down_revision is None
-    assert _script().get_heads() == [baseline.revision]
+def test_history_is_one_linear_chain_from_the_baseline() -> None:
+    """The baseline is the only root, there is one head, and no merges."""
+    script = _script()
+    revisions = list(script.walk_revisions())
+    assert script.get_bases() == ["baseline_0001"]
+    assert len(script.get_heads()) == 1, script.get_heads()
+    for rev in revisions:
+        if rev.revision == "baseline_0001":
+            assert rev.down_revision is None
+        else:
+            # A tuple here would be a merge revision; the chain stays linear.
+            assert isinstance(rev.down_revision, str), rev.revision
+    # Walking from the head reaches every revision exactly once.
+    assert [r.revision for r in revisions][-1] == "baseline_0001"
+    assert len({r.revision for r in revisions}) == len(revisions)
 
 
 def _alembic(*args: str, url: str) -> subprocess.CompletedProcess[str]:
@@ -234,7 +242,8 @@ async def test_row_level_security_policies(migrated_db_url: str) -> None:
         "WHERE n.nspname = 'public' AND c.relkind = 'r'",
     )
     enabled = {r[0] for r in rows if r[1]}
-    assert enabled == _RLS_TABLES
+    # The baseline's tables; later revisions may add more RLS tables.
+    assert enabled >= _RLS_TABLES, sorted(_RLS_TABLES - enabled)
     assert all(r[2] > 0 for r in rows if r[1]), "RLS enabled without a policy"
     # Kept from the previous history: the invitation tables keep their
     # policies but run with RLS off for the pre-login invitation flow.
