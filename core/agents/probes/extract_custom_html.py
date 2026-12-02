@@ -19,7 +19,6 @@ import time
 from typing import TYPE_CHECKING, ClassVar
 
 from core.agents.audit import canonical_form
-from core.agents.extraction.html_normalize import normalize
 from core.agents.metrics import (
     agent_probe_cache_hits_total,
     agent_probe_cache_misses_total,
@@ -43,6 +42,13 @@ log = logging.getLogger(__name__)
 # windows with room left for the prompt + JSON response.
 _HTML_TRUNCATE_CHARS = 30_000
 
+
+
+# excluded-pending-rewrite: the HTML normalizer (core.agents.extraction) is
+# removed; ``_safe_normalize`` falls back to raw truncation.
+def normalize(html: str, *, max_chars: int = 30_000) -> str:
+    """Stub for the removed HTML normalizer (excluded-pending-rewrite)."""
+    raise NotImplementedError("excluded-pending-rewrite: html normalizer removed")
 
 class ExtractCustomHtmlProbe(Probe):
     """Extract up to 50 job postings from a normalized careers page."""

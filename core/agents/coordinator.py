@@ -32,7 +32,6 @@ import tomli
 from core.agents.boot_schemas import BootInputs, BootPlan
 from core.agents.budgets import TickBudget, make_tick_budget
 from core.agents.dispatch import dispatch_task
-from core.agents.extraction.cascade import ExtractionCascade
 from core.agents.metrics import (
     agent_current_tick_wall_seconds,
     agent_priority_queue_length,
@@ -93,6 +92,17 @@ _SessionStop = Literal[
     "stop_called",
 ]
 
+
+
+# excluded-pending-rewrite: the extraction cascade (core.agents.extraction)
+# is removed. This placeholder keeps the coordinator constructible; any
+# extraction call raises until a rewrite.
+class ExtractionCascade:
+    """Placeholder for the removed extraction cascade."""
+
+    async def extract(self, *_args: Any, **_kwargs: Any) -> Any:
+        """Raise: extraction is excluded pending a rewrite."""
+        raise NotImplementedError("excluded-pending-rewrite: extraction cascade removed")
 
 class AgentDisabledError(RuntimeError):
     """Raised when ``[agent].enabled = false`` and a ``run_*`` is requested."""

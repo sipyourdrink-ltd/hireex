@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime
 import importlib
-import inspect
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -29,11 +28,6 @@ from core.agents.budgets import TickBudget
 from core.agents.config import AgentConfig, AgentConfig as AgentConfigRef, AgentDedup
 from core.agents.coordinator import Coordinator, SessionReport, TickReport
 from core.agents.dedup import DedupOutcome, dedup_and_link
-from core.agents.extraction.cascade import (
-    ExtractionCascade,
-    ExtractionCascade as ExtractionCascadeRef,
-)
-from core.agents.extraction.fingerprint import detect_ats, detect_ats as detect_ats_ref
 from core.agents.freshness import freshness_score
 from core.agents.models import AgentJobPosting, JobPostingStatus
 from core.agents.probes.base import Probe, Probe as ProbeRef
@@ -44,8 +38,6 @@ from core.agents.tasks import Task, TaskKind
 # Identity map: each public re-export must resolve to its definition site.
 _REEXPORT_IDENTITY_CHECKS = {
     "SignalSourceAdapter": (SignalSourceAdapter, SsaProtocolRef),
-    "ExtractionCascade": (ExtractionCascade, ExtractionCascadeRef),
-    "detect_ats": (detect_ats, detect_ats_ref),
     "Probe": (Probe, ProbeRef),
     "PriorityScheduler": (PriorityScheduler, PriorityRef),
     "AgentConfig": (AgentConfig, AgentConfigRef),
@@ -187,18 +179,6 @@ def test_freshness_score_is_live_post_a06() -> None:
         status=JobPostingStatus.LIVE,
     )
     assert freshness_score(job, now=now) == pytest.approx(1.0)
-
-
-def test_extraction_cascade_is_live_post_a11() -> None:
-    """``ExtractionCascade`` is live after A-11 — constructs without args."""
-    cascade = ExtractionCascade()
-    # The orchestrator is stateless; it only exposes `.extract(...)`.
-    assert callable(cascade.extract)
-
-
-def test_detect_ats_is_live_post_a11() -> None:
-    """``fingerprint.detect_ats`` is live after A-11 — returns a coroutine."""
-    assert inspect.iscoroutinefunction(detect_ats)
 
 
 # ---------------------------------------------------------------------------
