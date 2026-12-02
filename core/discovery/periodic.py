@@ -76,6 +76,22 @@ _SCHEDULE_TABLE: Final[dict[str, tuple[int, int, str, str, bool, TaskScope]]] = 
         False,
         "discovery",
     ),
+    "alert_email_summaries": (
+        8_741_300_006,
+        300,
+        "core.alerts.service",
+        "run_due_email_summaries",
+        False,
+        "discovery",
+    ),
+    "tracked_closed_alerts": (
+        8_741_300_007,
+        900,
+        "core.alerts.service",
+        "run_tracked_closed_alerts",
+        False,
+        "discovery",
+    ),
 }
 
 
@@ -107,6 +123,8 @@ def _make_handler(
             stats = await fn(client)
         else:
             stats = await fn(session)
+        if isinstance(stats, int):
+            return stats
         return int(getattr(stats, "rows_touched", 0))
 
     return _invoke

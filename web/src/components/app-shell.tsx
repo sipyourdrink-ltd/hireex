@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Activity,
+  Bell,
   Briefcase,
   CheckCircle2,
   Compass,
@@ -36,6 +37,7 @@ const JOB_SEEKER_NAV: NavItem[] = [
   { href: "/", label: "Postings", icon: Briefcase },
   { href: "/applications", label: "Applications", icon: FolderKanban },
   { href: "/discovery", label: "Discovery", icon: Activity },
+  { href: "/notifications", label: "Notifications", icon: Bell },
   { href: "/sources", label: "Sources & AI", icon: Radio },
   { href: "/profile", label: "Profile", icon: UserRound },
   { href: "/data", label: "Data & Privacy", icon: Database },

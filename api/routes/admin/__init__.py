@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from api.routes import discovery as discovery_module
+from api.routes import alerts as alerts_module, discovery as discovery_module
 from api.routes.admin import (
     auth_monitoring as auth_monitoring_module,
     billing as billing_module,
@@ -43,6 +43,7 @@ def build_admin_router() -> APIRouter:
     router = APIRouter(prefix="/admin", tags=["admin"])
     router.include_router(dashboard_module.router)
     router.include_router(discovery_module.admin_router)
+    router.include_router(alerts_module.admin_router)
     router.include_router(invitations_module.router)
     router.include_router(webhooks_module.router)
     router.include_router(settings_module.router)

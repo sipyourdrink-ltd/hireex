@@ -34,6 +34,7 @@ from api.middleware.rate_limiter import (
 )
 from api.middleware.trace_id import TraceIdMiddleware
 from api.routes import (
+    alerts,
     auth,
     auto_profile,
     billing,
@@ -456,6 +457,8 @@ def create_app() -> FastAPI:
     app.include_router(public_stats.router)
     # MT-160: RFC 8058 one-click unsubscribe — public, token-authenticated.
     app.include_router(unsubscribe.router)
+    # One-click calm notification email stop — public, HMAC token authenticated.
+    app.include_router(alerts.public_router)
     # MT-631: Resend delivery-event webhook — public, Svix-HMAC authenticated.
     # Must be mounted BEFORE any middleware that consumes the raw body so
     # signature verification operates on the exact bytes Resend sent.
@@ -481,6 +484,8 @@ def create_app() -> FastAPI:
     app.include_router(triage.router, dependencies=auth_dep)
     # Discovery-agent runs: start, stop, status, history, events, schedule.
     app.include_router(discovery.router, dependencies=auth_dep)
+    # Calm opt-in notifications: preferences, in-app list, mark done.
+    app.include_router(alerts.router, dependencies=auth_dep)
     # MT-09: ``/billing/checkout`` + ``/billing/portal`` are user-scoped.
     # The webhook router is mounted above (public — HMAC-authenticated).
     app.include_router(billing.router, dependencies=auth_dep)

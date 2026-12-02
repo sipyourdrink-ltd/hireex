@@ -5,6 +5,8 @@
 
 import type {
   AdminDiscoveryOverview,
+  AlertEntry,
+  AlertPreferences,
   CandidateProfileData,
   DiscoveryAttempt,
   DiscoveryAttemptEvent,
@@ -12,6 +14,7 @@ import type {
   DiscoveryStatus,
   InvitationRow,
   JobRow,
+  OperatorMailHealth,
   SourceDescriptor,
 } from "@/lib/types";
 
@@ -515,3 +518,47 @@ export const SAMPLE_INVITATIONS: InvitationRow[] = [
     created_at: "2026-12-02T10:00:00Z",
   },
 ];
+
+export const SAMPLE_ALERT_PREFS: AlertPreferences = {
+  enabled: false,
+  topic_good_postings: true,
+  topic_discovery_issue: true,
+  topic_tracked_closed: true,
+  email_frequency: "never",
+  quiet_start_hour: 22,
+  quiet_end_hour: 8,
+  timezone: "UTC",
+  mail_configured_by_operator: false,
+  updated_at: "2026-12-02T18:00:00Z",
+  is_sample: true,
+};
+
+export const SAMPLE_ALERTS: AlertEntry[] = [
+  {
+    id: "alert-sample-1",
+    kind: "good_postings_summary",
+    title: "New postings that fit your profile",
+    body: "Top matches: Senior Python Platform Engineer at Kestrel Labs; Full-Stack Product Engineer at Bramble Systems. There are 2 more postings waiting in your list.",
+    target_path: "/",
+    done_at: null,
+    created_at: "2026-12-02T18:30:00Z",
+  },
+  {
+    id: "alert-sample-2",
+    kind: "tracked_closed",
+    title: "Tracked posting closed: Backend Engineer, Integrations",
+    body: "Backend Engineer, Integrations at Cobalt Meadow is no longer listed on its source site. Your saved notes remain available under Applications.",
+    target_path: "/applications",
+    done_at: "2026-12-02T19:00:00Z",
+    created_at: "2026-12-01T15:00:00Z",
+  },
+];
+
+export const SAMPLE_MAIL_HEALTH: OperatorMailHealth = {
+  configured: false,
+  working: false,
+  summary: "Outgoing mail is not configured, so no emails are being sent.",
+  last_attempt_at: null,
+  logs_hint: "docker compose logs api api-worker",
+  is_sample: true,
+};

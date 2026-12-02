@@ -34,7 +34,7 @@ from urllib.parse import urlsplit
 import httpx
 from sqlalchemy import text
 
-from core.db.engine import get_session
+from core.db.engine import get_maintenance_session, get_session
 
 logger = logging.getLogger(__name__)
 
@@ -235,12 +235,48 @@ async def _mark_archived(job_id: int, reason: str) -> None:
     ``job_scores.user_action_reason``, but auto-verify is corpus-scoped
     so we don't write per-user state here."""
     _ = reason  # kept on event log; column no longer exists
+    role_title = "Tracked role"
+    company_title = "Company"
+    have_meta = False
     async with get_session() as session:
         await session.execute(
             _UPDATE_ARCHIVED_SQL,
             {"job_id": job_id},
         )
+        try:
+            async with session.begin_nested():
+                meta = (
+                    await session.execute(
+                        text(
+                            "SELECT role_title, company_title FROM job_listings WHERE id = :job_id"
+                        ),
+                        {"job_id": job_id},
+                    )
+                ).first()
+                if meta is not None:
+                    role_title = str(meta[0] or "Tracked role")
+                    company_title = str(meta[1] or "Company")
+                    have_meta = True
+        except Exception as exc:
+            logger.debug("verify_jobs.meta_read_skipped job_id=%s err=%s", job_id, exc)
         await session.commit()
+
+    if have_meta:
+        try:
+            async with get_maintenance_session() as maint_session:
+                from core.alerts.service import notify_tracked_posting_closed
+
+                await notify_tracked_posting_closed(
+                    maint_session,
+                    job_id=job_id,
+                    role_title=role_title,
+                    company_title=company_title,
+                )
+                await maint_session.commit()
+        except Exception as exc:
+            logger.debug(
+                "verify_jobs.closed_alert_skipped job_id=%s err=%s", job_id, exc
+            )
 
 
 # ---------------------------------------------------------------------------

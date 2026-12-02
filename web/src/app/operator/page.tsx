@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   Activity,
   Lock,
+  Mail,
   Square,
   Terminal,
   Trash2,
@@ -27,18 +28,21 @@ import {
   fetchAdminOverview,
   fetchDiscoveryAttempts,
   fetchInvitations,
+  fetchOperatorMailHealth,
   inviteUser,
   removeInvitation,
   stopDiscoveryAttempt,
 } from "@/lib/api-client";
 import {
   SAMPLE_INVITATIONS,
+  SAMPLE_MAIL_HEALTH,
   SAMPLE_OPERATOR_OVERVIEW,
 } from "@/lib/sample-data";
 import type {
   AdminDiscoveryOverview,
   DiscoveryAttempt,
   InvitationRow,
+  OperatorMailHealth,
 } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace-context";
 
@@ -47,6 +51,8 @@ export default function OperatorPage() {
   const [overview, setOverview] = useState<AdminDiscoveryOverview>(
     SAMPLE_OPERATOR_OVERVIEW,
   );
+  const [mailHealth, setMailHealth] =
+    useState<OperatorMailHealth>(SAMPLE_MAIL_HEALTH);
   const [attempts, setAttempts] = useState<DiscoveryAttempt[]>([]);
   const [invites, setInvites] = useState<InvitationRow[]>(SAMPLE_INVITATIONS);
   const [isSample, setIsSample] = useState(true);
@@ -54,12 +60,14 @@ export default function OperatorPage() {
   const [message, setMessage] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
-    const [ov, att, inv] = await Promise.all([
+    const [ov, mh, att, inv] = await Promise.all([
       fetchAdminOverview(),
+      fetchOperatorMailHealth(),
       fetchDiscoveryAttempts({ admin: true, limit: 20, offset: 0 }),
       fetchInvitations(),
     ]);
     setOverview(ov);
+    setMailHealth(mh);
     setAttempts(att.items);
     setInvites(inv.items);
     setIsSample(Boolean(ov.is_sample || inv.is_sample));
@@ -69,11 +77,13 @@ export default function OperatorPage() {
     let active = true;
     Promise.all([
       fetchAdminOverview(),
+      fetchOperatorMailHealth(),
       fetchDiscoveryAttempts({ admin: true, limit: 20, offset: 0 }),
       fetchInvitations(),
-    ]).then(([ov, att, inv]) => {
+    ]).then(([ov, mh, att, inv]) => {
       if (!active) return;
       setOverview(ov);
+      setMailHealth(mh);
       setAttempts(att.items);
       setInvites(inv.items);
       setIsSample(Boolean(ov.is_sample || inv.is_sample));
@@ -181,6 +191,33 @@ export default function OperatorPage() {
                 {overview.logs_hint}
               </code>{" "}
               · Active attempts: {overview.active_attempts}
+            </span>
+          </p>
+        </CardContent>
+      </Card>
+
+      {/* Outgoing mail health in one sentence + timestamp + logs location (Notifications Item 6) */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Mail className="h-4 w-4 text-primary" aria-hidden={true} />
+            Outgoing mail health
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          <p className="font-medium text-foreground">
+            {mailHealth.summary}
+            {mailHealth.last_attempt_at
+              ? ` Last attempt at ${mailHealth.last_attempt_at}.`
+              : ""}
+          </p>
+          <p className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Terminal className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
+            <span>
+              Logs location:{" "}
+              <code className="rounded bg-muted px-1.5 py-0.5 text-foreground">
+                {mailHealth.logs_hint}
+              </code>
             </span>
           </p>
         </CardContent>
