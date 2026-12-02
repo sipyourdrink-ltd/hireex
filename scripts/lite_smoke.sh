@@ -28,6 +28,7 @@ NAME="hireex-smoke-$$"
 VOLUME="hireex-smoke-data-$$"
 UPGRADE_TAG="${IMAGE%%:*}:smoke-upgrade-$$"
 AUDIT_DIR="$(mktemp -d)"
+BODY_FILE="$AUDIT_DIR/body"
 BASE="http://127.0.0.1:$PORT"
 FORBIDDEN='tavily|openrouter|openai|googleapis|11434'
 
@@ -90,8 +91,8 @@ wait_ready() {
     done
 }
 
-api() { curl -sS --noproxy '*' -o /tmp/hireex-smoke-body.$$ -w '%{http_code}' "$@"; }
-body() { cat /tmp/hireex-smoke-body.$$; }
+api() { curl -sS --noproxy '*' -o "$BODY_FILE" -w '%{http_code}' "$@"; }
+body() { cat "$BODY_FILE"; }
 
 docker volume create "$VOLUME" >/dev/null
 
