@@ -35,6 +35,9 @@ log = structlog.get_logger(__name__)
 
 _TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 _DEFAULT_FEEDS: tuple[str, ...] = ("https://techcrunch.com/feed/",)
+# Publisher names kept on every item (compliance TC-1): the item text and
+# its link to the full article are stored unchanged, never rewritten.
+_FEED_NAMES: dict[str, str] = {_DEFAULT_FEEDS[0]: "TechCrunch"}
 
 # Keep the filter cheap and permissive — downstream signal→company
 # resolution (A-10) handles the heavy lifting.
@@ -200,6 +203,9 @@ class FundingRssSignalAdapter:
         if not _FUNDING_MARKERS.search(body):
             return None
         metadata: dict[str, Any] = {"feed": feed_url}
+        publisher = _FEED_NAMES.get(feed_url)
+        if publisher:
+            metadata["source_name"] = publisher
         round_label = _extract_round(body)
         if round_label:
             metadata["round"] = round_label

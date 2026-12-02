@@ -28,18 +28,17 @@ def _stub_settings(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict]:
     return store
 
 
-def test_user_disable_workable_excludes_it(_stub_settings: dict) -> None:
-    """Tenant who flipped ``workable=false`` must NOT see it."""
+def test_user_disable_lever_excludes_it(_stub_settings: dict) -> None:
+    """Tenant who flipped ``lever=false`` must NOT see it."""
     uid = uuid4()
     _stub_settings[str(uid)] = {
         "source_enabled": {
             "greenhouse": True,
-            "workable": False,
-            "lever": True,
+            "lever": False,
         },
     }
     enabled = registry.get_enabled_names(user_id=uid)
-    assert "workable" not in enabled
+    assert "lever" not in enabled
     assert "greenhouse" in enabled
 
 

@@ -17,40 +17,82 @@ Each adapter is registered at import time via `@register_source` decorator
 (`core/sources/registry.py:29–60`). The registry is queried for enabled sources
 before each ingest cycle (`core/sources/registry.py:83–97`).
 
-Only official, documented endpoints are used: public ATS board APIs and
-published JSON / RSS feeds. No adapter logs in to a third-party account,
-drives a browser, or works around bot protection. Every request carries the
-honest User-Agent `HireEx/<version>`; set `HIREEX_HTTP__CONTACT` (a URL or an
-email address, empty by default) to append `(+<contact>)` so upstream
-operators can reach whoever runs the instance (`core/utils/user_agent.py`).
+### Sources in this build
+
+Job sources:
+
+- Greenhouse (public board API)
+- Lever (public postings API)
+- Ashby (public posting API)
+- Remote OK (public JSON API)
+
+Agent signals:
+
+- Hacker News "Who is hiring" through the Algolia API
+- TechCrunch RSS
+
+Tavily web search runs only with the user's own Tavily key, entered in
+settings; there is no installation-wide key.
+
+Only official, unauthenticated endpoints are used: the board APIs and the
+published JSON / RSS feeds listed above. No adapter scrapes pages, logs in to
+a third-party account, drives a browser, or works around bot protection.
+Every request carries the honest User-Agent `HireEx/<version>`; set
+`HIREEX_HTTP__CONTACT` (a URL or an email address, empty by default) to append
+`(+<contact>)` so upstream operators can reach whoever runs the instance
+(`core/utils/user_agent.py`).
+
+### Refusals
+
+A 403 or 429 answer marks the source unavailable for the rest of the run
+(`core.sources.base.SourceUnavailable`). The adapter stops, the ingest retry
+layer does not retry it, the remaining queries for that source are skipped,
+and the log says so (`ingest.source_unavailable`). Nothing is retried through
+another address, User-Agent or key.
+
+### Company slugs
+
+ATS slugs come only from the user's own `config/ats_companies.toml` and the
+shipped seed list (`companies_seed`). No code enumerates a provider's boards.
+`POST /settings/generate/ats_companies` can draft a slug list with the user's
+model; the draft is only shown and is not fetched until the user saves it
+with `POST /settings/commit/ats_companies`.
+
+### Attribution
+
+Every job the API returns carries `source_name` (the provider name as text),
+`original_url` (the posting at its source) and, for Remote OK, an
+`attribution` hint `{"name": "Remote OK", "url": <posting URL>, "nofollow":
+false}` so a UI links back with a followed link. If Remote OK's robots rules
+ever bar AI input, the field-filling feature must skip Remote OK postings.
 
 ### 1. ATS Direct (`core/sources/ats_direct/`)
 
-**Entry point**: `GreenhouseAdapter`, `LeverAdapter`, `AshbyAdapter`,
-`WorkableAdapter` (`core/sources/ats_direct/adapter.py:52–180`)
+**Entry point**: `GreenhouseAdapter`, `LeverAdapter`, `AshbyAdapter`
+(`core/sources/ats_direct/adapter.py`)
 
 Reads a curated list of board slugs from `config/ats_companies.toml` (see
 `companies.py`) plus a DB seed from the `companies_seed` table (MT-541). No auth
 required — all slugs are public HTTP GET endpoints. Per-slug HTTP errors are
-logged and skipped so one bad slug doesn't break the cycle.
+logged and skipped so one bad slug doesn't break the cycle; a 403 or 429 stops
+the source for the run (see Refusals).
 
 - **Slug loading**: `load_companies_with_seed()` merges TOML overrides with DB
   rows. TOML wins on collision.
 - **Per-slug delay**: 1 second base + random jitter (0.5s) to avoid rate-limit
   phase-locking.
 - **Parsers**: One parser per ATS (`parse_greenhouse_job`, `parse_lever_job`,
-  `parse_ashby_job`, `parse_workable_job`). Each extracts title, company,
+  `parse_ashby_job`). Each extracts title, company,
   location, url, posting_date, description from the ATS's JSON shape.
 
 **Returns**: Async list of `JobListing` rows.
 
 ### 2. Remote feeds (`core/sources/remote_rss/`)
 
-**Entry point**: `RemoteOKAdapter`, `WWRAdapter`
-(`core/sources/remote_rss/adapter.py`)
+**Entry point**: `RemoteOKAdapter` (`core/sources/remote_rss/adapter.py`)
 
-Pulls from public RSS/JSON feeds. Both sources are remote-first; the adapters
-hard-code `work_type = "remote"`.
+Pulls from the public Remote OK JSON feed. The source is remote-first; the
+adapter hard-codes `work_type = "remote"`.
 
 - **Remote OK**: public JSON API at `https://remoteok.com/remote-jobs.json` (with
   redirect handling for legacy paths). Remote OK's API terms require crediting
@@ -58,11 +100,7 @@ hard-code `work_type = "remote"`.
   "Remote OK" in the source catalog and stores each job's own remoteok.com page
   (the API's `url` field) as `job_posting_url`, so every listing links back to
   Remote OK. Keep both if you change how jobs are displayed.
-- **We Work Remotely**: Five RSS feeds per category
-  (`remote-programming-jobs`, `remote-devops-sysadmin-jobs`, etc.).
-
-**Parsers**: `parse_remoteok_item()`, `parse_wwr_item()` extract fields from
-each item.
+**Parser**: `parse_remoteok_item()` extracts fields from each item.
 
 **Returns**: Async list of `JobListing` rows.
 

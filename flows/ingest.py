@@ -1,8 +1,8 @@
 """Research-agent ingest flow.
 
 Prefect flow that orchestrates the research agent's reads against
-cited third-party sources (Greenhouse, Lever, Ashby, Workable,
-Remote OK, We Work Remotely) and
+cited third-party sources (Greenhouse, Lever, Ashby, Remote OK)
+and
 lands canonical opportunity records in the per-tenant table. Records
 become entries in the customer's daily Briefing per the artefact set
 in brand-reframe-master.md §5; the third-party hyperlinks are
@@ -26,7 +26,12 @@ from typing import Any
 
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from tenacity import retry, stop_after_attempt, wait_fixed
+from tenacity import (
+    retry,
+    retry_if_not_exception_type,
+    stop_after_attempt,
+    wait_fixed,
+)
 
 from core.cache.redis_helper import cache as _redis_cache
 from core.checkpoint import IngestCheckpoint
@@ -43,6 +48,7 @@ from core.semantic import (
     semantic_lookup,
 )
 from core.sources import all_sources, get_enabled_names
+from core.sources.base import SourceUnavailable
 from core.utils.dedup import generate_job_id
 from flows.agent_ingest import (
     AgentDisabledError,
@@ -154,7 +160,14 @@ def dump_payload_to_file(data: dict[str, Any], prefix: str = "payload") -> str |
     return str(filepath)
 
 
-@retry(stop=stop_after_attempt(4), wait=wait_fixed(5), reraise=True)
+# A refusal (403 / 429) is never retried: the source is unavailable
+# for the rest of the run (compliance condition C-1).
+@retry(
+    stop=stop_after_attempt(4),
+    wait=wait_fixed(5),
+    retry=retry_if_not_exception_type(SourceUnavailable),
+    reraise=True,
+)
 async def fetch_jobs_from_source(
     source_name: str,
     query: str,
@@ -1458,16 +1471,29 @@ async def ingest_jobs(
     process_concurrency = getattr(settings.ingestion, "process_concurrency", 16)
 
     # 1. Fetch raw job listings from the source with adapter reuse
-    raw_jobs = await fetch_jobs_from_source(
-        source_name=source,
-        query=query,
-        location=location,
-        limit=limit,
-        adapter=adapter,
-        credentials=credentials,
-        batch_size=fetch_batch_size,
-        time_filter=time_filter,
-    )
+    try:
+        raw_jobs = await fetch_jobs_from_source(
+            source_name=source,
+            query=query,
+            location=location,
+            limit=limit,
+            adapter=adapter,
+            credentials=credentials,
+            batch_size=fetch_batch_size,
+            time_filter=time_filter,
+        )
+    except SourceUnavailable as refused:
+        # C-1: back off for the rest of the run; no retry through another
+        # address, User-Agent or key.
+        logger.warning(
+            "ingest.source_unavailable source=%s status=%s — skipped for this run",
+            source,
+            refused.status,
+        )
+        await adapter.teardown()
+        stats["source_unavailable"] = 1
+        stats["unavailable_status"] = refused.status
+        return stats
     stats["total_fetched"] = len(raw_jobs)
     logger.info(f"Fetched {stats['total_fetched']} raw jobs from {source}")
 

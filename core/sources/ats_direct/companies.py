@@ -41,7 +41,6 @@ _SEED_COLUMN: Final[dict[str, str]] = {
     "greenhouse": "greenhouse_id",
     "lever": "lever_id",
     "ashby": "breezy_id",  # techmap conflates Ashby/Breezy under breezy_id
-    "workable": "comeet_id",  # closest analogue in techmap schema
 }
 
 
@@ -115,8 +114,7 @@ def load_companies(ats_key: str) -> list[str]:
     """Return the list of board slugs configured for ``ats_key``.
 
     Args:
-        ats_key: ATS identifier — ``greenhouse``, ``lever``, ``ashby``,
-            or ``workable``.
+        ats_key: ATS identifier — ``greenhouse``, ``lever`` or ``ashby``.
 
     Returns:
         List of slug strings. Empty if no config file, no section, or

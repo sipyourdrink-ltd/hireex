@@ -13,7 +13,7 @@ canonical keys::
     job_posting_url  -> str
     posting_date     -> datetime | None (UTC-aware)
     work_type        -> WorkType
-    source           -> str   (one of greenhouse/lever/ashby/workable)
+    source           -> str   (one of greenhouse/lever/ashby)
     raw_payload      -> dict  (original JSON row, for audit)
 
 Location-to-WorkType mapping is deliberately simple: substring match
@@ -174,60 +174,5 @@ def parse_ashby_job(raw: dict, *, company_slug: str) -> dict:
         "posting_date": _parse_iso(raw.get("publishedAt")),
         "work_type": _infer_work_type(location_name, raw.get("employmentType")),
         "source": "ashby",
-        "raw_payload": raw,
-    }
-
-
-def parse_workable_job(raw: dict, *, company_slug: str) -> dict:
-    """Normalize one Workable widget job row.
-
-    Workable widget payload is undocumented and varies; observed keys::
-
-        {"id": "...", "shortcode": "ABC123", "title": "...",
-         "full_title": "...", "description": "...", "location": {...},
-         "state": "published", "created_at": "2025-...",
-         "url": "...", "application_url": "..."}
-
-    We synthesize a canonical URL from the shortcode when the payload
-    omits ``url`` / ``application_url``.
-    """
-    location_obj = raw.get("location") or {}
-    location_name = ""
-    if isinstance(location_obj, dict):
-        parts = [
-            location_obj.get("city"),
-            location_obj.get("region"),
-            location_obj.get("country"),
-        ]
-        location_name = ", ".join(p for p in parts if p)
-
-    telecommuting = bool(raw.get("telecommuting") or raw.get("remote"))
-    shortcode = raw.get("shortcode") or raw.get("id") or ""
-    url = (
-        raw.get("application_url")
-        or raw.get("url")
-        or (
-            f"https://apply.workable.com/{company_slug}/j/{shortcode}/"
-            if shortcode
-            else ""
-        )
-    )
-    # MT-544: Workable's `description` and `full_description` are HTML;
-    # strip both to plaintext before persisting.
-    description = strip_html(
-        raw.get("description") or raw.get("full_description") or "",
-    )
-    return {
-        "external_id": str(shortcode or raw.get("id") or ""),
-        "role_title": (raw.get("title") or raw.get("full_title") or "").strip(),
-        "company_title": company_slug,
-        "role_location": (location_name or "").strip() or "Unspecified",
-        "role_description": description,
-        "job_posting_url": url,
-        "posting_date": _parse_iso(raw.get("created_at") or raw.get("published_on")),
-        "work_type": (
-            WorkType.REMOTE if telecommuting else _infer_work_type(location_name)
-        ),
-        "source": "workable",
         "raw_payload": raw,
     }

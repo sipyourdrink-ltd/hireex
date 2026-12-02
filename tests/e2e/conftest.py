@@ -481,15 +481,6 @@ def respx_router(
                 json=_load_fixture_json("ats_ashby_gamma.json"),
             ),
         )
-        # Workable
-        router.get(
-            url__regex=r"https://delta\.workable\.com/spi/v3/jobs.*",
-        ).mock(
-            return_value=httpx.Response(
-                200,
-                json=_load_fixture_json("ats_workable_delta.json"),
-            ),
-        )
         # schema.org careers page
         router.get(
             url__regex=r"https://example-epsilon\.com/careers.*",
@@ -704,7 +695,6 @@ def _make_boot_plan() -> BootPlan:
             SeedCompany(domain="acme.example.com", reason="greenhouse seed"),
             SeedCompany(domain="beta.example.com", reason="lever seed"),
             SeedCompany(domain="gamma.example.com", reason="ashby seed"),
-            SeedCompany(domain="delta.example.com", reason="workable seed"),
             SeedCompany(
                 domain="example-epsilon.com",
                 reason="schema.org seed",

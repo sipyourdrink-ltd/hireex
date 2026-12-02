@@ -9,9 +9,30 @@ so adding a new provider is a matter of dropping in one file.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from core.db.models import JobListing
+
+#: HTTP statuses that mean "the provider refused this client". The source
+#: is marked unavailable for the rest of the run; nothing is retried with
+#: another address, User-Agent or key.
+REFUSAL_STATUSES: frozenset[int] = frozenset({403, 429})
+
+
+class SourceUnavailable(Exception):  # noqa: N818 — mirrors TavilyUnavailable
+    """A provider refused the request (403 / 429) for this run."""
+
+    def __init__(self, source: str, status: int) -> None:
+        super().__init__(f"{source} refused the request (HTTP {status})")
+        self.source = source
+        self.status = status
+
+
+def raise_if_refused(response: Any, source: str) -> None:
+    """Raise :class:`SourceUnavailable` when ``response`` is a refusal."""
+    status = int(getattr(response, "status_code", 0) or 0)
+    if status in REFUSAL_STATUSES:
+        raise SourceUnavailable(source, status)
 
 
 class SourceAdapter(ABC):

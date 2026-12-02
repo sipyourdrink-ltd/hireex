@@ -469,6 +469,18 @@ def ingest_command(
                     time_filter=time_period,
                 )
 
+                # C-1: a refused source (403 / 429) is unavailable for the
+                # rest of this run — skip its remaining queries.
+                if isinstance(result, dict) and result.get("source_unavailable"):
+                    console.print(
+                        f"source '{current_source}' unavailable for this run "
+                        f"(HTTP {result.get('unavailable_status')}); "
+                        "remaining queries skipped",
+                        style="yellow",
+                        highlight=False,
+                    )
+                    break
+
                 # Enhanced result reporting — compact single line per cycle,
                 # plus one optional detail line when any pre-LLM drops fired.
                 if isinstance(result, dict):
