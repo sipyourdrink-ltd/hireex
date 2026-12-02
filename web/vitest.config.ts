@@ -29,7 +29,14 @@ export default defineConfig({
     // data-table primitives) co-locate with the existing pure-logic
     // specs without each ticket re-tweaking the include list.
     include: ["src/**/__tests__/**/*.spec.{ts,tsx}"],
-    exclude: ["node_modules/**", "tests/e2e/**"],
+    exclude: [
+      "node_modules/**",
+      "tests/e2e/**",
+      // excluded-pending-legal: imports modules not in this tree
+      "src/hooks/__tests__/use-filters-coexistence.spec.ts",
+      "src/components/ai/__tests__/ai-markdown.spec.ts",
+      "src/components/ops/__tests__/ops-logs-drawer.spec.tsx",
+    ],
     // The default Vitest pool ('forks') spins up a fresh global per
     // file so the tests stay isolated.
     globals: false,

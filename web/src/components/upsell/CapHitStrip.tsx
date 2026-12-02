@@ -16,9 +16,6 @@
  * promise so the user is paid in anticipation rather than punished
  * for hitting today's cap. The upgrade anchor sits below the promise
  * as a secondary line.
- *
- * MT-109: emits ``cap_hit_strip_view`` once per mount so the upsell
- * funnel can correlate impression → CTA click → checkout.
  */
 "use client";
 
@@ -27,7 +24,6 @@ import * as React from "react";
 
 import { type Plan, usePlan } from "@/lib/plan";
 import { UpgradeAnchor } from "@/components/upsell/UpgradeAnchor";
-import { track } from "@/lib/analytics";
 
 export interface CapHitStripProps {
   /** Base metric to watch (`'score.rescore'`, `'agent.start'`, …).
@@ -125,18 +121,6 @@ export function CapHitStrip({
 }: CapHitStripProps): React.ReactElement | null {
   const { plan, ready, capRemaining, nextResetAt } = usePlan();
   const remaining = capRemaining(metric);
-
-  // Fire `cap_hit_strip_view` once per logical impression so the
-  // funnel can attribute click-through.
-  React.useEffect(() => {
-    if (!ready) return;
-    if (!Number.isFinite(remaining)) return;
-    track({
-      name: "cap_hit_strip_view",
-      props: { metric, suggestedPlan },
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- fire on (metric, suggestedPlan) impression
-  }, [ready, metric, suggestedPlan]);
 
   if (!ready) return null;
   // Unbounded metric (Pro tier) — no cap to surface, render nothing.

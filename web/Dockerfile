@@ -28,13 +28,24 @@ RUN pnpm install --frozen-lockfile
 
 # Build-time API base — inlined into the client bundle.
 # Default targets dev (compose maps the API at host port 8000). Production
-# builds (.github/workflows/docker.yml) override this to https://api.hireex.ai
-# so the prod web bundle hits the public origin, NOT localhost.
+# builds override this with --build-arg (e.g. https://api.example.com) so
+# the prod web bundle hits the public origin, NOT localhost.
 ARG NEXT_PUBLIC_API_BASE=http://localhost:8000
 ENV NEXT_PUBLIC_API_BASE=${NEXT_PUBLIC_API_BASE}
 
+# Operator-facing public settings, all optional and empty by default:
+#   NEXT_PUBLIC_SITE_URL       public origin used by robots.txt / sitemap
+#   NEXT_PUBLIC_ALLOW_INDEXING "true" lets crawlers index the site
+#   NEXT_PUBLIC_SUPPORT_EMAIL  contact address shown in the UI; hidden when empty
+ARG NEXT_PUBLIC_SITE_URL=
+ENV NEXT_PUBLIC_SITE_URL=${NEXT_PUBLIC_SITE_URL}
+ARG NEXT_PUBLIC_ALLOW_INDEXING=
+ENV NEXT_PUBLIC_ALLOW_INDEXING=${NEXT_PUBLIC_ALLOW_INDEXING}
+ARG NEXT_PUBLIC_SUPPORT_EMAIL=
+ENV NEXT_PUBLIC_SUPPORT_EMAIL=${NEXT_PUBLIC_SUPPORT_EMAIL}
+
 # MT-661: ``NEXT_PUBLIC_APP_ORIGIN`` is the canonical browser-facing
-# origin (``https://app.hireex.ai`` in prod). Used by the auth-callback
+# origin (e.g. ``https://app.example.com``). Used by the auth-callback
 # proxy to validate that an upstream-emitted absolute Location URL
 # really points at the same deploy before stripping it back to a path.
 # Default falls through to ``NEXT_PUBLIC_SITE_URL`` (the apex landing

@@ -35,7 +35,8 @@ function clearSessionCookie(res: NextResponse): void {
     httpOnly: true,
     sameSite: "lax",
     secure: IS_PROD,
-    domain: IS_PROD ? ".hireex.ai" : undefined,
+    // Optional parent-domain scope (e.g. ".example.com"); unset → host-only.
+    domain: process.env.HIREEX_COOKIE_DOMAIN?.trim() || undefined,
     maxAge: 0,
   });
 }

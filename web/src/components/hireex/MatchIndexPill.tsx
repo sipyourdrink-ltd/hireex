@@ -9,8 +9,7 @@
 // see their score and the upgrade anchor is a separate surface.
 //
 // MT-926: mounts UpgradeAnchor for Free users with MI < 50 inside a
-// popover, and fires a `match_index_pill_view` analytics event on first
-// render.
+// popover.
 
 "use client";
 
@@ -18,7 +17,6 @@ import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { cn } from "@/lib/utils";
-import { track } from "@/lib/analytics";
 import { usePlan } from "@/lib/plan";
 import { UpgradeAnchor } from "@/components/upsell/UpgradeAnchor";
 
@@ -68,17 +66,6 @@ export function MatchIndexPill({ className }: MatchIndexPillProps) {
   });
   const { plan } = usePlan();
   const [popoverOpen, setPopoverOpen] = React.useState(false);
-  const trackedRef = React.useRef(false);
-
-  // MT-926: fire analytics once per mount after data resolves.
-  React.useEffect(() => {
-    if (data == null || trackedRef.current) return;
-    trackedRef.current = true;
-    track({
-      name: "match_index_pill_view",
-      props: { value: data.value, plan },
-    });
-  }, [data, plan]);
 
   if (data == null) return null;
 

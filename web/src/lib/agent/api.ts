@@ -5,7 +5,7 @@
  * Pre-fix the wrapper hit ``${NEXT_PUBLIC_API_BASE}/agent/...`` cross-
  * origin, which dropped the session cookie (no ``credentials:
  * "include"``, plus the prod ``__Host-hireex-session`` cookie is
- * host-locked to app.hireex.ai). The page's `AgentErrorBanner`
+ * host-locked to app.example.com). The page's `AgentErrorBanner`
  * therefore saw 401 on every load and bounced the user to /login —
  * a logged-in admin could not reach /agent/overview at all. The
  * proxy keeps the cookie on the same origin and forwards it to the

@@ -8,7 +8,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { EmptyState } from "@/components/empty-state";
-import { tierForScore } from "@/components/hireex/tier-ring";
 import { BulkActionBar } from "@/components/jobs/bulk-action-bar";
 import { DupBadge } from "@/components/jobs/dup-badge";
 import { JobCardList } from "@/components/jobs/job-card-list";
@@ -30,7 +29,6 @@ import {
   useJobsFilters,
 } from "@/hooks/use-jobs-filters";
 import { useTableKeyboardNav } from "@/hooks/use-table-keyboard-nav";
-import { track } from "@/lib/analytics";
 import {
   archiveJob,
   blacklistCompany,
@@ -511,9 +509,6 @@ export function JobsPageClient({ lockAction, title = "Jobs" }: JobsPageClientPro
   const rescoreM = useMutation({
     mutationFn: (ids: number[]) => rescore(ids),
     onSuccess: (_, ids) => {
-      // MT-109 — funnel attribution. Bulk path; the palette has its
-      // own emit at the call-site.
-      track({ name: "rescore_request", props: { ids, source: "bulk" } });
       toast.success(`Queued rescore of ${ids.length} jobs`);
       qc.invalidateQueries({ queryKey: ["jobs"] });
       // MT-105 — ``/rescore`` is async; the immediate invalidate above
@@ -713,27 +708,6 @@ export function JobsPageClient({ lockAction, title = "Jobs" }: JobsPageClientPro
     // unrelated re-render of `items` doesn't reopen the drawer.
   }, [filters.job, items, selected]);
 
-  // MT-109 — emit drawer_open exactly once per logical open. Keyed on
-  // the selected row id so URL rehydration / back-forward navigation
-  // doesn't double-count. ``url_param`` distinguishes a deep-link from
-  // a row click for the funnel chart.
-  const lastOpenedRef = useRef<number | null>(null);
-  useEffect(() => {
-    if (selected == null) {
-      lastOpenedRef.current = null;
-      return;
-    }
-    if (lastOpenedRef.current === selected.id) return;
-    lastOpenedRef.current = selected.id;
-    track({
-      name: "drawer_open",
-      props: {
-        jobId: selected.id,
-        openedFrom: filters.job === selected.id ? "url_param" : "row_click",
-      },
-    });
-  }, [selected, filters.job]);
-
   // Handler for palette bulk-mark actions. Fans out to bulkMarkAction or
   // the archive mutation depending on the target. The archive path keeps
   // the optimistic-remove + Undo UX from the mutation above.
@@ -768,26 +742,6 @@ export function JobsPageClient({ lockAction, title = "Jobs" }: JobsPageClientPro
   const applyBulkAction = useCallback(
     (action: JobAction) => {
       if (selectedIds.length === 0) return;
-      // MT-109 — bulk Apply / Skip are first-class funnel events. Emit
-      // one event per selected id so analytics can segment by source.
-      // Score / tier are unknown at the bulk-bar layer; emit zeros so
-      // the schema stays stable and consumers can ignore the score
-      // axis when source === "bulk".
-      if (action === "applied") {
-        for (const id of selectedIds) {
-          track({
-            name: "apply_click",
-            props: { source: "bulk", jobId: id, score: 0, tier: "next" },
-          });
-        }
-      } else if (action === "skipped") {
-        for (const id of selectedIds) {
-          track({
-            name: "skip_click",
-            props: { source: "bulk", jobId: id, score: 0 },
-          });
-        }
-      }
       // TODO(backend): once /jobs/bulk/action accepts `{ matchAll: true,
       // filters }`, branch on `selectAllMatching` here instead of always
       // sending ids.
@@ -837,34 +791,6 @@ export function JobsPageClient({ lockAction, title = "Jobs" }: JobsPageClientPro
     return () => window.removeEventListener(FOCUS_SEARCH_EVENT, onFocusSearch);
   }, []);
 
-  // MT-109 — single funnel-emit point for the row-action vocabulary
-  // (Apply / Skip). Wraps ``track()`` so context-menu, card-list
-  // actions, and the keyboard onShortcut path emit a uniform event
-  // shape. ``score`` and ``tier`` are computed from the row so the
-  // event carries the conversion-relevant axes for A/B slicing.
-  const trackRowAction = useCallback(
-    (
-      job: Job,
-      action: JobAction,
-      source: "row" | "context_menu" | "card",
-    ) => {
-      if (action === "applied") {
-        const score = Math.round(job.match_score ?? 0);
-        const tier = tierForScore(score);
-        track({
-          name: "apply_click",
-          props: { source, jobId: job.id, score, tier },
-        });
-      } else if (action === "skipped") {
-        track({
-          name: "skip_click",
-          props: { source, jobId: job.id, score: Math.round(job.match_score ?? 0) },
-        });
-      }
-    },
-    [],
-  );
-
   const SHORTCUT_TO_ACTION: Record<string, JobAction> = {
     a: "applied",
     s: "skipped",
@@ -905,9 +831,6 @@ export function JobsPageClient({ lockAction, title = "Jobs" }: JobsPageClientPro
             toast.error(err instanceof Error ? err.message : "Failed"),
           );
       } else {
-        // MT-109 — emit before the optimistic mutate so the funnel
-        // timestamp tracks the click.
-        trackRowAction(job, action, "row");
         mark.mutate({ id: job.id, action });
       }
     },
@@ -1105,14 +1028,12 @@ export function JobsPageClient({ lockAction, title = "Jobs" }: JobsPageClientPro
                 {
                   label: "Mark Applied",
                   onClick: () => {
-                    trackRowAction(row, "applied", "card");
                     mark.mutate({ id: row.id, action: "applied" });
                   },
                 },
                 {
                   label: "Mark Skipped",
                   onClick: () => {
-                    trackRowAction(row, "skipped", "card");
                     mark.mutate({ id: row.id, action: "skipped" });
                   },
                 },
@@ -1185,14 +1106,12 @@ export function JobsPageClient({ lockAction, title = "Jobs" }: JobsPageClientPro
                 {
                   label: "Mark Applied",
                   onClick: () => {
-                    trackRowAction(row, "applied", "context_menu");
                     mark.mutate({ id: row.id, action: "applied" });
                   },
                 },
                 {
                   label: "Mark Skipped",
                   onClick: () => {
-                    trackRowAction(row, "skipped", "context_menu");
                     mark.mutate({ id: row.id, action: "skipped" });
                   },
                 },

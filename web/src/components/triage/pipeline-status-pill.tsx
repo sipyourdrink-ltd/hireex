@@ -42,7 +42,6 @@ import {
   type PipelineHealth,
   type PipelineStatus,
 } from "@/lib/api";
-import { track } from "@/lib/analytics";
 import { usePlan } from "@/lib/plan";
 import { cn } from "@/lib/utils";
 
@@ -117,7 +116,6 @@ export function PipelineStatusPill({
           plan === "plus"
             ? t("refresh_rate_limited_cta_pro")
             : t("refresh_rate_limited_cta_plus");
-        track({ name: "pipeline_429_toast_view", props: { plan } });
         toast.error(t("refresh_rate_limited"), {
           action: {
             label: ctaLabel,

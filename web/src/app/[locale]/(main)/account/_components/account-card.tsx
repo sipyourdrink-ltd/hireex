@@ -22,6 +22,9 @@ const PLAN_LABELS: Record<string, string> = {
   pro: "Pro",
 };
 
+// Optional operator support address; the footer line is hidden when unset.
+const SUPPORT_EMAIL = process.env.NEXT_PUBLIC_SUPPORT_EMAIL?.trim() ?? "";
+
 export function AccountCard() {
   const t = useTranslations("app.account");
   const { user, isLoading } = useCurrentUser();
@@ -76,9 +79,11 @@ export function AccountCard() {
           <SignOutButton />
         </Row>
       </CardContent>
-      <div className="border-t border-border px-6 py-3 text-xs text-muted-foreground">
-        {t("support_footer")}
-      </div>
+      {SUPPORT_EMAIL ? (
+        <div className="border-t border-border px-6 py-3 text-xs text-muted-foreground">
+          {t("support_footer", { email: SUPPORT_EMAIL })}
+        </div>
+      ) : null}
     </Card>
   );
 }

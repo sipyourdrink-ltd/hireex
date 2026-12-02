@@ -32,8 +32,6 @@ export function SignOutButton() {
       onClick={onClick}
       disabled={busy}
       aria-label="Sign out of HireEx"
-      data-umami-event="click-signout"
-      data-umami-event-source="account"
     >
       {busy ? "Signing out…" : "Sign out"}
     </Button>

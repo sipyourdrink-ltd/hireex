@@ -103,22 +103,14 @@ export function UserMenu() {
           </div>
           <DropdownMenu.Separator className="my-1 h-px bg-border" />
           <DropdownMenu.Item asChild className={ITEM_CLS}>
-            <Link
-              href="/account"
-              data-umami-event="click-account"
-              data-umami-event-source="user-menu"
-            >
+            <Link href="/account">
               <User className="size-4" />
               <span>{t("account_link")}</span>
             </Link>
           </DropdownMenu.Item>
           {user.is_admin ? (
             <DropdownMenu.Item asChild className={ITEM_CLS}>
-              <Link
-                href="/admin/dashboard"
-                data-umami-event="click-admin"
-                data-umami-event-source="user-menu"
-              >
+              <Link href="/admin/dashboard">
                 <Shield className="size-4" />
                 <span>Admin</span>
               </Link>
@@ -133,17 +125,6 @@ export function UserMenu() {
           <DropdownMenu.Item
             onSelect={(event) => {
               event.preventDefault();
-              // Umami goal — fire on click before the network call so a
-              // long signOut() does not lose the event when the route
-              // unmounts. Guard for SSR / blocked tracker.
-              if (
-                typeof window !== "undefined" &&
-                (window as unknown as { umami?: { track: (n: string) => void } }).umami
-              ) {
-                (window as unknown as { umami: { track: (n: string) => void } }).umami.track(
-                  "click-signout",
-                );
-              }
               void signOut();
             }}
             className={ITEM_CLS}

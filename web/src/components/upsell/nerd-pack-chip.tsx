@@ -20,7 +20,7 @@
  * longer stranded on /account where the addon button is hidden.
  * Free users land on /pricing where they can upgrade to Plus / Pro
  * and add the Nerd Pack in one funnel. SPA navigation via
- * ``next/navigation`` ``useRouter`` so the analytics ride along.
+ * ``next/navigation`` ``useRouter``.
  */
 "use client";
 
@@ -32,7 +32,6 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { useEntitlement } from "@/lib/entitlements";
-import { track } from "@/lib/analytics";
 
 const PESTERED_KEY = "hireex.nerd_pack.pestered_at";
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1_000;
@@ -91,17 +90,10 @@ export function NerdPackChip({
   if (hasNerdPack || snoozed) return null;
 
   const handlePrimary = () => {
-    // MT-925: chip sells the Nerd Pack add-on, not Plus. Track the
-    // accurate ``targetPlan`` and emit ``source`` so funnel splits by
-    // chip mount (drawer / ring_hover / badge_hover).
-    track({
-      name: "upgrade_click",
-      props: { from: "nerd_chip", targetPlan: "nerd_pack", source },
-    });
     setOpen(false);
     // /pricing is the canonical surface for the addon (NerdPackRow
     // lives next to Plus / Pro). SPA navigation via next/navigation so
-    // analytics fire and the page transition isn't a hard reload.
+    // the page transition isn't a hard reload.
     router.push(
       `/pricing?addon=nerd-pack&from=nerd_chip&source=${encodeURIComponent(source)}`,
     );

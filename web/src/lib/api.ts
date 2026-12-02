@@ -1,6 +1,6 @@
 // Auth-bearing fetches must propagate the `hireex-session` HttpOnly cookie
-// to the API across same-site subdomains in prod (`app.hireex.ai` →
-// `api.hireex.ai`). Setting it locally is harmless since `localhost:3000`
+// to the API across same-site subdomains in prod (`app.example.com` →
+// `api.example.com`). Setting it locally is harmless since `localhost:3000`
 // and `localhost:8000` are same-site for cookie purposes when the backend
 // emits a host-only cookie. Centralised here so every call-site below
 // (and the resume / archetype multipart fetches) inherits the same

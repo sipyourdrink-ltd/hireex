@@ -86,7 +86,6 @@ import {
   useTriageFilters,
   type TriageWorkType,
 } from "@/hooks/use-triage-filters";
-import { track } from "@/lib/analytics";
 import { useEntitlement } from "@/lib/entitlements";
 import { type Plan, usePlan } from "@/lib/plan";
 import {
@@ -772,26 +771,16 @@ export function TriagePageClient() {
   // MT-10 row-action handlers — Apply / Skip / Save (Save = "next" in
   // the existing JobAction union). All three round-trip through the
   // optimistic `mark` mutation defined above so the row collapses with
-  // an "Undo" toast without a server pause. MT-109: each handler emits
-  // a structured analytics event so the apply / skip funnel can be
-  // sliced by source ("row" vs "drawer" vs "bulk" vs "swipe").
+  // an "Undo" toast without a server pause.
   //
   // MT-926: on success for Free users, fire the post_apply_free_to_plus
   // upsell toast once per 24 h (throttled via localStorage).
   const handleRowApply = useCallback(
     (job: Job) => {
-      const score = Math.round(job.match_score ?? 0);
-      const tier =
-        score >= 85 ? "applied" : score >= 70 ? "next" : score >= 50 ? "maybe" : "skip";
-      track({
-        name: "apply_click",
-        props: { source: "row", jobId: job.id, score, tier },
-      });
       mark.mutate({ id: job.id, action: "applied" });
       // MT-926: post-apply upsell anchor — Free users only, once per 24 h.
       if (plan === "free" && !postApplyToastThrottled()) {
         markPostApplyToastShown();
-        track({ name: "post_apply_anchor_view" });
         toast.info(tAnchors("post_apply_free_to_plus"), {
           duration: 8000,
           action: {
@@ -805,14 +794,6 @@ export function TriagePageClient() {
   );
   const handleRowSkip = useCallback(
     (job: Job) => {
-      track({
-        name: "skip_click",
-        props: {
-          source: "row",
-          jobId: job.id,
-          score: Math.round(job.match_score ?? 0),
-        },
-      });
       mark.mutate({ id: job.id, action: "skipped" });
     },
     [mark],
@@ -849,10 +830,6 @@ export function TriagePageClient() {
   const rescoreM = useMutation({
     mutationFn: (ids: number[]) => rescore(ids),
     onSuccess: (_, ids) => {
-      track({
-        name: "rescore_request",
-        props: { ids, source: "bulk" },
-      });
       toast.success(`Queued rescore of ${ids.length} jobs`);
       qc.invalidateQueries({ queryKey: ["jobs"] });
       // MT-105 — ``/rescore`` is async on the backend; the immediate
@@ -1105,22 +1082,6 @@ export function TriagePageClient() {
   const applyBulkAction = useCallback(
     (action: JobAction) => {
       if (selectedIds.length === 0) return;
-      // MT-109 — bulk Apply / Skip are first-class funnel events.
-      if (action === "applied") {
-        for (const id of selectedIds) {
-          track({
-            name: "apply_click",
-            props: { source: "bulk", jobId: id, score: 0, tier: "next" },
-          });
-        }
-      } else if (action === "skipped") {
-        for (const id of selectedIds) {
-          track({
-            name: "skip_click",
-            props: { source: "bulk", jobId: id, score: 0 },
-          });
-        }
-      }
       bulkMarkAction(selectedIds, action)
         .then((r) => {
           toast.success(`Marked ${r.accepted} ${action}`);
@@ -1603,41 +1564,6 @@ export function TriagePageClient() {
   // for a future server-side fan-out — referenced here to keep the state
   // fresh and so a future bulk endpoint can opt into it.
   void selectAllMatching;
-
-  // MT-109 — emit drawer_open exactly once per logical open so the URL
-  // rehydration / refresh path doesn't double-count. Keyed on the
-  // selected row id so repeating the same id (back/forward) is a no-op.
-  const lastOpenedRef = useRef<number | null>(null);
-  useEffect(() => {
-    if (selected == null) {
-      lastOpenedRef.current = null;
-      return;
-    }
-    if (lastOpenedRef.current === selected.id) return;
-    lastOpenedRef.current = selected.id;
-    track({
-      name: "drawer_open",
-      props: {
-        jobId: selected.id,
-        openedFrom: filters.job === selected.id ? "url_param" : "row_click",
-      },
-    });
-  }, [selected, filters.job]);
-
-  // MT-109 — fire cap_hit_strip_view exactly once per surface mount.
-  const capHitTrackedRef = useRef(false);
-  useEffect(() => {
-    if (!showCapHit) {
-      capHitTrackedRef.current = false;
-      return;
-    }
-    if (capHitTrackedRef.current) return;
-    capHitTrackedRef.current = true;
-    track({
-      name: "cap_hit_strip_view",
-      props: { metric: RANKED_JOBS_METRIC, suggestedPlan: capSuggestedPlan },
-    });
-  }, [showCapHit, capSuggestedPlan]);
 
   return (
     <>
