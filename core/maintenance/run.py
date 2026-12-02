@@ -22,7 +22,7 @@ import asyncio
 import logging
 import sys
 
-from core.maintenance.scheduler import (
+from core.discovery.periodic import (
     JobSpec,
     job_specs as _job_specs,
     with_advisory_lock,

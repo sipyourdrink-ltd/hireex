@@ -38,13 +38,13 @@ from core.discovery.models import (
     LimitKind,
     TriggerKind,
 )
+from core.discovery.periodic import JobSpec, job_specs, with_advisory_lock
 from core.discovery.service import enqueue_attempt, request_stop
 from core.discovery.worker import (
     claim_next_queued_attempt,
     enqueue_due_scheduled_attempts,
     run_worker_iteration,
 )
-from core.maintenance.scheduler import JobSpec, job_specs, with_advisory_lock
 
 # --------------------------------------------------------------------------- #
 # Offline SQLite fixture — no Postgres or third-party network calls.

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.db.engine import lock_scope
 
-logger = logging.getLogger("core.maintenance.scheduler")
+logger = logging.getLogger("core.discovery.periodic")
 
 SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 

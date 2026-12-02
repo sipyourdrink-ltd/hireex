@@ -164,7 +164,7 @@ async def run_worker_forever(
     """Long-running worker process for the ``api-worker`` container."""
     from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
-    from core.maintenance.scheduler import register_maintenance_jobs
+    from core.discovery.periodic import register_maintenance_jobs
 
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
