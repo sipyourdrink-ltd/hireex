@@ -46,12 +46,14 @@ function resolveApiBase(options?: LocalModelClientOptions): string {
   if (configured !== undefined && configured !== "") {
     return configured.replace(/\/+$/, "");
   }
-  if (
-    typeof window !== "undefined" &&
-    window.location?.origin &&
-    window.location.origin !== "null"
-  ) {
-    return "";
+  if (typeof window !== "undefined" && window.location) {
+    const { hostname, port, origin } = window.location;
+    if ((hostname === "localhost" || hostname === "127.0.0.1") && port === "3000") {
+      return "http://localhost:8000";
+    }
+    if (origin && origin !== "null") {
+      return "";
+    }
   }
   return "http://localhost:8000";
 }
@@ -486,8 +488,29 @@ export async function saveLlmSettings(
       if (rawText.trim()) {
         return parseLlmSettingsPayload(JSON.parse(rawText));
       }
+      return {
+        mode: settings.mode,
+        local: {
+          base_url: normalizedBaseUrl,
+          model: normalizedModel,
+        },
+        own_key: {
+          key_set: Boolean(settings.own_key.key_set || settings.own_key.api_key),
+        },
+      };
     }
-  } catch {
+    // Surface real server rejections (e.g. 403 impersonation, 422 invalid_base_url, 500)
+    // instead of reporting success. Allow 404/503 offline fallback only.
+    if (resp.status !== 404 && resp.status !== 503) {
+      const err = await readErrorPayload(resp);
+      throw new Error(
+        err.message || `Could not save LLM settings (HTTP ${resp.status}).`,
+      );
+    }
+  } catch (err) {
+    if (err instanceof Error && !(err instanceof TypeError) && !/fetch|network|ECONNREFUSED/i.test(err.message)) {
+      throw err;
+    }
     // Fall back gracefully when offline or backend route is unavailable.
   }
 

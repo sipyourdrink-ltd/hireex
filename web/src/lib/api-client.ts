@@ -36,13 +36,16 @@ export function getApiBase(): string {
   if (configured !== undefined && configured !== "") {
     return configured.replace(/\/+$/, "");
   }
-  // In browser deployments (e.g. VPS behind Caddy), default to same-origin relative URLs.
-  if (
-    typeof window !== "undefined" &&
-    window.location?.origin &&
-    window.location.origin !== "null"
-  ) {
-    return "";
+  if (typeof window !== "undefined" && window.location) {
+    const { hostname, port, origin } = window.location;
+    // Local dev (`make front` / `next dev` on localhost:3000) talks to the API on :8000.
+    if ((hostname === "localhost" || hostname === "127.0.0.1") && port === "3000") {
+      return "http://localhost:8000";
+    }
+    // Reverse-proxied VPS deployments serve API and web from the same origin.
+    if (origin && origin !== "null") {
+      return "";
+    }
   }
   return "http://localhost:8000";
 }

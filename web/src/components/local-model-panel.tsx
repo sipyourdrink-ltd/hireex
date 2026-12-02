@@ -41,10 +41,17 @@ export function LocalModelPanel({ value, onChange }: LocalModelPanelProps) {
   };
 
   const handleSave = async () => {
-    const saved = await saveLocalModelConfig(value);
-    onChange(saved);
-    setStatusOk(true);
-    setStatusMessage("Local model settings saved.");
+    try {
+      const saved = await saveLocalModelConfig(value);
+      onChange(saved);
+      setStatusOk(true);
+      setStatusMessage("Local model settings saved.");
+    } catch (err) {
+      setStatusOk(false);
+      setStatusMessage(
+        err instanceof Error ? err.message : "Could not save local model settings.",
+      );
+    }
   };
 
   return (

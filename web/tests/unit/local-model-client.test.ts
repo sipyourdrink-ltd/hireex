@@ -293,5 +293,19 @@ describe("local-model-client (backend contract + no-AI fallback)", () => {
         }),
       }),
     );
+
+    // H7-1 / F7-1: Non-404 PUT failures surface errors instead of reporting saved.
+    const failingFetcher = vi.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: "invalid_base_url" }), {
+        status: 422,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    await expect(
+      saveLocalModelConfig(
+        { enabled: true, base_url: "http://localhost:11434", model: "llama3.2" },
+        { apiBase: "http://api.example.com", fetcher: failingFetcher },
+      ),
+    ).rejects.toThrow(/invalid_base_url|Could not save/i);
   });
 });

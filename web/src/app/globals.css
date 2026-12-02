@@ -103,6 +103,7 @@ html:not([data-motion="reduced"]) input,
 html:not([data-motion="reduced"]) select,
 html:not([data-motion="reduced"]) textarea {
   animation-duration: 180ms;
+  transition-property: color, background-color, border-color, box-shadow;
   transition-duration: 160ms;
 }
 

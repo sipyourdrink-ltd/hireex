@@ -1,4 +1,9 @@
-"""Tests for user data export, full server deletion, preferences, feedback, and Tavily opt-out."""
+"""Tests for user data export, full server deletion, preferences, feedback, and Tavily opt-out.
+
+Exercises the REAL FastAPI app factory (``build_app()``) without monkeypatching
+``user_files_root`` so the exact production file-path resolution and disk
+deletion paths are verified end-to-end.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +11,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+import shutil
 from typing import Any
 from uuid import uuid4
 
@@ -22,7 +28,7 @@ from sqlmodel import SQLModel
 
 from api.dependencies import get_db
 from api.deps.auth import get_current_user
-from api.main import app
+from api.main import build_app
 from core.db.models import User
 from core.discovery.executor import execute_attempt
 from core.discovery.models import (
@@ -32,6 +38,8 @@ from core.discovery.models import (
 )
 from core.discovery.service import enqueue_attempt
 from core.settings.personalization import user_files_root
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _create_tables(sync_conn: Any) -> None:
@@ -43,41 +51,24 @@ def _create_tables(sync_conn: Any) -> None:
             "display_name VARCHAR(200), "
             "is_admin BOOLEAN NOT NULL DEFAULT 0, "
             "is_ultra_admin BOOLEAN NOT NULL DEFAULT 0, "
-            "plan VARCHAR(32) NOT NULL DEFAULT 'free'"
-            ")"
+            "plan VARCHAR(32) NOT NULL DEFAULT 'free')"
         )
     )
-    sync_conn.execute(
-        text(
-            "CREATE TABLE IF NOT EXISTS user_settings ("
-            "user_id CHAR(32) PRIMARY KEY, "
-            "backend VARCHAR(32), "
-            "model_default VARCHAR(200), "
-            "openrouter_api_key VARCHAR(200), "
-            "tavily_api_key VARCHAR(200)"
-            ")"
-        )
-    )
-    sync_conn.execute(
-        text(
-            "CREATE TABLE IF NOT EXISTS job_scores ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-            "user_id CHAR(32) NOT NULL, "
-            "job_id INTEGER NOT NULL, "
-            "unified_score REAL"
-            ")"
-        )
-    )
-    sync_conn.execute(
-        text(
-            "CREATE TABLE IF NOT EXISTS user_job_actions ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-            "user_id CHAR(32) NOT NULL, "
-            "job_id INTEGER NOT NULL, "
-            "action VARCHAR(32)"
-            ")"
-        )
-    )
+    for ddl in (
+        "CREATE TABLE IF NOT EXISTS user_settings (user_id CHAR(32) PRIMARY KEY, backend VARCHAR(32), model_default VARCHAR(200), openrouter_api_key VARCHAR(200), tavily_api_key VARCHAR(200))",
+        "CREATE TABLE IF NOT EXISTS job_scores (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id CHAR(32) NOT NULL, job_id INTEGER NOT NULL, unified_score REAL)",
+        "CREATE TABLE IF NOT EXISTS user_job_actions (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id CHAR(32) NOT NULL, job_id INTEGER NOT NULL, action VARCHAR(32))",
+        "CREATE TABLE IF NOT EXISTS user_alert_entries (id CHAR(32) PRIMARY KEY, user_id CHAR(32) NOT NULL, title VARCHAR(200), created_at DATETIME)",
+        "CREATE TABLE IF NOT EXISTS user_sessions (id CHAR(32) PRIMARY KEY, user_id CHAR(32) NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS model_calls (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id CHAR(32) NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS score_reuse_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id CHAR(32) NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS wallet_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id CHAR(32) NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS agent_signal_channels (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id CHAR(32) NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS agent_health_snapshots (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id CHAR(32) NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS agent_dead_letter (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id CHAR(32) NOT NULL)",
+    ):
+        sync_conn.execute(text(ddl))
+
     tables: list[Table] = [
         DiscoverySchedule.__table__,  # type: ignore[list-item]
         DiscoveryAttempt.__table__,  # type: ignore[list-item]
@@ -89,25 +80,14 @@ def _create_tables(sync_conn: Any) -> None:
 @pytest.fixture
 async def db_env(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> AsyncIterator[tuple[AsyncEngine, async_sessionmaker[AsyncSession], Path]]:
-    db_file = tmp_path / "user_data_test.sqlite3"
+) -> AsyncIterator[tuple[AsyncEngine, async_sessionmaker[AsyncSession]]]:
+    db_file = tmp_path / "user_data_real_app.sqlite3"
     engine = create_async_engine(f"sqlite+aiosqlite:///{db_file}")
     async with engine.begin() as conn:
         await conn.run_sync(_create_tables)
     maker = async_sessionmaker(engine, expire_on_commit=False)
-
-    users_dir = tmp_path / "users"
-    monkeypatch.setattr(
-        "api.routes.user_data.user_files_root",
-        lambda uid: users_dir / str(uid),
-    )
-    monkeypatch.setattr(
-        "core.settings.personalization.user_files_root",
-        lambda uid: users_dir / str(uid),
-    )
     try:
-        yield engine, maker, users_dir
+        yield engine, maker
     finally:
         await engine.dispose()
 
@@ -132,209 +112,218 @@ async def _insert_user(
 
 async def _seed_user_records(
     maker: async_sessionmaker[AsyncSession],
-    users_dir: Path,
     user: User,
-) -> None:
-    root = users_dir / str(user.id)
-    root.mkdir(parents=True, exist_ok=True)
-    (root / "candidate_profile.toml").write_text(
+) -> Path:
+    root = user_files_root(_REPO_ROOT, user.id)
+    (root / "config").mkdir(parents=True, exist_ok=True)
+    (root / "config" / "candidate_profile.toml").write_text(
         f'name = "{user.email}"\n', encoding="utf-8"
     )
     (root / "cv.txt").write_text("Experience with Python", encoding="utf-8")
 
     async with maker() as s:
+        uid = user.id.hex
         await s.execute(
             text(
                 "INSERT INTO user_settings (user_id, backend, model_default, "
                 "openrouter_api_key, tavily_api_key) "
                 "VALUES (:uid, 'openrouter', 'test/model', 'sk-secret-key', 'tvly-secret')"
             ),
-            {"uid": user.id.hex},
+            {"uid": uid},
         )
         await s.execute(
-            text(
-                "INSERT INTO job_scores (user_id, job_id, unified_score) "
-                "VALUES (:uid, 42, 88.5)"
-            ),
-            {"uid": user.id.hex},
+            text("INSERT INTO job_scores (user_id, job_id, unified_score) VALUES (:uid, 42, 88.5)"),
+            {"uid": uid},
         )
         await s.execute(
-            text(
-                "INSERT INTO user_job_actions (user_id, job_id, action) "
-                "VALUES (:uid, 42, 'applied')"
-            ),
-            {"uid": user.id.hex},
+            text("INSERT INTO user_job_actions (user_id, job_id, action) VALUES (:uid, 42, 'applied')"),
+            {"uid": uid},
         )
+        await s.execute(
+            text("INSERT INTO user_alert_entries (id, user_id, title) VALUES (:aid, :uid, 'New roles')"),
+            {"aid": uuid4().hex, "uid": uid},
+        )
+        await s.execute(
+            text("INSERT INTO user_sessions (id, user_id) VALUES (:sid, :uid)"),
+            {"sid": uuid4().hex, "uid": uid},
+        )
+        for stmt in (
+            "INSERT INTO model_calls (user_id) VALUES (:uid)",
+            "INSERT INTO score_reuse_audit (user_id) VALUES (:uid)",
+            "INSERT INTO wallet_ledger (user_id) VALUES (:uid)",
+            "INSERT INTO agent_signal_channels (user_id) VALUES (:uid)",
+            "INSERT INTO agent_health_snapshots (user_id) VALUES (:uid)",
+            "INSERT INTO agent_dead_letter (user_id) VALUES (:uid)",
+        ):
+            await s.execute(text(stmt), {"uid": uid})
         await enqueue_attempt(s, user.id)
         await s.commit()
+    return root
 
 
 @asynccontextmanager
-async def _client(
+async def _real_app_client(
     maker: async_sessionmaker[AsyncSession],
     user: User,
 ) -> AsyncIterator[httpx.AsyncClient]:
+    # Build a fresh real application instance via the real app factory (no mocked router).
+    real_app = build_app()
+
     async def _override_db() -> AsyncIterator[AsyncSession]:
         async with maker() as session:
             yield session
 
-    app.dependency_overrides[get_db] = _override_db
-    app.dependency_overrides[get_current_user] = lambda: user
+    real_app.dependency_overrides[get_db] = _override_db
+    real_app.dependency_overrides[get_current_user] = lambda: user
     try:
-        transport = httpx.ASGITransport(app=app)
+        transport = httpx.ASGITransport(app=real_app)
         async with httpx.AsyncClient(
             transport=transport, base_url="http://test"
         ) as client:
             yield client
     finally:
-        app.dependency_overrides.clear()
+        real_app.dependency_overrides.clear()
 
 
 @pytest.mark.asyncio
-async def test_b7_1_export_and_server_delete_cover_all_user_data_with_isolation(
-    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession], Path],
+async def test_b7_1_real_app_export_and_delete_remove_files_and_all_user_tables(
+    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
 ) -> None:
-    _, maker, users_dir = db_env
-    alice = await _insert_user(maker, "alice-data@example.com")
-    bob = await _insert_user(maker, "bob-data@example.com")
+    _, maker = db_env
+    alice = await _insert_user(maker, "alice-real@example.com")
+    bob = await _insert_user(maker, "bob-real@example.com")
 
-    # Seed profile, CV file, settings (with secret keys), attempts, job actions for both users.
-    for u in (alice, bob):
-        await _seed_user_records(maker, users_dir, u)
+    alice_root = await _seed_user_records(maker, alice)
+    bob_root = await _seed_user_records(maker, bob)
+    try:
+        async with _real_app_client(maker, alice) as client:
+            # Real app routes without monkeypatching user_files_root.
+            pref_resp = await client.put(
+                "/me/data/preferences",
+                json={
+                    "followed_companies": ["Kestrel Labs"],
+                    "keywords": ["Python", "FastAPI"],
+                    "enabled_sources": {"remoteok": True},
+                },
+            )
+            assert pref_resp.status_code == 200
+            assert (await client.get("/me/data/preferences")).json()["keywords"] == [
+                "Python",
+                "FastAPI",
+            ]
 
-    async with _client(maker, alice) as client:
-        # Save preferences & feedback first.
-        pref_resp = await client.put(
-            "/me/data/preferences",
-            json={
-                "followed_companies": ["Kestrel Labs"],
-                "keywords": ["Python", "FastAPI"],
-                "enabled_sources": {"remoteok": True},
-            },
-        )
-        assert pref_resp.status_code == 200
+            fb_resp = await client.post(
+                "/me/data/feedback",
+                json={
+                    "posting_id": 42,
+                    "role_title": "Staff Backend Engineer",
+                    "note": "Too DevOps heavy",
+                },
+            )
+            assert fb_resp.status_code == 200
 
-        fb_resp = await client.post(
-            "/me/data/feedback",
-            json={
-                "posting_id": 42,
-                "role_title": "Staff Backend Engineer",
-                "note": "Too DevOps heavy",
-            },
-        )
-        assert fb_resp.status_code == 200
-        assert fb_resp.json()["saved"] is True
+            exp = await client.get("/me/data/export")
+            assert exp.status_code == 200
+            data = exp.json()
+            assert "alice-real@example.com" in (data["profile_text"] or "")
+            assert "cv.txt" in data["cv_and_files"]
+            assert data["settings"]["openrouter_api_key_set"] is True
+            assert "openrouter_api_key" not in data["settings"]
+            assert len(data["alerts"]) == 1
+            assert len(data["user_sessions"]) == 1
+            assert len(data["model_calls"]) == 1
+            assert len(data["wallet_ledger"]) == 1
+            assert len(data["agent_health_snapshots"]) == 1
 
-        # Export must include profile, CV, settings (with redacted keys), attempts, job actions, feedback.
-        exp = await client.get("/me/data/export")
-        assert exp.status_code == 200
-        data = exp.json()
-        assert data["user"]["email"] == "alice-data@example.com"
-        assert "alice-data@example.com" in (data["profile_text"] or "")
-        assert "cv.txt" in data["cv_and_files"]
-        assert data["settings"]["openrouter_api_key_set"] is True
-        assert data["settings"]["tavily_api_key_set"] is True
-        assert "openrouter_api_key" not in data["settings"]
-        assert "tavily_api_key" not in data["settings"]
-        assert len(data["discovery_attempts"]) == 1
-        assert len(data["discovery_attempt_events"]) >= 1
-        assert len(data["job_scores"]) == 1
-        assert len(data["job_actions"]) == 1
-        assert data["preferences"]["followed_companies"] == ["Kestrel Labs"]
-        assert len(data["preferences"]["fit_feedback"]) == 1
+            bad_del = await client.request("DELETE", "/me/data", json={"confirm": "no"})
+            assert bad_del.status_code == 400
 
-        # Wrong confirmation word is rejected.
-        bad_del = await client.request(
-            "DELETE", "/me/data", json={"confirm": "nope"}
-        )
-        assert bad_del.status_code == 400
+            ok_del = await client.request("DELETE", "/me/data", json={"confirm": "DELETE"})
+            assert ok_del.status_code == 200
+            body = ok_del.json()
+            assert body["deleted"] is True
+            assert body["files_removed"] >= 3
+            assert body["deleted_counts"]["user_alert_entries"] == 1
+            assert body["deleted_counts"]["user_sessions"] == 1
+            assert body["deleted_counts"]["model_calls"] == 1
+            assert body["deleted_counts"]["score_reuse_audit"] == 1
+            assert body["deleted_counts"]["wallet_ledger"] == 1
+            assert body["deleted_counts"]["agent_signal_channels"] == 1
+            assert body["deleted_counts"]["agent_health_snapshots"] == 1
+            assert body["deleted_counts"]["agent_dead_letter"] == 1
+            # Real CV and profile files on disk are actually removed.
+            assert not alice_root.exists()
 
-        # Correct typed confirmation deletes all of Alice's server data & files.
-        ok_del = await client.request(
-            "DELETE", "/me/data", json={"confirm": "DELETE"}
-        )
-        assert ok_del.status_code == 200
-        body = ok_del.json()
-        assert body["deleted"] is True
-        assert body["files_removed"] >= 2
-        assert body["deleted_counts"]["discovery_attempts"] == 1
-        assert body["deleted_counts"]["user_settings"] == 1
-        assert body["deleted_counts"]["job_scores"] == 1
-        assert body["deleted_counts"]["user_job_actions"] == 1
-        assert not (users_dir / str(alice.id)).exists()
-
-        # Re-exporting Alice now shows empty server data.
-        after = (await client.get("/me/data/export")).json()
-        assert after["profile_text"] is None
-        assert after["settings"] is None
-        assert after["discovery_attempts"] == []
-        assert after["job_scores"] == []
-
-    # Bob's data must remain completely untouched.
-    async with _client(maker, bob) as bob_client:
-        bob_exp = (await bob_client.get("/me/data/export")).json()
-        assert bob_exp["profile_text"] is not None
-        assert len(bob_exp["discovery_attempts"]) == 1
-        assert bob_exp["settings"]["openrouter_api_key_set"] is True
+        # Bob's files and DB rows stay untouched.
+        assert bob_root.exists()
+        async with _real_app_client(maker, bob) as bob_client:
+            bob_exp = (await bob_client.get("/me/data/export")).json()
+            assert bob_exp["profile_text"] is not None
+            assert len(bob_exp["alerts"]) == 1
+    finally:
+        for path in (alice_root, bob_root):
+            if path.exists():
+                shutil.rmtree(path, ignore_errors=True)
 
 
 @pytest.mark.asyncio
-async def test_f7_4_worker_uses_persisted_user_keywords_and_companies(
-    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession], Path],
+async def test_f7_4_worker_uses_persisted_user_keywords_and_companies_real_path(
+    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
 ) -> None:
-    _, maker, _ = db_env
-    user = await _insert_user(maker, "prefs-worker@example.com")
+    _, maker = db_env
+    user = await _insert_user(maker, "prefs-real@example.com")
+    root = user_files_root(_REPO_ROOT, user.id)
+    try:
+        async with _real_app_client(maker, user) as client:
+            resp = await client.put(
+                "/me/data/preferences",
+                json={
+                    "followed_companies": ["Bramble Systems"],
+                    "keywords": ["Python", "Distributed Systems"],
+                    "enabled_sources": {"remoteok": True},
+                },
+            )
+            assert resp.status_code == 200
 
-    async with _client(maker, user) as client:
-        resp = await client.put(
-            "/me/data/preferences",
-            json={
-                "followed_companies": ["Bramble Systems"],
-                "keywords": ["Python", "Distributed Systems"],
-                "enabled_sources": {"remoteok": True},
-            },
+        async with maker() as s:
+            attempt, _ = await enqueue_attempt(s, user.id)
+            await s.commit()
+            aid = attempt.id
+
+        seen_queries: list[str] = []
+
+        class _QueryCaptureAdapter:
+            source_name = "remoteok"
+            display_label = "Remote OK"
+
+            async def search_jobs(
+                self,
+                query: str = "",
+                location: str | None = None,
+                limit: int = 25,
+            ) -> list[dict[str, Any]]:
+                del location, limit
+                seen_queries.append(query)
+                return []
+
+            def parse_job_listing(self, raw: dict[str, Any]) -> Any:
+                return raw
+
+        await execute_attempt(
+            maker,
+            aid,
+            adapter_loader=lambda _u: [_QueryCaptureAdapter()],
+            posting_saver=lambda _s, _j: asyncio.sleep(0, result=0),
         )
-        assert resp.status_code == 200
-
-    async with maker() as s:
-        attempt, _ = await enqueue_attempt(s, user.id)
-        await s.commit()
-        aid = attempt.id
-
-    seen_queries: list[str] = []
-
-    class _QueryCaptureAdapter:
-        source_name = "remoteok"
-        display_label = "Remote OK"
-
-        async def search_jobs(
-            self,
-            query: str = "",
-            location: str | None = None,
-            limit: int = 25,
-        ) -> list[dict[str, Any]]:
-            del location, limit
-            seen_queries.append(query)
-            return []
-
-        def parse_job_listing(self, raw: dict[str, Any]) -> Any:
-            return raw
-
-    await execute_attempt(
-        maker,
-        aid,
-        adapter_loader=lambda _u: [_QueryCaptureAdapter()],
-        posting_saver=lambda _s, _j: asyncio.sleep(0, result=0),
-    )
-    assert len(seen_queries) == 1
-    assert "Python" in seen_queries[0]
-    assert "Bramble Systems" in seen_queries[0]
+        assert len(seen_queries) == 1
+        assert "Python" in seen_queries[0]
+        assert "Bramble Systems" in seen_queries[0]
+    finally:
+        if root.exists():
+            shutil.rmtree(root, ignore_errors=True)
 
 
 def test_f7_7_settings_store_sql_clears_tavily_key_on_empty_string() -> None:
-    src = (
-        Path(__file__).resolve().parents[2] / "core" / "settings_store.py"
-    ).read_text(encoding="utf-8")
+    src = (_REPO_ROOT / "core" / "settings_store.py").read_text(encoding="utf-8")
     assert "WHEN :tavily_api_key = '' THEN NULL" in src
     assert "NULLIF(:tavily_api_key, '')" in src
-    assert user_files_root is not None

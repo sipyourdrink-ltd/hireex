@@ -126,7 +126,12 @@ export default function SourcesPage() {
     ]);
 
     const payload: SettingsPayload = {
-      backend: "openrouter",
+      // Preserve local-model backend mode when local model is enabled (H7-1 / F7-2).
+      backend: localModel.enabled
+        ? "ollama"
+        : (settings?.backend && settings.backend !== "ollama"
+            ? settings.backend
+            : "openrouter"),
       model_default: modelDefault.trim(),
       model_fallback: settings?.model_fallback ?? "",
       base_url: settings?.base_url ?? "https://openrouter.ai/api/v1",

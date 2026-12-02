@@ -115,7 +115,7 @@ export interface SourceDescriptor {
 }
 
 export interface SettingsPayload {
-  backend: "openrouter";
+  backend: "openrouter" | "ollama" | "local";
   model_default: string;
   model_fallback: string;
   base_url: string;
