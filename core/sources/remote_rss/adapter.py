@@ -1,8 +1,12 @@
-"""RemoteOK + WeWorkRemotely RSS source adapters.
+"""Remote OK JSON API + We Work Remotely RSS source adapters.
 
 Both sources are remote-first public feeds — no auth, no scraping.
 Location filtering happens downstream (LLM prefilter / scorer geo
 modifiers); these adapters hard-code ``work_type = "remote"``.
+
+Every request carries the honest ``HireEx/<version>`` User-Agent from
+:func:`core.utils.user_agent.user_agent` (plus the operator contact when
+``HIREEX_HTTP__CONTACT`` is set).
 """
 
 from __future__ import annotations
@@ -18,10 +22,10 @@ from core.db.models import JobListing
 from core.sources.base import SourceAdapter
 from core.sources.registry import register_source
 from core.sources.remote_rss.parsers import parse_remoteok_item, parse_wwr_item
+from core.utils.user_agent import user_agent
 
 log = logging.getLogger(__name__)
 
-_UA = "HireEx/1.0 (+https://hireex.ai)"
 _TIMEOUT = httpx.Timeout(20.0, connect=5.0)
 
 _REMOTEOK_URL = "https://remoteok.com/remote-jobs.json"
@@ -38,10 +42,19 @@ _WWR_FEED_TMPL = "https://weworkremotely.com/categories/{cat}.rss"
 
 @register_source
 class RemoteOKAdapter(SourceAdapter):
-    """Adapter for RemoteOK's public JSON feed."""
+    """Adapter for the Remote OK public JSON API.
+
+    Attribution: Remote OK's API terms ask every consumer to credit
+    Remote OK as the source and link back to it. This adapter keeps the
+    credit visible by (a) labelling the source "Remote OK" wherever the
+    source catalog is shown and (b) storing each job's own remoteok.com
+    page URL (the API's ``url`` field) as ``job_posting_url``, so every
+    listing links back to Remote OK rather than straight to the employer.
+    Operators who change how jobs are displayed must keep both.
+    """
 
     source_name: ClassVar[str] = "remoteok"
-    display_label: ClassVar[str] = "RemoteOK"
+    display_label: ClassVar[str] = "Remote OK"
     requires_auth: ClassVar[bool] = False
 
     def __init__(self) -> None:
@@ -57,7 +70,7 @@ class RemoteOKAdapter(SourceAdapter):
         self._client = httpx.AsyncClient(
             timeout=_TIMEOUT,
             follow_redirects=True,
-            headers={"User-Agent": _UA, "Accept": "application/json"},
+            headers={"User-Agent": user_agent(), "Accept": "application/json"},
         )
 
     async def teardown(self) -> None:
@@ -129,7 +142,7 @@ class WWRAdapter(SourceAdapter):
         self._client = httpx.AsyncClient(
             timeout=_TIMEOUT,
             follow_redirects=True,
-            headers={"User-Agent": _UA},
+            headers={"User-Agent": user_agent()},
         )
 
     async def teardown(self) -> None:
