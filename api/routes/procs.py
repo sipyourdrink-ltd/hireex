@@ -24,10 +24,19 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from api.deps.auth import require_admin
+from api.deps.auth import admin_identities, require_admin
 from core.cache import proc_metrics
+from core.config import _default_user_id
 from core.db.models import User
-from core.proc_manager import ALLOWED_NAMES, LogLine, ProcName, get_manager
+from core.llm.errors import LLMBlockedForAdminToolError
+from core.llm.impersonation import admin_tool_env, admin_tool_may_use
+from core.proc_manager import (
+    ALLOWED_NAMES,
+    DEFAULT_ARGS,
+    LogLine,
+    ProcName,
+    get_manager,
+)
 
 # T-505: procs whose worker writes structured metrics into Redis. Added
 # here and only here — ``/procs/{name}/metrics`` returns ``404`` for
@@ -107,6 +116,24 @@ def _check(name: str) -> ProcName:
 _AdminDep = Annotated[User, Depends(require_admin)]
 
 
+def _calls_model(name: ProcName, args: list[str] | None) -> bool:
+    """Whether the proc makes model calls with these arguments."""
+    if name == "score":
+        return True
+    return name == "ingest" and "--prefilter" in (args or DEFAULT_ARGS[name])
+
+
+def _target_user(args: list[str] | None) -> str:
+    """Return the account the proc runs for: ``--user-id`` or the default user."""
+    argv = list(args or [])
+    for i, arg in enumerate(argv):
+        if arg == "--user-id" and i + 1 < len(argv):
+            return argv[i + 1]
+        if arg.startswith("--user-id="):
+            return arg.split("=", 1)[1]
+    return _default_user_id()
+
+
 @router.get("")
 async def list_procs(_: _AdminDep) -> list[ProcStatusOut]:
     """List all managed proc statuses. MT-601: admin-only.
@@ -140,13 +167,32 @@ async def get_proc(name: str, _: _AdminDep) -> ProcStatusOut:
 async def proc_action(
     name: str,
     payload: ProcActionRequest,
-    _: _AdminDep,
+    admin: _AdminDep,
 ) -> ProcStatusOut:
+    """Start / stop / pause / resume a managed proc. Admin-only.
+
+    ``start`` of a proc that calls a model (``score``; ``ingest`` with
+    ``--prefilter``) runs only for the acting admin's own account: a
+    ``--user-id`` naming anyone else, or a default user that is not the
+    admin, answers 403 ``llm_blocked_for_admin_tool``. The child process
+    inherits the admin-tool marker, so its backend refuses any other
+    user's key as well.
+    """
     pname = _check(name)
     mgr = get_manager()
+    actor = getattr(admin, "_real_user", None) or admin
+    identities = admin_identities(actor)
+    if payload.action == "start" and _calls_model(pname, payload.args):
+        target = _target_user(payload.args)
+        if not admin_tool_may_use(target, identities):
+            exc = LLMBlockedForAdminToolError(user_id=target, actor_id=actor.id)
+            raise HTTPException(
+                status_code=403,
+                detail={"kind": exc.kind, "detail": str(exc)},
+            )
     try:
         if payload.action == "start":
-            status = mgr.start(pname, payload.args)
+            status = mgr.start(pname, payload.args, env=admin_tool_env(identities))
         elif payload.action == "stop":
             status = mgr.stop(pname)
         elif payload.action == "pause":

@@ -63,16 +63,39 @@ class LLMBlockedDuringImpersonationError(RuntimeError):
     response (``kind = "llm_blocked_during_impersonation"``).
     """
 
+    kind = "llm_blocked_during_impersonation"
+    message = (
+        "Model calls are disabled while an admin is impersonating this "
+        "user: they would run on the user's own provider key. Stop "
+        "impersonating to use this feature."
+    )
+
     def __init__(
         self, user_id: Any | None = None, *, actor_id: Any | None = None
     ) -> None:
-        super().__init__(
-            "Model calls are disabled while an admin is impersonating this "
-            "user: they would run on the user's own provider key. Stop "
-            "impersonating to use this feature."
-        )
+        super().__init__(self.message)
         self.user_id = user_id
         self.actor_id = actor_id
 
 
-__all__ = ["LLMBlockedDuringImpersonationError", "UserApiKeyMissingError"]
+class LLMBlockedForAdminToolError(LLMBlockedDuringImpersonationError):
+    """An admin tool tried to start model work on another user's key.
+
+    A user's key is spent only by that user's own actions. Admin routes,
+    admin-started processes and the admin pipeline may run model work only
+    for the acting admin's own account. The API maps this to a 403
+    response (``kind = "llm_blocked_for_admin_tool"``).
+    """
+
+    kind = "llm_blocked_for_admin_tool"
+    message = (
+        "Admin actions cannot use a user's model key: a user's key is spent "
+        "only by that user's own actions."
+    )
+
+
+__all__ = [
+    "LLMBlockedDuringImpersonationError",
+    "LLMBlockedForAdminToolError",
+    "UserApiKeyMissingError",
+]

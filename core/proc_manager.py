@@ -123,8 +123,19 @@ class ProcManager:
     def status_all(self) -> list[ProcStatus]:
         return [self.status(n) for n in ALLOWED_NAMES]
 
-    def start(self, name: ProcName, args: list[str] | None = None) -> ProcStatus:
-        """Spawn ``python __main__.py <name> <args>``; refuse if already running."""
+    def start(
+        self,
+        name: ProcName,
+        args: list[str] | None = None,
+        *,
+        env: dict[str, str] | None = None,
+    ) -> ProcStatus:
+        """Spawn ``python __main__.py <name> <args>``; refuse if already running.
+
+        ``env`` adds variables to the child's environment, e.g. the
+        admin-tool marker (:data:`core.llm.impersonation.ADMIN_TOOL_ENV`)
+        that limits the child's model work to the acting admin's account.
+        """
         slot = self._get(name)
         with slot.lock:
             if slot.popen is not None and slot.popen.poll() is None:
@@ -150,6 +161,7 @@ class ProcManager:
             popen = subprocess.Popen(  # noqa: S603 — argv is explicit, shell=False
                 argv,
                 cwd=str(self._root),
+                env={**os.environ, **env} if env else None,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 bufsize=0,

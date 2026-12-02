@@ -1,8 +1,14 @@
-"""Auto-pipeline supervisor — admin-only ingest + score loop.
+"""Auto-pipeline supervisor — admin-only ingest loop.
+
+Scoring is not part of the admin pipeline (review n2): every score call
+spends a user's own model key, and a user's key is spent only by that
+user's own action. The former per-user score fan-out is removed; a
+``score`` supervisor, if started, logs ``supervisor.score_disabled`` and
+starts nothing.
 
 Toggle via the ``HIREEX_AUTO_PIPELINE`` env var (``1``/``true``/``yes`` to
 enable). When active, the FastAPI lifespan spins up one background task per
-managed proc that:
+supervised proc that:
 
 1. If the proc is ``idle`` or ``exited`` → start it with its default args.
 2. Wait (polling every 10 s) until the proc exits.
@@ -56,7 +62,7 @@ from contextlib import asynccontextmanager, suppress
 import logging
 import os
 import time
-from typing import Any, Final
+from typing import Final
 
 from sqlalchemy.exc import PendingRollbackError
 
@@ -78,15 +84,6 @@ _TRUTHY: Final[frozenset[str]] = frozenset({"1", "true", "yes", "on"})
 # or wedged LLM key does not ship thousands of pointless exit-1s to disk.
 _FAST_FAIL_THRESHOLD_SECS: Final[float] = 10.0
 _MAX_BACKOFF_SECS: Final[int] = 3600  # 1 h cap
-
-# MT-806: per-tick fan-out cap for the score supervisor. The supervisor
-# now runs ``score`` once per non-admin user with ``unscored > 0`` per
-# tick, sequentially. This cap prevents one tick from spawning thousands
-# of subprocesses if the user count balloons. Override via
-# ``HIREEX_SUPERVISOR_USER_FANOUT_LIMIT`` (env). Defaults to 5 — enough
-# for a private beta but tight enough that a runaway list cannot saturate
-# the box. Full RQ-backed migration lives in MT-251.
-_DEFAULT_USER_FANOUT_LIMIT: Final[int] = 5
 
 # MT-571: a proc that exits non-zero AFTER the fast-fail threshold (e.g.
 # 11s rc=1 — DB probe timeout, OR 5xx burst, post-init config error) was
@@ -294,187 +291,6 @@ async def _leader_lock(name: ProcName) -> AsyncIterator[bool]:
         yield True
 
 
-def _user_fanout_limit() -> int:
-    """Return the per-tick cap on score-fan-out user count (MT-806).
-
-    Reads ``HIREEX_SUPERVISOR_USER_FANOUT_LIMIT`` and clamps to at least
-    1 so a misconfigured ``0`` cannot disable fan-out silently. Defaults
-    to :data:`_DEFAULT_USER_FANOUT_LIMIT` when unset / unparseable.
-    """
-    raw = os.environ.get("HIREEX_SUPERVISOR_USER_FANOUT_LIMIT", "").strip()
-    if not raw:
-        return _DEFAULT_USER_FANOUT_LIMIT
-    try:
-        v = int(raw)
-    except ValueError:
-        logger.warning(
-            "supervisor.user_fanout_limit_invalid raw=%r — using default",
-            raw,
-        )
-        return _DEFAULT_USER_FANOUT_LIMIT
-    return max(1, v)
-
-
-async def _load_score_targets(limit: int) -> list[tuple[str, int]]:
-    """Return ``[(user_id, unscored_count), ...]`` capped at ``limit``.
-
-    MT-806: cheap version of MT-251. Selects every NON-admin, non-deleted
-    user that has at least one ``job_listings`` row without a
-    corresponding ``job_scores`` row, ordered by oldest activity first
-    so dormant queues still get touched. Empty list → no fan-out work
-    this tick.
-
-    Predicate breakdown:
-      * ``deleted_at IS NULL`` — RGDP-tombstoned users.
-      * ``is_admin = FALSE AND is_ultra_admin = FALSE`` — admins are
-        control personas, not tenants.
-      * ``EXISTS`` join against ``job_listings``/``job_scores`` so the
-        outer scan ignores users with empty queues; the LIMIT inside
-        the EXISTS keeps each probe cheap.
-
-    DB blip → empty list (logged at warning). The supervisor falls
-    through to the next tick rather than crashing the cycle.
-    """
-    try:
-        from sqlalchemy import text
-
-        from core.db.engine import get_session
-
-        async with get_session() as session:
-            result = await session.execute(
-                text(
-                    """
-                    SELECT u.id::text AS uid,
-                           (
-                               SELECT COUNT(*)
-                                 FROM job_listings jl
-                                 LEFT JOIN job_scores js
-                                        ON js.job_id = jl.id
-                                       AND js.user_id = u.id
-                                WHERE js.id IS NULL
-                           )::int AS unscored
-                      FROM users u
-                     WHERE u.deleted_at IS NULL
-                       AND u.is_admin = FALSE
-                       AND u.is_ultra_admin = FALSE
-                     ORDER BY COALESCE(u.last_active_at, u.created_at) ASC
-                     LIMIT :lim
-                    """,
-                ),
-                {"lim": int(limit) * 4},  # over-fetch, then filter
-            )
-            rows = result.mappings().all()
-    except Exception:
-        logger.warning(
-            "supervisor.load_score_targets_failed — fan-out skipped",
-            exc_info=True,
-        )
-        return []
-    targets = [
-        (str(row["uid"]), int(row["unscored"]))
-        for row in rows
-        if int(row["unscored"]) > 0
-    ]
-    return targets[:limit]
-
-
-async def _run_score_for_user(
-    mgr: Any,
-    user_id: str,
-    *,
-    inner_poll_cap_s: float,
-) -> int | None:
-    """Spawn one score cycle for ``user_id`` and wait for exit.
-
-    Mirrors the ingest cycle's start/wait pattern but threads
-    ``--user-id`` so the subprocess loads the correct profile and
-    targets that tenant's unscored queue. The default ``score`` args
-    (batch + concurrency) are preserved.
-
-    Returns the proc's ``exit_code`` (or ``-1`` if the inner-poll cap
-    was hit, treated as a slow failure by the caller).
-    """
-    base_args = list(mgr.default_args("score"))
-    args = [*base_args, "--user-id", user_id]
-    mgr.start("score", args=args)
-    poll_started = time.monotonic()
-    while True:
-        await asyncio.sleep(10)
-        s = mgr.status("score")
-        if s.state in ("idle", "exited"):
-            return s.exit_code
-        if time.monotonic() - poll_started > inner_poll_cap_s:
-            logger.warning(
-                "supervisor.score_user_inner_poll_cap_hit user_id=%s cap=%ds",
-                user_id,
-                inner_poll_cap_s,
-            )
-            return -1
-
-
-async def _score_fanout_cycle(
-    mgr: Any,
-    *,
-    inner_poll_cap_s: float,
-) -> int | None:
-    """Run one score-supervisor tick across non-admin users (MT-806).
-
-    The cheap version of MT-251: load up to
-    ``HIREEX_SUPERVISOR_USER_FANOUT_LIMIT`` non-admin users with
-    ``unscored > 0``, sequentially run ``mgr.start("score", ...)``
-    against each, wait for exit, then move on. No fan-out targets →
-    log a debug line and return ``0`` so the cycle counts as a clean
-    no-op (vs. the legacy admin no-op that already returned 0).
-
-    Returns the worst-case exit code seen across the per-user runs:
-    any non-zero rc bubbles up so the supervisor's slow-fail / fast-
-    fail counters keep working unchanged.
-    """
-    limit = _user_fanout_limit()
-    targets = await _load_score_targets(limit)
-    if not targets:
-        logger.debug("supervisor.score_fanout_empty — no work this tick")
-        return 0
-    logger.info(
-        "supervisor.score_fanout_start n=%d limit=%d",
-        len(targets),
-        limit,
-    )
-    worst_rc: int | None = 0
-    for user_id, unscored in targets:
-        logger.info(
-            "supervisor.score_fanout_user_start user_id=%s unscored=%d",
-            user_id,
-            unscored,
-        )
-        try:
-            rc = await _run_score_for_user(
-                mgr,
-                user_id,
-                inner_poll_cap_s=inner_poll_cap_s,
-            )
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception(
-                "supervisor.score_fanout_user_failed user_id=%s",
-                user_id,
-            )
-            worst_rc = -1
-            continue
-        logger.info(
-            "supervisor.score_fanout_user_exit user_id=%s rc=%s",
-            user_id,
-            rc,
-        )
-        if rc not in (None, 0):
-            # Surface the first non-zero rc; subsequent users still
-            # get a chance to run so a single user's quota error or
-            # OR 5xx burst doesn't strand every other tenant.
-            worst_rc = rc if isinstance(rc, int) else -1
-    return worst_rc
-
-
 async def _supervise(name: ProcName) -> None:
     """Forever: if proc is idle/exited, start it; wait for exit; sleep; loop.
 
@@ -546,20 +362,16 @@ async def _supervise(name: ProcName) -> None:
                     run_id: int | None = None
                     try:
                         run_id = await _open_cycle_run(name)
-                        # MT-806: ``score`` fans out to every non-admin
-                        # active user with unscored>0, sequentially,
-                        # capped per tick. Pre-MT-806 the supervisor
-                        # ran ``score`` once with the default user
-                        # (admin) — that user's queue is empty by
-                        # design (admins are control personas, not
-                        # tenants), so 100% of cycles were no-ops.
-                        # ``ingest`` keeps the legacy single-run shape
-                        # because the corpus is shared.
+                        # Review n2: scoring spends each user's own model
+                        # key, so it runs only on that user's own action.
+                        # The admin pipeline never scores for anyone; the
+                        # former per-user fan-out (MT-806) is removed.
                         if name == "score":
-                            cycle_rc = await _score_fanout_cycle(
-                                mgr,
-                                inner_poll_cap_s=inner_poll_cap_s,
+                            logger.warning(
+                                "supervisor.score_disabled — admin actions "
+                                "cannot use a user's model key",
                             )
+                            cycle_rc = 0
                         else:
                             status = mgr.status(name)
                             if status.state in ("idle", "exited"):
@@ -830,7 +642,9 @@ async def _record_supervisor_alert(
 
 # MT-800 FIX B — names the supervisor manages, kept in one place so
 # ``start_all`` / the lifespan watchdog / future tests stay in sync.
-SUPERVISOR_NAMES: Final[tuple[ProcName, ...]] = ("ingest", "score")
+# Review n2: ``score`` is not supervised; a user's key is spent only by
+# that user's own action, never by the admin pipeline.
+SUPERVISOR_NAMES: Final[tuple[ProcName, ...]] = ("ingest",)
 
 
 class SupervisorRegistry:
