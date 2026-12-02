@@ -516,11 +516,19 @@ async def run_due_email_summaries(
         logger.debug("alerts.summary_skipped_no_signing_secret")
         return 0
 
-    origin = (
-        public_origin
-        or os.environ.get("HIREEX_PUBLIC_ORIGIN", "").strip()
-        or "http://localhost:3000"
-    )
+    if public_origin:
+        origin = public_origin.strip()
+    else:
+        from core.config import get_settings
+
+        settings_origin = (get_settings().web.public_origin or "").strip()
+        env_origin = os.environ.get("HIREEX_PUBLIC_ORIGIN", "").strip()
+        if settings_origin and (
+            settings_origin != "http://localhost:3000" or not env_origin
+        ):
+            origin = settings_origin
+        else:
+            origin = env_origin or settings_origin or "http://localhost:3000"
     ts = _ensure_utc(now) or datetime.now(UTC)
 
     stmt = (
@@ -589,6 +597,94 @@ async def notify_tracked_posting_closed(
             role_title=role_title,
             company_title=company_title,
             now=now,
+        )
+        if entry is not None:
+            created += 1
+    return created
+
+
+async def run_tracked_closed_alerts(
+    session: AsyncSession,
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Periodic worker task: notify opted-in users when tracked postings are archived.
+
+    Runs on the worker's privileged ``get_maintenance_session`` (BYPASSRLS) so
+    tenant-isolated tables (``job_scores``, ``user_job_actions``,
+    ``user_alert_preferences``, ``user_alert_entries``) are readable across
+    opted-in users. Skips any posting the user has already been notified about
+    (even if marked done) so closed postings never re-alert repeatedly.
+    """
+    ts = _ensure_utc(now) or datetime.now(UTC)
+    opted_in_rows = (
+        await session.execute(
+            select(AlertPreferences.user_id).where(
+                AlertPreferences.enabled.is_(True),
+                AlertPreferences.topic_tracked_closed.is_(True),
+            )
+        )
+    ).scalars().all()
+    if not opted_in_rows:
+        return 0
+    opted_in_set = set(opted_in_rows)
+
+    closed_pairs: dict[tuple[UUID, int], tuple[str, str]] = {}
+    for sql in (
+        "SELECT js.user_id, jl.id, jl.role_title, jl.company_title "
+        "FROM job_listings jl "
+        "JOIN job_scores js ON js.job_id = jl.id "
+        "WHERE jl.is_archived = TRUE "
+        "AND js.user_action IN ('next', 'applied', 'interview', 'offer')",
+        "SELECT uja.user_id, jl.id, jl.role_title, jl.company_title "
+        "FROM job_listings jl "
+        "JOIN user_job_actions uja ON uja.job_id = jl.id "
+        "WHERE jl.is_archived = TRUE "
+        "AND uja.action IN ('next', 'applied', 'interview', 'offer')",
+    ):
+        try:
+            async with session.begin_nested():
+                res = await session.execute(text(sql))
+                for raw_uid, raw_job_id, role_title, company_title in res.all():
+                    if raw_uid is None or raw_job_id is None:
+                        continue
+                    uid = raw_uid if isinstance(raw_uid, UUID) else UUID(str(raw_uid))
+                    if uid not in opted_in_set:
+                        continue
+                    key = (uid, int(raw_job_id))
+                    closed_pairs.setdefault(
+                        key,
+                        (
+                            str(role_title or "Tracked role"),
+                            str(company_title or "Company"),
+                        ),
+                    )
+        except Exception as exc:
+            logger.debug("alerts.tracked_closed_sweep_query_skipped err=%s", exc)
+
+    if not closed_pairs:
+        return 0
+
+    created = 0
+    for (uid, job_id), (role_title, company_title) in closed_pairs.items():
+        dedup_key = f"tracked_closed:{job_id}"
+        already_notified = (
+            await session.execute(
+                select(AlertEntry.id).where(
+                    AlertEntry.user_id == uid,
+                    AlertEntry.dedup_key == dedup_key,
+                )
+            )
+        ).first()
+        if already_notified is not None:
+            continue
+        entry = await record_tracked_posting_closed(
+            session,
+            uid,
+            posting_id=job_id,
+            role_title=role_title,
+            company_title=company_title,
+            now=ts,
         )
         if entry is not None:
             created += 1

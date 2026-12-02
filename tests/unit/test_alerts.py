@@ -25,6 +25,7 @@ from sqlmodel import SQLModel
 from api.dependencies import get_db
 from api.deps.auth import get_current_user
 from api.main import app
+from api.routes.alerts import get_stop_email_session_factory
 from core.alerts.mailer import OperatorMailConfig
 from core.alerts.models import (
     AlertEntry,
@@ -101,6 +102,7 @@ async def _api_client(
             yield session
 
     app.dependency_overrides[get_db] = _override_db
+    app.dependency_overrides[get_stop_email_session_factory] = lambda: maker
     if user is not None:
         app.dependency_overrides[get_current_user] = lambda: user
     try:
@@ -112,6 +114,7 @@ async def _api_client(
             yield client
     finally:
         app.dependency_overrides.pop(get_db, None)
+        app.dependency_overrides.pop(get_stop_email_session_factory, None)
         app.dependency_overrides.pop(get_current_user, None)
 
 
@@ -734,3 +737,254 @@ async def test_f8_1_and_f8_2_no_repeat_summary_exact_count_and_recurrence_after_
         assert d_recur is not None
         assert d_recur.id != d1.id
         await s.commit()
+
+
+@pytest.mark.asyncio
+async def test_b8_2_stop_email_verifies_token_before_opening_privileged_session(
+    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core.db.engine import get_maintenance_session
+
+    assert get_stop_email_session_factory() is get_maintenance_session
+
+    _, maker = db_env
+    user_a = await _insert_user(maker, email="stop-a@example.com")
+    user_b = await _insert_user(maker, email="stop-b@example.com")
+
+    async with maker() as s:
+        await update_preferences(
+            s, user_a.id, enabled=True, email_frequency=EmailFrequency.DAILY.value
+        )
+        await update_preferences(
+            s, user_b.id, enabled=True, email_frequency=EmailFrequency.WEEKLY.value
+        )
+        await s.commit()
+
+    test_secret = "b8-2-signing-secret-key"
+    monkeypatch.setattr(get_settings().auth, "jwt_secret", test_secret)
+
+    opened = 0
+
+    @asynccontextmanager
+    async def _counting_factory() -> AsyncIterator[AsyncSession]:
+        nonlocal opened
+        opened += 1
+        async with maker() as session:
+            yield session
+
+    app.dependency_overrides[get_stop_email_session_factory] = lambda: _counting_factory
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            bad = await client.get("/alerts/stop-email?token=not-a-valid-hmac-token")
+            assert bad.status_code == 400
+            assert opened == 0
+
+            good_token = mint_stop_email_token(user_a.id, test_secret)
+            ok = await client.post(f"/alerts/stop-email?token={good_token}")
+            assert ok.status_code == 200
+            assert ok.json()["stopped"] is True
+            assert opened == 1
+    finally:
+        app.dependency_overrides.pop(get_stop_email_session_factory, None)
+
+    async with maker() as s:
+        pa = await s.get(AlertPreferences, user_a.id)
+        pb = await s.get(AlertPreferences, user_b.id)
+        assert pa is not None and pa.email_frequency == EmailFrequency.NEVER.value
+        assert pb is not None and pb.email_frequency == EmailFrequency.WEEKLY.value
+
+
+@pytest.mark.asyncio
+async def test_b8_1_tracked_closed_alerts_periodic_sweep_and_no_repeat_after_done(
+    tmp_path: Path,
+) -> None:
+    from core.alerts.service import (
+        list_alerts,
+        mark_alert_done,
+        run_tracked_closed_alerts,
+    )
+    from core.discovery.periodic import load_periodic_tasks
+
+    discovery_ids = {t["task_id"] for t in load_periodic_tasks(include_maintenance=False)}
+    assert "alert_email_summaries" in discovery_ids
+    assert "tracked_closed_alerts" in discovery_ids
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'tracked_closed.sqlite3'}")
+    async with engine.begin() as conn:
+        await conn.run_sync(_init_wired_alert_db)
+        await conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS job_listings ("
+                "id INTEGER PRIMARY KEY, "
+                "role_title VARCHAR(200), "
+                "company_title VARCHAR(200), "
+                "is_archived BOOLEAN NOT NULL DEFAULT 0)"
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS job_scores ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "user_id CHAR(32) NOT NULL, "
+                "job_id INTEGER NOT NULL, "
+                "user_action VARCHAR(32))"
+            )
+        )
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+
+    try:
+        opted_in = await _insert_user(maker, email="closed-on@example.com")
+        opted_out = await _insert_user(maker, email="closed-off@example.com")
+
+        async with maker() as s:
+            await update_preferences(
+                s, opted_in.id, enabled=True, topic_tracked_closed=True
+            )
+            await s.execute(
+                text(
+                    "INSERT INTO job_listings (id, role_title, company_title, is_archived) "
+                    "VALUES (501, 'Archived Staff Role', 'Kestrel Labs', 1), "
+                    "       (502, 'Still Open Role', 'Linden Forge', 0)"
+                )
+            )
+            await s.execute(
+                text(
+                    "INSERT INTO job_scores (user_id, job_id, user_action) "
+                    "VALUES (:on_id, 501, 'applied'), (:on_id, 502, 'applied'), "
+                    "       (:off_id, 501, 'interview')"
+                ),
+                {"on_id": opted_in.id.hex, "off_id": opted_out.id.hex},
+            )
+            await s.commit()
+
+        async with maker() as s:
+            created = await run_tracked_closed_alerts(s)
+            await s.commit()
+            assert created == 1
+            alerts, total = await list_alerts(s, opted_in.id)
+            assert total == 1
+            assert "Archived Staff Role" in alerts[0].title
+            off_alerts, off_total = await list_alerts(s, opted_out.id)
+            assert off_total == 0 and off_alerts == []
+
+            # Mark done -> subsequent periodic sweeps must not re-alert.
+            await mark_alert_done(s, opted_in.id, alerts[0].id)
+            await s.commit()
+
+        async with maker() as s:
+            assert await run_tracked_closed_alerts(s) == 0
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_h8_3_run_due_email_summaries_uses_settings_web_public_origin(
+    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core.alerts.service import run_due_email_summaries
+
+    _, maker = db_env
+    user = await _insert_user(maker, email="origin@example.com")
+    monkeypatch.delenv("HIREEX_PUBLIC_ORIGIN", raising=False)
+    monkeypatch.setattr(get_settings().web, "public_origin", "https://jobs.example.org")
+
+    async with maker() as s:
+        await update_preferences(
+            s,
+            user.id,
+            enabled=True,
+            email_frequency=EmailFrequency.DAILY.value,
+            quiet_start_hour=22,
+            quiet_end_hour=8,
+            timezone="UTC",
+        )
+        await record_good_postings_summary(
+            s,
+            user.id,
+            [FitPostingHighlight(1, "Systems Engineer", "Kestrel Labs", 90.0)],
+        )
+        await s.commit()
+
+    sent: list[EmailMessage] = []
+    cfg = OperatorMailConfig(host="smtp.example.com", from_address="alerts@example.com")
+    async with maker() as s:
+        count = await run_due_email_summaries(
+            s,
+            mail_config=cfg,
+            signing_secret="h8-3-secret",
+            transport=lambda _c, m: sent.append(m),
+            now=datetime(2026, 12, 2, 13, 0, tzinfo=UTC),
+        )
+        await s.commit()
+
+    assert count == 1
+    assert "https://jobs.example.org/notifications/stopped?token=" in sent[0].get_content()
+
+
+@pytest.mark.asyncio
+async def test_m8_4_discovery_alerts_sort_by_unified_score_beyond_first_ten(
+    tmp_path: Path,
+) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from core.alerts.service import list_alerts
+    from core.discovery.executor import execute_attempt
+    from core.discovery.service import enqueue_attempt
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'alerts_m8_4.sqlite3'}")
+    async with engine.begin() as conn:
+        await conn.run_sync(_init_wired_alert_db)
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+
+    try:
+        user = await _insert_user(maker, email="sorted-fit@example.com")
+        async with maker() as s:
+            await update_preferences(s, user.id, enabled=True, topic_good_postings=True)
+            attempt, _ = await enqueue_attempt(s, user.id)
+            await s.commit()
+
+        class _TwelveJobAdapter:
+            source_name = "remoteok"
+            display_label = "Remote OK"
+
+            async def search_jobs(self, **_kw: Any) -> list[dict[str, Any]]:
+                rows = [
+                    {
+                        "id": i,
+                        "role_title": f"Generic Role {i}",
+                        "company_title": "Bramble Systems",
+                        "unified_score": 50.0,
+                    }
+                    for i in range(1, 12)
+                ]
+                rows.append(
+                    {
+                        "id": 99,
+                        "role_title": "Top Scored Architect",
+                        "company_title": "Kestrel Labs",
+                        "unified_score": 98.5,
+                    }
+                )
+                return rows
+
+            def parse_job_listing(self, raw: dict[str, Any]) -> Any:
+                return SimpleNamespace(**raw)
+
+        await execute_attempt(
+            maker,
+            attempt.id,
+            adapter_loader=lambda _u: [_TwelveJobAdapter()],
+            posting_saver=lambda _s, jobs: asyncio.sleep(0, result=len(jobs)),
+        )
+
+        async with maker() as s:
+            alerts, total = await list_alerts(s, user.id)
+            assert total == 1
+            assert "Top Scored Architect at Kestrel Labs" in alerts[0].body
+            assert "9 more postings" in alerts[0].body
+    finally:
+        await engine.dispose()

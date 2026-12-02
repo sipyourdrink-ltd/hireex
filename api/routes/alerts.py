@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
@@ -13,17 +15,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.dependencies import DBDep
 from api.deps.auth import CurrentUser, require_admin
 from core.alerts.mailer import OperatorMailConfig
-from core.alerts.models import AlertEntry, AlertPreferences
+from core.alerts.models import AlertEntry, AlertPreferences, EmailFrequency
 from core.alerts.service import (
     get_operator_mail_health,
     get_or_default_preferences,
     list_alerts,
     mark_alert_done,
     mark_all_alerts_done,
-    stop_email_with_token,
     update_preferences,
 )
+from core.alerts.tokens import verify_stop_email_token
 from core.config import get_settings
+from core.db.engine import get_maintenance_session
 from core.db.models import User
 
 router = APIRouter(prefix="/alerts", tags=["alerts"])
@@ -212,28 +215,43 @@ async def mark_all_done(
 # Public one-click stop-email route (Item 5 — works without signing in)
 # ---------------------------------------------------------------------------
 
+StopEmailSessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
+
+
+def get_stop_email_session_factory() -> StopEmailSessionFactory:
+    """Return the privileged session factory (BYPASSRLS) used after token verification.
+
+    Overridable via FastAPI ``dependency_overrides`` in tests. Because this
+    dependency returns a factory rather than opening a connection eagerly,
+    invalid HMAC tokens are rejected before touching the database.
+    """
+    return get_maintenance_session
+
 
 async def _handle_stop_email(
     token: str,
-    session: AsyncSession,
+    session_factory: StopEmailSessionFactory,
 ) -> StopEmailOut:
-    secret = get_settings().auth.jwt_secret
+    secret = (get_settings().auth.jwt_secret or "").strip()
     if not secret:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "Email stop links are not configured on this server yet.",
         )
-    stopped = await stop_email_with_token(
-        session,
-        token=token,
-        signing_secret=secret,
-    )
-    if not stopped:
+    # Verify HMAC signature BEFORE opening a privileged BYPASSRLS session.
+    uid = verify_stop_email_token(token, secret)
+    if uid is None:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
             "This link is not valid. You can also turn off email summaries in Hireex settings.",
         )
-    await session.commit()
+    async with session_factory() as session:
+        await update_preferences(
+            session,
+            uid,
+            email_frequency=EmailFrequency.NEVER.value,
+        )
+        await session.commit()
     return StopEmailOut(
         stopped=True,
         message="Email summaries have been turned off. You can turn them back on in settings at any time.",
@@ -243,19 +261,23 @@ async def _handle_stop_email(
 @public_router.get("/stop-email", response_model=StopEmailOut)
 async def stop_email_get(
     token: Annotated[str, Query(min_length=10, max_length=256)],
-    session: Annotated[AsyncSession, DBDep],
+    session_factory: Annotated[
+        StopEmailSessionFactory, Depends(get_stop_email_session_factory)
+    ],
 ) -> StopEmailOut:
     """One-click email stop via link without signing in."""
-    return await _handle_stop_email(token, session)
+    return await _handle_stop_email(token, session_factory)
 
 
 @public_router.post("/stop-email", response_model=StopEmailOut)
 async def stop_email_post(
     token: Annotated[str, Query(min_length=10, max_length=256)],
-    session: Annotated[AsyncSession, DBDep],
+    session_factory: Annotated[
+        StopEmailSessionFactory, Depends(get_stop_email_session_factory)
+    ],
 ) -> StopEmailOut:
     """RFC 8058 POST one-click email stop without signing in."""
-    return await _handle_stop_email(token, session)
+    return await _handle_stop_email(token, session_factory)
 
 
 # ---------------------------------------------------------------------------

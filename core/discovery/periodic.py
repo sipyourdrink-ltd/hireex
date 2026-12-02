@@ -84,6 +84,14 @@ _SCHEDULE_TABLE: Final[dict[str, tuple[int, int, str, str, bool, TaskScope]]] = 
         False,
         "discovery",
     ),
+    "tracked_closed_alerts": (
+        8_741_300_007,
+        900,
+        "core.alerts.service",
+        "run_tracked_closed_alerts",
+        False,
+        "discovery",
+    ),
 }
 
 

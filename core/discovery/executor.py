@@ -465,8 +465,16 @@ async def _emit_discovery_alerts(
                 and progress.postings_new > 0
                 and progress.collected_listings
             ):
+                sorted_listings = sorted(
+                    progress.collected_listings,
+                    key=lambda item: (
+                        getattr(item, "unified_score", None) is not None,
+                        float(getattr(item, "unified_score", 0.0) or 0.0),
+                    ),
+                    reverse=True,
+                )
                 highlights: list[FitPostingHighlight] = []
-                for idx, item in enumerate(progress.collected_listings[:10], start=1):
+                for idx, item in enumerate(sorted_listings, start=1):
                     pid = int(getattr(item, "id", None) or idx)
                     role = str(
                         getattr(item, "role_title", None)
