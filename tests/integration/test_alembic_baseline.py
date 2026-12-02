@@ -254,8 +254,10 @@ async def test_row_level_security_policies(migrated_db_url: str) -> None:
 async def test_policies_read_session_vars_fail_closed(migrated_db_url: str) -> None:
     """Every policy reads the session vars with ``missing_ok`` set.
 
-    An unset var then yields NULL (no row matches) instead of an error, and
-    the user branch never matches an empty ``app.current_user_id``.
+    An unset var then yields NULL (no row matches) instead of an error. The
+    user id is never cast to ``uuid`` directly: ``''::uuid`` raises, so a
+    cast needs ``NULLIF(..., '')``; comparing ``user_id::text`` with the
+    setting needs nothing, since no uuid text equals ``''``.
     """
     rows = await _query(
         migrated_db_url,
@@ -270,10 +272,8 @@ async def test_policies_read_session_vars_fail_closed(migrated_db_url: str) -> N
         safe = expr.count("::text, true)")
         if calls == 0 or calls != safe:
             problems.append(f"{table}.{policy}")
-        if "app.current_user_id" in expr and not (
-            "<> ''::text" in expr or "NULLIF(" in expr or "nullif(" in expr
-        ):
-            problems.append(f"{table}.{policy}: empty user id not excluded")
+        if "current_setting('app.current_user_id'::text, true))::uuid" in expr:
+            problems.append(f"{table}.{policy}: user id cast to uuid without NULLIF")
     assert not problems, problems
 
 
