@@ -10,15 +10,16 @@ HireEx — это multi-tenant SaaS-платформа, которая ранж�
 - **Multi-tenant**: одна Postgres, эмбеддинги профилей per-user, скоринг-записи
   per-(user, job).
 - **SaaS-бэкенд** (`api/`): FastAPI на Uvicorn, JWT-аутентификация через GoTrue
-  (свой контейнер), биллинг через кошелёк (Lemonsqueezy webhook → аудит
-  `model_calls` + `wallet_ledger`).
+  (свой контейнер), необязательный подписочный биллинг (Lemon Squeezy webhook
+  → `users.plan`). Вызовы моделей идут на собственном ключе OpenRouter
+  пользователя; ничего не перепродаётся.
 - **Веб-фронт** (`web/`): Next.js 16 App Router, TanStack Query + Table 8,
   dark-mode-first.
 - **Ингест**: адаптеры официальных API (ATS Direct для Greenhouse / Lever /
   Ashby / Workable, JSON Remote OK, RSS We Work Remotely) опрашивают источники
   и кладут нормализованные `JobListing` в Postgres.
-- **LLM-пайплайн**: ингест → префильтр (LLM-отсев) → скоринг (per-user fit) →
-  списание с кошелька → дашборд.
+- **LLM-пайплайн**: ингест → префильтр (LLM-отсев) → скоринг (per-user fit,
+  на ключе пользователя) → дашборд.
 - **Переиспользование скоринга**: Pro могут копировать скоры от похожих доноров
   (nearest-neighbour по эмбеддингу профиля), Plus тестируют это в shadow-режиме.
 
@@ -28,7 +29,7 @@ HireEx — это multi-tenant SaaS-платформа, которая ранж�
 |------|------|-------|------|
 | **Ингест** | Запросы к источникам | Нормализованные `job_listings` | `flows/ingest.py` |
 | **Префильтр** | Неоценённые вакансии | LLM pass/fail в `filtered_jobs` | `flows/prefilter.py` |
-| **Скоринг** | Вакансия + профиль | Per-user `job_scores` + аудит | `flows/score.py`, `core/scoring/with_quote.py` |
+| **Скоринг** | Вакансия + профиль | Per-user `job_scores` + токены | `flows/score.py`, `core/scoring/per_user.py` |
 | **Показ** | Оценённые вакансии | UI-триаж (sort, archive, apply) | `web/`, `api/routes/jobs.py` |
 
 ## Архитектура в общих чертах
@@ -46,7 +47,7 @@ HireEx — это multi-tenant SaaS-платформа, которая ранж�
                │
                v
         ┌──────────────┐
-        │ Скоринг      │ сильная LLM + списание
+        │ Скоринг      │ сильная LLM, ключ юзера
         └──────────────┘
                │
       ┌────────┴────────┐
@@ -73,11 +74,11 @@ HireEx — это multi-tenant SaaS-платформа, которая ранж�
 - **Скоринговый движок** (`flows/score.py`, `core/scoring/engine.py`): per-user
   LLM-вызов на промпте `prompts/score_job.md`. Выдаёт структурированный JSON
   (axes: match, penalty, risk, friction, unified; reasoning; tailoring hint).
-  Идёт через `core.scoring.with_quote.score_and_persist_with_wallet` для аудита
-  и списания с кошелька.
-- **Кошелёк и биллинг** (`core/billing/wallet.py`): quote-before-call +
-  consume-on-success. Гейтинг плана через `core.billing.pricing`. Бесплатные
-  модели — мимо списания, но всё равно с аудитом в `model_calls`.
+  Сохраняется через `core.scoring.per_user.score_and_persist` (donor reuse +
+  токены); вызов идёт на собственном ключе пользователя.
+- **Биллинг** (`core/billing/plans.py`, `core/billing/lemonsqueezy.py`):
+  необязательные подписочные планы; без кошелька и платы за вызов. См.
+  [Биллинг](billing.md).
 - **Переиспользование скоринга** (`core/scoring/reuse.py`,
   `core/scoring/per_user.py`): Pro получают short-circuit (NN-поиск по
   эмбеддингу). Plus тестируют в shadow-режиме (LLM всё равно вызывается,
@@ -85,7 +86,7 @@ HireEx — это multi-tenant SaaS-платформа, которая ранж�
 - **Поверхность агента** (`core/agents/`): асинхронный координатор, каналы
   сигналов, диспатч задач. Оркестрирует HTML-извлечение, проверки
   релевантности, приоритизированный планировщик.
-- **API** (`api/`): FastAPI с роутами для `/jobs`, `/settings`, `/wallet`,
+- **API** (`api/`): FastAPI с роутами для `/jobs`, `/settings`,
   `/score`, `/rescore`, админ-поверхностей. CORS allow-list по
   `settings.web.public_origin`.
 - **Веб** (`web/src/app/`): Next.js layout, страница триажа (`/jobs`),

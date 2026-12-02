@@ -45,27 +45,22 @@ runner closure).
 | health_snapshot       | каждые 5 мин         | `core.maintenance.health_snapshot`         |
 | alert_dispatcher      | каждые 5 мин         | `core.maintenance.alert_dispatcher`        |
 | score_lock_sweep      | каждые 5 мин         | `core.maintenance.score_locks`             |
-| monthly_credit_refill | ежечасно :05         | `core.maintenance.monthly_credit`          |
 | cap_recycler          | ежечасно :15         | `core.billing.caps`                        |
 | verify_jobs_sweep     | каждые 6 ч в :05     | `core.maintenance.verify_jobs_sweep`       |
 | billing_reconcile     | ежедневно 02:00      | `core.maintenance.billing_reconcile`       |
 | retention_sweep       | ежедневно 03:00      | `core.maintenance.retention`               |
 | techmap_resync        | вс 03:00             | `core.maintenance.techmap_resync`          |
-| authorising_sweep     | ежедневно 03:45      | `core.maintenance.authorising_sweep`       |
-| cost_canary           | ежедневно 04:30      | `core.maintenance.cost_canary`             |
-| refresh_free_pool     | ежедневно 05:00      | `core.billing.free_pool`                   |
 
-Free-pool worker, регистрируемый отдельно через
-`core.maintenance.free_pool_worker.register_free_pool_job()`, бегает каждые
-три часа + jitter; его расписание ко-локировано с реализацией, потому что
-конфиг триггера динамический.
+Джобы эпохи кошелька (`monthly_credit_refill`, `authorising_sweep`,
+`cost_canary`, `refresh_free_pool`, `free_pool_worker`) удалены вместе с
+кошельком перепродажи: вызовы моделей идут на собственном ключе пользователя,
+поэтому нечего пополнять, нечего сверять и нет бесплатного пула моделей за
+счёт оператора.
 
 ## Обоснование стаггера
 
-MT-158 разнёс четыре ночных chain-джобы (retention -> authorising ->
-cost_canary -> free_pool), чтобы медленный retention не наезжал на cost_canary
-по `model_calls`. Spacing 03:00 / 03:45 / 04:30 / 05:00 поглощает 30-мин
-проскальзывание retention.
+Ночные джобы стоят в фиксированных разнесённых слотах (billing reconcile
+02:00, retention 03:00), чтобы медленный запуск не наезжал на следующий.
 
 `techmap_resync` — воскресенье 03:00, до retention, чтобы устаревший
 `companies_seed` не палил 404-ретраи на закрытые компании всю неделю.

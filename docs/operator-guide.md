@@ -2,73 +2,55 @@
 
 Plain-English entry point for HireEx operators. If you have not opened the admin
 console for a week and need to decide what to look at first — start here. The
-system has three moving parts that matter to your wallet: paid users (revenue),
-LLM calls and email/web research (costs), and a set of background jobs that keep
-the data fresh (operations). Everything else is implementation detail.
+system has three moving parts that matter: optional paid plans (revenue), email
+and web research (operator costs), and a set of background jobs that keep the
+data fresh (operations). Language-model calls are not an operator cost: every
+call made for a user runs on that user's own model-provider key. Everything else
+is implementation detail.
 
 ## What brings money
 
-HireEx earns from three product surfaces.
+Paid plans are optional. With the default `HIREEX_BILLING__PROVIDER=none`
+billing is off and every user is on the plan the operator assigns. HireEx never
+resells model access: there is no prepaid wallet, no top-up and no per-call
+charge.
 
 ### Subscriptions: Plus and Pro
 
-Plans are defined in `core/billing/plans.py:105` (`DEFAULT_PLANS`). Numbers below
+Plans are defined in `core/billing/plans.py` (`DEFAULT_PLANS`). Numbers below
 are the in-code defaults; live values for each plan come from the
 `pricing_config` table when admin overrides exist (see "Where things are
 configured" → /admin/plans).
 
-| Plan | Price (USD/mo) | Daily ranked jobs | Monthly LLM credit (USD) | Retention (days) |
-| ---- | -------------- | ----------------- | ------------------------ | ---------------- |
-| Free | 0              | 3                 | 0                        | 7                |
-| Plus | 9              | 30                | 5                        | 30               |
-| Pro  | 29             | unlimited         | 25                       | 180              |
+| Plan | Price (USD/mo) | Daily ranked jobs | Retention (days) |
+| ---- | -------------- | ----------------- | ---------------- |
+| Free | 0              | 3                 | 7                |
+| Plus | operator-set   | 30                | 30               |
+| Pro  | operator-set   | unlimited         | 180              |
 
-`monthly_credit_cents` is the LLM budget you pre-pay on behalf of the user.
-It rolls over up to 3× the grant (`monthly_credit_rollover_cap_cents`,
-`core/billing/plans.py:96`); Free has no credit and no rollover.
-
-Margin per Plus user ≈ $9 − $5 credit − processor fee − infra share.
-Pro ≈ $29 − $25 − same costs. Margins are slim per user — the model relies on
-most users not exhausting credit and Pro users buying top-ups.
-
-### Top-ups (one-shot wallet credits)
-
-Plus and Pro can buy additional wallet credit at fixed amounts. Variants live
-in the payment-processor catalog (Lemon Squeezy variants today; provider-
-agnostic per MT-947 — see "Webhooks"). Top-ups are pure margin minus processor
-fees.
+Plans differ in daily caps, retention and features (the Pro agent). They do not
+include model credit: users pay their model provider directly through their own
+key.
 
 ### Nerd Pack (add-on)
 
 Optional add-on for the technical-leaning audience. Unlocks read-only
-engineering surfaces (raw scoring breakdown, ingest debug, model-call audit)
+engineering surfaces (raw scoring breakdown, ingest debug, scoring audit)
 without exposing operator controls. Pricing lives in `pricing_config`; it is a
 sub-flag, not a fourth plan tier.
 
 ## What costs money
 
-HireEx pays four upstream providers. Watch them in this order.
+HireEx pays up to three upstream providers. Watch them in this order.
 
-### OpenRouter — the LLM bill
+### Model provider — paid by each user
 
-Every paid scoring call goes through OpenRouter. The pricing catalog at
-`core/billing/pricing.py:55` (`CATALOG`) carries a default 5x markup over rack
-rate (`DEFAULT_MARKUP = 5.0`, `core/billing/pricing.py:25`). Free models charge
-zero. The markup floor is enforced at boot via
-`assert_charged_meets_markup_floor()` and pinned in
-`tests/unit/test_pricing_drift.py`.
-
-Cost runaway is detected by the daily cost-canary at
-`core/maintenance/cost_canary.py`. It compares the 7-day window of
-`sum(cost_cents_actual) - sum(cost_cents_charged)` and fires when:
-
-- a single day exceeds `cost_canary_threshold_cents` (default 100 = ~$1)
-- the 7-day cumulative exceeds `cost_canary_cumulative_threshold_cents`
-  (default 500 = ~$5)
-
-When the canary fires you get a CRITICAL log line, an `admin_audit` row of kind
-`cost_runaway_klaxon`, and a Resend email to the operator alias. The standard
-recovery is documented at `dev/runbooks/cost-runaway-incident.md`.
+Every language-model call made for a user runs on the OpenRouter key that user
+stored in Settings, and OpenRouter bills that user. There is no operator-key
+fallback: without a key the feature answers 400 with
+`{"detail": {"kind": "llm_key_missing", ...}}` and asks the user to add one.
+Only operator-run commands without a user (CLI, evaluation tooling) use
+`OPENROUTER_API_KEY`, and that key may stay empty in a multi-user deployment.
 
 ### Resend — transactional email
 
@@ -84,8 +66,9 @@ not, check that `RESEND_API_KEY` matches `RESEND_SMTP_PASS_HIREEX`.
 
 ### Tavily — web research add-on
 
-Used by the agent for web search and crawling. Per-user budget tracked in Redis.
-See `docs/tavily.md` for integration detail.
+Used by the agent for web search and crawling. Runs on the operator's Tavily
+key (or the user's own key when set) with per-user and global daily caps in
+Redis; usage is never charged to the user. See `docs/tavily.md` for detail.
 
 ### Payment-processor fees
 
@@ -100,7 +83,7 @@ moment.
 
 ## What runs when
 
-Maintenance jobs are defined in `core/maintenance/scheduler.py:77`
+Maintenance jobs are defined in `core/maintenance/scheduler.py`
 (`_job_specs()`). All run inside the `api-worker` container under a Postgres
 advisory lock so multiple worker replicas never double-fire. Full schedule:
 
@@ -111,23 +94,11 @@ advisory lock so multiple worker replicas never double-fire. Full schedule:
 | health_snapshot       | every 5 min          | Snapshot probes into the dashboard table    |
 | alert_dispatcher      | every 5 min          | Push admin alerts surfaced in the last tick |
 | score_lock_sweep      | every 5 min          | Release stale `job_scores.is_in_flight`     |
-| monthly_credit_refill | hourly :05           | Top up users whose billing-cycle hit        |
 | cap_recycler          | hourly :15           | Reset Redis daily caps after midnight       |
 | verify_jobs_sweep     | every 6 h at :05     | HEAD/GET probe job URLs for liveness        |
 | billing_reconcile     | daily 02:00 UTC      | Reconcile processor active-subs vs DB       |
 | retention_sweep       | daily 03:00 UTC      | Delete data older than the user's plan      |
 | techmap_resync        | weekly Sun 03:00 UTC | Re-pull the `companies_seed` source         |
-| authorising_sweep     | daily 03:45 UTC      | Move stuck "authorising" rows to terminal   |
-| cost_canary           | daily 04:30 UTC      | Detect cost runaway (klaxon)                |
-| refresh_free_pool     | daily 05:00 UTC      | Re-rank top free OpenRouter models          |
-| free_pool_worker      | every 3 h ± jitter   | Probe free OR models, write Redis pool      |
-
-Free-pool worker (MT-941) at `core/maintenance/free_pool_worker.py:310`
-(`register_free_pool_job`) runs every 3 h with 10-min jitter; pulls top-15 free
-models from OpenRouter, probes each against three reference prompts, writes the
-qualifying top-5 to Redis under `free_model_pool:v2`. Runtime helpers fall back
-to a hardcoded chain at `core/llm/free_pool/runtime.py:44` (`_HARDCODED_CHAIN`)
-if the key is missing.
 
 The cron table is the single source of truth — if a job is not in
 `_job_specs()`, it does not run. Confirm a job actually fired in the
@@ -135,14 +106,15 @@ The cron table is the single source of truth — if a job is not in
 
 ## Where things are configured
 
-Five admin tabs cover almost everything you need to touch.
+Four admin tabs cover almost everything you need to touch.
 
-### /admin/plans — Plans and Pricing
+### /admin/plans and /admin/pricing — Plan limits
 
-Reads/writes the `pricing_config` table. One row per plan slug overrides the
-defaults in `DEFAULT_PLANS`. The route invalidates the in-process plan cache
-(`invalidate_plan_cache()` at `core/billing/plans.py:258`) on a successful
-write so changes are visible on the next request — no redeploy needed.
+Read/write the `pricing_config` table: price and daily limits per plan slug,
+overriding the defaults in `DEFAULT_PLANS`. The routes invalidate the
+in-process plan cache (`invalidate_plan_cache()` in `core/billing/plans.py`)
+on a successful write so changes are visible on the next request — no redeploy
+needed.
 
 ### /admin/webhooks — Payment processors
 
@@ -158,40 +130,22 @@ Reads/writes `app_settings`. One row per key; no migration needed for new
 flags. Sensitive keys (API tokens, processor secrets) are stored encrypted at
 rest. Most env-driven config has an `app_settings` override; the override wins.
 
-### /admin/pricing — Margin Calculator
+### /admin/users — Users
 
-Surface for the catalog markup floor enforced at `core/billing/pricing.py`.
-Default is 5.0× of OpenRouter rack rate, rounded UP to the next whole cent.
-Sliding the floor re-renders per-model charged price; the runtime invariant
-`assert_charged_meets_markup_floor()` blocks the save if any model would charge
-below the floor.
-
-### /admin/users — Users and wallets
-
-Search, impersonate, and run wallet ops. Impersonation swaps identity for the
-request chain (MT-503/MT-935) — the real actor is preserved in `admin_audit`.
-Wallet ops include manual top-ups, refunds (atomic credit-back in the same
-transaction), and one-shot credit grants.
+Search, change plans, revoke sessions, soft-delete and impersonate.
+Impersonation swaps identity for the request chain (MT-503/MT-935) — the real
+actor is preserved in `admin_audit`.
 
 ## When something breaks
 
-Four alert shapes cover ~80% of real production noise.
+Three alert shapes cover most real production noise.
 
-### Free-pool worker quiet
+### Users report "add your API key"
 
-Symptom: `free_pool_worker` row stops appearing in `maintenance_runs`, or every
-free-tier user's scoring fails with "no free model available". Fix: confirm the
-worker container is up; if yes, check the OpenRouter management key has not
-rotated (see below); if both fine, restart the worker so
-`register_free_pool_job()` re-runs.
-
-### Cost canary fired
-
-Symptom: `cost_runaway_klaxon` admin_audit row plus an operator-alias email.
-Fix: open `dev/runbooks/cost-runaway-incident.md`. The standard recipe is to
-identify the user generating unfunded calls (usually a stuck reconciliation
-between OpenRouter rack price and the `pricing_config` row), suspend further
-billing for that user, and patch the catalog row.
+Symptom: scoring, résumé import or the wizard answers 400 with
+`llm_key_missing`. This is expected for a user who has not stored an OpenRouter
+key: the user adds one in Settings. A key that OpenRouter rejects shows up as a
+failed call in the user's own runs, not as an operator alert.
 
 ### Deploy stuck on alembic 2-heads
 
@@ -200,44 +154,39 @@ Fix: create a `revision --merge head1 head2` file with no operations and ship
 it as the merge node. Recent example: `core/db/migrations/versions/2026_05_01_*`
 for the outbox / model-version split.
 
-### OpenRouter management key rotated
+### Scoring stalls for one user
 
-Symptom: every BYOK / sub-key call fails with 401. Fix: rotate the
-`HIREEX_LLM__OPENROUTER_MANAGEMENT_KEY` env var (and matching `app_settings`
-override if any), redeploy `api` + `worker` containers, and run the
-re-provisioning sweep so user sub-keys are recreated under the new master.
+Symptom: a user's queue stops moving. Check the user still has a model key on
+file (a removed key raises `llm_key_missing` within 30 s) and that
+`score_lock_sweep` is releasing stale `job_scores.is_in_flight` claims.
 
 ## Architecture overview
 
-End-to-end path for a single paid scoring request: request → score → wallet →
-audit. Reading order matches code execution.
+End-to-end path for a single scoring request: request → key check → score →
+persist. Reading order matches code execution.
 
 ```
-HTTP POST /api/score
-   |
+HTTP POST /score/run
+   |  require_user_llm_key: 400 llm_key_missing without a user key
    v
-flows/score.py:867  score_jobs(user_id=...)
-   |  per-user gating, profile resolve, model pin
+flows/score.py  score_jobs(user_id=...)
+   |  per-user gating, profile resolve
    v
-core/billing/wallet.py:356  quote_call(model, user_id)  -> ChargedQuote
-   |  validates plan tier + markup floor + balance
+core/llm/backends/openrouter.py  OpenRouter HTTP call on the user's key
    v
-core/llm/openrouter.py    OpenRouter HTTP call
-   |  free-pool fallback at core/llm/free_pool/runtime.py:219
+core/scoring/per_user.py  score_and_persist(...)
+   |  donor-reuse short-circuit, INSERT/UPDATE job_scores
+   |  (model_used + token counts recorded; nothing is charged)
    v
-core/billing/wallet.py:538  consume_call(...)
-   |  atomic: decrement (monthly_credit -> wallet_balance),
-   |  INSERT model_calls, INSERT wallet_ledger, INSERT job_scores
-   v
-core/admin/audit.py:94  admin_audit row (impersonation actor, wallet delta)
+core/admin/audit.py  admin_audit row for admin actions (impersonation actor)
 ```
 
 Key invariants:
 
-- `pg_try_advisory_xact_lock` on `wallet:{user_id}` serialises concurrent
-  consume_call coroutines per user (`core/billing/wallet.py:188`).
-- The score flow short-circuits for admin personas at
-  `flows/score.py:903` so admin profiles never burn paid LLM cycles.
+- A backend built for a user only ever uses that user's key; the operator
+  key is reserved for runs without a user (`core/llm/backends/openrouter.py`).
+- The score flow short-circuits for admin personas in `flows/score.py`
+  (admins are control personas, not tenants).
 - Per-user agents (Pro tier) tick via `core/agents/coordinator.py:432`
   (`run_one_tick`). Each tick respects a `TickBudget` (wall-time, tokens, HTTP
   calls) and emits a `TickReport` for the /admin/agent-monitor surface.
@@ -254,14 +203,12 @@ default. For sensitive credentials the `app_settings` override wins.
 
 | Concern              | Env var                                  | UI override                |
 | -------------------- | ---------------------------------------- | -------------------------- |
-| OpenRouter master    | `HIREEX_LLM__OPENROUTER_MANAGEMENT_KEY`  | /admin/settings            |
+| OpenRouter (CLI only)| `OPENROUTER_API_KEY`                     | env-only; users bring keys |
 | Resend transactional | `RESEND_API_KEY`                         | /admin/settings            |
 | Resend SMTP          | `RESEND_SMTP_PASS_HIREEX`                | env-only                   |
 | Tavily               | `HIREEX_TAVILY__API_KEY`                 | /admin/settings            |
 | LemonSqueezy API     | `HIREEX_BILLING__API_KEY`                | /admin/webhooks → adapter  |
 | LS webhook secret    | `HIREEX_BILLING__WEBHOOK_SECRET`         | /admin/webhooks → adapter  |
-| Cost-canary daily    | `HIREEX_BILLING__COST_CANARY_THRESHOLD_CENTS` | /admin/settings       |
-| Cost-canary cumul.   | `HIREEX_BILLING__COST_CANARY_CUMULATIVE_THRESHOLD_CENTS` | /admin/settings |
 | Agent loop kill      | `HIREEX_AGENT__RESEED_FROM_DB`           | env-only (rollback flag)   |
 
 The full schema is at `core/config.py`. New processors land their own env keys
@@ -279,7 +226,7 @@ When you need more than this overview, walk down the sidebar:
 - `ingestion.md` — four-adapter pipeline and dedup
 - `scoring.md` — per-user scoring engine and reuse short-circuit
 - `jobs-and-schedules.md` — cron table + per-job detail
-- `wallet-and-billing.md` — wallet primitives, plans, processors
+- `billing.md` — bring-your-own model key, optional subscription plans
 - `agent.md` — long-lived background agents, signal channels
 - `multi-tenancy.md` — per-user isolation guarantees
 - `privacy-and-data.md` — what stays in-tenant, what leaves

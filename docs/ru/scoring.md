@@ -1,9 +1,9 @@
 # Скоринг
 
 Этот документ описывает, как строка `JobListing` превращается в per-user строку
-`job_scores` — LLM-вызов, формирующий fit-скор, кошелёк-плумбинг, оплачивающий
-его, и donor-reuse short-circuit, позволяющий Pro-пользователям пропустить
-вызов, если эмбеддинг-похожий пир уже заплатил.
+`job_scores` — LLM-вызов, формирующий fit-скор (на собственном ключе модели
+пользователя), и donor-reuse short-circuit, позволяющий пропустить вызов, если
+эмбеддинг-похожий пир уже оценён.
 
 ## Высокоуровневый пайплайн
 
@@ -17,18 +17,14 @@ JobListing (после префильтра)
    donor lookup ── nearest neighbour найден? ─► копировать скор, audit reuse
         │
         ▼ (нет донора)
-   wallet quote ── недостаточно средств? ─► reject
-        │
+   LLM scorer на ключе пользователя ── нет ключа? ─► 400 llm_key_missing
+        │                              (prompts/score_job.md)
         ▼
-   LLM scorer ── prompts/score_job.md
-        │
-        ▼
-   wallet consume + persist в job_scores
+   persist в job_scores (+ model_used, счётчики токенов)
 ```
 
 Точка входа оркестратора — `flows.score.run_scoring_for_user()`; цикл по
-unscored job'ам и вызов
-`core.scoring.with_quote.score_and_persist_with_wallet()` per row.
+unscored job'ам и вызов `core.scoring.per_user.score_and_persist()` per row.
 
 ## Per-user uniqueness
 
@@ -62,24 +58,15 @@ Plus получают тот же lookup, но в shadow-режиме: LLM вс�
 
 Free пропускают donor reuse целиком.
 
-## Wallet path
+## Ключ модели
 
-`score_and_persist_with_wallet()` зовёт `core.billing.wallet.quote_call()` до
-LLM, потом `consume_call()` после. Контракт кошелька — в
-`docs/wallet-and-billing.md`. Коротко:
-
-1. `quote_call` резервирует tentative `model_calls`, проверяет план, поднимает
-   на нехватке средств / mismatch'е тарифа.
-2. LLM зовётся.
-3. На успехе `consume_call` финализирует строку, дебетит кошелёк, append в
-   `wallet_ledger` SPEND — всё под `pg_advisory_xact_lock` и `FOR UPDATE` на
-   `wallet_balance_cents`.
-4. На LLM-провале caller явно зовёт `refund_call` (auto-рефанда нет).
-
-Free-модели (`charged_cents_per_call = 0`) пропускают debit, но всё равно
-пишут `model_calls` для аудита. Free-tier scoring использует динамическую
-free-pool цепочку (`core.llm.free_pool.runtime.get_free_chain()` — заполняется
-free-pool worker'ом каждые три часа).
+Скоринг идёт на ключе OpenRouter, который пользователь сохранил в настройках;
+ключ оператора для вызовов пользователя не используется. `score_jobs`
+останавливается с залогированным `llm_key_missing`, если ключа нет, а роуты
+`/score/run`, `/score/rescore-one` и `/rescore` отвечают 400 до постановки
+работы в очередь. См. `docs/billing.md`. Ничего не оценивается и не списывается
+за вызов; строка скора хранит `model_used`, `prompt_tokens` и
+`completion_tokens` для справки.
 
 ## LLM-промпт
 
@@ -112,20 +99,14 @@ LLM JSON-вывод чинится (MT-940) через `core.llm.json_repair` д
 - `ranked_jobs_per_day` — слайс scored-строк, показываемый в дневном брифинге.
   Free 3, Plus 30, Pro unlimited (`None`).
 
-Plan tier на самой модели форсится в `quote_call` через
-`core.billing.pricing.plan_allows()`.
+Выбор модели планом не ограничивается: вызов идёт на ключе пользователя.
 
 ## Observability
 
 Каждый scoring-вызов пишет:
 
-- `model_calls` — одна строка на LLM-вызов с `cost_cents_actual`,
-  `cost_cents_charged`, `model`, `generation_id`, `status` (`tentative` /
-  `charged` / `refunded`).
-- `wallet_ledger` — одна строка на debit/credit-event.
-- `job_scores` — per-user скор-строка, с `score_reused_from` и
-  `reuse_similarity` при donor short-circuit.
+- `job_scores` — per-user скор-строка с `model_used`, `prompt_tokens`,
+  `completion_tokens` и `score_reused_from` / `reuse_similarity` при donor
+  short-circuit.
 
-Cost-canary крон (`core/maintenance/cost_canary.py`) читает `model_calls` для
-детекции unfunded breach в 7-дневном окне. KPI-дашборд читает `job_scores` и
-`wallet_ledger` для per-user метрик.
+KPI-дашборд читает `job_scores` для per-user метрик.

@@ -1,7 +1,8 @@
 # Архитектура
 
 HireEx — это multi-tenant SaaS: одна кодовая база, одна Postgres, профили и
-скоринг per-user, multi-tenant кошелёк и биллинг.
+скоринг per-user, свой ключ модели у каждого пользователя, необязательный
+подписочный биллинг.
 
 ## Топология системы
 
@@ -108,13 +109,15 @@ Cache key: SHA256(`source, query, location, limit, filters_json`) с TTL 30 ми
      `score_origin='copied_from_user_<UUID>'`.
    - **LLM**: иначе вызвать `core.scoring.engine.JobScorer`, парсить JSON в
      Pydantic-схему.
-   - **Wallet-гейт**: до LLM — `wallet.quote_call()`, при недостатке —
-     `InsufficientFunds`.
-   - **Persist**: через `core.scoring.with_quote.score_and_persist_with_wallet()`.
+   - **Ключ модели**: бэкенд работает на собственном ключе OpenRouter
+     пользователя; без ключа флоу останавливается с `llm_key_missing` (роуты
+     отвечают 400 до постановки в очередь).
+   - **Persist**: через `core.scoring.per_user.score_and_persist()`, затем
+     запись `model_used` и счётчиков токенов.
 3. **Audit**: `match_score`, `penalty_score`, `risk_score`, `friction_score`,
    `unified_score`, `reasoning`, `tailoring_hint`, `score_origin`,
-   `score_origin_similarity`, `model_used`, `cost_cents_actual`,
-   `cost_cents_charged`.
+   `score_origin_similarity`, `model_used`, `prompt_tokens`,
+   `completion_tokens`.
 4. **Cleanup**: разлочить.
 
 **MT-550 per-user mutex**: `job_scores.is_in_flight`. Два юзера на одной JD не
@@ -123,27 +126,20 @@ Cache key: SHA256(`source, query, location, limit, filters_json`) с TTL 30 ми
 **MT-07 reuse policy** (`core/scoring/per_user.py:reuse_policy()`): возвращает
 `ReusePolicy` (live / shadow / off) per `(plan, has_byok, is_admin)`.
 
-## Кошелёк и биллинг (`core/billing/wallet.py`, `core/billing/pricing.py`)
+## Ключи моделей и биллинг (`core/llm/backends/openrouter.py`, `core/billing/`)
 
-**Quote** (`wallet.quote_call(user_id, model, session)`):
+**Ключи моделей**: каждый LLM-вызов для пользователя идёт на его ключе
+OpenRouter из `user_settings`. Бэкенд, созданный для пользователя без ключа,
+поднимает `UserApiKeyMissingError` (HTTP 400, `kind = "llm_key_missing"`);
+ключ оператора (`OPENROUTER_API_KEY`) — только для запусков без пользователя.
+Нет кошелька, цены за вызов, накрутки, месячного кредита на модели и per-user
+суб-ключей провайдера.
 
-- Lookup `model` в `CATALOG` (OpenRouter price + HireEx markup).
-- `users.balance_cents` + `users.monthly_credit_cents`.
-- Affordability: `balance + monthly_credit >= charged`.
-- Plus на Pro-моделях: проверка `plus_pro_taster_remaining` (MT-25).
-- Возвращает `WalletQuote(charged_cents, affordable, tier_min,
-  pro_taster_remaining)`.
-
-**Consume** (`wallet.consume_call(user_id, model, session, actual_cents_or)`):
-
-- Атомарная транзакция (`SELECT … FOR UPDATE` на `users`).
-- Debit, ledger, audit (`model_calls.status='completed'`).
-- `ChargeReceipt`.
-
-**Topup** (Lemonsqueezy webhook → `handle_order_created()`): подписка → webhook →
-`wallet_ledger.operation='topup'`.
-
-**Refund** (`core.scoring.with_quote.refund_call()`): LLM упал → возврат debit.
+**Подписки** (необязательно, выключены по умолчанию): лимиты планов в
+`core/billing/plans.py`, вебхуки Lemon Squeezy в `core/billing/lemonsqueezy.py`
+и провайдер-нейтральная обработка в `core/billing/processor_dispatch.py`
+обновляют `users.plan` и хранят снапшоты подписок / счетов. См.
+`docs/billing.md`.
 
 ## Score-reuse (`core/scoring/reuse.py`)
 
@@ -163,7 +159,7 @@ HNSW-индекс. Возвращает `DonorMatch` или `None`.
 `settings.web.public_origin` (prod) или `localhost:3000` (dev). Auth-middleware
 на всём кроме `/healthz` + `/auth/*`. JSON-логи + Sentry.
 
-**Роутеры**: `/jobs`, `/settings`, `/wallet`, `/rescore`, `/score`, `/agent`,
+**Роутеры**: `/jobs`, `/settings`, `/rescore`, `/score`, `/agent`,
 `/admin`, `/health`.
 
 **Rate limiter**: token-bucket per user в Redis.
@@ -174,8 +170,7 @@ HNSW-индекс. Возвращает `DonorMatch` или `None`.
 
 **Layout**: root + `[locale]/layout.tsx` (MT-170: SSR корректный `lang` + `dir`).
 
-**Страницы**: `/jobs`, `/score/[id]`, `/settings/profile`, `/settings/sources`,
-`/wallet`.
+**Страницы**: `/jobs`, `/score/[id]`, `/settings/profile`, `/settings/sources`.
 
 **Client state**: TanStack Query + Zustand. Dark-mode default.
 
@@ -183,17 +178,15 @@ HNSW-индекс. Возвращает `DonorMatch` или `None`.
 
 **Таблицы**:
 
-- `users` — `id` UUID, `email`, `plan`, `balance_cents`, `monthly_credit_cents`,
+- `users` — `id` UUID, `email`, `plan`, `plan_started_at`, `plan_renews_at`,
   `profile_embedding` Vector(384).
 - `user_settings` — JSON конфиг.
 - `job_listings` — `id`, `user_id` FK, `source`, `external_id`, `title`,
   `company`, `description`, `url`, `posted_at`, `dedup_hash`, `is_duplicate`,
   `is_in_flight`, `status`.
 - `filtered_jobs` — soft-delete + `prefilter_score`, `prefilter_reason`.
-- `job_scores` — per-(user, job): score-axes, `model_used`, `cost_cents_*`,
+- `job_scores` — per-(user, job): score-axes, `model_used`, токены,
   `score_origin`, `score_origin_similarity`, `is_in_flight`.
-- `model_calls` — LLM-аудит: `model`, токены, cost, `status`.
-- `wallet_ledger` — `operation`, `amount_cents`, `balance_after_cents`.
 - `score_reuse_audit` — shadow-delta.
 
 **Индексы**: `(user_id, dedup_hash)`, `(user_id, job_id)`, HNSW на
@@ -237,7 +230,7 @@ header (`api.middleware.trace_id.py`).
 `RESEND_API_KEY`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `REDIS_MAXMEMORY` (512 MB).
 
 **Per-tenant** (`user_settings` JSON): `source_enabled`, `source_credentials`,
-`billing.plus_pro_taster_quota`.
+`openrouter_api_key` (собственный ключ модели).
 
 ## Заметки по производительности
 

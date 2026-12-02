@@ -37,13 +37,11 @@ Full reference: see `core/config.py` for all `BaseSettings` subclasses. Common g
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `OPENROUTER_API_KEY` | *(required)* | Master scoring key; per-user keys are provisioned from this (MT-16) |
+| `OPENROUTER_API_KEY` | *(empty)* | Used only by operator-run commands without a user (CLI, evaluation). Calls for a user always run on that user's own key from Settings; there is no fallback to this key |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | API endpoint |
 | `OPENROUTER_MODEL_DEFAULT` | `inclusionai/ling-2.6-flash:free` | Default scoring model (smoke-tested free tier) |
 | `OPENROUTER_MODEL_FALLBACK` | `openai/gpt-oss-120b:free` | Fallback if default is down (free-tier fallback chain) |
 | `OPENROUTER_PREFILTER_MODEL` | `openai/gpt-oss-20b:free` | Cheap pre-filter model (cheaper than default for high volume) |
-| `OPENROUTER_MANAGEMENT_KEY` | *(required if per-user keys enabled)* | OR Management API key for provisioning user-owned keys (MT-16) |
-| `OPENROUTER_FALLBACK_CHAIN_MAX_BILLABLE_CENTS` | `5` | Hard cap on cumulative billable spend per request (prevents runaway chains) |
 | `OPENROUTER_HTTP_REFERER` | *(empty)* | Optional `HTTP-Referer` attribution sent to OpenRouter (typically your public origin); omitted when empty |
 
 ### Authentication (GoTrue magic links)
@@ -79,12 +77,12 @@ Use your own Resend account and a sender on a domain you have verified there. No
 
 ### Billing (optional)
 
-Billing is disabled by default. With `HIREEX_BILLING__PROVIDER=none` no payment processor is built, the checkout / portal / top-up routes return 404 "billing disabled" and the webhook routes reject every delivery. Plan prices default to 0 and are set by the operator in the admin pricing tab.
+Billing is disabled by default. With `HIREEX_BILLING__PROVIDER=none` no payment processor is built, the checkout / portal routes return 404 "billing disabled" and the webhook routes reject every delivery. Plan prices default to 0 and are set by the operator in the admin pricing tab.
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `HIREEX_BILLING__PROVIDER` | `none` | `none` (billing disabled), `lemonsqueezy`, or `manual` (stub adapter for tests) |
-| `LEMONSQUEEZY_API_KEY` | *(empty)* | REST API key for subscriptions, top-ups, customer queries |
+| `LEMONSQUEEZY_API_KEY` | *(empty)* | REST API key for subscriptions and customer queries |
 | `LEMONSQUEEZY_WEBHOOK_SECRET` | *(empty)* | Signature secret for incoming webhooks (subscription events) |
 | `LEMONSQUEEZY_STORE_ID` | *(empty)* | Your store id; required when the provider is `lemonsqueezy` |
 | `LEMONSQUEEZY_*_VARIANT_ID` | *(empty)* | Variant ids from your own store (`scripts/seed_lemonsqueezy.py` prints them) |
@@ -137,7 +135,7 @@ Replaces the single `.hireex/config.json` file from the laptop era. Every settin
 | `archetype` | string \| null | null | /settings (select from UI) |
 | `skipped_onboarding` | boolean | false | *(internal; set after wizard completes)* |
 | `backend` | string | `"openrouter"` | /settings (advanced) |
-| `model_default` | string | `"inclusionai/ling-2.6-flash:free"` | /settings (select from free pool) |
+| `model_default` | string | `"inclusionai/ling-2.6-flash:free"` | /settings (any model your key can call) |
 | `model_fallback` | string | `"openai/gpt-oss-120b:free"` | /settings (select fallback) |
 | `base_url` | string | `"https://openrouter.ai/api/v1"` | /settings (for BYOK) |
 | `prefilter_model` | string \| null | null | /settings (optional; falls back to operator default) |

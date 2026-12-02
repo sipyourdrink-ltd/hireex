@@ -22,7 +22,6 @@ RLS-политики гарантируют изоляцию на уровне �
 | `job_scores` | Per-user скоринг | User |
 | `agent_audit_entries` | Аудит агента (boot, task) | User (MT-13 long-memory) |
 | `admin_audit` | Имперсонация и админ-действия | Глобально (только админ) |
-| `model_calls` | Метаданные LLM-вызовов | User (биллинг) |
 
 ### Object storage
 
@@ -61,7 +60,6 @@ RLS-политики гарантируют изоляцию на уровне �
 
 - `score_reuse_audit` — 30 дней
 - `webhook_inbox` — 14 дней (LS webhooks)
-- `model_calls` — 365 дней (cost reconciliation)
 - `maintenance_runs` — 90 дней при ok=true, 365 при ok=false
 - `admin_audit` — 730 дней (2 года) дефолтно; тюнинг через
   `HIREEX_OBSERVABILITY__ADMIN_AUDIT_RETENTION_DAYS` (MT-196)
@@ -144,7 +142,7 @@ RLS-политики гарантируют изоляцию на уровне �
 - **At rest**: Postgres шифруется на стороне Supabase (default on); Redis
   зависит от провайдера; резюме в БД не шифруется на уровне поля (action item).
 - **Rate-limit**: per-user через Redis-счётчики; per-IP middleware.
-- **Аудит**: `admin_audit`, `model_calls`, `agent_audit_entries` (MT-14).
+- **Аудит**: `admin_audit`, `agent_audit_entries` (MT-14).
 - **Секреты**: GitHub Secrets (prod) / `.env` (dev). Ротация — см.
   [operations/github-secrets.md](operations/github-secrets.md). JWT — каждые 90
   дней или при компрометации.
@@ -189,7 +187,7 @@ GitHub. Privacy policies каждого:
 3. **Шифрование резюме** на уровне поля.
 4. **Резюме PDF**: где хранятся (BYTEA или S3) — нужен аудит.
 5. **Retention page** на развёртывании.
-6. **IP logging** — нужно ли хранить IP в `admin_audit` / `model_calls`?
+6. **IP logging** — нужно ли хранить IP в `admin_audit`?
 7. **Webhook log retention** — оставить 14 дней или дольше?
 8. **Long-memory scope** — `boot_complete` и `task_completed` 365 дней даже на
    Free (MT-13); может, per-plan?

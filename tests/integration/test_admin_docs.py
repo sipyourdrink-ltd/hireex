@@ -144,13 +144,23 @@ class TestAdminDocsGet:
         assert r.status_code == 404
 
     def test_nested_slug_returns_200(self) -> None:
-        """Nested slug (e.g. operations/email-addresses) is resolved."""
+        """Nested slug (e.g. guides/prefilter-usage) is resolved."""
         app = _build_app(_admin_user())
         with TestClient(app) as client:
-            r = client.get("/admin/docs/operations/email-addresses")
+            r = client.get("/admin/docs/guides/prefilter-usage")
         assert r.status_code == 200, r.text
         body = r.json()
-        assert body["slug"] == "operations/email-addresses"
+        assert body["slug"] == "guides/prefilter-usage"
+
+    def test_billing_slug_replaces_wallet_page(self) -> None:
+        """The wallet page is gone; ``billing`` documents bring-your-own-key."""
+        app = _build_app(_admin_user())
+        with TestClient(app) as client:
+            gone = client.get("/admin/docs/wallet-and-billing")
+            r = client.get("/admin/docs/billing")
+        assert gone.status_code == 404
+        assert r.status_code == 200, r.text
+        assert "own" in r.json()["content_md"].lower()
 
     def test_russian_translation_present_for_architecture(self) -> None:
         """architecture slug returns non-null content_md_ru (translation shipped)."""

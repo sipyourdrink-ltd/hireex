@@ -100,7 +100,7 @@ class SessionReport:
     max_tokens_per_tick: int
 ```
 
-Used for dashboards, audit logs, and cost tracking (fed back into wallet accounting).
+Used for dashboards, audit logs and per-tick budget tracking.
 
 **Gap**: No schema for persistent storage of tick reports; unclear if they're ephemeral (in-memory) or logged to DB.
 

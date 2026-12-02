@@ -38,13 +38,11 @@
 
 | Переменная | Default | Назначение |
 |---|---|---|
-| `OPENROUTER_API_KEY` | *(обязат.)* | Master scoring key |
+| `OPENROUTER_API_KEY` | *(пусто)* | Только для операторских команд без пользователя (CLI, eval). Вызовы для пользователя всегда идут на его собственном ключе из настроек; на этот ключ они не переходят |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | Endpoint |
 | `OPENROUTER_MODEL_DEFAULT` | `inclusionai/ling-2.6-flash:free` | Дефолтная модель |
 | `OPENROUTER_MODEL_FALLBACK` | `openai/gpt-oss-120b:free` | Fallback |
 | `OPENROUTER_PREFILTER_MODEL` | `openai/gpt-oss-20b:free` | Pre-filter |
-| `OPENROUTER_MANAGEMENT_KEY` | *(обязат. при per-user keys)* | OR Management API key |
-| `OPENROUTER_FALLBACK_CHAIN_MAX_BILLABLE_CENTS` | `5` | Cap на цепочку fallback'ов |
 
 ### Authentication (GoTrue magic links)
 
@@ -80,7 +78,7 @@
 
 ### Billing (необязательно)
 
-По умолчанию billing выключен (`HIREEX_BILLING__PROVIDER=none`): процессор не создаётся, checkout / portal / top-up отвечают 404 «billing disabled», webhook-роуты отклоняют доставки. Цены планов по умолчанию 0 и задаются оператором в админке.
+По умолчанию billing выключен (`HIREEX_BILLING__PROVIDER=none`): процессор не создаётся, checkout / portal отвечают 404 «billing disabled», webhook-роуты отклоняют доставки. Цены планов по умолчанию 0 и задаются оператором в админке.
 
 | Переменная | Default | Назначение |
 |---|---|---|
