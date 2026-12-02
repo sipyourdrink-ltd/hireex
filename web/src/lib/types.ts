@@ -318,3 +318,16 @@ export interface OperatorMailHealth {
   logs_hint: string;
   is_sample?: boolean;
 }
+
+export interface PostingFieldsPayload {
+  posting_id: number;
+  status: "pending" | "structured" | "unprocessed_limit" | "no_model" | "failed";
+  status_message: string | null;
+  fields: Record<string, string | number | string[] | null>;
+  evidence: Record<string, string>;
+  user_overridden_fields: string[];
+  model_used: string | null;
+  tokens_used: number;
+  processed_at: string | null;
+  is_sample?: boolean;
+}

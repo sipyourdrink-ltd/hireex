@@ -92,17 +92,66 @@ _SessionStop = Literal[
 ]
 
 
-# excluded-pending-rewrite: the extraction cascade (core.agents.extraction)
-# is removed. This placeholder keeps the coordinator constructible; any
-# extraction call raises until a rewrite.
-class ExtractionCascade:
-    """Placeholder for the removed extraction cascade."""
+class PostingTextStructurer:
+    """Clean-room replacement for the removed extraction placeholder.
 
-    async def extract(self, *_args: Any, **_kwargs: Any) -> Any:
-        """Raise: extraction is excluded pending a rewrite."""
-        raise NotImplementedError(
-            "excluded-pending-rewrite: extraction cascade removed"
+    Delegates raw posting text structuring to :mod:`core.posting_fields`
+    using only the user's configured model (local or own key).
+    """
+
+    def __init__(self, user_id: str | None = None) -> None:
+        self._user_id = user_id
+
+    async def extract(self, posting_text: str, *_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        """Structure raw posting text using the user's chosen model, if configured."""
+        from core.posting_fields.model_client import (
+            SYSTEM_PROMPT,
+            ModelCallRequest,
+            invoke_user_model,
+            resolve_user_model_selection,
         )
+        from core.posting_fields.service import (
+            NO_MODEL_EXPLANATION,
+            validate_and_ground_extraction,
+        )
+
+        if not self._user_id:
+            return {
+                "status": "no_model",
+                "message": NO_MODEL_EXPLANATION,
+                "fields": {},
+                "evidence": {},
+            }
+        selection = resolve_user_model_selection(self._user_id)
+        if not selection.is_configured:
+            return {
+                "status": "no_model",
+                "message": NO_MODEL_EXPLANATION,
+                "fields": {},
+                "evidence": {},
+            }
+        req = ModelCallRequest(
+            model=selection.model,
+            system_prompt=SYSTEM_PROMPT,
+            posting_text=posting_text,
+        )
+        resp = await invoke_user_model(selection, req)
+        fields, evidence = validate_and_ground_extraction(
+            resp.fields,
+            resp.evidence,
+            posting_text,
+        )
+        return {
+            "status": "structured",
+            "fields": fields,
+            "evidence": evidence,
+            "tokens_used": resp.tokens_used,
+            "model_used": resp.model_used,
+        }
+
+
+# Backwards-compatible alias for callers expecting the old class name.
+ExtractionCascade = PostingTextStructurer
 
 
 class AgentDisabledError(RuntimeError):
