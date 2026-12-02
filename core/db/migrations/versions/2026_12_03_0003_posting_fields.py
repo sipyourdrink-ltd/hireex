@@ -1,8 +1,8 @@
 """Create posting_field_records table for structured posting fields and overrides.
 
-Revision ID: 2026_12_02_0003
-Revises:    2026_12_02_0002
-Create Date: 2026-12-02
+Revision ID: 2026_12_03_0003
+Revises:    2026_12_03_0002
+Create Date: 2026-12-03
 """
 
 from __future__ import annotations
@@ -11,8 +11,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "2026_12_02_0003"
-down_revision: str | None = "2026_12_02_0002"
+revision: str = "2026_12_03_0003"
+down_revision: str | None = "2026_12_03_0002"
 branch_labels = None
 depends_on = None
 
@@ -94,8 +94,41 @@ def upgrade() -> None:
         ["posting_id"],
     )
 
+    op.execute("ALTER TABLE posting_field_records ENABLE ROW LEVEL SECURITY")
+    op.execute("ALTER TABLE posting_field_records FORCE ROW LEVEL SECURITY")
+    op.execute(
+        """
+        CREATE POLICY posting_field_records_tenant_select ON posting_field_records
+          FOR SELECT
+          USING (
+            current_setting('app.current_user_is_admin', true) = 'true'
+            OR user_id::text = current_setting('app.current_user_id', true)
+          )
+        """
+    )
+    op.execute(
+        """
+        CREATE POLICY posting_field_records_tenant_modify ON posting_field_records
+          FOR ALL
+          USING (
+            current_setting('app.current_user_is_admin', true) = 'true'
+            OR user_id::text = current_setting('app.current_user_id', true)
+          )
+          WITH CHECK (
+            current_setting('app.current_user_is_admin', true) = 'true'
+            OR user_id::text = current_setting('app.current_user_id', true)
+          )
+        """
+    )
+
 
 def downgrade() -> None:
+    op.execute(
+        "DROP POLICY IF EXISTS posting_field_records_tenant_modify ON posting_field_records"
+    )
+    op.execute(
+        "DROP POLICY IF EXISTS posting_field_records_tenant_select ON posting_field_records"
+    )
     op.drop_index(
         "idx_posting_field_records_posting_id",
         table_name="posting_field_records",

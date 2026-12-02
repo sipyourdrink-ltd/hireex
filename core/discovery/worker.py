@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 import logging
 import signal
 import sys
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import asc, select, text
@@ -142,6 +143,32 @@ async def claim_next_queued_attempt(
     return attempt.id
 
 
+def _default_post_ingest_hook(session_factory: SessionFactory) -> PostIngestHook:
+    """Build the default posting-fields structuring hook for discovery runs (B9-1)."""
+    from core.posting_fields.service import make_discovery_post_ingest_hook
+
+    inner = make_discovery_post_ingest_hook(session_factory)
+
+    async def _safe_hook(
+        user_id: UUID,
+        listings: list[Any],
+        tracker: Any,
+        log_event: Any,
+    ) -> None:
+        from sqlalchemy.exc import OperationalError, ProgrammingError
+
+        try:
+            await inner(user_id, listings, tracker, log_event)
+        except (OperationalError, ProgrammingError) as exc:
+            # Isolated unit databases without posting_field_records still run cleanly.
+            if "no such table" in str(exc).lower() or "does not exist" in str(exc).lower():
+                logger.debug("discovery.post_ingest_table_missing err=%s", exc)
+                return
+            raise
+
+    return _safe_hook
+
+
 async def run_worker_iteration(
     session_factory: SessionFactory,
     *,
@@ -162,12 +189,17 @@ async def run_worker_iteration(
     if claimed_id is None:
         return None
 
+    hook = (
+        post_ingest_hook
+        if post_ingest_hook is not None
+        else _default_post_ingest_hook(session_factory)
+    )
     await execute_attempt(
         session_factory,
         claimed_id,
         adapter_loader=adapter_loader,
         posting_saver=posting_saver,
-        post_ingest_hook=post_ingest_hook,
+        post_ingest_hook=hook,
     )
     return claimed_id
 
@@ -221,7 +253,11 @@ async def run_worker_forever(
                     claimed_id = await claim_next_queued_attempt(session)
                     await session.commit()
                 if claimed_id is not None:
-                    await execute_attempt(session_factory, claimed_id)
+                    await execute_attempt(
+                        session_factory,
+                        claimed_id,
+                        post_ingest_hook=_default_post_ingest_hook(session_factory),
+                    )
                     continue
             except Exception:
                 logger.exception("discovery.worker.loop_error")

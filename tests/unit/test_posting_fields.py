@@ -793,11 +793,246 @@ def test_posting_fields_migration_chains_from_alerts_migration() -> None:
         / "db"
         / "migrations"
         / "versions"
-        / "2026_12_02_0003_posting_fields.py"
+        / "2026_12_03_0003_posting_fields.py"
     )
     spec = importlib.util.spec_from_file_location("mig_pf", mig_path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    assert mod.revision == "2026_12_02_0003"
-    assert mod.down_revision == "2026_12_02_0002"
+    assert mod.revision == "2026_12_03_0003"
+    assert mod.down_revision == "2026_12_03_0002"
+    src = mig_path.read_text(encoding="utf-8")
+    assert "ENABLE ROW LEVEL SECURITY" in src
+
+
+@pytest.mark.asyncio
+async def test_b9_1_worker_runs_post_ingest_structuring_hook_automatically(
+    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from core.discovery.worker import run_worker_iteration
+
+    _, maker = db_env
+    user = await _insert_user(maker, email="worker-hook@example.com")
+
+    # Configure user's local model via the stored backend LLM keys (B9-2).
+    monkeypatch.setattr(
+        "core.posting_fields.model_client.load_user_settings",
+        lambda _uid: {
+            "backend": "ollama",
+            "llm_local_base_url": "http://localhost:11434",
+            "llm_local_model": "qwen2.5:7b",
+        },
+    )
+
+    async def _fake_invoke(
+        sel: UserModelSelection,
+        req: ModelCallRequest,
+    ) -> ModelCallResponse:
+        assert sel.mode == "local"
+        assert sel.model == "qwen2.5:7b"
+        assert "Kestrel Labs" in req.posting_text
+        return ModelCallResponse(
+            fields={"role_title": "Staff Python Engineer", "company_title": "Kestrel Labs"},
+            evidence={
+                "role_title": "Staff Python Engineer",
+                "company_title": "Kestrel Labs",
+            },
+            tokens_used=95,
+            model_used="qwen2.5:7b",
+        )
+
+    monkeypatch.setattr("core.posting_fields.service.invoke_user_model", _fake_invoke)
+    monkeypatch.setattr("core.posting_fields.model_client.invoke_user_model", _fake_invoke)
+
+    async with maker() as s:
+        attempt, _ = await enqueue_attempt(s, user.id)
+        await s.commit()
+        aid = attempt.id
+
+    class _Adapter:
+        source_name = "remoteok"
+        display_label = "Remote OK"
+
+        async def search_jobs(self, **_kw: Any) -> list[dict[str, Any]]:
+            return [
+                {
+                    "id": 505,
+                    "role_description": "Kestrel Labs is hiring a Staff Python Engineer.",
+                }
+            ]
+
+        def parse_job_listing(self, raw: dict[str, Any]) -> Any:
+            return SimpleNamespace(**raw)
+
+    claimed = await run_worker_iteration(
+        maker,
+        adapter_loader=lambda _u: [_Adapter()],
+        posting_saver=lambda _s, jobs: asyncio.sleep(0, result=len(jobs)),
+    )
+    assert claimed == aid
+
+    async with maker() as s:
+        rec = await get_posting_fields(s, user_id=user.id, posting_id=505)
+        assert rec is not None
+        assert rec.status == StructuringStatus.STRUCTURED.value
+        assert rec.extracted_fields_json["role_title"] == "Staff Python Engineer"
+        assert rec.model_used == "qwen2.5:7b"
+
+
+def test_b9_2_and_f9_1_stored_llm_settings_adapter_and_ssrf_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core.posting_fields.model_client import (
+        InvalidModelBaseUrlError,
+        adapt_stored_llm_settings,
+        resolve_user_model_selection,
+        validate_model_base_url,
+    )
+
+    # B9-2: PR #5 stored keys for local Ollama model resolve cleanly (not no_model).
+    monkeypatch.setattr(
+        "core.posting_fields.model_client.load_user_settings",
+        lambda _uid: {
+            "backend": "ollama",
+            "llm_local_base_url": "http://localhost:11434/",
+            "llm_local_model": "llama3.2",
+        },
+    )
+    sel_local = resolve_user_model_selection(uuid4())
+    assert sel_local.mode == "local"
+    assert sel_local.is_configured is True
+    assert sel_local.base_url == "http://localhost:11434"
+    assert sel_local.model == "llama3.2"
+    assert sel_local.api_key is None
+
+    # Own-key stored settings resolve to mode='own_key'.
+    sel_key = adapt_stored_llm_settings(
+        {
+            "backend": "openrouter",
+            "openrouter_api_key": "sk-or-user-key",
+            "model_default": "anthropic/claude-3.5-sonnet",
+            "base_url": "https://openrouter.ai/api/v1/",
+        }
+    )
+    assert sel_key.mode == "own_key"
+    assert sel_key.is_configured is True
+    assert sel_key.base_url == "https://openrouter.ai/api/v1"
+
+    # Empty settings resolve to mode='none'.
+    assert adapt_stored_llm_settings({}).mode == "none"
+
+    # F9-1: SSRF validation policy.
+    assert (
+        validate_model_base_url("http://localhost:11434/", allow_private_local=True)
+        == "http://localhost:11434"
+    )
+    assert (
+        validate_model_base_url("https://openrouter.ai/api/v1", allow_private_local=False)
+        == "https://openrouter.ai/api/v1"
+    )
+    for bad_url in (
+        "file:///etc/passwd",
+        "http://user:pass@openrouter.ai/api/v1",
+        "http://169.254.169.254/latest/meta-data",
+        "http://metadata.google.internal/computeMetadata/v1",
+    ):
+        with pytest.raises(InvalidModelBaseUrlError):
+            validate_model_base_url(bad_url, allow_private_local=True)
+
+    with pytest.raises(InvalidModelBaseUrlError):
+        validate_model_base_url("http://127.0.0.1:8080", allow_private_local=False)
+
+
+@pytest.mark.asyncio
+async def test_b9_3_f9_2_f9_3_impersonation_guard_bounded_rerun_all_and_posting_existence(
+    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    _, maker = db_env
+    user = await _insert_user(maker, email="guard-target@example.com")
+    admin = await _insert_user(maker, email="guard-admin@example.com")
+
+    # Add job_listings table with one real posting (id=10) to test F9-3 existence check.
+    async with maker() as s:
+        await s.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS job_listings ("
+                "id INTEGER PRIMARY KEY, role_description TEXT)"
+            )
+        )
+        await s.execute(
+            text(
+                "INSERT INTO job_listings (id, role_description) "
+                "VALUES (10, 'Kestrel Labs hiring Backend Engineer in Berlin.')"
+            )
+        )
+        await s.commit()
+
+    # B9-3: Impersonating admin is rejected with 403 on BOTH re-run routes.
+    impersonated = SimpleNamespace(
+        id=user.id,
+        email=user.email,
+        is_admin=False,
+        is_ultra_admin=False,
+        plan="free",
+        _real_user=admin,
+    )
+    async with _api_client(maker, impersonated) as imp_client:
+        r_one = await imp_client.post("/posting-fields/10/rerun")
+        r_all = await imp_client.post("/posting-fields/rerun-all")
+        assert r_one.status_code == 403
+        assert r_all.status_code == 403
+
+    # F9-3: Nonexistent posting returns 404 on PATCH and rerun.
+    async with _api_client(maker, user) as client:
+        missing_patch = await client.patch(
+            "/posting-fields/999999", json={"role_title": "Fake"}
+        )
+        missing_rerun = await client.post(
+            "/posting-fields/999999/rerun", json={"posting_text": "Fake"}
+        )
+        assert missing_patch.status_code == 404
+        assert missing_rerun.status_code == 404
+
+    # F9-2: rerun-all respects max_model_tokens and max_postings bounds.
+    monkeypatch.setattr(
+        "api.routes.posting_fields.resolve_user_model_selection",
+        lambda _uid: _LOCAL_MODEL,
+    )
+    async with maker() as s:
+        for pid in (10, 11, 12):
+            await apply_user_correction(
+                s,
+                user_id=user.id,
+                posting_id=pid,
+                corrections={},
+                posting_text=f"Kestrel Labs hiring Role {pid} in Berlin.",
+            )
+        await s.commit()
+
+    async def _costly_model(
+        _sel: UserModelSelection,
+        _req: ModelCallRequest,
+    ) -> ModelCallResponse:
+        return ModelCallResponse(
+            fields={"company_title": "Kestrel Labs"},
+            evidence={"company_title": "Kestrel Labs"},
+            tokens_used=200,
+            model_used="llama3.2",
+        )
+
+    monkeypatch.setattr("api.routes.posting_fields._model_caller", _costly_model)
+    async with _api_client(maker, user) as client:
+        bounded = await client.post(
+            "/posting-fields/rerun-all",
+            json={"max_postings": 3, "max_model_tokens": 150},
+        )
+        assert bounded.status_code == 200
+        bdata = bounded.json()
+        assert bdata["processed"] == 1
+        assert bdata["unprocessed_limit"] == 2

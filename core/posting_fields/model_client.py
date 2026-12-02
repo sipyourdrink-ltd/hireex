@@ -6,14 +6,19 @@ Invariant (Spec items 3 & 7):
   endpoint.
 - Sends ONLY the posting's own text. Nothing about the user (CV, profile,
   email, notes) ever enters the request.
+- Validates user-supplied ``base_url`` values against SSRF (scheme, credentials,
+  cloud metadata, and private-range policy) and never follows HTTP redirects.
 """
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
+import ipaddress
 import json
+import os
 from typing import Any, Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
@@ -31,6 +36,82 @@ SYSTEM_PROMPT = (
     "For every non-null field, put a short verbatim excerpt copied directly "
     "from the posting text under evidence.<field_name>."
 )
+
+_BLOCKED_METADATA_HOSTS: frozenset[str] = frozenset(
+    {
+        "metadata.google.internal",
+        "metadata.goog",
+        "169.254.169.254",
+        "100.100.100.200",
+    }
+)
+
+
+class InvalidModelBaseUrlError(ValueError):
+    """Raised when a user-configured model base URL fails safety validation."""
+
+
+def validate_model_base_url(
+    raw_url: str,
+    *,
+    allow_private_local: bool = False,
+) -> str:
+    """Validate and normalize a user-configured model endpoint base URL.
+
+    Security policy:
+    - Requires ``http://`` or ``https://`` and a non-empty hostname.
+    - Rejects embedded credentials (``user:pass@host``).
+    - Always rejects cloud metadata and link-local addresses (``169.254.0.0/16``,
+      ``fe80::/10``, ``0.0.0.0``, ``metadata.google.internal``).
+    - For own-key remote providers (``allow_private_local=False``), or in
+      multi-user deployments with ``HIREEX_MULTI_USER_BLOCK_LOCAL_MODELS=1``,
+      rejects loopback and RFC1918 / private IP ranges to prevent SSRF.
+    """
+    cleaned = (raw_url or "").strip().rstrip("/")
+    if not cleaned:
+        raise InvalidModelBaseUrlError("Model base URL is empty.")
+
+    parsed = urlsplit(cleaned)
+    if parsed.scheme not in {"http", "https"}:
+        raise InvalidModelBaseUrlError("Model base URL must use http:// or https://.")
+    if parsed.username is not None or parsed.password is not None:
+        raise InvalidModelBaseUrlError(
+            "Model base URL must not contain embedded credentials."
+        )
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise InvalidModelBaseUrlError("Model base URL is missing a hostname.")
+    if host in _BLOCKED_METADATA_HOSTS:
+        raise InvalidModelBaseUrlError(
+            f"Model base URL host '{host}' is blocked by SSRF policy."
+        )
+
+    multi_user_blocks_private = os.environ.get(
+        "HIREEX_MULTI_USER_BLOCK_LOCAL_MODELS", ""
+    ).strip().lower() in {"1", "true", "yes", "on"}
+    permit_private = allow_private_local and not multi_user_blocks_private
+
+    if host in {"localhost", "localhost.localdomain"} and not permit_private:
+        raise InvalidModelBaseUrlError(
+            "Private/loopback host is not allowed for remote model providers."
+        )
+
+    try:
+        ip = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        ip = None
+
+    if ip is not None:
+        if ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+            raise InvalidModelBaseUrlError(
+                f"IP address '{ip}' is blocked by SSRF policy."
+            )
+        if not permit_private and (ip.is_private or ip.is_loopback or ip.is_reserved):
+            raise InvalidModelBaseUrlError(
+                f"Private/loopback IP '{ip}' is not allowed for remote model providers."
+            )
+
+    return cleaned
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,12 +163,40 @@ PostingModelCaller = Callable[
 ]
 
 
-def resolve_user_model_selection(user_id: UUID | str) -> UserModelSelection:
-    """Resolve the user's own model configuration; returns mode='none' if unset."""
-    settings = load_user_settings(user_id)
+def adapt_stored_llm_settings(
+    settings: Mapping[str, Any] | None,
+) -> UserModelSelection:
+    """Translate stored ``user_settings`` into a :class:`UserModelSelection`.
+
+    Supports the backend's stored LLM settings contract:
+    - Local model: ``backend="ollama"`` (or ``"local"``) with
+      ``llm_local_base_url`` and ``llm_local_model`` (also accepts legacy nested
+      ``local_model: {"enabled": True, "base_url": ..., "model": ...}``).
+    - Own API key: ``openrouter_api_key`` (or ``llm_api_key``) with
+      ``model_default`` and ``base_url``.
+    Returns ``mode="none"`` when the user has configured neither.
+    """
+    if not settings:
+        return UserModelSelection(mode="none")
+
+    backend = str(settings.get("backend") or "").strip().lower()
+    if backend in {"ollama", "local"}:
+        local_url = str(
+            settings.get("llm_local_base_url") or settings.get("base_url") or ""
+        ).strip()
+        local_model = str(
+            settings.get("llm_local_model") or settings.get("model_default") or ""
+        ).strip()
+        if local_url and local_model:
+            return UserModelSelection(
+                mode="local",
+                base_url=local_url.rstrip("/"),
+                model=local_model,
+                api_key=None,
+            )
 
     local_cfg = settings.get("local_model")
-    if isinstance(local_cfg, dict) and local_cfg.get("enabled"):
+    if isinstance(local_cfg, Mapping) and local_cfg.get("enabled"):
         local_url = str(local_cfg.get("base_url") or "").strip()
         local_model = str(local_cfg.get("model") or "").strip()
         if local_url and local_model:
@@ -98,8 +207,12 @@ def resolve_user_model_selection(user_id: UUID | str) -> UserModelSelection:
                 api_key=None,
             )
 
-    own_key = str(settings.get("openrouter_api_key") or "").strip()
-    model_name = str(settings.get("model_default") or "").strip()
+    own_key = str(
+        settings.get("openrouter_api_key") or settings.get("llm_api_key") or ""
+    ).strip()
+    model_name = str(
+        settings.get("model_default") or settings.get("llm_model") or ""
+    ).strip()
     base_url = str(settings.get("base_url") or "").strip()
     if own_key and model_name and base_url:
         return UserModelSelection(
@@ -112,6 +225,15 @@ def resolve_user_model_selection(user_id: UUID | str) -> UserModelSelection:
     return UserModelSelection(mode="none")
 
 
+def resolve_user_model_selection(user_id: UUID | str) -> UserModelSelection:
+    """Resolve the user's own model configuration; returns mode='none' if unset."""
+    try:
+        settings = load_user_settings(user_id)
+    except Exception:
+        return UserModelSelection(mode="none")
+    return adapt_stored_llm_settings(settings)
+
+
 async def invoke_user_model(
     selection: UserModelSelection,
     request: ModelCallRequest,
@@ -120,14 +242,19 @@ async def invoke_user_model(
     if not selection.is_configured:
         raise RuntimeError("No user model is configured.")
 
+    safe_base = validate_model_base_url(
+        selection.base_url,
+        allow_private_local=(selection.mode == "local"),
+    )
+
     headers: dict[str, str] = {"Content-Type": "application/json"}
     if selection.mode == "own_key" and selection.api_key:
         headers["Authorization"] = f"Bearer {selection.api_key}"
 
     endpoint = (
-        f"{selection.base_url}/v1/chat/completions"
-        if selection.mode == "local" and not selection.base_url.endswith("/v1")
-        else f"{selection.base_url}/chat/completions"
+        f"{safe_base}/v1/chat/completions"
+        if selection.mode == "local" and not safe_base.endswith("/v1")
+        else f"{safe_base}/chat/completions"
     )
 
     payload = {
@@ -140,7 +267,7 @@ async def invoke_user_model(
         ],
     }
 
-    async with httpx.AsyncClient(timeout=30.0) as client:
+    async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
         resp = await client.post(endpoint, headers=headers, json=payload)
         resp.raise_for_status()
         data = resp.json()
@@ -154,7 +281,10 @@ async def invoke_user_model(
     usage = data.get("usage") or {}
     total_tokens = int(
         usage.get("total_tokens")
-        or (int(usage.get("prompt_tokens") or 0) + int(usage.get("completion_tokens") or 0))
+        or (
+            int(usage.get("prompt_tokens") or 0)
+            + int(usage.get("completion_tokens") or 0)
+        )
     )
     return ModelCallResponse(
         fields=dict(parsed.get("fields") or {}),

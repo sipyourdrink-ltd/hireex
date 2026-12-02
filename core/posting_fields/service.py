@@ -319,7 +319,7 @@ def make_discovery_post_ingest_hook(
     session_factory: SessionFactory,
     *,
     model_selection_resolver: Callable[[UUID], UserModelSelection] | None = None,
-    model_caller: PostingModelCaller = invoke_user_model,
+    model_caller: PostingModelCaller | None = None,
 ) -> PostIngestHook:
     """Build a Part A ``post_ingest_hook`` that structures newly ingested postings."""
 
@@ -346,12 +346,13 @@ def make_discovery_post_ingest_hook(
             if model_selection_resolver is not None
             else resolve_user_model_selection(user_id)
         )
+        caller = model_caller if model_caller is not None else invoke_user_model
         await structure_postings_batch(
             session_factory,
             user_id=user_id,
             postings=pairs,
             model_selection=selection,
-            model_caller=model_caller,
+            model_caller=caller,
             tracker=tracker,
             force_rerun=False,
             log_event=log_event,
