@@ -38,6 +38,9 @@ from core.llm.backends.openrouter import (
     OpenRouterBackend,
 )
 
+# User-less backend mechanics: run as an opted-in CLI command (review).
+pytestmark = pytest.mark.usefixtures("operator_cli")
+
 _DEFAULT_CHAIN: tuple[str, ...] = (
     "openai/gpt-oss-120b:free",
     "inclusionai/ling-2.6-1t:free",

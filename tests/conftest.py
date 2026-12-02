@@ -58,6 +58,30 @@ def _agent_audit_secret(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("AGENT_AUDIT_HMAC_SECRET", "test-only-agent-audit-secret")
 
 
+@pytest.fixture(autouse=True)
+def _operator_key_closed() -> Iterator[None]:
+    """Every test starts and ends with operator keys refused (API default)."""
+    from core.llm import operator_key
+
+    operator_key.reset()
+    yield
+    operator_key.reset()
+
+
+@pytest.fixture
+def operator_cli() -> Iterator[None]:
+    """Run as an opted-in CLI/eval command that may use the operator key.
+
+    For tests of the user-less backend mechanics (fallback chain, call
+    metadata); user-facing paths never get this opt-in.
+    """
+    from core.llm import operator_key
+
+    operator_key.allow_for_cli()
+    yield
+    operator_key.reset()
+
+
 def _enable_billing(monkeypatch: pytest.MonkeyPatch, provider: str) -> None:
     """Switch ``HIREEX_BILLING__PROVIDER`` on for one test (default is ``none``)."""
     from core.billing.processors import registry

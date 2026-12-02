@@ -125,8 +125,19 @@ async def test_removed_user_key_does_not_fall_back_to_master(
 async def test_operator_backend_without_user_uses_master_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A backend built without a user (daemon, boot probe) runs on the master key."""
-    _patch_user(monkeypatch, byok_key="")
+    """A backend without a user runs on the master key only in an opted-in CLI.
+
+    Review round 2: outside the CLI opt-in (the API process, any
+    user-facing path) the installation-wide key is never used, and neither
+    is the admin-default user's stored key.
+    """
+    from core.llm import operator_key
+
+    _patch_user(monkeypatch, byok_key="sk-admin-default-user")
+    with pytest.raises(operator_key.OperatorKeyNotAllowedError):
+        OpenRouterBackend(Settings(), user_id=None)
+
+    operator_key.allow_for_cli()
     backend = OpenRouterBackend(Settings(), user_id=None)
     try:
         assert await backend._resolve_bearer() == "sk-master"
