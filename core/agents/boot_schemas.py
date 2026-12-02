@@ -17,7 +17,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from core.profile.traits import strip_excluded_profile_traits
 
 
 class SeedCompany(BaseModel):
@@ -94,6 +96,17 @@ class BootInputs(BaseModel):
 
     profile: dict[str, Any]
     search_queries: dict[str, Any]
+
+    @field_validator("profile", mode="before")
+    @classmethod
+    def _drop_excluded_traits(cls, value: Any) -> Any:
+        """Never pass psychological / health trait fields to the boot probe.
+
+        The profile dict is read raw from TOML and rendered into the
+        boot-decomposition prompt; see
+        :func:`core.profile.traits.strip_excluded_profile_traits`.
+        """
+        return strip_excluded_profile_traits(value)
 
 
 __all__ = (

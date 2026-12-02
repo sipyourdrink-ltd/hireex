@@ -452,12 +452,12 @@ class CandidateProfile(_Base):
     def _drop_excluded_traits(cls, data: Any) -> Any:
         """Never accept psychological / health trait fields.
 
-        See :func:`core.config.strip_excluded_profile_traits`. Profiles
-        are permissive (``extra="allow"``), so without this a legacy
-        ``[psych_traits]`` section would ride through to storage and the
-        LLM prompts.
+        See :func:`core.profile.traits.strip_excluded_profile_traits`.
+        Profiles are permissive (``extra="allow"``), so without this a
+        legacy ``[psych_traits]`` section would ride through to storage
+        and the LLM prompts.
         """
-        from core.config import strip_excluded_profile_traits
+        from core.profile.traits import strip_excluded_profile_traits
 
         return strip_excluded_profile_traits(data)
 

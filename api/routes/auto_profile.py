@@ -24,6 +24,7 @@ import json
 import logging
 from pathlib import Path
 import re
+import tomllib
 from typing import Annotated, Any, Final
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -52,6 +53,7 @@ from core.profile import (
     CandidateProfile,
     dumps,
 )
+from core.profile.traits import sanitize_profile_toml
 from core.scoring.reuse import recompute_user_embedding
 from core.settings.personalization import user_files_root
 
@@ -591,6 +593,20 @@ async def commit_profile(
     )
 
 
+def _backup_bytes(old: bytes) -> bytes:
+    """Return the backup body for a previous profile file.
+
+    Trait sections and keys are stripped from the old profile so a
+    legacy ``[psych_traits]`` section is not carried into the backup.
+    A file that does not decode or parse is copied as-is: no section can
+    be identified in it, and it is the same text already on disk.
+    """
+    try:
+        return sanitize_profile_toml(old.decode("utf-8")).encode("utf-8")
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return old
+
+
 def _write_profile_atomic(target: Path, toml_text: str) -> tuple[int, str | None]:
     """Sync body of the commit flow: backup + atomic tmp+rename.
 
@@ -613,7 +629,7 @@ def _write_profile_atomic(target: Path, toml_text: str) -> tuple[int, str | None
         else:
             backup = target.with_name("candidate_profile.bak.toml")
         backup.parent.mkdir(parents=True, exist_ok=True)
-        backup.write_bytes(target.read_bytes())
+        backup.write_bytes(_backup_bytes(target.read_bytes()))
         backup_path_str = str(backup)
     tmp_path = target.with_suffix(target.suffix + ".tmp")
     tmp_path.write_text(toml_text, encoding="utf-8")
