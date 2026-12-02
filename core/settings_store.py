@@ -211,8 +211,8 @@ def save_user_settings(user_id: UUID, data: dict[str, Any]) -> None:
                         :user_id, :archetype, :skipped_onboarding, :backend,
                         :model_default, :model_fallback, :base_url, :prefilter_model,
                         CAST(:source_enabled AS jsonb), :dedup_cosine_threshold,
-                        :dedup_similar_threshold, :openrouter_api_key,
-                        :tavily_api_key, now()
+                        :dedup_similar_threshold, NULLIF(:openrouter_api_key, ''),
+                        NULLIF(:tavily_api_key, ''), now()
                     )
                     ON CONFLICT (user_id) DO UPDATE SET
                         archetype               = COALESCE(EXCLUDED.archetype,
@@ -235,10 +235,16 @@ def save_user_settings(user_id: UUID, data: dict[str, Any]) -> None:
                                                            user_settings.dedup_cosine_threshold),
                         dedup_similar_threshold = COALESCE(EXCLUDED.dedup_similar_threshold,
                                                            user_settings.dedup_similar_threshold),
-                        openrouter_api_key      = COALESCE(EXCLUDED.openrouter_api_key,
-                                                           user_settings.openrouter_api_key),
-                        tavily_api_key          = COALESCE(EXCLUDED.tavily_api_key,
-                                                           user_settings.tavily_api_key),
+                        openrouter_api_key      = CASE
+                                                    WHEN :openrouter_api_key = '' THEN NULL
+                                                    ELSE COALESCE(EXCLUDED.openrouter_api_key,
+                                                                  user_settings.openrouter_api_key)
+                                                  END,
+                        tavily_api_key          = CASE
+                                                    WHEN :tavily_api_key = '' THEN NULL
+                                                    ELSE COALESCE(EXCLUDED.tavily_api_key,
+                                                                  user_settings.tavily_api_key)
+                                                  END,
                         updated_at              = now()
                     """,
                 ),

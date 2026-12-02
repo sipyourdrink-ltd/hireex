@@ -471,6 +471,20 @@ async def execute_attempt(
                 await s.commit()
 
         try:
+            effective_query = query
+            if not effective_query:
+                try:
+                    from api.routes.user_data import load_user_preferences_doc
+
+                    prefs = load_user_preferences_doc(user_id)
+                    terms = [
+                        *prefs.get("keywords", [])[:5],
+                        *prefs.get("followed_companies", [])[:3],
+                    ]
+                    effective_query = " ".join(t for t in terms if t).strip()
+                except Exception:
+                    effective_query = ""
+
             adapters = load_adapters(user_id)
             await _run_sources(
                 session_factory,
@@ -479,7 +493,7 @@ async def execute_attempt(
                 adapters=adapters,
                 save_postings=save_postings,
                 post_ingest_hook=post_ingest_hook,
-                query=query,
+                query=effective_query,
                 per_source_limit=per_source_limit,
                 tracker=tracker,
                 stop_signal=stop_signal,
