@@ -2,11 +2,17 @@
 
 ``GET /profile`` returns the caller's per-user
 ``users/{user_id}/config/candidate_profile.toml`` as ``text/plain``.
-``POST /profile`` writes it back verbatim after a 64 KB size cap, a
-TOML parse check (``tomllib.loads``), and a symlink refusal — so a
-malicious file layout can't redirect the write to another tenant's
-slot. On validation error we respond 400 with the parse message — no
-partial write.
+``POST /profile`` writes it back after a 64 KB size cap, a TOML parse
+check (``tomllib.loads``), and a symlink refusal — so a malicious file
+layout can't redirect the write to another tenant's slot. On validation
+error we respond 400 with the parse message — no partial write.
+
+Psychological and health trait sections and keys (``[psych_traits]``,
+``adhd``, ``stress_tolerance`` and the rest of
+:data:`core.profile.traits.EXCLUDED_PROFILE_KEYS`) are stripped on both
+routes by :func:`core.profile.traits.sanitize_profile_toml`: a POST never
+stores them and a GET never returns them. A body without them is stored
+byte-for-byte, so comments survive.
 
 MT-602: until this fix the route read + wrote a single repo-root
 ``config/candidate_profile.toml`` regardless of caller, so any
@@ -28,6 +34,7 @@ from fastapi import APIRouter, HTTPException, Response
 
 from api.deps.auth import CurrentUser
 from api.schemas import PromptPayload
+from core.profile.traits import sanitize_profile_toml
 from core.settings.personalization import user_files_root
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -74,10 +81,15 @@ async def read_profile(current_user: CurrentUser) -> Response:
             status_code=404,
             detail="candidate_profile.toml not found",
         )
-    return Response(
-        target.read_text(encoding="utf-8"),
-        media_type="text/plain",
-    )
+    text = target.read_text(encoding="utf-8")
+    try:
+        text = sanitize_profile_toml(text)
+    except tomllib.TOMLDecodeError:
+        # A file that does not parse cannot be cleaned by section; it is
+        # the caller's own text, returned so they can fix it here. The
+        # prompt builders refuse such a file instead of sending it.
+        pass
+    return Response(text, media_type="text/plain")
 
 
 @router.post(
@@ -104,15 +116,17 @@ async def write_profile(
     ``_commit_profile_to_disk`` helper.
 
     The TOML is parsed with ``tomllib.loads`` before any write, so an
-    invalid payload returns 400 without touching disk. We reuse
-    ``PromptPayload`` (``content: str``) to avoid a near-duplicate
-    schema.
+    invalid payload returns 400 without touching disk. Trait sections
+    and keys are stripped before the write (see the module docstring).
+    We reuse ``PromptPayload`` (``content: str``) to avoid a
+    near-duplicate schema. ``bytes`` in the response is the size of
+    the stored text.
     """
     size = len(payload.content.encode("utf-8"))
     if size > _PROFILE_LIMIT_BYTES:
         raise HTTPException(status_code=400, detail="profile too large (>64 KB)")
     try:
-        tomllib.loads(payload.content)
+        content = sanitize_profile_toml(payload.content)
     except tomllib.TOMLDecodeError as exc:
         raise HTTPException(status_code=400, detail=f"invalid TOML: {exc}") from exc
     target = _user_profile_path(current_user.id)
@@ -126,7 +140,7 @@ async def write_profile(
         )
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = target.with_suffix(target.suffix + ".tmp")
-    tmp_path.write_text(payload.content, encoding="utf-8")
+    tmp_path.write_text(content, encoding="utf-8")
     try:
         tmp_path.chmod(0o600)
     except OSError:
@@ -134,4 +148,4 @@ async def write_profile(
         # below still lands the new content.
         pass
     tmp_path.replace(target)
-    return {"bytes": size}
+    return {"bytes": len(content.encode("utf-8"))}

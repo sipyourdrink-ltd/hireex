@@ -38,6 +38,7 @@ from tenacity import (
 
 from core.config import Settings
 from core.llm.errors import UserApiKeyMissingError  # noqa: F401  # re-exported
+from core.llm.impersonation import refuse_llm_during_impersonation
 from core.settings_store import load_user_settings
 
 log = logging.getLogger(__name__)
@@ -170,6 +171,15 @@ def _schema_hash(response_model: type[BaseModel]) -> str:
     return digest
 
 
+# Model id reported by the last successful OpenRouter response in this
+# task's context (the tier that answered, which may be a fallback). Read by
+# :meth:`OpenRouterBackend.pop_last_call_model`.
+_last_call_model_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "openrouter_last_call_model",
+    default=None,
+)
+
+
 def _capture_last_call_meta(body: Any, usage: Any) -> None:
     """Sonar S4144 dedup helper — split id + per-call token shape into the
     per-Task ``_last_call_meta_var`` so :meth:`OpenRouterBackend._call` /
@@ -192,6 +202,8 @@ def _capture_last_call_meta(body: Any, usage: Any) -> None:
             _ct_raw = int(usage.get("completion_tokens") or 0)
             ct = _ct_raw if _ct_raw > 0 else None
     _last_call_meta_var.set((pt, ct, gen_id))
+    model = body.get("model") if isinstance(body, dict) else None
+    _last_call_model_var.set(model if isinstance(model, str) and model else None)
 
 
 def _build_cache_key(
@@ -266,6 +278,9 @@ class OpenRouterBackend:
         ordered_chain: Sequence[str] | None = None,
         user_id: Any | None = None,
     ) -> None:
+        # No model call while an admin impersonates a user: it would spend
+        # the user's own key on the operator's initiative.
+        refuse_llm_during_impersonation(user_id)
         # T-505: per-call stats counters accumulated since the last
         # ``pop_call_stats`` — callers (scoring worker) poll these after
         # every ``complete`` to attribute tokens / retries / cache hits
@@ -397,7 +412,12 @@ class OpenRouterBackend:
         Raises:
             UserApiKeyMissingError: the backend is user-scoped and the user has
                 no model-provider key on file.
+            LLMBlockedDuringImpersonationError: an admin is impersonating
+                the user in the current request.
         """
+        # Checked on every call, not only at construction: a backend built
+        # outside the request must not run inside an impersonated one.
+        refuse_llm_during_impersonation(self._user_id)
         # Hot path: still inside TTL — return cached bearer unchanged.
         now = time.monotonic()
         if (
@@ -871,6 +891,17 @@ class OpenRouterBackend:
         meta = _last_call_meta_var.get()
         _last_call_meta_var.set((None, None, None))
         return meta
+
+    def pop_last_call_model(self) -> str | None:
+        """Return + reset the model id of the last successful response.
+
+        This is the model that actually answered (a fallback tier when the
+        default failed), as reported by OpenRouter; ``None`` when no call
+        has run in this task's context or the response named no model.
+        """
+        model = _last_call_model_var.get()
+        _last_call_model_var.set(None)
+        return model
 
     def pop_call_stats(self) -> tuple[int, int, int]:
         """Return ``(tokens, retries, cache_hits)`` since last pop and reset.

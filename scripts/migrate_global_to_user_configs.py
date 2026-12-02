@@ -28,6 +28,7 @@ import logging
 from pathlib import Path
 import shutil
 import sys
+import tomllib
 
 # Make ``core.*`` importable when this file runs as a top-level script
 # (``python scripts/migrate_global_to_user_configs.py`` from the repo root).
@@ -36,6 +37,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from core.config import AuthSettings, _slugify_user_email  # noqa: E402
+from core.profile.traits import sanitize_profile_toml  # noqa: E402
 
 log = logging.getLogger("mt03.migrate")
 
@@ -68,7 +70,8 @@ def _migrate_one(
         Status string: ``"skip"`` when ``dst`` already exists,
         ``"copy"`` when it was just created, ``"missing-src"`` when the
         source TOML is absent (e.g. a fresh checkout where the legacy
-        global file was never populated).
+        global file was never populated), ``"invalid-src"`` when the
+        profile source does not parse as TOML.
     """
     if dst.exists():
         log.info("skip: %s already exists (%s)", dst, surface)
@@ -83,6 +86,18 @@ def _migrate_one(
         return "missing-src"
     if dry_run:
         log.info("dry-run: would copy %s -> %s (%s)", src, dst, surface)
+        return "copy"
+    if surface == "profile":
+        # Psychological / health trait sections never reach a per-user
+        # profile: the copy goes through the shared sanitiser.
+        try:
+            text = sanitize_profile_toml(src.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+            log.warning("skip: %s is not valid TOML (%s): %s", src, surface, exc)
+            return "invalid-src"
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text(text, encoding="utf-8")
+        log.info("copied %s -> %s (%s, sanitised)", src, dst, surface)
         return "copy"
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, dst)
@@ -135,7 +150,12 @@ def main(argv: list[str] | None = None) -> int:
         args.dry_run,
     )
 
-    summary: dict[str, int] = {"skip": 0, "copy": 0, "missing-src": 0}
+    summary: dict[str, int] = {
+        "skip": 0,
+        "copy": 0,
+        "missing-src": 0,
+        "invalid-src": 0,
+    }
     for src_name, sub, surface in _PAIRS:
         result = _migrate_one(
             src=cfg_dir / src_name,
@@ -146,10 +166,11 @@ def main(argv: list[str] | None = None) -> int:
         summary[result] = summary.get(result, 0) + 1
 
     log.info(
-        "MT-03 migration done: copied=%d skipped=%d missing-src=%d",
+        "MT-03 migration done: copied=%d skipped=%d missing-src=%d invalid-src=%d",
         summary["copy"],
         summary["skip"],
         summary["missing-src"],
+        summary["invalid-src"],
     )
     return 0
 

@@ -26,6 +26,11 @@ import tomli
 # here (ticket A-03) is additive: A-02's ``settings.agent`` is left
 # untouched so the two surfaces coexist until A-14 consolidates them.
 from core.agents.config import AgentConfig
+from core.profile.traits import (  # noqa: F401 - re-exported
+    EXCLUDED_PROFILE_KEYS,
+    EXCLUDED_PROFILE_SECTIONS,
+    strip_excluded_profile_traits,
+)
 
 # Module logger
 logger = logging.getLogger(__name__)
@@ -1133,41 +1138,9 @@ class SearchQueriesSettings(BaseSettings):
     search: SearchSection = Field(default_factory=SearchSection)
 
 
-#: Profile sections and keys that describe psychological or health traits.
-#: The product does not collect them: they are dropped whenever a profile
-#: is loaded, so they are never stored back, shown, or sent to an LLM.
-EXCLUDED_PROFILE_SECTIONS: frozenset[str] = frozenset({"psych_traits"})
-EXCLUDED_PROFILE_KEYS: dict[str, frozenset[str]] = {
-    "personality": frozenset({"stress_tolerance"}),
-}
-
-
-def strip_excluded_profile_traits(data: Any) -> Any:
-    """Return ``data`` without psychological / health trait fields.
-
-    Older profiles may still carry a ``[psych_traits]`` section. Its
-    ``languages`` list is a plain profile fact and is lifted to the
-    top-level ``languages`` key when that key is absent; every other
-    entry is dropped. ``personality.stress_tolerance`` is dropped too.
-    Non-dict input is returned unchanged.
-    """
-    if not isinstance(data, dict):
-        return data
-    cleaned = dict(data)
-    legacy = cleaned.pop("psych_traits", None)
-    if (
-        isinstance(legacy, dict)
-        and legacy.get("languages")
-        and not cleaned.get("languages")
-    ):
-        cleaned["languages"] = legacy["languages"]
-    for section in EXCLUDED_PROFILE_SECTIONS:
-        cleaned.pop(section, None)
-    for section, keys in EXCLUDED_PROFILE_KEYS.items():
-        block = cleaned.get(section)
-        if isinstance(block, dict) and keys.intersection(block):
-            cleaned[section] = {k: v for k, v in block.items() if k not in keys}
-    return cleaned
+# Psychological and health traits are never kept in a profile. The single
+# sanitiser lives in ``core.profile.traits``; its names are re-exported
+# here for callers that import them from ``core.config``.
 
 
 class CandidateProfile(BaseSettings):
