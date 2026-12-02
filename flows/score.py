@@ -1093,11 +1093,16 @@ async def score_jobs(
                             )
                             if not origin.startswith("copied_from_user_"):
                                 pt, ct, _gen_id = backend.pop_last_call_meta()
+                                # The tier that answered, not the default.
+                                pop_model = getattr(
+                                    backend, "pop_last_call_model", None
+                                )
+                                answered = pop_model() if callable(pop_model) else None
                                 await _stamp_job_score_usage(
                                     session,
                                     user_id=user_uuid_str,
                                     job_id=int(job_id),
-                                    model=backend._default,
+                                    model=answered or backend._default,
                                     prompt_tokens=pt,
                                     completion_tokens=ct,
                                 )

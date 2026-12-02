@@ -16,6 +16,7 @@ meter (see :mod:`core.billing.features`); :func:`consume_cap` resolves
 from __future__ import annotations
 
 import logging
+import re
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
@@ -101,6 +102,12 @@ async def run_score(
 # ---------------------------------------------------------------------------
 
 
+# Provider model ids look like ``vendor/model-name:variant``. The id is
+# only forwarded to the user's own provider, but keep it short and plain.
+_MODEL_ID_MAX_LEN = 128
+_MODEL_ID_RE = re.compile(r"[A-Za-z0-9._:/@+-]+")
+
+
 class RescoreOneRequest(BaseModel):
     """Body of ``POST /score/rescore-one``."""
 
@@ -140,6 +147,12 @@ async def rescore_one(
     model = payload.model.strip()
     if not model:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "model must not be empty")
+    if len(model) > _MODEL_ID_MAX_LEN or not _MODEL_ID_RE.fullmatch(model):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "model must be a provider model id: letters, digits and . _ : / @ + -, "
+            f"at most {_MODEL_ID_MAX_LEN} characters",
+        )
 
     # MT-605: refuse a rescore against a job_id the caller has no
     # job_scores pivot for.
@@ -163,7 +176,7 @@ async def rescore_one(
         job_id=payload.job_id,
         model=model,
     )
-    return RescoreOneResponse(job_id=payload.job_id, model=payload.model)
+    return RescoreOneResponse(job_id=payload.job_id, model=model)
 
 
 async def _run_rescore_one(*, user_id: str, job_id: int, model: str) -> None:

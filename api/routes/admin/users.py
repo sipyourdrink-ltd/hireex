@@ -1148,8 +1148,7 @@ async def users_bulk_action(
     Two actions are supported today:
 
     * ``soft_delete`` — same semantics as ``DELETE /{uid}`` but in a
-      single transaction. OR sub-key revocation is best-effort per row;
-      one failure does not block the rest.
+      single transaction; one failure does not block the rest.
     * ``set_plan`` — flip ``plan`` to ``payload.plan`` for every UUID.
 
     Returns a per-uid result map so the caller can surface partial

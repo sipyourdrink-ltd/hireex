@@ -451,13 +451,12 @@ def _build_coordinator(user_id: UUID) -> Any:
 
     settings = get_settings_for_user(str(user_id))
     config = settings.agent_config.model_copy(update={"enabled": True})
-    # MT-28 (L4): thread the owning user into the OR backend so every
-    # probe LLM call (boot_decomposition, classify_signal, relevance_gate,
-    # extract_custom_html) bills the per-user sub-key cap. Pre-fix the
-    # ctor fell through to ``load_user_settings()`` (admin defaults) and
-    # the master key absorbed every probe call without per-tenant L4
-    # bookkeeping. ``str(user_id)`` keeps the type the OR backend expects
-    # (it accepts ``Any | None`` and stringifies for logging).
+    # Thread the owning user into the OR backend so every probe LLM call
+    # (boot_decomposition, classify_signal, relevance_gate,
+    # extract_custom_html) runs on that user's own provider key; without
+    # one the backend raises instead of using any operator key.
+    # ``str(user_id)`` keeps the type the OR backend expects (it accepts
+    # ``Any | None`` and stringifies for logging).
     backend = OpenRouterBackend(settings=settings, user_id=str(user_id))
     scheduler = PriorityScheduler(config=config)
     state = GraphState(session_factory=get_session)
