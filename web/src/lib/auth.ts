@@ -29,16 +29,6 @@ export type CurrentUser = {
    *  record on file. Drives whether `/account` shows the "Manage billing"
    *  portal button. Optional so older clients/proxies don't trip the type. */
   has_billing_customer?: boolean;
-  /** MT-16: pre-paid wallet, in USD-cents. Drives the header pill and
-   *  the model picker affordability gate without a second roundtrip. */
-  wallet_balance_cents?: number;
-  /** MT-16: subscription-included monthly credit, in USD-cents. The
-   *  picker decrements monthly_credit first, then wallet. */
-  monthly_credit_cents?: number;
-  /** MT-16 amendment 2026-04-25-b: Plus → Pro tasters allowance left
-   *  in the current billing cycle. `null` for Free / Pro users (no
-   *  cap applies). */
-  pro_taster_remaining?: number | null;
   /** MT-19: drives the "Admin" link in the user menu. */
   is_admin?: boolean;
   /** MT-19: hides the destructive admin actions when the user is

@@ -12,7 +12,6 @@
 
 import Link from "next/link";
 
-import { InfoChip } from "@/components/admin/InfoChip";
 import {
   useAuthAlarms,
   useAuthSummary,
@@ -44,20 +43,6 @@ const TITLES: Record<string, string> = {
   flows: "Maintenance Flows",
 };
 
-// MT-OR-LEAK: keys/users ratio thresholds — must mirror
-// ``core/admin/monitoring.py`` (_OR_RATIO_WARN / _OR_RATIO_CRIT).
-const RATIO_WARN_THRESHOLD = 1.2;
-const RATIO_CRIT_THRESHOLD = 1.5;
-
-function ratioBadgeClass(ratio: number): string {
-  if (ratio >= RATIO_CRIT_THRESHOLD) {
-    return "bg-red-500/15 text-red-700 ring-1 ring-red-500/40";
-  }
-  if (ratio >= RATIO_WARN_THRESHOLD) {
-    return "bg-amber-400/15 text-amber-700 ring-1 ring-amber-400/40";
-  }
-  return "bg-emerald-600/10 text-emerald-700 ring-1 ring-emerald-600/30";
-}
 
 function SurfaceCard({
   name,
@@ -70,12 +55,6 @@ function SurfaceCard({
   const ring = STATUS_RING[surface.status];
   const lastChecked = new Date(surface.last_checked).toLocaleTimeString();
 
-  // MT-OR-LEAK — only the OpenRouter surface populates this field.
-  const ratio =
-    typeof surface.keys_to_users_ratio === "number"
-      ? surface.keys_to_users_ratio
-      : null;
-
   return (
     <div className={`rounded-lg border px-5 py-4 ${ring}`}>
       <div className="flex items-center gap-2">
@@ -84,16 +63,6 @@ function SurfaceCard({
           aria-hidden
         />
         <h3 className="text-sm font-medium">{TITLES[name] ?? name}</h3>
-        {ratio !== null && (
-          <span
-            className={`ml-auto rounded px-1.5 py-0.5 text-[10px] font-mono tabular-nums ${ratioBadgeClass(
-              ratio,
-            )}`}
-            title={`keys_to_users_ratio = ${ratio.toFixed(2)} (warn ≥ ${RATIO_WARN_THRESHOLD}, crit ≥ ${RATIO_CRIT_THRESHOLD})`}
-          >
-            keys/users {ratio.toFixed(2)}
-          </span>
-        )}
       </div>
       <p className="mt-2 font-mono text-2xl font-semibold tabular-nums">
         {surface.value}
@@ -143,7 +112,6 @@ export function MonitoringPanels(): React.ReactElement {
       <div className="flex items-center justify-between">
         <p className="text-xs text-muted-foreground">
           Auto-refreshes every 30s. Pauses when tab is hidden.
-          <InfoChip id="monitoring.cost_canary_threshold" side="bottom" />
         </p>
         {updatedAt && (
           <p className="text-xs tabular-nums text-muted-foreground">

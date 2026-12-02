@@ -837,8 +837,8 @@ export function TriagePageClient() {
       // follow-up cascades at +6 s and +20 s so the new scores land
       // without forcing the operator to refresh manually. The
       // ``refetchInterval`` of 30 s would eventually catch this; the
-      // cascade closes the gap so the user never sees the wallet
-      // debited with no visible result.
+      // cascade closes the gap so the user never sees a re-score
+      // request with no visible result.
       // MT-616: handles are tracked in ``rescoreTimersRef`` so the
       // unmount cleanup above cancels them — otherwise navigating to
       // /account inside the 20 s window mounted a fetch against an

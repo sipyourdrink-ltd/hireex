@@ -108,10 +108,6 @@ export type DashboardSnapshot = {
   mrr_cents: number;
   paying_users: number;
   churn_rate_30d: number;
-  wallet_float_cents: number;
-  or_cost_cents_actual: number;
-  or_cost_cents_charged: number;
-  implied_margin_cents: number;
   window_days: number;
 };
 
@@ -152,8 +148,7 @@ export function useTodaySnapshot() {
 export type KpiSeriesPoint = {
   /** ISO ``YYYY-MM-DD`` UTC bucket. */
   day: string;
-  /** OR-spend series carries cents; signups series carries count. */
-  cents?: number;
+  /** Signups series carries the count. */
   count?: number;
 };
 
@@ -161,13 +156,11 @@ export type KpiSnapshot = {
   mau: number;
   paid_users: number;
   mrr_cents: number;
-  or_spend_24h_cents: number;
   drain_24h: number;
   /** 0..1 conversion rate across the last 30 d. */
   free_to_paid_30d: number;
   signups_30d_total: number;
   signups_30d_paid: number;
-  or_spend_30d_series: KpiSeriesPoint[];
   signups_30d_series: KpiSeriesPoint[];
   window_days: number;
 };
@@ -195,10 +188,7 @@ export type AdminUserRow = {
   created_at: string | null;
   last_active_at: string | null;
   deleted_at: string | null;
-  wallet_balance_cents: number;
-  monthly_credit_cents: number;
   billing_customer_id: string | null;
-  total_spend_cents: number;
   agent_runs_7d: number;
   // MT-979: Nerd Pack addon entitlement (read-only here; the toggle
   // lives on the per-user detail page). ``has_nerd_pack`` may be
@@ -794,7 +784,6 @@ export type PlanRow = {
   agents: boolean;
   advanced_edit: boolean | string;
   retention_days: number;
-  monthly_credit_cents: number;
 };
 
 export type PlansResponse = { plans: Record<string, PlanRow> };
@@ -815,7 +804,6 @@ export type PlanUpdatePayload = {
   agents: boolean;
   advanced_edit: string;
   retention_days: number;
-  monthly_credit_cents: number;
 };
 
 export function useUpdatePlan() {
@@ -883,7 +871,6 @@ export type AdminSettingsResponse = {
     agents: boolean;
     advanced_edit: boolean | string;
     retention_days: number;
-    monthly_credit_cents: number;
   }>;
 };
 
@@ -944,10 +931,6 @@ export type SurfaceResult = {
   value: string;
   detail: string;
   last_checked: string;
-  // MT-OR-LEAK: populated only by the OpenRouter surface — the
-  // keys_count / users_with_or_key_count ratio. Used by the panel to
-  // render a leak-detection badge.
-  keys_to_users_ratio?: number | null;
 };
 
 export type MonitoringOverview = {
@@ -1157,7 +1140,6 @@ export type PricingRow = {
   agents: boolean;
   advanced_edit: boolean | string;
   retention_days: number;
-  monthly_credit_cents: number;
   updated_at: string | null;
   updated_by: string | null;
 };
@@ -1180,7 +1162,6 @@ export type PricingPatch = Partial<{
   agents: boolean;
   advanced_edit: string;
   retention_days: number;
-  monthly_credit_cents: number;
 }>;
 
 async function jpatch<T>(path: string, body?: unknown): Promise<T> {
@@ -1250,7 +1231,6 @@ export type UserPipelineResponse = {
   email: string;
   plan: string;
   is_admin: boolean;
-  wallet_balance_cents: number;
   agent: {
     state: UserPipelineState;
     channels_total: number;

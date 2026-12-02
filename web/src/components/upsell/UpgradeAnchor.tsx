@@ -35,7 +35,7 @@ export interface UpgradeAnchorProps {
   suggestedPlan?: Plan;
   /**
    * Optional ICU placeholders for scenarios that template counts
-   * (e.g. `pro_taster_remaining` uses `{used}` / `{total}`). The
+   * (e.g. `{used}` / `{total}`). The
    * caller supplies them directly so the anchor stays a leaf.
    */
   vars?: Record<string, string | number>;

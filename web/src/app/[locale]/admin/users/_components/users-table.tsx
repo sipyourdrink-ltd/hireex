@@ -28,10 +28,6 @@ import {
 
 const PAGE_SIZE = 50;
 
-function fmtCents(cents: number): string {
-  return `$${(cents / 100).toFixed(2)}`;
-}
-
 function fmtDate(iso: string | null): string {
   if (!iso) return "—";
   return iso.slice(0, 10);
@@ -124,11 +120,6 @@ export function UsersTable(): React.ReactElement {
                   <th className="px-3 py-2">{t("column_plan")}</th>
                   <th className="px-3 py-2">{t("column_created_at")}</th>
                   <th className="px-3 py-2">{t("column_last_active_at")}</th>
-                  <th className="px-3 py-2 text-right">
-                    {t("column_wallet")}
-                    <InfoChip id="users.reset_wallet" side="bottom" />
-                  </th>
-                  <th className="px-3 py-2 text-right">{t("column_total_spend")}</th>
                   <th className="px-3 py-2 text-right">{t("column_agent_runs_7d")}</th>
                   <th className="px-3 py-2"></th>
                 </tr>
@@ -210,12 +201,6 @@ function UserRow({ row }: { row: AdminUserRow }) {
       <td className="px-3 py-2">{row.plan}</td>
       <td className="px-3 py-2">{fmtDate(row.created_at)}</td>
       <td className="px-3 py-2">{fmtDate(row.last_active_at)}</td>
-      <td className="px-3 py-2 text-right tabular-nums">
-        {fmtCents(row.wallet_balance_cents)}
-      </td>
-      <td className="px-3 py-2 text-right tabular-nums">
-        {fmtCents(row.total_spend_cents)}
-      </td>
       <td className="px-3 py-2 text-right tabular-nums">{row.agent_runs_7d}</td>
       <td className="px-3 py-2 text-right">
         <div className="flex justify-end gap-2">
@@ -226,16 +211,6 @@ function UserRow({ row }: { row: AdminUserRow }) {
           >
             {t("action_send_magic_link")}
           </button>
-          <span className="inline-flex items-center">
-            <button
-              type="button"
-              onClick={() => action.mutate({ action: "refresh-or-key" })}
-              className="rounded border border-border px-2 py-0.5 text-xs hover:bg-accent"
-            >
-              {t("action_refresh_or_key")}
-            </button>
-            <InfoChip id="users.refresh_or_key" />
-          </span>
           <span className="inline-flex items-center">
             <button
               type="button"

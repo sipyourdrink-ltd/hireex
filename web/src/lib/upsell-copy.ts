@@ -1,7 +1,9 @@
 // MT-06 ships, MT-08 owns, MT-18 moved copy into locale catalogs
-// MT-25 Lever 4+5: adds match_index_low + post_apply_* keys → 14 total.
+// MT-25 Lever 4+5: adds match_index_low + post_apply_* keys. The two
+// Pro-tasting keys went away with paid-model tasters (LLM calls run on
+// each user's own key) → 12 total.
 //
-// 14 approved upsell-anchor *keys* — the canonical list of scenarios
+// 12 approved upsell-anchor *keys* — the canonical list of scenarios
 // that may receive an `<UpgradeAnchor>`. Strings now live in
 // `web/messages/<lang>/app.json` under the `anchors` namespace; this
 // module stays the single source of truth for the *scenario keys* so
@@ -29,15 +31,13 @@ export type AnchorScenario =
   | "disabled_field_plus_to_pro_save"
   | "scroll_end_free_to_plus"
   | "scroll_end_plus_to_pro"
-  | "pro_taster_remaining"
-  | "pro_taster_exhausted"
   | "post_onboarding_free_to_plus"
   | "post_onboarding_plus_to_pro"
   | "match_index_free_to_plus"
   | "post_apply_free_to_plus";
 
 /** Stable iteration order for snapshot tests + UI fixtures.
- *  Count must equal 14 (audited by test_upsell_copy_set.py). */
+ *  Count must equal 12 (audited by test_upsell_copy_set.py). */
 export const ANCHOR_KEYS: readonly AnchorScenario[] = [
   "cap_hit_free_to_plus",
   "cap_hit_plus_to_pro",
@@ -47,8 +47,6 @@ export const ANCHOR_KEYS: readonly AnchorScenario[] = [
   "disabled_field_plus_to_pro_save",
   "scroll_end_free_to_plus",
   "scroll_end_plus_to_pro",
-  "pro_taster_remaining",
-  "pro_taster_exhausted",
   "post_onboarding_free_to_plus",
   "post_onboarding_plus_to_pro",
   "match_index_free_to_plus",
@@ -67,8 +65,6 @@ export const UPSELL_COPY: Record<AnchorScenario, string> = {
   disabled_field_plus_to_pro_save: "Pro lets you save the search profile that finally clicked.",
   scroll_end_free_to_plus: "Plus members already filtered the next 30.",
   scroll_end_plus_to_pro: "Pro members are reading the 30 you'll see tomorrow — already scored deeper.",
-  pro_taster_remaining: "You've used {used} of {total} Pro tastings this cycle. Pro removes the limit.",
-  pro_taster_exhausted: "Pro tastings reset on your renewal. Pro removes the limit entirely.",
   post_onboarding_free_to_plus: "Plus runs your search twice a day so mornings start with a sharper list.",
   post_onboarding_plus_to_pro: "Pro runs the deep-stack agent overnight — most users find their best role in the first week.",
   match_index_free_to_plus: "Your Match Index is lower than typical Plus users. Plus brings ten more daily.",

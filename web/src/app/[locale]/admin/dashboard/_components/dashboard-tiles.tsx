@@ -1,5 +1,5 @@
-/* Six tiles: MRR, paying users, churn, wallet float, OR cost (actual,
- * charged, margin). Loading + error states inline. */
+/* Subscription tiles: MRR, paying users, churn. Loading + error
+ * states inline. */
 "use client";
 
 import { useTranslations } from "next-intl";
@@ -29,10 +29,6 @@ export function DashboardTiles(): React.ReactElement {
     { label: t("tile_mrr"), value: fmtCents(data.mrr_cents) },
     { label: t("tile_paying_users"), value: String(data.paying_users) },
     { label: t("tile_churn"), value: fmtPct(data.churn_rate_30d) },
-    { label: t("tile_wallet_float"), value: fmtCents(data.wallet_float_cents) },
-    { label: t("tile_or_cost_actual"), value: fmtCents(data.or_cost_cents_actual) },
-    { label: t("tile_or_cost_charged"), value: fmtCents(data.or_cost_cents_charged) },
-    { label: t("tile_implied_margin"), value: fmtCents(data.implied_margin_cents) },
   ];
   return (
     <section className="space-y-4">

@@ -61,7 +61,6 @@ export function PlansTable(): React.ReactElement {
         agents: p.agents,
         advanced_edit: toAdvancedEditStr(p.advanced_edit),
         retention_days: p.retention_days,
-        monthly_credit_cents: p.monthly_credit_cents,
       },
     }));
   }
@@ -120,10 +119,6 @@ export function PlansTable(): React.ReactElement {
               <th className="px-3 py-2">
                 {t("column_retention_days")}
                 <InfoChip id="plans.retention_days" />
-              </th>
-              <th className="px-3 py-2">
-                {t("column_monthly_credit_cents")}
-                <InfoChip id="plans.monthly_credit_cents" />
               </th>
               <th className="px-3 py-2"></th>
             </tr>
@@ -216,19 +211,6 @@ export function PlansTable(): React.ReactElement {
                         className="w-16 rounded border border-border bg-background px-1.5 py-0.5 text-xs"
                       />
                     </td>
-                    <td className="px-3 py-1">
-                      <input
-                        type="number"
-                        min={0}
-                        value={e.monthly_credit_cents}
-                        onChange={(ev) =>
-                          patchEdit(slug, {
-                            monthly_credit_cents: Number(ev.target.value),
-                          })
-                        }
-                        className="w-20 rounded border border-border bg-background px-1.5 py-0.5 text-xs tabular-nums"
-                      />
-                    </td>
                     <td className="px-3 py-1 text-right">
                       <div className="flex justify-end gap-1.5">
                         <button
@@ -270,9 +252,6 @@ export function PlansTable(): React.ReactElement {
                     {advancedEditLabel(p.advanced_edit)}
                   </td>
                   <td className="px-3 py-2">{p.retention_days}</td>
-                  <td className="px-3 py-2 tabular-nums">
-                    {fmtCents(p.monthly_credit_cents)}
-                  </td>
                   <td className="px-3 py-2 text-right">
                     <button
                       type="button"

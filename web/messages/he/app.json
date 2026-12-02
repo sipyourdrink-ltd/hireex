@@ -8,8 +8,6 @@
     "disabled_field_plus_to_pro_save": "Pro מאפשר לשמור את פרופיל החיפוש שסוף סוף הסתדר.",
     "scroll_end_free_to_plus": "חברי Plus כבר על 30 הבאים שסיננו.",
     "scroll_end_plus_to_pro": "חברי Pro קוראים את ה-30 שתראה מחר — כבר עברנו עליהם לעומק.",
-    "pro_taster_remaining": "השתמשת ב-{used} מתוך {total} טעימות Pro במחזור הזה. Pro מסיר את המגבלה, כדי שהמומחיות שלך תקבל את הקריאה העמוקה ביותר.",
-    "pro_taster_exhausted": "טעימות Pro מתאפסות במחזור החיוב הבא. Pro מסיר את המגבלה לחלוטין.",
     "post_onboarding_free_to_plus": "Plus מריץ את החיפוש שלך פעמיים ביום, כך שהבוקר מתחיל ברשימה יוצאת דופן.",
     "post_onboarding_plus_to_pro": "Pro מריץ את הקריאה הלילית בדרגה העמוקה ביותר — רוב החברים מוצאים את התפקיד הנכון בשבוע הראשון.",
     "match_index_free_to_plus": "ציון ההתאמה הממוצע שלך נמוך מזה של חבר Plus טיפוסי. Plus מוסיף עשרה התאמות ביום.",
@@ -201,23 +199,6 @@
   "tier_axis": {
     "role_fit": "תפקיד",
     "stack_match": "כלים"
-  },
-  "model_tier": {
-    "trigger": "קרא שוב…",
-    "model_quick": "קריאה מהירה",
-    "model_sharper": "קריאה חדה יותר",
-    "model_deep": "קריאה עמוקה",
-    "free_label": "חינם",
-    "tasters_left": "{remaining, plural, one {נותרה קריאה עמוקה אחת} two {נותרו שתי קריאות עמוקות} other {נותרו # קריאות עמוקות}} מתוך {total} במחזור הזה",
-    "locked_free_to_plus": "חברי Plus בוחרים את הדרגה הזאת — שדרג לקריאה חדה יותר של כל תפקיד.",
-    "locked_plus_to_pro_taster": "הקריאות העמוקות של היום נוצלו. הן מתאפסות במחזור החיוב הבא.",
-    "error_insufficient_funds": "הארנק ריק לקריאה הזו. טען כדי להמשיך.",
-    "error_plan_gated": "הדרגה הזו זמינה ב-Plus. שדרג כדי לקבל קריאה עמוקה יותר.",
-    "error_pro_taster_exhausted": "הקריאות העמוקות של היום נוצלו. Pro מסיר את המגבלה.",
-    "error_generic": "הקריאה החוזרת לא עברה. נסה שוב.",
-    "action_top_up": "טען",
-    "action_upgrade_plus": "שדרג ל-Plus",
-    "action_upgrade_pro": "שדרג ל-Pro"
   },
   "sidebar": {
     "today": "תפקידי היום",

@@ -57,14 +57,6 @@ ENV NEXT_PUBLIC_APP_ORIGIN=${NEXT_PUBLIC_APP_ORIGIN}
 ARG NEXT_PUBLIC_ENV=dev
 ENV NEXT_PUBLIC_ENV=${NEXT_PUBLIC_ENV}
 
-# Cloudflare Turnstile public sitekey. Production override comes from the
-# GitHub Actions docker.yml build-args block. Empty default forces the
-# magic-link form into a degraded "Sign-in unavailable" state in prod
-# instead of falling back to the always-passes test sitekey, which would
-# render a "For testing only" banner to real visitors.
-ARG NEXT_PUBLIC_TURNSTILE_SITE_KEY=
-ENV NEXT_PUBLIC_TURNSTILE_SITE_KEY=${NEXT_PUBLIC_TURNSTILE_SITE_KEY}
-
 # Bring in the rest of the web source and build.
 COPY web/ ./
 RUN pnpm build

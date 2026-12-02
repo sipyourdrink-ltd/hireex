@@ -8,8 +8,6 @@
     "disabled_field_plus_to_pro_save": "Pro lets you save the search profile that finally clicked.",
     "scroll_end_free_to_plus": "Plus owners are already on the next 30 we filtered.",
     "scroll_end_plus_to_pro": "Pro owners are reading the 30 you'll see tomorrow — already worked through more deeply.",
-    "pro_taster_remaining": "You've used {used} of {total} Pro {total, plural, one {tasting} other {tastings}} this cycle. Pro removes the limit so your expertise gets the deepest read.",
-    "pro_taster_exhausted": "Pro tastings reset on your renewal. Pro removes the limit entirely.",
     "post_onboarding_free_to_plus": "Plus runs your search twice a day so mornings start with an exceptional list.",
     "post_onboarding_plus_to_pro": "Pro runs the overnight read at the deepest tier — most owners find their best role in the first week.",
     "match_index_free_to_plus": "Your fit average is below what typical Plus owners see. Plus brings ten more matches a day.",
@@ -201,23 +199,6 @@
   "tier_axis": {
     "role_fit": "Role",
     "stack_match": "Tools fit"
-  },
-  "model_tier": {
-    "trigger": "Re-read…",
-    "model_quick": "Quick read",
-    "model_sharper": "Sharper read",
-    "model_deep": "Deep read",
-    "free_label": "free",
-    "tasters_left": "{remaining, plural, one {# deep read} other {# deep reads}} left of {total} this cycle",
-    "locked_free_to_plus": "Plus owners pick this tier — upgrade for a sharper read of every role.",
-    "locked_plus_to_pro_taster": "Today's deep reads are spent. They reset on your renewal.",
-    "error_insufficient_funds": "Wallet's empty for this read. Top up to keep going.",
-    "error_plan_gated": "This tier is on Plus. Upgrade to keep the deeper read.",
-    "error_pro_taster_exhausted": "Today's deep reads are spent. Pro removes the cap.",
-    "error_generic": "Re-read didn't go through. Try again.",
-    "action_top_up": "Top up",
-    "action_upgrade_plus": "Upgrade to Plus",
-    "action_upgrade_pro": "Upgrade to Pro"
   },
   "sidebar": {
     "today": "Today's roles",
