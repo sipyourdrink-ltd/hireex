@@ -22,7 +22,11 @@ batch_size = 10
 max_retries = 10
 retry_delay = 5
 sources = [
-    "linkedin",
+    "greenhouse",
+    "lever",
+    "ashby",
+    "remoteok",
+    "wwr",
 ]
 min_batch_delay = 3
 max_batch_delay = 8
@@ -115,11 +119,6 @@ debug = true
 source = "env"
 json_path = "config/single_key.json"
 
-[linkedin]
-quiet_hours = "22:00-07:00"
-rate_per_minute = 30
-session_path = "config/linkedin_session.json"
-
 [agent]
 enabled = false
 mode = "daemon"
@@ -182,16 +181,8 @@ tavily_api_key = ""
 hmac_secret = "dev-only-change-me"
 
 [agent.signals]
-yc_batch = true
 funding_rss = true
 hn_who_hiring = true
-conf_speaker = false
-x_post = false
-github_contributor = false
-employee_update = false
-
-[agent.signal_config.yc_batch]
-batch = "W26"
 
 [agent.signal_config.funding_rss]
 feeds = [
@@ -200,19 +191,3 @@ feeds = [
 
 [agent.signal_config.hn_who_hiring]
 api_base = "https://hn.algolia.com/api/v1"
-
-[agent.signal_config.conf_speaker]
-urls = [
-    "https://neurips.cc/Conferences/2025/Speakers",
-    "https://icml.cc/Conferences/2025/Speakers",
-]
-
-[agent.signal_config.x_post]
-rss_base = "https://rsshub.app/twitter/user"
-handles = []
-
-[agent.signal_config.github_contributor]
-orgs = []
-token = ""
-
-[agent.signal_config.employee_update]

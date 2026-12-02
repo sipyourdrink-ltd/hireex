@@ -20,7 +20,7 @@ Shared (одна строка, без `user_id`):
 Isolated (каждая строка несёт `user_id`):
 
 - `users` — tenant identity
-- `user_settings` — per-user knobs (LinkedIn creds, source toggles, model)
+- `user_settings` — per-user knobs (source toggles, model, BYOK-ключи)
 - `profiles` и `profile_embeddings` — кандидатский профиль и pgvector embedding
 - `job_scores` — per-(user, job) scoring row, включая `score_reused_from`
 - `model_calls` — per-call audit (одна строка на LLM-вызов юзера)

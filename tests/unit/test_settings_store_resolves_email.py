@@ -115,8 +115,6 @@ def patched_session(monkeypatch: pytest.MonkeyPatch) -> _Recorder:
             None,  # dedup_similar_threshold
             None,  # openrouter_api_key
             None,  # tavily_api_key
-            None,  # linkedin_username
-            None,  # linkedin_password
         ),
     )
 
@@ -200,8 +198,6 @@ def test_uuid_input_and_email_input_agree_on_shape(
         None,  # dedup_similar_threshold
         "or-key",  # openrouter_api_key
         "tav-key",  # tavily_api_key
-        "li-user",  # linkedin_username
-        "li-pass",  # linkedin_password
     )
 
     @asynccontextmanager

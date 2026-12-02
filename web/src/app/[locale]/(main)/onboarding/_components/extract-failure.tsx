@@ -24,7 +24,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 
 // MT-535: bumped from 50 KB → 200 KB. Real-world résumé exports
-// (LinkedIn .txt, Apple Pages, OpenOffice "save as text") regularly
+// (job-site profile .txt, Apple Pages, OpenOffice "save as text") regularly
 // land 60-120 KB, and CJK / Cyrillic / RTL doubles the byte count of
 // the same user-visible glyph count. The backend's
 // ``concat_with_limit`` already truncates the tail at 60 K characters

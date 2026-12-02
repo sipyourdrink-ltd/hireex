@@ -1,4 +1,4 @@
-"""Adapter registration for the seven blueprint §4 signal channels.
+"""Adapter registration for the blueprint §4 signal channels.
 
 Every concrete adapter in this package decorates its class with
 ``@register_signal_source`` at import time. The coordinator (A-14) calls

@@ -27,10 +27,10 @@ describe("parseTriageFiltersFromParams", () => {
   });
 
   it("parses comma-separated source tokens", () => {
-    const sp = new URLSearchParams("source=greenhouse,linkedin");
+    const sp = new URLSearchParams("source=greenhouse,lever");
     expect(parseTriageFiltersFromParams(sp).source).toEqual([
       "greenhouse",
-      "linkedin",
+      "lever",
     ]);
   });
 
@@ -69,7 +69,7 @@ describe("serialiseTriageFiltersToParams", () => {
 
   it("round-trips a fully populated state", () => {
     const state: TriageFiltersState = {
-      source: ["greenhouse", "linkedin"],
+      source: ["greenhouse", "lever"],
       work_type: ["remote", "hybrid"],
       posted_within: "72h",
       score_floor: 80,

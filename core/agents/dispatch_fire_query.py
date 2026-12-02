@@ -1,21 +1,21 @@
 """Fire-query dispatch for the autonomous-discovery agent (A-15).
 
-Split from :mod:`core.agents.dispatch` because the LinkedIn / Tavily
-fan-out, per-row :class:`JobPostingDTO` build, :class:`AgentCompany`
-upsert, 3-layer dedup, and :class:`AgentJobPosting` INSERT path together
-push :func:`_fire_query` well past the 120 LOC cohesion budget.
+Split from :mod:`core.agents.dispatch` because the web-search fan-out,
+per-row :class:`JobPostingDTO` build, :class:`AgentCompany` upsert,
+3-layer dedup, and :class:`AgentJobPosting` INSERT path together push
+:func:`_fire_query` well past the 120 LOC cohesion budget.
 
 Invariants (per blueprint §14.2):
 
-* **No LLM traffic.** The LinkedIn guest endpoint returns structured
-  JSON-in-HTML; :class:`ExtractionCascade` Path D (the LLM probe) is
+* **No LLM traffic.** The only wired channel is the gated web-search
+  tool (Tavily); :class:`ExtractionCascade` Path D (the LLM probe) is
   never hit from this path. Tavily is a retrieval tool, not an LLM.
-* **Failure never re-raises.** Every external hop is wrapped; on
-  LinkedIn 429 / timeout / 5xx or any unexpected exception, this
-  function returns ``{"outcome": "error", ...}`` after a structlog
-  event. The tick loop must keep running.
+* **Failure never re-raises.** Every external hop is wrapped; on a
+  search-tool error or any unexpected exception, this function
+  returns an ``ok`` / ``error`` outcome dict after a structlog event.
+  The tick loop must keep running.
 * **One fresh session per call.** The caller's coordinator holds no
-  DB session across the LinkedIn fetch; :func:`_fire_query` opens its
+  DB session across the search call; :func:`_fire_query` opens its
   own :class:`AsyncSession` via ``coord.session_factory`` and commits
   at the end.
 """
@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
-from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
@@ -32,7 +31,6 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import text
 import structlog
-import tomli
 
 from core.agents.adapters.web_search import SupportsExtract
 from core.agents.canonical_name import canonical_name_from_domain
@@ -61,14 +59,10 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger("agent.dispatch.fire_query")
 
-# Per-query LinkedIn result cap. Keeps the guest endpoint's QPS headroom
-# intact when dozens of seed queries fan out on the first tick.
-_LINKEDIN_RESULT_LIMIT: int = 10
-_LINKEDIN_LOCATIONS_FALLBACK: tuple[str, ...] = (
-    "European Union",
-    "United Kingdom",
-    "Germany",
-)
+# Channels routed through the gated web-search tool. ``web`` is the
+# canonical name emitted by the boot plan; ``google`` / ``duckduckgo``
+# are accepted aliases from LLM-authored plans.
+_WEB_CHANNELS: frozenset[str] = frozenset({"web", "google", "duckduckgo"})
 # Tavily default — the retrieval tool returns link results, not job rows;
 # we treat each URL as a candidate posting only when it looks like a
 # careers-page URL.
@@ -84,17 +78,7 @@ _CAREERS_HINT_RE = re.compile(
 _EXTRACT_CONCURRENCY: int = 3
 
 
-_ALLOWED_QUERY_CHANNELS: frozenset[str] = frozenset(
-    {
-        "google",
-        "linkedin",
-        "duckduckgo",
-        "hn",
-        "twitter",
-        "greenhouse",
-        "lever",
-    }
-)
+_ALLOWED_QUERY_CHANNELS: frozenset[str] = frozenset({"google", "duckduckgo"})
 
 
 async def _record_query_row(
@@ -109,7 +93,8 @@ async def _record_query_row(
     """Persist one ``AgentQuery`` row so the dashboard's Queries tab reflects
     every fire_query tick. The ``agent_queries`` CHECK constraints restrict
     the channel to a fixed set; map ``web`` onto ``google`` since both ride
-    the same retrieval path. Failures are logged and swallowed — the
+    the same retrieval path. Only the wired web-search channels are
+    recorded. Failures are logged and swallowed — the
     activity-log is best-effort and must never break the tick. The row's
     ``cost_decay`` starts at 1.0 and decays on the scheduler side.
     """
@@ -143,17 +128,18 @@ async def fire_query(coord: Coordinator, task: Task) -> dict[str, Any]:
 
     Contract:
         * ``task.metadata["text"]`` — required; the keyword string.
-        * ``task.metadata["channel"]`` — required; ``linkedin`` /
-          ``google`` / ``duckduckgo`` / ``web`` / ``hn`` / ``greenhouse``
-          / ``lever`` / ``twitter``.
+        * ``task.metadata["channel"]`` — required; ``web`` (or the
+          ``google`` / ``duckduckgo`` aliases). Any other channel is
+          reported as ``channel_not_wired``.
 
     Returns:
         ``{"outcome": "ok", "kind": "fire_query", "new": int,
         "dup": int, "channel": channel}`` on success;
         ``{"outcome": "skipped", "reason": ...}`` when the channel is
-        not wired or the query is empty;
-        ``{"outcome": "error", "kind": "fire_query", ...}`` on any
-        transport failure.
+        not wired, no web-search tool is configured, or the query is
+        empty;
+        ``{"outcome": "error", "kind": "fire_query", ...}`` on a
+        persistence failure.
     """
     text_ = (task.metadata.get("text") or "").strip()
     channel = (task.metadata.get("channel") or "").strip().lower()
@@ -162,20 +148,11 @@ async def fire_query(coord: Coordinator, task: Task) -> dict[str, Any]:
     if not channel:
         return {"outcome": "skipped", "reason": "no_channel"}
 
-    if channel == "linkedin":
-        raw_rows = await _fetch_linkedin(text_)
-        # T-507 step D — optionally fan out to Tavily for seed queries
-        # whose historical yield_count is low. Default-off; respects the
-        # per-tick Tavily cap on the coordinator. LinkedIn rows stay
-        # authoritative — the augment adds more candidate URLs for the
-        # downstream scorer without changing the primary-channel yield.
-        await _augment_with_tavily(coord, task=task, query_text=text_)
-    elif channel in {"google", "duckduckgo", "web"}:
-        raw_rows = await _fetch_web(coord, text_)
-        if raw_rows is None:
-            return {"outcome": "skipped", "reason": "no_web_search_tool"}
-    else:
+    if channel not in _WEB_CHANNELS:
         return {"outcome": "skipped", "reason": "channel_not_wired"}
+    raw_rows = await _fetch_web(coord, text_)
+    if raw_rows is None:
+        return {"outcome": "skipped", "reason": "no_web_search_tool"}
 
     # Tolerate the retrieval tool raising at call time — _fetch_* helpers
     # catch their own exceptions, so a ``None`` here means "operator did
@@ -238,145 +215,6 @@ async def fire_query(coord: Coordinator, task: Task) -> dict[str, Any]:
 # --------------------------------------------------------------------------- #
 # Channel fetchers.
 # --------------------------------------------------------------------------- #
-
-
-async def _augment_with_tavily(
-    coord: Coordinator,
-    *,
-    task: Task,
-    query_text: str,
-) -> None:
-    """Augment a seed query with a Tavily result set when gated on.
-
-    Called from :func:`fire_query` right after the primary channel
-    returns but before any persistence. Gating + audit emission live
-    inside :func:`core.agents.tavily_augment.fire_query_augment_seed`;
-    this helper only supplies the task-level inputs (intent, yield
-    count, coordinator-local budget).
-
-    No-op when the feature flag is off, the task is not a seed, the
-    yield count is already high, or any Tavily adapter failure — the
-    augment is strictly additive and never load-bearing.
-    """
-    from core.agents.tavily_augment import (
-        fire_query_augment_seed,
-    )
-
-    intent = (task.metadata.get("intent") or "seed").strip().lower()
-    if intent != "seed":
-        return
-    # ``yield_count`` metadata is populated by the scheduler when the
-    # task is promoted from an :class:`AgentQuery` row; seed-path tasks
-    # with no DB row yet use the 0 default so the augmentor always
-    # considers them under-performing.
-    yield_count = int(task.metadata.get("yield_count") or 0)
-    try:
-        await fire_query_augment_seed(
-            query_text=query_text,
-            query_yield_count=yield_count,
-            config=coord.config,
-            budget=getattr(coord, "tavily_budget", None),
-            audit=getattr(coord, "audit", None),
-            # MT-254: forward the owning user so the global Tavily
-            # wallet can apply per-user fairness on top of the
-            # process-wide ceiling.
-            user_id=getattr(coord, "user_id", None),
-        )
-    except Exception as exc:
-        log.warning(
-            "fire_query.augment.failed",
-            query=query_text[:120],
-            error=str(exc),
-        )
-
-
-_LINKEDIN_FIRE_FETCH_TTL_SECONDS: int = 30 * 60
-
-
-def _fire_linkedin_cache_key(query_text: str, location: str) -> str:
-    """Return the shared-fetch Redis key for one fire_query LinkedIn slice.
-
-    Mirrors :func:`flows.ingest._shared_fetch_cache_key` but lives next
-    to the agent path because dispatch_fire_query must not depend on
-    ``flows.ingest`` (the dependency runs the other way through
-    ``promote_agent_postings_to_ingest``).
-    """
-    from hashlib import sha256
-
-    payload = (
-        f"q={query_text.strip().lower()}|loc={location.strip().lower()}"
-        f"|lim={_LINKEDIN_RESULT_LIMIT}"
-    )
-    digest = sha256(payload.encode("utf-8")).hexdigest()[:32]
-    return f"ingest:fetch:linkedin:fire:{digest}"
-
-
-async def _fetch_linkedin(query_text: str) -> list[dict[str, Any]]:
-    """Call the A-00 LinkedIn guest adapter across the primary locations.
-
-    Silently swallows any exception (429 / timeout / parser fault) and
-    returns the rows collected so far. An empty list is a perfectly
-    valid outcome — the tick continues.
-
-    MT-235: per-location fetches are cached via Redis ``single_flight``
-    so two tenants firing the same ``(query, location)`` slice within
-    30 minutes share the same upstream HTTP fetch. Each tenant still
-    runs the loop and applies the same downstream parse / dedup, but
-    the wire-cost layer collapses to one. Cache misses fall through to
-    the original adapter path — Redis-down or empty results never
-    block the tick.
-    """
-    # Lazy import keeps the dispatch module import-graph minimal — the
-    # adapter transitively imports httpx + bs4 + redis.
-    from core.cache.redis_helper import cache as _redis_cache
-    from core.sources.linkedin.api import (
-        LinkedInAdapter,
-    )
-
-    locations = _load_linkedin_locations() or list(_LINKEDIN_LOCATIONS_FALLBACK)
-    adapter = LinkedInAdapter(credentials={}, rate_limit_qps=1.0)
-    collected: list[dict[str, Any]] = []
-    initialized = False
-    try:
-        for loc in locations:
-            cache_key = _fire_linkedin_cache_key(query_text, loc)
-
-            async def _compute(loc=loc) -> list[dict[str, Any]]:
-                """Fetch one ``(query, loc)`` slice via the guest adapter."""
-                # Defer ``initialize()`` until we actually need to hit
-                # the wire — a tick whose every location is cached now
-                # avoids opening the adapter HTTP client at all.
-                nonlocal initialized
-                if not initialized:
-                    await adapter.initialize()
-                    initialized = True
-                return await adapter.search_jobs(
-                    query=query_text,
-                    location=loc,
-                    limit=_LINKEDIN_RESULT_LIMIT,
-                )
-
-            try:
-                batch = await _redis_cache.single_flight(
-                    cache_key,
-                    ttl=_LINKEDIN_FIRE_FETCH_TTL_SECONDS,
-                    compute_fn=_compute,
-                    cache_predicate=bool,
-                )
-            except Exception as exc:
-                log.warning(
-                    "fire_query.linkedin.location_failed",
-                    location=loc,
-                    error=str(exc),
-                )
-                continue
-            collected.extend(batch or [])
-    finally:
-        try:
-            await adapter.aclose()
-        except Exception as exc:  # best-effort close, never raise
-            log.debug("fire_query.adapter.aclose_failed", error=str(exc))
-    return collected
 
 
 async def _fetch_web(
@@ -488,30 +326,6 @@ async def _enrich_with_extract(
     )
 
 
-def _load_linkedin_locations() -> list[str]:
-    """Read ``config/search_queries.toml`` for the LinkedIn primary list.
-
-    Returns an empty list when the file is missing or the TOML shape is
-    unexpected — the caller falls back to a built-in triple.
-    """
-    try:
-        path = Path("config") / "search_queries.toml"
-        if not path.exists():
-            return []
-        with path.open("rb") as fp:
-            cfg = tomli.load(fp)
-        entry = (
-            cfg.get("search", {})
-            .get("linkedin", {})
-            .get("locations", {})
-            .get("primary", [])
-        )
-        return [s for s in entry if isinstance(s, str) and s.strip()]
-    except Exception:
-        log.debug("fire_query.locations.toml_load_failed", exc_info=True)
-        return []
-
-
 # --------------------------------------------------------------------------- #
 # Persistence — dedup + AgentCompany upsert + AgentJobPosting INSERT.
 # --------------------------------------------------------------------------- #
@@ -531,8 +345,8 @@ async def _persist_rows(
     now = datetime.now(UTC)
     # A-15's promote_agent_postings_to_ingest prepends ``agent_`` when
     # mirroring into job_listings, so agent_job_postings.source_channel
-    # stores the RAW channel name (``linkedin``, ``greenhouse``, ...).
-    # Prefixing here would land as ``agent_agent_linkedin`` downstream.
+    # stores the RAW channel name (``web``, ``google``, ...).
+    # Prefixing here would land as ``agent_agent_web`` downstream.
     source_channel = channel
     new_count = 0
     dup_count = 0
@@ -574,7 +388,7 @@ async def _persist_rows(
                 log.exception(
                     "fire_query.row_failed",
                     channel=channel,
-                    external_id=raw.get("external_id") or raw.get("entityUrn"),
+                    external_id=raw.get("external_id"),
                 )
         # yield_count bump — best-effort, keyed by target_id. Wrapped in
         # a savepoint too so a bad UPDATE (e.g., stale enum) never burns
@@ -616,23 +430,19 @@ async def _raw_to_dto(
     if not role_title:
         return None
     role_location = _coalesce_str(
-        raw.get("formattedLocation"),
         raw.get("location"),
         raw.get("role_location"),
     )
     apply_url = _coalesce_str(
-        raw.get("jobUrl"),
         raw.get("apply_url"),
         raw.get("url"),
-        raw.get("jobPostingUrl"),
     )
     if not apply_url:
-        # The DTO pins ``apply_url`` as required; fabricate a canonical
-        # LinkedIn view link when the card had no explicit URL.
-        apply_url = f"https://www.linkedin.com/jobs/view/{external_id}/"
+        # The DTO pins ``apply_url`` as required; a row without a URL
+        # cannot be verified or opened, so drop it.
+        return None
 
     company_name = _coalesce_str(
-        raw.get("companyName"),
         raw.get("company"),
         raw.get("company_title"),
     )
@@ -644,7 +454,8 @@ async def _raw_to_dto(
         apply_url=apply_url,
         source_channel=source_channel,
     )
-    posted_date = _parse_listed_at(raw.get("listedAt"))
+    # Web-search hits carry no reliable posting date.
+    posted_date = None
 
     return JobPostingDTO(
         uuid=uuid4(),
@@ -676,10 +487,9 @@ async def _upsert_company(
     """Return a :class:`CompanyDTO` whose row exists in ``agent_companies``.
 
     Domain is derived from ``apply_url`` (e.g.
-    ``https://example.com/careers`` → ``example.com``). For LinkedIn
-    guest rows every apply_url is ``www.linkedin.com`` so we fall back
-    to a slug of the company name to keep the domain-per-company
-    invariant intact.
+    ``https://example.com/careers`` → ``example.com``). When the URL has
+    no usable host we fall back to a slug of the company name to keep
+    the domain-per-company invariant intact.
     """
     domain = _derive_domain(name=name, apply_url=apply_url)
     row = await session.execute(
@@ -704,8 +514,8 @@ async def _upsert_company(
         )
     # Prefer the adapter-supplied name; fall back to the domain
     # canonicaliser (strips www/careers/ats, Title-Cases slugs) so
-    # LinkedIn rows with placeholder company names still land with a
-    # readable row.
+    # rows with placeholder company names still land with a readable
+    # row.
     canonical = (
         (name.strip() if isinstance(name, str) and name.strip() else None)
         or canonical_name_from_domain(domain)
@@ -827,7 +637,7 @@ def _coalesce_str(*values: Any) -> str:
 
 
 def _coalesce_description(value: Any) -> str:
-    """Unwrap the LinkedIn ``description`` shape (str or ``{text: ...}``)."""
+    """Normalise a description that may be a str, ``{text: ...}`` or a list."""
     if value is None:
         return ""
     if isinstance(value, dict):
@@ -842,19 +652,13 @@ def _coalesce_description(value: Any) -> str:
 def _derive_external_id(raw: dict[str, Any]) -> str:
     """Pluck a stable id from a raw row; prefers explicit fields.
 
-    LinkedIn reshapes its cards to ``entityUrn = urn:li:jobPosting:<id>``
-    — the numeric tail is the external id. Web-search rows carry
-    ``external_id = "web:<url>"`` built upstream.
+    Web-search rows carry ``external_id = "web:<url>"`` built upstream;
+    the bare URL is the fallback.
     """
     ext = raw.get("external_id")
     if ext:
         return str(ext)[:200]
-    urn = raw.get("entityUrn")
-    if urn:
-        tail = str(urn).rsplit(":", 1)[-1]
-        if tail:
-            return tail[:200]
-    url = _coalesce_str(raw.get("jobUrl"), raw.get("url"))
+    url = _coalesce_str(raw.get("url"), raw.get("apply_url"))
     if url:
         return url[:200]
     return ""
@@ -881,11 +685,10 @@ def _derive_domain(*, name: str, apply_url: str) -> str:
 
     Rules:
 
-    * ``apply_url`` host is used when it is not one of the known
-      aggregator domains (``www.linkedin.com``, ``linkedin.com``).
-    * Otherwise a slug of ``name`` + ``.linkedin.local`` is used so two
-      different companies on LinkedIn never collide on the same pseudo-
-      domain while still remaining scoped to the agent's own namespace.
+    * The ``apply_url`` host (minus ``www.``) is used when present.
+    * Otherwise a slug of ``name`` + ``.unresolved.local`` is used so two
+      different companies never collide on the same pseudo-domain while
+      still remaining scoped to the agent's own namespace.
     """
     host = ""
     try:
@@ -893,25 +696,12 @@ def _derive_domain(*, name: str, apply_url: str) -> str:
     except Exception:
         host = ""
     host = host.removeprefix("www.")
-    if host and host not in {"linkedin.com", "lnkd.in"}:
+    if host:
         return host
     slug = re.sub(r"[^a-z0-9]+", "-", (name or "unknown").strip().lower()).strip("-")
     if not slug:
         slug = "unknown"
-    return f"{slug}.linkedin.local"
-
-
-def _parse_listed_at(value: Any) -> datetime | None:
-    """Convert a LinkedIn millisecond epoch to an aware UTC ``datetime``."""
-    if value is None:
-        return None
-    try:
-        ms = float(value)
-        if ms <= 0:
-            return None
-        return datetime.fromtimestamp(ms / 1000.0, tz=UTC)
-    except (TypeError, ValueError, OSError):
-        return None
+    return f"{slug}.unresolved.local"
 
 
 def _inc_fired(channel: str) -> None:

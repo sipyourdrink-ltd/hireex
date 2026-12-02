@@ -8,7 +8,7 @@
  *     data: { "scanned": 42, "total_estimate": 320, "found": 18 }
  *
  *     event: tick
- *     data: { "channel": "linkedin", "elapsed_ms": 1820 }
+ *     data: { "channel": "greenhouse", "elapsed_ms": 1820 }
  *
  *     event: done
  *     data: { "found": 412, "scored": 412, "duration_ms": 91230 }

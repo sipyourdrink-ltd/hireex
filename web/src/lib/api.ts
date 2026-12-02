@@ -190,8 +190,6 @@ export type Settings = {
   base_url: string;
   prefilter_model?: string | null;
   openrouter_api_key?: string | null;
-  linkedin_username?: string | null;
-  linkedin_password?: string | null;
   // Optional Tavily key — enables web-search / extract / crawl / map
   // enrichment in the discovery agent. Absent = agent still works.
   tavily_api_key?: string | null;

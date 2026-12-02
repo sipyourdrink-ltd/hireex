@@ -4,7 +4,8 @@ This document maps how jobs from external sources land in HireEx's `job_listings
 
 ## Overview
 
-The ingestion pipeline fetches jobs from four source adapter types, deduplicates them,
+The ingestion pipeline fetches jobs from two families of source adapters (ATS
+board APIs and remote-job feeds), deduplicates them,
 runs light LLM prefiltering to drop irrelevant rows, and persists canonical
 `JobListing` records to the database. The wave orchestrator dispatches to multiple
 sources concurrently (capped at 2 concurrent fetches) so one provider failure does
@@ -16,53 +17,14 @@ Each adapter is registered at import time via `@register_source` decorator
 (`core/sources/registry.py:29–60`). The registry is queried for enabled sources
 before each ingest cycle (`core/sources/registry.py:83–97`).
 
-### 1. LinkedIn (`core/sources/linkedin/`)
+Only official, documented endpoints are used: public ATS board APIs and
+published JSON / RSS feeds. No adapter logs in to a third-party account,
+drives a browser, or works around bot protection. Every request carries the
+honest User-Agent `HireEx/<version>`; set `HIREEX_HTTP__CONTACT` (a URL or an
+email address, empty by default) to append `(+<contact>)` so upstream
+operators can reach whoever runs the instance (`core/utils/user_agent.py`).
 
-**Entry point**: `LinkedInAdapter` (`core/sources/linkedin/adapter.py:33–80`)
-
-Delegates to existing LinkedIn client code. Pulls from the **guest-endpoint**
-(`/jobs-guest/jobs/api/seeMoreJobPostings/search`) by default — no login required.
-Credentials are optional; if provided, the legacy Voyager path (authenticated) is
-available but off by default.
-
-- **Rate limiting**: `core/sources/linkedin/rate_limiter.py` — enforces per-user
-  request budgets.
-- **Retry logic**: `core/sources/linkedin/retry_ladder.py` — exponential backoff
-  with jitter.
-- **Session guard**: `core/sources/linkedin/session_guard.py` — manages browser
-  session lifecycle.
-
-**Returns**: Async generator of `JobListing` rows via the existing `_Voyager`
-client. Parser in `core/sources/linkedin/parser.py` extracts fields like role,
-company, salary range, job function, and seniority level.
-
-**Credentials**: Optional `linkedin_username`, `linkedin_password` from
-`user_settings` table (MT-115; `flows/ingest.py:34` threads `user_id` for
-per-tenant credential resolution).
-
-### 2. JobSpy (`core/sources/jobspy/`)
-
-**Entry point**: `IndeedAdapter`, `GlassdoorAdapter`, `GoogleJobsAdapter`,
-`ZipRecruiterAdapter`, etc. (`core/sources/jobspy/adapter.py:95–180`)
-
-Wraps the external `jobspy` library (scrapy-based). Each public job board
-(Indeed, Glassdoor, Google Jobs, ZipRecruiter, Bayt, Naukri) is registered as
-a separate `SourceAdapter` subclass so the `/settings` UI can toggle them
-independently. All six delegate to `_JobSpyBase`, which calls `jobspy.scrape_jobs`
-with the appropriate `site_name`.
-
-- **Location mapping**: `_LOCATION_TO_COUNTRY` (`core/sources/jobspy/adapter.py:45–70`)
-  maps HireEx location strings to JobSpy's whitelist. Unmapped locations fall
-  back to "usa".
-- **Normalization**: `core/sources/jobspy/normalize.py` flattens the pandas
-  DataFrame returned by `jobspy` into HireEx `JobListing` rows.
-
-**Requires**: Optional dependency — `pip install -e '.[jobspy]'`. If missing,
-`initialize()` raises a loud `RuntimeError` with a hint.
-
-**Returns**: Async list of `JobListing` rows.
-
-### 3. ATS Direct (`core/sources/ats_direct/`)
+### 1. ATS Direct (`core/sources/ats_direct/`)
 
 **Entry point**: `GreenhouseAdapter`, `LeverAdapter`, `AshbyAdapter`,
 `WorkableAdapter` (`core/sources/ats_direct/adapter.py:52–180`)
@@ -82,16 +44,20 @@ logged and skipped so one bad slug doesn't break the cycle.
 
 **Returns**: Async list of `JobListing` rows.
 
-### 4. Remote RSS (`core/sources/remote_rss/`)
+### 2. Remote feeds (`core/sources/remote_rss/`)
 
-**Entry point**: `RemoteOKAdapter`, `WeWorkRemotelyAdapter`
-(`core/sources/remote_rss/adapter.py:40–130`)
+**Entry point**: `RemoteOKAdapter`, `WWRAdapter`
+(`core/sources/remote_rss/adapter.py`)
 
 Pulls from public RSS/JSON feeds. Both sources are remote-first; the adapters
 hard-code `work_type = "remote"`.
 
-- **RemoteOK**: JSON feed at `https://remoteok.com/remote-jobs.json` (with
-  redirect handling for legacy paths).
+- **Remote OK**: public JSON API at `https://remoteok.com/remote-jobs.json` (with
+  redirect handling for legacy paths). Remote OK's API terms require crediting
+  Remote OK as the source and linking back to it. The adapter labels the source
+  "Remote OK" in the source catalog and stores each job's own remoteok.com page
+  (the API's `url` field) as `job_posting_url`, so every listing links back to
+  Remote OK. Keep both if you change how jobs are displayed.
 - **We Work Remotely**: Five RSS feeds per category
   (`remote-programming-jobs`, `remote-devops-sysadmin-jobs`, etc.).
 
@@ -196,15 +162,11 @@ Covered in `docs/scoring.md`.
 
 ## Rate Limiting & Resilience
 
-### LinkedIn Rate Limiter
+### Per-host politeness
 
-`core/sources/linkedin/rate_limiter.py`: Per-user request budgets. When exhausted,
-the adapter sleeps until the budget resets.
-
-### LinkedIn Retry Ladder
-
-`core/sources/linkedin/retry_ladder.py`: Exponential backoff with jitter on
-transient errors (429, 503). Permanent errors (401, 404) fail fast.
+ATS-direct adapters sleep 1 s (±0.5 s jitter) between board slugs, and every
+source fetch goes through the shared-fetch cache below, so identical slices are
+fetched once per TTL window across tenants.
 
 ### Shared-Fetch Caching
 
@@ -219,7 +181,7 @@ TTL is tunable via `HIREEX_INGEST_SHARED_FETCH_TTL` (seconds); default is 1800s
 
 `IngestCheckpoint` (MT-256) tracks per-source resumable state across agent
 restarts. Checkpoint data includes:
-- Last fetch offset / cursor for paginated sources.
+- The (query, location, filters) combinations already completed this cycle.
 - Timestamp of last successful ingest.
 - Failure count and last error message.
 
@@ -228,7 +190,7 @@ without replaying the entire source history.
 
 ## Database Write Path
 
-All four adapters return a list of raw job dicts. The ingest flow calls
+Every adapter returns a list of raw job dicts. The ingest flow calls
 `normalize_job_listing()` to canonicalize field types, then batches them into
 `_save_jobs_to_db()` which:
 1. Upsets into `job_listings` table on `(source, external_id)`.

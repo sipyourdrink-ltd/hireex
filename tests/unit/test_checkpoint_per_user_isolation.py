@@ -22,10 +22,10 @@ def test_alice_done_does_not_skip_bob(
     monkeypatch.chdir(tmp_path)
 
     ckpt_a = IngestCheckpoint(user_id="alice@example.com")
-    ckpt_a.mark_done("ML engineer", "Remote", {"source": "linkedin"})
+    ckpt_a.mark_done("ML engineer", "Remote", {"source": "greenhouse"})
 
     ckpt_b = IngestCheckpoint(user_id="bob@example.com")
-    assert ckpt_b.is_done("ML engineer", "Remote", {"source": "linkedin"}) is False
+    assert ckpt_b.is_done("ML engineer", "Remote", {"source": "greenhouse"}) is False
 
 
 def test_per_user_paths_are_distinct() -> None:

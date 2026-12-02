@@ -48,8 +48,8 @@ cat <<'EOF'
     # Sanity-check DB connectivity
     uv run python -m rebirth check-db
 
-    # Ingest jobs (LinkedIn + JobSpy)
-    uv run python -m rebirth ingest --source linkedin --limit 30
+    # Ingest jobs from every source enabled in /settings
+    uv run python -m rebirth ingest --limit 30
 
     # Score ingested jobs
     uv run python -m rebirth score --limit 30

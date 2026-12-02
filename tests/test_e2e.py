@@ -41,7 +41,7 @@ async def test_ingest():
         result = await ingest_jobs(
             query="Python Developer",
             location="Remote",
-            source="linkedin",
+            source="remoteok",
             limit=5,
             fetch_details=True,
         )

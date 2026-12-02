@@ -18,7 +18,7 @@ from core.agents.scheduler import PriorityScheduler
 @dataclass
 class _SeedQuery:
     text: str
-    channel: str = "linkedin"
+    channel: str = "web"
     intent: str = "primary target"
 
 

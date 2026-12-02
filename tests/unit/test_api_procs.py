@@ -38,11 +38,11 @@ class FakeManager:
             pid=4242 if state == "running" else None,
             started_at=1.0 if state == "running" else None,
             exit_code=None,
-            args=["--source", "linkedin"] if state == "running" else [],
+            args=["--source", "greenhouse"] if state == "running" else [],
         )
 
     def default_args(self, _name: ProcName) -> list[str]:
-        return ["--source", "linkedin", "--limit", "30"]
+        return ["--source", "greenhouse", "--limit", "30"]
 
     def status(self, name: ProcName) -> ProcStatus:
         return self._status(name)

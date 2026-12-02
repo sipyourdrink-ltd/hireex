@@ -26,7 +26,7 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { ResizableDrawer } from "@/components/ui/resizable-drawer";
 import {
   archiveJob,
@@ -36,7 +36,6 @@ import {
   type Job,
   type JobAction,
 } from "@/lib/api";
-import { cn } from "@/lib/utils";
 
 interface JobDrawerProps {
   job: Job | null;
@@ -51,15 +50,6 @@ interface JobDrawerProps {
   /** Callback to open a neighbouring job. Invoked by keyboard nav
    *  (←/→) and the Similar jobs "View" links. */
   onNavigate?: (job: Job) => void;
-}
-
-function isLinkedInUrl(url: string | null | undefined): boolean {
-  if (!url) return false;
-  try {
-    return new URL(url).hostname.endsWith("linkedin.com");
-  } catch {
-    return false;
-  }
 }
 
 function buildJDText(job: Job): string {
@@ -394,17 +384,6 @@ export function JobDrawer({
               <Copy className="size-4" />
               Copy JD
             </Button>
-            {isLinkedInUrl(job.url) && job.url && (
-              <a
-                href={job.url}
-                target="_blank"
-                rel="noreferrer"
-                className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
-              >
-                <ExternalLink className="size-4" />
-                Open in LinkedIn
-              </a>
-            )}
           </div>
 
           <div className="flex items-center gap-3">

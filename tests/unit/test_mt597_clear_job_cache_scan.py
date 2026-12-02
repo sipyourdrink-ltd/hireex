@@ -36,27 +36,27 @@ async def test_source_clear_uses_scan_iter_and_deletes_all_shapes(
 ) -> None:
     """A source-scoped clear deletes legacy + per-tenant variants."""
     # Legacy single-tenant keys.
-    await cache.client.sadd("job_hashes:linkedin", "h1", "h2")
-    await cache.client.sadd("job_ids:linkedin", "j1")
+    await cache.client.sadd("job_hashes:lever", "h1", "h2")
+    await cache.client.sadd("job_ids:lever", "j1")
     # MT-118 per-tenant keys.
-    await cache.client.sadd("job_hashes:user-a:linkedin", "h3")
-    await cache.client.sadd("job_hashes:user-b:linkedin", "h4")
-    await cache.client.sadd("job_ids:user-a:linkedin", "j2")
+    await cache.client.sadd("job_hashes:user-a:lever", "h3")
+    await cache.client.sadd("job_hashes:user-b:lever", "h4")
+    await cache.client.sadd("job_ids:user-a:lever", "j2")
     # Unrelated key — must NOT be deleted.
     await cache.client.sadd("job_hashes:greenhouse", "g1")
 
-    await cache.clear_job_cache("linkedin")
+    await cache.clear_job_cache("lever")
 
-    # Linkedin keys (legacy + per-tenant) gone.
+    # Lever keys (legacy + per-tenant) gone.
     for key in (
-        "job_hashes:linkedin",
-        "job_ids:linkedin",
-        "job_hashes:user-a:linkedin",
-        "job_hashes:user-b:linkedin",
-        "job_ids:user-a:linkedin",
+        "job_hashes:lever",
+        "job_ids:lever",
+        "job_hashes:user-a:lever",
+        "job_hashes:user-b:lever",
+        "job_ids:user-a:lever",
     ):
         assert await cache.client.exists(key) == 0, (
-            f"MT-597: clear_job_cache(linkedin) should remove {key}"
+            f"MT-597: clear_job_cache(lever) should remove {key}"
         )
     # Unrelated source untouched.
     assert await cache.client.exists("job_hashes:greenhouse") == 1
@@ -66,9 +66,9 @@ async def test_source_clear_uses_scan_iter_and_deletes_all_shapes(
 async def test_global_clear_wipes_all_job_caches(cache: RedisCache) -> None:
     """Zero-arg clear deletes every job_hashes:* and job_ids:* key."""
     for key in (
-        "job_hashes:linkedin",
+        "job_hashes:lever",
         "job_hashes:greenhouse",
-        "job_ids:linkedin",
+        "job_ids:lever",
         "job_ids:user-x:greenhouse",
     ):
         await cache.client.sadd(key, "marker")
@@ -78,9 +78,9 @@ async def test_global_clear_wipes_all_job_caches(cache: RedisCache) -> None:
     await cache.clear_job_cache()
 
     for key in (
-        "job_hashes:linkedin",
+        "job_hashes:lever",
         "job_hashes:greenhouse",
-        "job_ids:linkedin",
+        "job_ids:lever",
         "job_ids:user-x:greenhouse",
     ):
         assert await cache.client.exists(key) == 0

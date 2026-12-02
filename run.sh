@@ -100,12 +100,6 @@ print_usage() {
   echo ""
   
   echo -e "${BLUE}═══ JOB MANAGEMENT ═══${NC}"
-  echo "  ./run.sh update                         # Update job statuses"
-  echo "  ./run.sh update --help                  # Update command help"
-  echo "  ./run.sh update --check-all             # Check all jobs"
-  echo "  ./run.sh update --min-score 70          # Only check high-scoring jobs"
-  echo "  ./run.sh update --check-all --days-old 7"
-  echo "  ./run.sh update --min-score 50 --check-all"
   echo "  ./run.sh list-jobs                      # List recent jobs"
   echo "  ./run.sh list-jobs --scored-only --limit 20"
   echo ""
@@ -375,7 +369,7 @@ PY
     ;;
 
   # Direct Typer subcommands from __main__.py
-  check-db|check-dns|update|gui|health-check|migrate-resilience|list-jobs|keys|db-manage|restore-error-jobs|prefilter-stats|clean-duplicates)
+  check-db|check-dns|gui|health-check|migrate-resilience|list-jobs|keys|db-manage|restore-error-jobs|prefilter-stats|clean-duplicates)
     echo -e "${GREEN}Running:${NC} python3 -m rebirth ${cmd} $*"
     run_py "${cmd}" "$@"
     ;;

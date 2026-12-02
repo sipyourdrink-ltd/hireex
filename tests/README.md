@@ -59,28 +59,30 @@ async def test_engine():
 
 ## Mocking External Services
 
-For tests that involve external services like LinkedIn API or OpenAI, we use mocks:
+Tests never call a real job board or LLM. Mock HTTP with ``respx``:
 
 ```python
-# Example test with mocked LinkedIn API
-from unittest.mock import patch, MagicMock
+# Example test with a mocked Remote OK API
+import httpx
+import respx
 
-@patch("core.sources.linkedin.api.Linkedin")
-async def test_linkedin_search(mock_linkedin):
-    # Setup mock
-    mock_instance = MagicMock()
-    mock_linkedin.return_value = mock_instance
-    mock_instance.search_jobs.return_value = [{"title": "Test Job"}]
-    
-    # Test code that uses LinkedIn API
-    adapter = LinkedInAdapter({"username": "test", "password": "test"})
+from core.sources.remote_rss.adapter import RemoteOKAdapter
+
+@respx.mock
+async def test_remoteok_search():
+    respx.get("https://remoteok.com/remote-jobs.json").mock(
+        return_value=httpx.Response(
+            200,
+            json=[{"legal": "..."}, {"id": 1, "position": "Python Dev"}],
+        ),
+    )
+    adapter = RemoteOKAdapter()
     await adapter.initialize()
     results = await adapter.search_jobs("python", "remote")
     
     # Assertions
     assert len(results) == 1
-    assert results[0]["title"] == "Test Job"
-    mock_instance.search_jobs.assert_called_once_with(keywords="python", location="remote", limit=50)
+    assert results[0]["role_title"] == "Python Dev"
 ```
 
 ## Test Data
@@ -113,7 +115,7 @@ When adding new features, follow these guidelines:
 For manual testing before releases:
 
 1. Database initialization works correctly
-2. Job ingestion from LinkedIn works
+2. Job ingestion from an enabled source works
 3. Job scoring works with different LLM providers
 4. CLI commands function as expected
 5. Docker setup works properly 

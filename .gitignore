@@ -12,7 +12,6 @@ assets/external/
 .web
 .data/
 .data/
-playwright_test.png
 temp/
 database/backups/
 config/candidate_profile.toml

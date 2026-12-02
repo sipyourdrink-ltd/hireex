@@ -48,10 +48,10 @@ def test_empty_fetch_does_not_mark(ckpt_path: Path) -> None:
         filtered=0,
         query="ML engineer",
         location="Remote",
-        filters={"source": "linkedin"},
+        filters={"source": "greenhouse"},
     )
     assert marked is False
-    assert ckpt.is_done("ML engineer", "Remote", {"source": "linkedin"}) is False
+    assert ckpt.is_done("ML engineer", "Remote", {"source": "greenhouse"}) is False
 
 
 def test_all_duplicates_does_not_mark(ckpt_path: Path) -> None:
@@ -63,10 +63,10 @@ def test_all_duplicates_does_not_mark(ckpt_path: Path) -> None:
         filtered=0,
         query="Q",
         location="L",
-        filters={"source": "jobspy_indeed"},
+        filters={"source": "remoteok"},
     )
     assert marked is False
-    assert ckpt.is_done("Q", "L", {"source": "jobspy_indeed"}) is False
+    assert ckpt.is_done("Q", "L", {"source": "remoteok"}) is False
 
 
 def test_real_progress_marks_done(ckpt_path: Path) -> None:
@@ -78,10 +78,10 @@ def test_real_progress_marks_done(ckpt_path: Path) -> None:
         filtered=0,
         query="Q",
         location="L",
-        filters={"source": "linkedin"},
+        filters={"source": "greenhouse"},
     )
     assert marked is True
-    assert ckpt.is_done("Q", "L", {"source": "linkedin"}) is True
+    assert ckpt.is_done("Q", "L", {"source": "greenhouse"}) is True
 
 
 def test_filtered_only_progress_marks_done(ckpt_path: Path) -> None:

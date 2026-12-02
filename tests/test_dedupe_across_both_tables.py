@@ -41,7 +41,7 @@ class TestDedupeAcrossBothTables:
             mock_session.execute.side_effect = [mock_result1, mock_result2]
 
             # Call the function
-            existing_ids = await load_existing_external_ids("linkedin")
+            existing_ids = await load_existing_external_ids("greenhouse")
 
             # Verify results
             expected_ids = {"job-1", "job-2", "job-3", "filtered-1", "filtered-2"}
@@ -68,7 +68,7 @@ class TestDedupeAcrossBothTables:
             mock_session.execute.side_effect = [mock_result1, mock_result2]
 
             # Call the function
-            existing_ids = await load_existing_external_ids("linkedin")
+            existing_ids = await load_existing_external_ids("greenhouse")
 
             # Verify empty set is returned
             assert existing_ids == set()
@@ -104,7 +104,7 @@ class TestDedupeAcrossBothTables:
             ]
 
             # Call the function
-            existing_ids = await load_existing_external_ids("linkedin")
+            existing_ids = await load_existing_external_ids("greenhouse")
 
             # Verify retry was attempted
             mock_sleep.assert_called_once_with(3)  # Initial retry delay
@@ -126,7 +126,7 @@ class TestDedupeAcrossBothTables:
             mock_session.execute.side_effect = Exception("Database error")
 
             # Call the function
-            existing_ids = await load_existing_external_ids("linkedin")
+            existing_ids = await load_existing_external_ids("greenhouse")
 
             # Should return empty set after max retries
             assert existing_ids == set()
@@ -143,27 +143,23 @@ class TestDedupeAcrossBothTables:
 
             # Sample raw jobs - some duplicates, some new
             raw_jobs = [
-                {
-                    "entityUrn": "urn:li:fsd_jobPosting:existing-job-1"
-                },  # Duplicate in job_listings
-                {
-                    "entityUrn": "urn:li:fsd_jobPosting:existing-filtered-1"
-                },  # Duplicate in filtered_jobs
-                {"entityUrn": "urn:li:fsd_jobPosting:new-job-1"},  # New job
-                {"entityUrn": "urn:li:fsd_jobPosting:new-job-2"},  # New job
+                {"external_id": "existing-job-1"},  # Duplicate in job_listings
+                {"external_id": "existing-filtered-1"},  # Duplicate in filtered_jobs
+                {"external_id": "new-job-1"},  # New job
+                {"external_id": "new-job-2"},  # New job
             ]
 
             # Simulate the filtering logic from ingest_jobs
-            existing_ids = await mock_load_ids("linkedin")
+            existing_ids = await mock_load_ids("greenhouse")
             new_raw_jobs = [
                 job
                 for job in raw_jobs
-                if job.get("entityUrn", "").split(":")[-1] not in existing_ids
+                if job.get("external_id", "") not in existing_ids
             ]
 
             # Verify filtering
             assert len(new_raw_jobs) == 2
-            new_job_ids = [job["entityUrn"].split(":")[-1] for job in new_raw_jobs]
+            new_job_ids = [job["external_id"] for job in new_raw_jobs]
             assert "new-job-1" in new_job_ids
             assert "new-job-2" in new_job_ids
             assert "existing-job-1" not in new_job_ids
@@ -180,7 +176,7 @@ class TestDedupeAcrossBothTables:
         # Create test jobs
         jobs = [
             JobListing(
-                source="linkedin",
+                source="greenhouse",
                 external_id="test-job-1",
                 role_title="Test Job 1",
                 company_title="Test Company",
@@ -214,25 +210,3 @@ class TestDedupeAcrossBothTables:
             # (Implementation may vary - could be 0 if all fail, or use individual saves)
             assert isinstance(saved_count, int)
             assert saved_count >= 0
-
-    def test_external_id_extraction_from_entity_urn(self) -> None:
-        """Test extraction of external ID from LinkedIn entity URN."""
-        test_cases = [
-            {
-                "urn": "urn:li:fsd_jobPosting:1234567890",
-                "expected": "1234567890",
-            },
-            {
-                "urn": "urn:li:fsd_jobPosting:abcd-efgh-1234",
-                "expected": "abcd-efgh-1234",
-            },
-            {
-                "urn": "invalid-urn",
-                "expected": "",  # Last part after split
-            },
-        ]
-
-        for case in test_cases:
-            # Simulate the extraction logic used in ingestion
-            external_id = case["urn"].split(":")[-1]
-            assert external_id == case["expected"]

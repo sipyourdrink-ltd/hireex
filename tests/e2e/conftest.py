@@ -517,15 +517,6 @@ def respx_router(
                 text=_load_fixture("llm_extract_eta.html"),
             ),
         )
-        # YC batch HTML
-        router.get(
-            url__regex=r"https://www\.ycombinator\.com/companies.*",
-        ).mock(
-            return_value=httpx.Response(
-                200,
-                text=_load_fixture("yc_batch_spring26.html"),
-            ),
-        )
         # Funding RSS
         router.get(
             url__regex=r"https://techcrunch\.com/feed/.*",
@@ -730,12 +721,12 @@ def _make_boot_plan() -> BootPlan:
         seed_queries=[
             SeedQuery(
                 text="Applied AI Engineer",
-                channel="linkedin",
+                channel="web",
                 intent="primary target",
             ),
             SeedQuery(
                 text="Forward Deployed Engineer",
-                channel="linkedin",
+                channel="web",
                 intent="primary target",
             ),
         ],
@@ -1055,10 +1046,10 @@ _POSTING_CATALOG: tuple[dict[str, Any], ...] = (
 
 _SIGNAL_CATALOG: tuple[dict[str, Any], ...] = (
     {
-        "source_channel": "yc_batch",
-        "raw_text": "YC W26: Acme",
-        "url": "https://www.ycombinator.com/companies/acme-ai",
-        "signal_strength": 0.95,
+        "source_channel": "funding_rss",
+        "raw_text": "Acme raises $8M seed round",
+        "url": "https://techcrunch.com/2026/04/18/acme-seed/",
+        "signal_strength": 0.85,
     },
     {
         "source_channel": "funding_rss",

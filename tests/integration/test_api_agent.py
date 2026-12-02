@@ -451,12 +451,12 @@ async def test_signals_channel_filter_binds_param() -> None:
             transport=transport,
             base_url="http://test",
         ) as c:
-            r = await c.get("/agent/signals?channel=yc_batch")
+            r = await c.get("/agent/signals?channel=funding_rss")
     finally:
         _clear_db_override()
     assert r.status_code == 200
     assert session.last_params is not None
-    assert session.last_params.get("channel") == "yc_batch"
+    assert session.last_params.get("channel") == "funding_rss"
 
 
 async def test_probes_kind_filter_binds_param() -> None:
@@ -850,7 +850,7 @@ async def test_queries_facets_returns_shape() -> None:
     """The facets endpoint returns ``{channels, intents}`` capped at 100."""
     session = _FakeSession(
         rows_by_prefix={
-            "from agent_queries": [{"v": "google"}, {"v": "linkedin"}],
+            "from agent_queries": [{"v": "google"}, {"v": "duckduckgo"}],
         },
     )
     _override_db(session)

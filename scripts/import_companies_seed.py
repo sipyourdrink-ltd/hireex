@@ -44,8 +44,6 @@ _FIELD_MAP: tuple[tuple[str, str], ...] = (
     ("size_band", "size"),
     ("website_url", "websiteUrl"),
     ("careers_url", "careersUrl"),
-    ("linkedin_id", "linkedinId"),
-    ("linkedin_num", "linkedinNum"),
     ("crunchbase_id", "crunchbaseId"),
     ("ivc_id", "ivcId"),
     ("finder_id", "finderId"),
@@ -62,13 +60,13 @@ _UPSERT_SQL = text(
     """
     INSERT INTO companies_seed (
         cp_number, name, description, category_id, size_band,
-        website_url, careers_url, linkedin_id, linkedin_num,
+        website_url, careers_url,
         crunchbase_id, ivc_id, finder_id, x_id, facebook_id,
         breezy_id, comeet_id, greenhouse_id, lever_id,
         addresses, is_multinational, is_active, updated_at
     ) VALUES (
         :cp_number, :name, :description, :category_id, :size_band,
-        :website_url, :careers_url, :linkedin_id, :linkedin_num,
+        :website_url, :careers_url,
         :crunchbase_id, :ivc_id, :finder_id, :x_id, :facebook_id,
         :breezy_id, :comeet_id, :greenhouse_id, :lever_id,
         CAST(:addresses AS JSONB), :is_multinational, :is_active, now()
@@ -80,8 +78,6 @@ _UPSERT_SQL = text(
         size_band        = EXCLUDED.size_band,
         website_url      = EXCLUDED.website_url,
         careers_url      = EXCLUDED.careers_url,
-        linkedin_id      = EXCLUDED.linkedin_id,
-        linkedin_num     = EXCLUDED.linkedin_num,
         crunchbase_id    = EXCLUDED.crunchbase_id,
         ivc_id           = EXCLUDED.ivc_id,
         finder_id        = EXCLUDED.finder_id,

@@ -8,13 +8,8 @@
 /** Canonical node identifier. Matches the column slots defined in
  *  `topology.ts`. String-keyed so the palette table can switch on it. */
 export type DagNodeId =
-  | "ch:yc_batch"
   | "ch:funding_rss"
   | "ch:hn"
-  | "ch:conf_speaker"
-  | "ch:x_post"
-  | "ch:github_contrib"
-  | "ch:employee_update"
   | "bk:seed_queries"
   | "bk:companies_tracked"
   | "bk:companies_dormant"

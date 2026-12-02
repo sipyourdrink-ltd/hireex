@@ -512,7 +512,7 @@ function CountryFilter({
  *  (one per registered adapter with rows in the current slice). Pattern
  *  mirrors CountryFilter — search input, Select-all / Clear, checkbox
  *  list with counts. ``source`` values are registered tokens
- *  (``linkedin``, ``jobspy_indeed``, ...) so we show them monospace to
+ *  (``greenhouse``, ``remoteok``, ...) so we show them monospace to
  *  hint their identifier-ness. */
 function SourceFilter({
   filters,

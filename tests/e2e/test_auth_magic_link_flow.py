@@ -11,21 +11,20 @@ sees — body keys, status code, ``Retry-After`` header — so a future
 refactor that silently changes the contract trips a test before it
 ships.
 
-Why pytest + ``httpx``/respx instead of Playwright:
+Why pytest + ``httpx``/respx instead of a browser driver:
 
-* Playwright is in ``pyproject.toml`` for the LinkedIn-scrape pipeline,
-  not for browser-driven e2e of our own UI; standing up a full Next.js
-  dev server inside CI to assert response shapes adds 30 s of fixture
-  setup for zero coverage gain over an in-process driver.
+* The Python side ships no browser harness for our own UI; standing
+  up a full Next.js dev server inside CI to assert response shapes
+  adds 30 s of fixture setup for zero coverage gain over an
+  in-process driver.
 * Every assertion in the spec ("UI shows the message inline", "UI
   shows banner", "UI redirects to /login?error=link_expired") boils
   down to "the backend response body matches the documented contract"
   — the UI side is a deterministic mapping of body -> JSX which is
   unit-tested separately.
-* Per the operator spec: "or pytest+requests if Playwright isn't
-  already wired" — Playwright IS in the lockfile but the project has
-  zero browser harness wiring (``playwright install``, fixtures,
-  page-object classes), so pytest+httpx is the supported lane today.
+* Per the operator spec: "or pytest+requests if no browser harness
+  is wired" — there are no browser fixtures or page-object classes,
+  so pytest+httpx is the supported lane today.
 
 The DO-NOT-TOUCH list (cookie attrs, Continue gate, Resend send path)
 is honoured: every test below mocks GoTrue at the HTTP layer with

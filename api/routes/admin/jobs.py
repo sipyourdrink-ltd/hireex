@@ -89,7 +89,7 @@ def _escape_ilike(term: str) -> str:
 def _parse_csv_tokens(raw: str | None, *, lowercase: bool = False) -> list[str] | None:
     """Split a comma-separated query param; ``None``/empty → ``None``.
 
-    Drops empty tokens (from ``?source=,linkedin,``) and optionally
+    Drops empty tokens (from ``?source=,greenhouse,``) and optionally
     lowercases for the work_type case-insensitive match.
     """
     if raw is None or raw == "":

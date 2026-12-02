@@ -29,13 +29,8 @@ import httpx
 # coordinator logged "adapter_unavailable" for every channel on the
 # first tick.
 from core.agents.adapters import (  # noqa: F401 — side-effect imports
-    conf_speaker as _adapter_conf_speaker,
-    employee_update as _adapter_employee_update,
     funding_rss as _adapter_funding_rss,
-    github_contributor as _adapter_github_contributor,
     hn_who_hiring as _adapter_hn_who_hiring,
-    x_post as _adapter_x_post,
-    yc_batch as _adapter_yc_batch,
 )
 from core.agents.adapters.registry import get_enabled_signal_adapters
 from core.agents.dispatch_fire_query import fire_query as _fire_query_impl
@@ -382,7 +377,7 @@ async def _verify_posting(coord: Coordinator, task: Task) -> dict[str, Any]:
 
 
 async def _fire_query(coord: Coordinator, task: Task) -> dict[str, Any]:
-    """Fire one seed / expansion query through LinkedIn / Tavily (A-15).
+    """Fire one seed / expansion query through the web-search tool (A-15).
 
     Body moved to :mod:`core.agents.dispatch_fire_query` so the adapter
     fan-out, DTO build, dedup loop, and AgentJobPosting INSERT path

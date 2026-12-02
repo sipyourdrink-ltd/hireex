@@ -107,7 +107,7 @@ _AGG = {
 def test_today_route_returns_all_five_metrics_and_by_source() -> None:
     """Happy path — 5 aggregates + per-source breakdown wired through."""
     _clear_today_cache()
-    by_source = [{"source": "linkedin", "n": 40}, {"source": "jobspy", "n": 32}]
+    by_source = [{"source": "greenhouse", "n": 40}, {"source": "remoteok", "n": 32}]
     session = _StubSession(dict(_AGG), by_source)
     with TestClient(_build_app(session)) as client:
         r = client.get("/admin/dashboard/today")
@@ -117,7 +117,7 @@ def test_today_route_returns_all_five_metrics_and_by_source() -> None:
     assert body["scored_today"] == 181
     assert body["drain_backlog"] == 1147
     assert body["time_to_score_p50_seconds"] == 92.5
-    assert body["by_source"] == {"linkedin": 40, "jobspy": 32}
+    assert body["by_source"] == {"greenhouse": 40, "remoteok": 32}
 
 
 def test_today_route_handles_empty_db_without_500() -> None:

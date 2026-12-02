@@ -122,7 +122,7 @@ def _parse_source_in(raw: str | None) -> list[str] | None:
     tokens matched verbatim against ``job_listings.source``.
 
     Case-sensitive because registered source names are already
-    canonical lowercase (``linkedin``, ``jobspy_indeed``, ``greenhouse``,
+    canonical lowercase (``greenhouse``, ``lever``, ``remoteok``,
     etc.). Trim whitespace + drop empty tokens.
     """
     if raw is None or raw == "":
@@ -305,11 +305,11 @@ def _user_invalidate(user_id: str) -> None:
 # Country derivation
 # ---------------------------------------------------------------------------
 #
-# LinkedIn's ``role_location`` is a free-form string. The regex "trim up to
+# ``role_location`` is a free-form string. The regex "trim up to
 # the last comma" works for "Berlin, Germany" → "Germany" but fails for
 # bare city/metro strings ("Amsterdam Area", "Brabantine City Row"), US
 # state codes ("San Francisco, CA" → "CA"), and the small set of region
-# handles LinkedIn inserts for EMEA metros. Without normalization the
+# handles some job boards insert for EMEA metros. Without normalization the
 # /jobs/facets Country list is full of 4-row micro-buckets that the user
 # can't usefully filter on.
 #
@@ -422,7 +422,7 @@ END
 # ``first_seen`` / ``collection_date`` — a year-old role scraped today
 # has ``first_seen=now`` and would have been gifted a full bonus under
 # that fallback. Sources that don't publish a posting_date (some
-# JobSpy / RSS rows) get bonus = 0 — honest default.
+# RSS rows) get bonus = 0 — honest default.
 #
 # Two-phase shape matched to realistic reply-rate decay. The reward
 # phase rewards freshness heavily; the penalty phase kicks in after the
@@ -657,8 +657,8 @@ async def list_jobs(
         None,
         description=(
             "Comma-separated provider names matched against the "
-            "``source`` column (e.g. ``linkedin,jobspy_indeed,"
-            "greenhouse``). Use /sources for the canonical registered "
+            "``source`` column (e.g. ``greenhouse,lever,"
+            "remoteok``). Use /sources for the canonical registered "
             "set. Case-sensitive; trimmed."
         ),
     ),

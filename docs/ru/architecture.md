@@ -8,8 +8,8 @@ HireEx — это multi-tenant SaaS: одна кодовая база, одна 
 ```
                        ┌─────────────────────────┐
                        │  Адаптеры ингеста       │
-                       │ LinkedIn, JobSpy,       │
-                       │ ATS Direct, RemoteOK RSS│
+                       │ ATS Direct (GH/Lever/   │
+                       │ Ashby/Workable), RSS    │
                        └────────────┬────────────┘
                                     │
                                     v
@@ -50,19 +50,21 @@ Loopback-bind (`127.0.0.1` для Postgres/Redis, `docker-compose.yml:28-29`)
 
 ## Слой ингеста (`core/sources/`)
 
-Четыре адаптера, регистрируются через декоратор `@register_source`:
+Два семейства адаптеров, регистрируются через декоратор `@register_source`.
+Вызываются только официальные эндпоинты (публичные API ATS-бордов,
+опубликованные JSON/RSS-фиды); ни один адаптер не логинится в сторонний
+аккаунт и не управляет браузером. Исходящие запросы несут `HireEx/<version>`
+плюс опциональный контакт оператора из `HIREEX_HTTP__CONTACT`.
 
-- **LinkedIn** (`core/sources/linkedin/`): сессионная авторизация, `AsyncTokenBucket`
-  per session, fallback через `HIREEX_USE_MOCK_LINKEDIN`.
-- **JobSpy**: оборачивает шесть публичных досок (Indeed, Glassdoor, ZipRecruiter,
-  LinkedIn, Google Jobs, Bayt). Без auth.
 - **ATS Direct**: Greenhouse, Lever, Ashby, Workable. Ключи в
   `user_settings.source_credentials`.
-- **RemoteOK + WeWorkRemotely**: RSS, remote-only.
+- **Remote OK + We Work Remotely**: публичный JSON API Remote OK + RSS WWR,
+  remote-only. Вакансии Remote OK сохраняют ссылку на remoteok.com, источник
+  подписан "Remote OK" — этого требуют условия API.
 
 **Реестр** (`core/sources/registry.py`): `get_enabled_adapters(user_id)` —
-адаптеры по тогглам пользователя. Default-OFF; LinkedIn default-ON только при
-`HIREEX_LINKEDIN_GRANDFATHERED=true`.
+адаптеры по тогглам пользователя. Default-OFF: источник работает, только если
+его включает `source_enabled` тенанта (или дефолты `core/settings_store.py`).
 
 ## Поток ингеста (`flows/ingest.py`, `flows/agent_ingest.py`)
 
@@ -230,7 +232,7 @@ header (`api.middleware.trace_id.py`).
 ## Конфиг и секреты
 
 **Env-переменные**: `HIREEX_INGEST_SHARED_FETCH_TTL` (1800 с),
-`HIREEX_USE_MOCK_LINKEDIN`, `HIREEX_LINKEDIN_GRANDFATHERED`,
+`HIREEX_HTTP__CONTACT` (контакт в User-Agent, по умолчанию пусто),
 `HIREEX_AUTO_PIPELINE`, `HIREEX_AGENT__RESEED_FROM_DB`, `OPENROUTER_API_KEY`,
 `RESEND_API_KEY`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `REDIS_MAXMEMORY` (512 MB).
 

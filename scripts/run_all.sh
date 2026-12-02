@@ -16,7 +16,7 @@ cd "${REPO_ROOT}"
 
 if [ ! -f .env ]; then
   echo "run_all.sh: .env not found at ${REPO_ROOT}/.env" >&2
-  echo "            copy .env.example and fill in OPENROUTER_API_KEY + LinkedIn creds" >&2
+  echo "            copy .env.example and fill in OPENROUTER_API_KEY" >&2
   exit 1
 fi
 

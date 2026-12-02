@@ -120,7 +120,7 @@ async def test_subscribe_receives_lines() -> None:
 
 async def test_default_args_match_cli_flags() -> None:
     mgr = ProcManager()
-    # The hardcoded ``--source linkedin`` was retired so the ingest
+    # No hardcoded ``--source``: the ingest
     # proc iterates every provider enabled in /settings (see
     # ``DEFAULT_ARGS`` in ``core/proc_manager.py``).
     assert mgr.default_args("ingest") == ["--limit", "30"]

@@ -241,9 +241,10 @@ Key invariants:
 - Per-user agents (Pro tier) tick via `core/agents/coordinator.py:432`
   (`run_one_tick`). Each tick respects a `TickBudget` (wall-time, tokens, HTTP
   calls) and emits a `TickReport` for the /admin/agent-monitor surface.
-- Ingest is fan-out across four adapters registered at
-  `core/sources/registry.py:26`: `linkedin/`, `jobspy/`, `ats_direct/`,
-  `remote_rss/`. The pipeline runs through `flows/ingest.py:1455` (`ingest_jobs`)
+- Ingest is fan-out across the adapters registered via
+  `core/sources/registry.py`: `ats_direct/` (Greenhouse, Lever, Ashby,
+  Workable) and `remote_rss/` (Remote OK, We Work Remotely). The pipeline runs
+  through `flows/ingest.py` (`ingest_jobs`)
   which hands off to `flows/prefilter.py` for the LLM-drop stage before scoring.
 
 ## Where to find keys

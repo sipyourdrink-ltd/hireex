@@ -108,7 +108,7 @@ _JOB_ROW = {
     "work_type": "hybrid",
     "salary": "GBP 140000-255000",
     "url": "https://example.com/job/1",
-    "source": "linkedin",
+    "source": "greenhouse",
     "posting_date": datetime(2026, 4, 20, tzinfo=UTC),
     "match_score": 93,
     "penalty_score": 10,

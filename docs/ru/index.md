@@ -14,8 +14,9 @@ HireEx — это multi-tenant SaaS-платформа, которая ранж�
   `model_calls` + `wallet_ledger`).
 - **Веб-фронт** (`web/`): Next.js 16 App Router, TanStack Query + Table 8,
   dark-mode-first.
-- **Ингест**: четыре адаптера (LinkedIn, JobSpy, ATS Direct, RemoteOK/WeWorkRemotely
-  RSS) опрашивают источники и кладут нормализованные `JobListing` в Postgres.
+- **Ингест**: адаптеры официальных API (ATS Direct для Greenhouse / Lever /
+  Ashby / Workable, JSON Remote OK, RSS We Work Remotely) опрашивают источники
+  и кладут нормализованные `JobListing` в Postgres.
 - **LLM-пайплайн**: ингест → префильтр (LLM-отсев) → скоринг (per-user fit) →
   списание с кошелька → дашборд.
 - **Переиспользование скоринга**: Pro могут копировать скоры от похожих доноров
@@ -34,8 +35,8 @@ HireEx — это multi-tenant SaaS-платформа, которая ранж�
 
 ```
 ┌────────────────────────────────────┐
-│ Ингест (четыре адаптера)           │
-│ linkedin + jobspy + ats + rss      │
+│ Ингест (официальные API)           │
+│ ats_direct + remote_rss            │
 └──────────────┬─────────────────────┘
                │ нормализованные строки
                v
@@ -60,9 +61,10 @@ HireEx — это multi-tenant SaaS-платформа, которая ранж�
 
 ## Ключевые компоненты
 
-- **Адаптеры ингеста** (`core/sources/{linkedin,jobspy,ats_direct,remote_rss}/`):
-  source-специфичные клиенты. LinkedIn — сессия; JobSpy оборачивает публичные
-  доски. Поток ингеста раскидывается через
+- **Адаптеры ингеста** (`core/sources/{ats_direct,remote_rss}/`):
+  клиенты публичных API ATS-бордов и опубликованных remote-фидов; без
+  логинов в аккаунты и без браузерной автоматизации. Поток ингеста
+  раскидывается через
   `core.sources.registry.get_enabled_adapters(user_id)`, чтобы уважать
   per-user-тогглы.
 - **LLM-префильтр** (`flows/prefilter.py`, `core/filters/llm_prefilter.py`):

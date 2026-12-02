@@ -51,7 +51,7 @@ meta:
 5) Проверка приложения с локальной базой
 - Подключение: `python3 __main__.py check-db -t 10`
 - Тестовые данные: `python3 __main__.py list-jobs --limit 10`
-- Опционально: `python3 __main__.py db-manage stats`, `./run.sh update --check-all --min-score 70`
+- Опционально: `python3 __main__.py db-manage stats`
 - Быстрый дым-тест: `./scripts/local_db_ops.py smoke` (таймауты 30с там, где возможно)
 
 Обслуживание

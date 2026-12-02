@@ -14,10 +14,10 @@ LLM-предфильтр автоматически определяет нер�
 
 ```bash
 # Включить предфильтрацию при сборе вакансий
-python -m flows.ingest "Python Developer" "Remote" linkedin 50 --prefilter --prefilter-threshold 0.45
+python -m flows.ingest "Python Developer" "Remote" greenhouse 50 --prefilter --prefilter-threshold 0.45
 
 # Использовать пользовательский порог (0.0 = отфильтровать всё, 1.0 = ничего не фильтровать)
-python -m flows.ingest "Data Engineer" "San Francisco" linkedin 25 --prefilter --prefilter-threshold 0.6
+python -m flows.ingest "Data Engineer" "San Francisco" lever 25 --prefilter --prefilter-threshold 0.6
 ```
 
 **Что происходит:**

@@ -83,7 +83,7 @@ async def run_tool_call(
     """Invoke ``func(*args, **kwargs)`` under the tool-call discipline.
 
     Args:
-        tool: Short tool label (``"tavily.search"``, ``"linkedin.guest"``).
+        tool: Short tool label (``"tavily.search"``, ``"tavily.extract"``).
         host: Optional host label for the audit row. Pass ``None`` when
             the tool is in-process (embedder, rapidfuzz).
         func: The async callable to invoke.

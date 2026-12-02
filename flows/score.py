@@ -343,7 +343,7 @@ def _posting_age_days(job: dict) -> float | None:
     The job dict comes off ``_get_unscored_jobs_impl`` /
     ``_get_jobs_by_ids_impl`` which both project ``posting_date`` from
     ``job_listings``. Sources that don't publish a posting_date (some
-    JobSpy / RSS rows) leave the column NULL — we return ``None`` so
+    RSS rows) leave the column NULL — we return ``None`` so
     the formula stays age-blind for those rows, matching the SQL
     overlay's "bonus = 0 when NULL" rule.
 

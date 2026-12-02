@@ -35,7 +35,6 @@ from core.config import _default_user_id, get_settings_for_user  # noqa: E402
 from core.db.engine import check_database_connection  # noqa: E402
 from flows.ingest import ingest_jobs  # noqa: E402
 from flows.score import score_jobs  # noqa: E402
-from flows.update import update_jobs  # noqa: E402
 from flows.verify_jobs import verify_jobs  # noqa: E402
 
 # Configure structured logging with performance optimizations
@@ -269,8 +268,8 @@ def ingest_command(
             "--source",
             "-s",
             help=(
-                "Job source name (e.g. 'linkedin', 'jobspy_indeed', 'greenhouse', "
-                "'remoteok'). Use 'all' or omit to iterate every source enabled "
+                "Job source name (e.g. 'greenhouse', 'lever', 'remoteok', "
+                "'wwr'). Use 'all' or omit to iterate every source enabled "
                 "in /settings, running them concurrently with asyncio.gather."
             ),
         ),
@@ -381,8 +380,8 @@ def ingest_command(
         query = None
 
     # Load search queries from config if not provided in CLI.
-    # feat/tune-remote: cross-product each keyword with the configured
-    # `[search.linkedin.locations].primary` fan-out so one "Applied AI
+    # Cross-product each keyword with the configured
+    # `[search.locations].primary` fan-out so one "Applied AI
     # Engineer" run hits Remote + EU + UK + DE + NL + FR + ES. The
     # per-query `location` in the flat `[[search_queries]]` list becomes
     # the fallback only when the fan-out list is empty.
@@ -392,7 +391,7 @@ def ingest_command(
 
         _sq = get_search_queries_for_user(user_id)
         configured_queries = _sq.search_queries
-        fanout_locations: list[str] = list(_sq.search.linkedin.locations.primary)
+        fanout_locations: list[str] = list(_sq.search.locations.primary)
         if configured_queries:
             if fanout_locations:
                 search_queries = [
@@ -411,7 +410,7 @@ def ingest_command(
     # Resolve which source(s) this cycle hits. ``--source`` absent or
     # ``all`` fan-outs across every currently-enabled adapter from the
     # /settings registry so a single ingest proc exercises the whole
-    # pipeline (was: silently stuck on LinkedIn only).
+    # pipeline.
     from core.sources import get_enabled_names
 
     if source is None or source.lower() == "all":
@@ -434,8 +433,8 @@ def ingest_command(
 
     # One ingestion cycle runs the full (query × location) grid for a
     # single source. The outer driver gathers these per-source
-    # coroutines concurrently (below) so LinkedIn's slow Voyager path
-    # doesn't block fast RSS / ATS feeds.
+    # coroutines concurrently (below) so a slow source doesn't block
+    # fast RSS / ATS feeds.
     async def run_ingestion_cycle_for(current_source: str):
         total_saved = 0
         total_failed = 0
@@ -533,8 +532,8 @@ def ingest_command(
 
         Each source's (query × location) grid runs sequentially — so
         per-source rate limits / adapter state stay respected — but the
-        different sources run concurrently, so LinkedIn's slow Voyager
-        doesn't block a fast RemoteOK / WWR cycle.
+        different sources run concurrently, so a slow ATS sweep doesn't
+        block a fast Remote OK / WWR cycle.
         """
         results = await asyncio.gather(
             *(run_ingestion_cycle_for(s) for s in sources_to_run),
@@ -975,73 +974,6 @@ def db_manage_command(
 
     except Exception as e:
         console.print(f"❌ Error managing database: {e}", style="red")
-        sys.exit(1)
-
-
-@app.command("update")
-def update_command(
-    batch_size: int = typer.Option(200, help="Number of jobs to check in one batch"),
-    days_old: int | None = typer.Option(
-        7, help="Check jobs older than N days (None = check all)"
-    ),
-    check_all: bool = typer.Option(
-        False, "--check-all", help="Check all jobs regardless of score"
-    ),
-    dry_run: bool = typer.Option(
-        False, "--dry-run", help="Don't actually delete anything"
-    ),
-    concurrency: int = typer.Option(5, help="Number of concurrent job checks"),
-    min_score: float | None = typer.Option(
-        None, "--min-score", help="Only check jobs with match_score >= this value"
-    ),
-) -> None:
-    """
-    Update job listings by removing unpublished ones from LinkedIn.
-    """
-    console.print(
-        Panel.fit(
-            f"Updating job listings (batch_size: {batch_size}, days_old: {days_old}, min_score: {min_score}, dry_run: {dry_run})",
-            title="HireEx Update",
-            border_style="yellow",
-        ),
-    )
-
-    try:
-        # Run the update flow
-        results = asyncio.run(
-            update_jobs(
-                source="linkedin",
-                batch_size=batch_size,
-                days_old=days_old,
-                check_all=check_all,
-                dry_run=dry_run,
-                min_score=min_score,
-                concurrency=concurrency,
-            ),
-        )
-
-        # Display results
-        table = Table(show_header=True, header_style="bold yellow")
-        table.add_column("Metric")
-        table.add_column("Count")
-
-        table.add_row("Jobs Checked", str(results["checked"]))
-        table.add_row("Unpublished Jobs", str(results["unpublished"]))
-        table.add_row("Jobs Deleted", str(results["deleted"]))
-        table.add_row("Errors", str(results["errors"]))
-
-        console.print(table)
-
-        if dry_run and results["unpublished"] > 0:
-            console.print(
-                f"ℹ️  DRY RUN: Would have deleted {results['unpublished']} unpublished jobs",
-                style="yellow",
-            )
-
-        console.print("✅ Update complete", style="green")
-
-    except Exception as e:
-        console.print(f"❌ Error updating jobs: {e}", style="red")
         sys.exit(1)
 
 

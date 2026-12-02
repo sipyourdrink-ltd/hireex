@@ -227,7 +227,7 @@ export function mapFrameToDagEvent(
       const target: DagNodeId =
         layer >= 3 ? "bk:dedup_l3" : layer === 2 ? "bk:dedup_l2" : "bk:dedup_l1";
       // We don't know which extraction path produced the candidate; use
-      // Path A as the upstream default (LinkedIn/ATS is the hot path).
+      // Path A as the upstream default (ATS is the hot path).
       return {
         id,
         ts: frame.ts,
@@ -286,13 +286,8 @@ function channelToNode(channel: string | undefined): DagNodeId | null {
  *  only) we spread particles across all channel nodes so the viz
  *  still reads as "signals arriving from everywhere". */
 const CHANNEL_FALLBACK_ORDER: readonly DagNodeId[] = [
-  "ch:yc_batch",
   "ch:funding_rss",
   "ch:hn",
-  "ch:conf_speaker",
-  "ch:x_post",
-  "ch:github_contrib",
-  "ch:employee_update",
 ] as const;
 
 function pickChannelByHash(seed: string): DagNodeId {

@@ -18,7 +18,7 @@ Shared (one row, no `user_id`):
 Isolated (every row carries `user_id`):
 
 - `users` — the tenant identity row
-- `user_settings` — per-user knobs (LinkedIn creds, source toggles, model preference)
+- `user_settings` — per-user knobs (source toggles, model preference, BYOK keys)
 - `profiles` and `profile_embeddings` — the candidate profile and its pgvector
   embedding
 - `job_scores` — per-(user, job) score row, including `score_reused_from`

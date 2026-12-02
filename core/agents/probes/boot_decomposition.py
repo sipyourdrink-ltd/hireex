@@ -8,7 +8,7 @@ identical profile skips the LLM entirely.
 
 Post-LLM the probe runs a deterministic merge pass: it guarantees the
 returned plan carries the full ladder of seed queries from
-``search_queries.toml``, the seven built-in signal channels, the two
+``search_queries.toml``, the built-in signal channels, the two
 §2 default expansion rules, and a ``title_blacklist`` sourced from the
 profile's dealbreakers. On :class:`AllTiersExhausted`, a deterministic
 fallback is synthesized from the profile alone and an audit entry
@@ -49,21 +49,23 @@ from core.llm.backends.openrouter import AllTiersExhausted, OpenRouterBackend
 # Deterministic defaults (blueprint §2).
 # --------------------------------------------------------------------------- #
 
-# Seven built-in signal channels (§2). Poll frequencies follow the
-# blueprint sample JSON verbatim.
+# Built-in signal channels (§2) — one entry per registered signal
+# adapter. Poll frequencies follow the blueprint sample JSON verbatim.
 _DEFAULT_SIGNAL_CHANNELS: tuple[SignalChannelSpec, ...] = (
-    SignalChannelSpec(kind="yc_batch", poll_freq="weekly"),
     SignalChannelSpec(
         kind="funding_rss",
         poll_freq="daily",
         filter="series_a+,sector in [ai,devtools,legaltech]",
     ),
     SignalChannelSpec(kind="hn_who_hiring", poll_freq="monthly"),
-    SignalChannelSpec(kind="conf_speaker", poll_freq="quarterly"),
-    SignalChannelSpec(kind="x_post", poll_freq="hourly"),
-    SignalChannelSpec(kind="github_contributor", poll_freq="weekly"),
-    SignalChannelSpec(kind="employee_update", poll_freq="weekly"),
 )
+_SUPPORTED_SIGNAL_KINDS: frozenset[str] = frozenset(
+    spec.kind for spec in _DEFAULT_SIGNAL_CHANNELS
+)
+
+# Seed queries run through the gated web-search tool (see
+# ``core.agents.dispatch_fire_query``); ``web`` is its canonical channel.
+_SEED_QUERY_CHANNEL = "web"
 
 # Two blueprint §2 expansion rules — quoted verbatim from the spec.
 _DEFAULT_EXPANSION_RULES: tuple[ExpansionRule, ...] = (
@@ -409,13 +411,13 @@ class BootDecompositionProbe(Probe):
         seen = {(q.text.lower(), q.channel.lower()) for q in llm}
         merged = list(llm)
         for keyword in ladders:
-            fp = (keyword.lower(), "linkedin")
+            fp = (keyword.lower(), _SEED_QUERY_CHANNEL)
             if fp in seen:
                 continue
             merged.append(
                 SeedQuery(
                     text=keyword,
-                    channel="linkedin",
+                    channel=_SEED_QUERY_CHANNEL,
                     intent="primary target",
                 ),
             )
@@ -426,9 +428,9 @@ class BootDecompositionProbe(Probe):
     def _merge_signal_channels(
         llm: list[SignalChannelSpec],
     ) -> list[SignalChannelSpec]:
-        """Guarantee all seven built-in kinds are present."""
-        have = {c.kind for c in llm}
-        merged = list(llm)
+        """Keep supported kinds only and guarantee every built-in is present."""
+        merged = [c for c in llm if c.kind in _SUPPORTED_SIGNAL_KINDS]
+        have = {c.kind for c in merged}
         for default in _DEFAULT_SIGNAL_CHANNELS:
             if default.kind not in have:
                 merged.append(default)
@@ -487,12 +489,12 @@ class BootDecompositionProbe(Probe):
         seed_queries: list[SeedQuery] = [
             SeedQuery(
                 text=keyword,
-                channel="linkedin",
+                channel=_SEED_QUERY_CHANNEL,
                 intent="primary target",
             )
             for keyword in _extract_ladder_keywords(inputs.search_queries)
         ]
-        # Also emit profile.target_roles as LinkedIn queries so the
+        # Also emit profile.target_roles as seed queries so the
         # fallback is useful even if search_queries.toml is empty.
         for role in _profile_target_roles(inputs.profile):
             if any(q.text.lower() == role.lower() for q in seed_queries):
@@ -500,7 +502,7 @@ class BootDecompositionProbe(Probe):
             seed_queries.append(
                 SeedQuery(
                     text=role,
-                    channel="linkedin",
+                    channel=_SEED_QUERY_CHANNEL,
                     intent="primary target",
                 ),
             )

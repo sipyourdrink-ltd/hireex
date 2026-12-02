@@ -116,9 +116,10 @@ These are sent to OpenRouter (`https://openrouter.ai/api/v1`) and routed to the 
 
 Ingestion makes outbound requests to:
 
-- **LinkedIn** — uses the user's own stored credentials (username / password) via the LinkedIn scraper. Only reads what the user's account can see. Subject to LinkedIn's Terms of Service.
-- **JobSpy adapters** — Indeed, Google Jobs, Glassdoor, ZipRecruiter, Bayt, Naukri, etc. Each adapter respects the job board's public API terms or robots.txt.
-- **ATS job boards** — Greenhouse, Lever, Ashby, Workable, RemoteOK, WeWorkRemotely. Public job feeds only.
+- **ATS job boards** — Greenhouse, Lever, Ashby, Workable public board APIs.
+- **Remote-job feeds** — Remote OK public JSON API and We Work Remotely RSS.
+
+Only official, unauthenticated endpoints are used: no third-party account credentials are stored or sent, and no browser automation is involved. Requests identify themselves as `HireEx/<version>`, plus an operator contact when `HIREEX_HTTP__CONTACT` is set.
 
 ### Email
 
@@ -217,9 +218,9 @@ Each processor is subject to their own privacy policy. Links:
 Settings you can change in `/settings`:
 
 - Archetype, target roles, skills
-- Job sources (LinkedIn on/off, indeed on/off, etc.)
+- Job sources (Greenhouse on/off, Remote OK on/off, etc.)
 - LLM provider and model (BYOK)
-- API keys and credentials (LinkedIn username/password, Tavily key, custom OpenRouter key)
+- API keys (Tavily key, custom OpenRouter key)
 
 These are stored in `user_settings` and are always encrypted in transit (HTTPS).
 

@@ -74,7 +74,7 @@ def _row(
         "work_type": "remote",
         "salary": "USD 150000-220000",
         "url": f"https://example.com/job/{job_id}",
-        "source": "linkedin",
+        "source": "greenhouse",
         "posting_date": posting_date,
         "collection_date": posting_date,
         "match_score": 90,

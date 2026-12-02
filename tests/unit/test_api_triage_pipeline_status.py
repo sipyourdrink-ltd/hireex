@@ -381,7 +381,7 @@ async def test_pipeline_status_route_returns_green(
         last_cycle_at=now - timedelta(minutes=5),
         last_insert_at=now - timedelta(minutes=10),
         new_today_count=3,
-        per_source_24h={"greenhouse": 142, "lever": 38, "linkedin": 0},
+        per_source_24h={"greenhouse": 142, "lever": 38, "wwr": 0},
     )
     _override_session(session)
     try:
@@ -400,7 +400,7 @@ async def test_pipeline_status_route_returns_green(
     assert body["per_source_24h"] == {
         "greenhouse": 142,
         "lever": 38,
-        "linkedin": 0,
+        "wwr": 0,
     }
     assert body["last_cycle_at"] is not None
 

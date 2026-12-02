@@ -245,9 +245,10 @@ core/admin/audit.py:94  строка admin_audit (актор имперсона�
 - Per-user агенты (только Pro) тикают через `core/agents/coordinator.py:432`
   (`run_one_tick`). Каждый тик уважает `TickBudget` (wall-time, токены,
   HTTP-вызовы) и эмитит `TickReport` для /admin/agent-monitor.
-- Ингест — fan-out по четырём адаптерам, зарегистрированным в
-  `core/sources/registry.py:26`: `linkedin/`, `jobspy/`, `ats_direct/`,
-  `remote_rss/`. Пайплайн идёт через `flows/ingest.py:1455` (`ingest_jobs`)
+- Ингест — fan-out по адаптерам, зарегистрированным через
+  `core/sources/registry.py`: `ats_direct/` (Greenhouse, Lever, Ashby,
+  Workable) и `remote_rss/` (Remote OK, We Work Remotely). Пайплайн идёт через
+  `flows/ingest.py` (`ingest_jobs`)
   и передаёт в `flows/prefilter.py` для LLM-drop стадии перед скорингом.
 
 ## Где найти ключи

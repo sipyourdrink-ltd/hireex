@@ -851,7 +851,7 @@ class Coordinator:
             # returns detector in ``run_session`` actually observe
             # progress. Without this, ``new_postings`` stays 0 forever
             # and the session loop trips ``diminishing_returns`` after
-            # the first three ticks regardless of actual LinkedIn yield.
+            # the first three ticks regardless of actual query yield.
             counters["new_postings"] += int(outcome.get("new") or 0)
 
     async def _promote_agent_postings_safe(self) -> None:

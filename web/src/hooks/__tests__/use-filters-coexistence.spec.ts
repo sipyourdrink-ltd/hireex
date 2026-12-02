@@ -46,7 +46,7 @@ const MAX_ITER = 50;
 describe("MT-978 — triage filter merge preserves foreign params", () => {
   it("triage merge preserves jobs-owned keys (action / sort / job)", () => {
     const existing = new URLSearchParams(
-      "source=linkedin&work_type=remote&action=applied&sort=-final_score&job=42",
+      "source=lever&work_type=remote&action=applied&sort=-final_score&job=42",
     );
     const triageState: TriageFiltersState = {
       ...TRIAGE_DEFAULT_STATE,
@@ -65,7 +65,7 @@ describe("MT-978 — triage filter merge preserves foreign params", () => {
 
   it("jobs merge preserves triage-owned keys (source / work_type / posted_within / score_floor)", () => {
     const existing = new URLSearchParams(
-      "source=linkedin&work_type=remote&posted_within=24h&score_floor=80&action=applied",
+      "source=lever&work_type=remote&posted_within=24h&score_floor=80&action=applied",
     );
     const jobsState: JobsFiltersState = {
       ...JOBS_FILTERS_DEFAULTS,
@@ -77,7 +77,7 @@ describe("MT-978 — triage filter merge preserves foreign params", () => {
     expect(merged.get("action")).toBe("skipped");
     expect(merged.get("sort")).toBe("-final_score");
     // Foreign keys: untouched.
-    expect(merged.get("source")).toBe("linkedin");
+    expect(merged.get("source")).toBe("lever");
     expect(merged.get("work_type")).toBe("remote");
     expect(merged.get("posted_within")).toBe("24h");
     expect(merged.get("score_floor")).toBe("80");
@@ -85,7 +85,7 @@ describe("MT-978 — triage filter merge preserves foreign params", () => {
 
   it("merging a default-only triage state strips its keys but keeps foreign", () => {
     const existing = new URLSearchParams(
-      "source=linkedin&action=applied&job=42",
+      "source=lever&action=applied&job=42",
     );
     const merged = mergeTriageFiltersIntoParams(
       TRIAGE_DEFAULT_STATE,
@@ -118,7 +118,7 @@ describe("MT-978 — co-mount loop convergence", () => {
    *  state diverges forever and the iteration count balloons. */
   it("triage chip clicks do not strip jobs-owned params over 50 iterations", () => {
     let url = new URLSearchParams(
-      "source=linkedin&work_type=remote&action=applied&sort=-final_score&job=42",
+      "source=lever&work_type=remote&action=applied&sort=-final_score&job=42",
     );
     let triageState = parseTriageFiltersFromParams(url);
     let iter = 0;
@@ -156,7 +156,7 @@ describe("MT-978 — co-mount loop convergence", () => {
 
   it("alternating jobs writes preserve triage-owned params over 50 iterations", () => {
     let url = new URLSearchParams(
-      "source=linkedin&work_type=remote&posted_within=14d&score_floor=80",
+      "source=lever&work_type=remote&posted_within=14d&score_floor=80",
     );
     let jobsState: JobsFiltersState = {
       ...JOBS_FILTERS_DEFAULTS,
@@ -171,7 +171,7 @@ describe("MT-978 — co-mount loop convergence", () => {
       url = mergeJobsFiltersIntoParams(flipped, url);
       jobsState = flipped;
     }
-    expect(url.get("source")).toBe("linkedin");
+    expect(url.get("source")).toBe("lever");
     expect(url.get("work_type")).toBe("remote");
     expect(url.get("posted_within")).toBe("14d");
     expect(url.get("score_floor")).toBe("80");

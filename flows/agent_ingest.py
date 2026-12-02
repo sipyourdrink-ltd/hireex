@@ -2,7 +2,8 @@
 
 Promote rows from ``agent_job_postings`` into the existing HireEx
 ``job_listings`` table so agent-discovered jobs flow through the same
-parse / dedup / prefilter / score pipeline as LinkedIn (``flows/ingest``).
+parse / dedup / prefilter / score pipeline as the job-source adapters
+(``flows/ingest``).
 The bridge is the *only* code path between the ``agent_*`` schema and
 the user-facing ``job_listings`` table; the agent epic is forbidden from
 touching the ``job_listings`` / ``filtered_jobs`` / ``job_scores``

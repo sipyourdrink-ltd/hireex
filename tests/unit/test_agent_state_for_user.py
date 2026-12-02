@@ -128,7 +128,7 @@ async def test_state_returns_healthy_when_no_channel_quarantined() -> None:
         channels=[
             {
                 "id": 1,
-                "kind": "linkedin",
+                "kind": "funding_rss",
                 "status": "active",
                 "last_status": "ok",
                 "last_error": None,
@@ -191,7 +191,7 @@ async def test_state_flags_quarantined_channels() -> None:
         channels=[
             {
                 "id": 1,
-                "kind": "linkedin",
+                "kind": "funding_rss",
                 "status": "active",
                 "last_status": "ok",
                 "last_error": None,

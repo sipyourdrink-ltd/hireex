@@ -1,7 +1,7 @@
 """Unit tests for :func:`core.agents.dispatch_fire_query.fire_query` (A-15).
 
-The tests mock the LinkedIn adapter + ``dedup`` primitive so the path
-runs without a live guest endpoint, without Postgres, and without
+The tests stub the web-search tool + ``dedup`` primitive so the path
+runs without a live search API, without Postgres, and without
 ``fastembed`` weights. Every external boundary is stubbed; the
 assertions check the outcome-dict shape, the per-row INSERT count, and
 the metrics counter bump.
@@ -110,46 +110,55 @@ def _session_factory() -> _FakeSession:
     return _FakeSession()
 
 
-class _StubLinkedInAdapter:
-    """Canned LinkedIn adapter — returns two rows from ``search_jobs``."""
+class _CannedHit:
+    """Mirror of :class:`WebSearchResult` — only the attrs dispatch reads."""
 
-    SEARCH_ROWS: list[dict[str, Any]] = [
-        {
-            "entityUrn": "urn:li:jobPosting:1000001",
-            "title": "Applied AI Engineer",
-            "companyName": "AcmeCorp",
-            "formattedLocation": "Berlin, Germany",
-            "jobUrl": "https://www.linkedin.com/jobs/view/1000001/",
-            "listedAt": 1_700_000_000_000,
-            "description": "",
-        },
-        {
-            "entityUrn": "urn:li:jobPosting:1000002",
-            "title": "Senior AI Engineer",
-            "companyName": "BetaCo",
-            "formattedLocation": "Remote",
-            "jobUrl": "https://www.linkedin.com/jobs/view/1000002/",
-            "listedAt": 1_700_001_000_000,
-            "description": "",
-        },
+    def __init__(self, title: str, url: str, snippet: str = "") -> None:
+        self.title = title
+        self.url = url
+        self.snippet = snippet
+        self.score = 0.9
+
+
+class _StubSearchTool:
+    """Canned web-search tool — returns two careers-page hits."""
+
+    name = "stub-search"
+    enabled = True
+
+    HITS: list[_CannedHit] = [
+        _CannedHit(
+            title="Applied AI Engineer",
+            url="https://acme.example/careers/applied-ai-engineer",
+            snippet="Applied AI role at Acme.",
+        ),
+        _CannedHit(
+            title="Senior AI Engineer",
+            url="https://beta.example/jobs/senior-ai-engineer",
+            snippet="Senior AI role at Beta.",
+        ),
     ]
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        self.calls: list[dict[str, Any]] = []
+    def __init__(self) -> None:
+        self.calls: list[str] = []
 
-    async def initialize(self) -> None:
-        return None
+    async def search(
+        self,
+        query: str,
+        *,
+        max_results: int = 10,
+    ) -> list[_CannedHit]:
+        del max_results
+        self.calls.append(query)
+        return list(self.HITS)
 
-    async def aclose(self) -> None:
-        return None
 
-    async def search_jobs(self, **kwargs: Any) -> list[dict[str, Any]]:
-        self.calls.append(kwargs)
-        # Only return rows on the first call so the location fan-out
-        # does not multiply the stub rows.
-        if len(self.calls) == 1:
-            return list(self.SEARCH_ROWS)
-        return []
+def _install_tool(monkeypatch: pytest.MonkeyPatch, tool: Any) -> None:
+    """Route ``get_enabled_web_search`` to ``tool``."""
+    monkeypatch.setattr(
+        "core.agents.adapters.web_search.get_enabled_web_search",
+        lambda _cfg, **_kw: tool,
+    )
 
 
 def _make_coord(session_factory: Any = _session_factory) -> Any:
@@ -161,7 +170,7 @@ def _make_coord(session_factory: Any = _session_factory) -> Any:
     )
 
 
-def _make_task(channel: str = "linkedin", query: str = "Applied AI Engineer") -> Task:
+def _make_task(channel: str = "web", query: str = "Applied AI Engineer") -> Task:
     """Build a FIRE_QUERY task with the given channel + text."""
     return Task(
         priority=1.0,
@@ -173,30 +182,15 @@ def _make_task(channel: str = "linkedin", query: str = "Applied AI Engineer") ->
 
 
 # --------------------------------------------------------------------------- #
-# LinkedIn happy path — two unique rows → two INSERTs.
+# Web happy path — two unique rows → two INSERTs.
 # --------------------------------------------------------------------------- #
 
 
-async def test_linkedin_two_unique_rows_insert_one_each(
+async def test_web_two_unique_rows_insert_one_each(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Two LinkedIn rows → dedup returns is_new → 2 AgentJobPosting INSERTs."""
-    # Patch the adapter module used by the lazy import inside
-    # ``_fetch_linkedin``. The symbol lives on the real module so the
-    # import always succeeds.
-    from core.sources.linkedin import api as linkedin_api
-
-    monkeypatch.setattr(
-        linkedin_api,
-        "LinkedInAdapter",
-        _StubLinkedInAdapter,
-    )
-    # Neutralise the TOML loader so the adapter is called with exactly
-    # one location (the stub's first-call branch).
-    monkeypatch.setattr(
-        "core.agents.dispatch_fire_query._load_linkedin_locations",
-        lambda: ["European Union"],
-    )
+    """Two careers-page hits → dedup returns is_new → 2 INSERTs."""
+    _install_tool(monkeypatch, _StubSearchTool())
     # ``dedup`` reports is_new for every row.
     dedup_mock = AsyncMock(
         return_value=DedupResult(
@@ -212,7 +206,7 @@ async def test_linkedin_two_unique_rows_insert_one_each(
     )
 
     coord = _make_coord()
-    task = _make_task(channel="linkedin")
+    task = _make_task(channel="web")
 
     outcome = await fire_query(coord, task)
 
@@ -220,30 +214,20 @@ async def test_linkedin_two_unique_rows_insert_one_each(
     assert outcome["kind"] == "fire_query"
     assert outcome["new"] == 2
     assert outcome["dup"] == 0
-    assert outcome["channel"] == "linkedin"
+    assert outcome["channel"] == "web"
     assert dedup_mock.await_count == 2
 
 
 # --------------------------------------------------------------------------- #
-# LinkedIn dedup — one new, one duplicate.
+# Web dedup — one new, one duplicate.
 # --------------------------------------------------------------------------- #
 
 
-async def test_linkedin_mixed_new_and_dup(
+async def test_web_mixed_new_and_dup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """One L1 dup + one new row → outcome carries new=1, dup=1."""
-    from core.sources.linkedin import api as linkedin_api
-
-    monkeypatch.setattr(
-        linkedin_api,
-        "LinkedInAdapter",
-        _StubLinkedInAdapter,
-    )
-    monkeypatch.setattr(
-        "core.agents.dispatch_fire_query._load_linkedin_locations",
-        lambda: ["European Union"],
-    )
+    _install_tool(monkeypatch, _StubSearchTool())
     results = [
         DedupResult(
             is_new=False,
@@ -265,7 +249,7 @@ async def test_linkedin_mixed_new_and_dup(
     )
 
     coord = _make_coord()
-    task = _make_task(channel="linkedin")
+    task = _make_task(channel="web")
 
     outcome = await fire_query(coord, task)
     assert outcome["outcome"] == "ok"
@@ -274,28 +258,28 @@ async def test_linkedin_mixed_new_and_dup(
 
 
 # --------------------------------------------------------------------------- #
-# LinkedIn adapter raises — swallowed, no crash.
+# Search tool raises — swallowed, no crash.
 # --------------------------------------------------------------------------- #
 
 
-async def test_linkedin_adapter_raises_is_caught(
+async def test_web_search_raises_is_caught(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Adapter exception (e.g. 429) → outcome=ok with new=0, dup=0."""
+    """Search exception (e.g. 429) → outcome=ok with new=0, dup=0."""
 
-    class _Raising(_StubLinkedInAdapter):
-        async def search_jobs(self, **kwargs: Any) -> list[dict[str, Any]]:
+    class _Raising(_StubSearchTool):
+        async def search(
+            self,
+            query: str,
+            *,
+            max_results: int = 10,
+        ) -> list[_CannedHit]:
+            del query, max_results
             raise RuntimeError("429 Too Many Requests")
 
-    from core.sources.linkedin import api as linkedin_api
-
-    monkeypatch.setattr(linkedin_api, "LinkedInAdapter", _Raising)
-    monkeypatch.setattr(
-        "core.agents.dispatch_fire_query._load_linkedin_locations",
-        lambda: ["European Union"],
-    )
+    _install_tool(monkeypatch, _Raising())
     coord = _make_coord()
-    task = _make_task(channel="linkedin")
+    task = _make_task(channel="web")
 
     outcome = await fire_query(coord, task)
     assert outcome["outcome"] == "ok"
@@ -315,17 +299,7 @@ async def test_mid_batch_dedup_failure_does_not_poison_next_row(
     Now each row runs in ``session.begin_nested()`` so row 2 lands on a
     clean cursor.
     """
-    from core.sources.linkedin import api as linkedin_api
-
-    monkeypatch.setattr(
-        linkedin_api,
-        "LinkedInAdapter",
-        _StubLinkedInAdapter,
-    )
-    monkeypatch.setattr(
-        "core.agents.dispatch_fire_query._load_linkedin_locations",
-        lambda: ["European Union"],
-    )
+    _install_tool(monkeypatch, _StubSearchTool())
     # Row 1 raises inside dedup; row 2 returns is_new=True.
     results = [
         RuntimeError("embedder timeout"),
@@ -349,7 +323,7 @@ async def test_mid_batch_dedup_failure_does_not_poison_next_row(
         return sess
 
     coord = _make_coord(session_factory=_capturing_factory)
-    task = _make_task(channel="linkedin")
+    task = _make_task(channel="web")
 
     outcome = await fire_query(coord, task)
 
@@ -375,16 +349,17 @@ async def test_empty_text_skips() -> None:
         due_ts=datetime.now(tz=UTC),
         kind=TaskKind.FIRE_QUERY,
         target_id=uuid4(),
-        metadata={"text": "", "channel": "linkedin"},
+        metadata={"text": "", "channel": "web"},
     )
     outcome = await fire_query(coord, task)
     assert outcome == {"outcome": "skipped", "reason": "no_text"}
 
 
-async def test_unwired_channel_skips() -> None:
-    """Unknown channel → skipped with ``channel_not_wired``."""
+@pytest.mark.parametrize("channel", ["greenhouse", "hn", "linkedin"])
+async def test_unwired_channel_skips(channel: str) -> None:
+    """Channels other than the web-search ones → ``channel_not_wired``."""
     coord = _make_coord()
-    task = _make_task(channel="greenhouse")
+    task = _make_task(channel=channel)
     outcome = await fire_query(coord, task)
     assert outcome == {"outcome": "skipped", "reason": "channel_not_wired"}
 
@@ -633,17 +608,7 @@ async def test_metric_counter_bumped(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``agent_queries_fired_total{channel}`` is incremented per call."""
-    from core.sources.linkedin import api as linkedin_api
-
-    monkeypatch.setattr(
-        linkedin_api,
-        "LinkedInAdapter",
-        _StubLinkedInAdapter,
-    )
-    monkeypatch.setattr(
-        "core.agents.dispatch_fire_query._load_linkedin_locations",
-        lambda: ["European Union"],
-    )
+    _install_tool(monkeypatch, _StubSearchTool())
     monkeypatch.setattr(
         "core.agents.dispatch_fire_query.dedup",
         AsyncMock(
@@ -670,8 +635,8 @@ async def test_metric_counter_bumped(
         _Counter(),
     )
     coord = _make_coord()
-    task = _make_task(channel="linkedin")
+    task = _make_task(channel="web")
     await fire_query(coord, task)
     # Two observations per call: one label() + one inc().
-    assert {"channel": "linkedin"} in calls
+    assert {"channel": "web"} in calls
     assert {"inc": True} in calls

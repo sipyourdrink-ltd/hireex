@@ -36,17 +36,8 @@ _DEFAULTS: dict[str, Any] = {
     "base_url": "https://openrouter.ai/api/v1",
     "prefilter_model": None,
     "openrouter_api_key": None,
-    "linkedin_username": None,
-    "linkedin_password": None,
     "tavily_api_key": None,
     "source_enabled": {
-        "linkedin": True,
-        "jobspy_indeed": True,
-        "jobspy_google": True,
-        "jobspy_glassdoor": False,
-        "jobspy_ziprecruiter": False,
-        "jobspy_bayt": False,
-        "jobspy_naukri": False,
         "greenhouse": True,
         "lever": True,
         "ashby": True,
@@ -73,8 +64,6 @@ _DB_COLUMNS = (
     "dedup_similar_threshold",
     "openrouter_api_key",
     "tavily_api_key",
-    "linkedin_username",
-    "linkedin_password",
 )
 
 
@@ -143,8 +132,7 @@ def load_user_settings(user_id: UUID | None = None) -> dict[str, Any]:
                         "       model_default, model_fallback, base_url, "
                         "       prefilter_model, source_enabled, "
                         "       dedup_cosine_threshold, dedup_similar_threshold, "
-                        "       openrouter_api_key, tavily_api_key, "
-                        "       linkedin_username, linkedin_password "
+                        "       openrouter_api_key, tavily_api_key "
                         "  FROM user_settings "
                         " WHERE user_id = :uid",
                     ).bindparams(uid=resolved),
@@ -206,8 +194,6 @@ def save_user_settings(user_id: UUID, data: dict[str, Any]) -> None:
         "dedup_similar_threshold": data.get("dedup_similar_threshold"),
         "openrouter_api_key": data.get("openrouter_api_key"),
         "tavily_api_key": data.get("tavily_api_key"),
-        "linkedin_username": data.get("linkedin_username"),
-        "linkedin_password": data.get("linkedin_password"),
     }
 
     async def _save() -> None:
@@ -220,15 +206,13 @@ def save_user_settings(user_id: UUID, data: dict[str, Any]) -> None:
                         model_default, model_fallback, base_url, prefilter_model,
                         source_enabled, dedup_cosine_threshold,
                         dedup_similar_threshold, openrouter_api_key,
-                        tavily_api_key, linkedin_username, linkedin_password,
-                        updated_at
+                        tavily_api_key, updated_at
                     ) VALUES (
                         :user_id, :archetype, :skipped_onboarding, :backend,
                         :model_default, :model_fallback, :base_url, :prefilter_model,
                         CAST(:source_enabled AS jsonb), :dedup_cosine_threshold,
                         :dedup_similar_threshold, :openrouter_api_key,
-                        :tavily_api_key, :linkedin_username, :linkedin_password,
-                        now()
+                        :tavily_api_key, now()
                     )
                     ON CONFLICT (user_id) DO UPDATE SET
                         archetype               = COALESCE(EXCLUDED.archetype,
@@ -255,10 +239,6 @@ def save_user_settings(user_id: UUID, data: dict[str, Any]) -> None:
                                                            user_settings.openrouter_api_key),
                         tavily_api_key          = COALESCE(EXCLUDED.tavily_api_key,
                                                            user_settings.tavily_api_key),
-                        linkedin_username       = COALESCE(EXCLUDED.linkedin_username,
-                                                           user_settings.linkedin_username),
-                        linkedin_password       = COALESCE(EXCLUDED.linkedin_password,
-                                                           user_settings.linkedin_password),
                         updated_at              = now()
                     """,
                 ),
