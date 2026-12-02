@@ -34,10 +34,6 @@ from api.routes.auth import (
 )
 from core.config import Settings, get_settings
 
-# excluded-pending-rewrite: the email catalogs are removed; these tests run
-# the mail paths on the raw-key fallback of ``core.i18n.t``.
-pytestmark = pytest.mark.usefixtures("i18n_raw_key_fallback")
-
 
 # ---------------------------------------------------------------------------
 # Pure-function: ``Retry-After`` parser

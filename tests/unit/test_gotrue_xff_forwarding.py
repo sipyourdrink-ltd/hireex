@@ -20,10 +20,6 @@ import pytest
 
 from api.routes.auth import _gotrue_client_ip
 
-# excluded-pending-rewrite: the email catalogs are removed; these tests run
-# the mail paths on the raw-key fallback of ``core.i18n.t``.
-pytestmark = pytest.mark.usefixtures("i18n_raw_key_fallback")
-
 
 def _request_for(
     *,
