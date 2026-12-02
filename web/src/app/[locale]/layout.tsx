@@ -25,7 +25,6 @@ import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 
 import { Providers } from "@/components/providers";
-import { ThemePresetBootScript } from "@/components/theme-preset-boot-script";
 import { LOCALES, RTL_LOCALES, type Locale } from "@/i18n/config";
 import { routing } from "@/i18n/routing";
 
@@ -82,8 +81,10 @@ export default async function LocaleLayout({
 
   const messages = await getMessages();
   const dir: "ltr" | "rtl" = RTL_LOCALES.has(locale) ? "rtl" : "ltr";
-  // MT-180: per-request CSP nonce, stamped by `web/middleware.ts`.
-  const csp_nonce = (await headers()).get("x-hireex-csp-nonce") ?? undefined;
+  // MT-180: `web/middleware.ts` stamps a per-request CSP nonce. Reading
+  // the request headers keeps this layout dynamically rendered, which
+  // Next.js needs to apply that nonce to its own scripts.
+  await headers();
 
   return (
     <html
@@ -94,10 +95,9 @@ export default async function LocaleLayout({
       className={`dark ${sans.variable} ${display.variable} ${mono.variable} h-full antialiased`}
     >
       <head>
-        {/* Stamp data-theme-preset on <html> before hydration to avoid a
-            flash of the default palette when the user previously chose a
-            preset. next-themes handles the light/dark class itself. */}
-        <ThemePresetBootScript nonce={csp_nonce} />
+        {/* excluded-pending-rewrite: the theme-preset boot script is not in
+            this tree, so the default data-theme-preset above applies until
+            it is rewritten. next-themes handles the light/dark class. */}
         {/* SEO hreflang — every shipped locale points back at the canonical
             (default-locale) URL with its prefixed sibling. Crawlers honour
             this even on a partial site so the `/ru/login` variant gets

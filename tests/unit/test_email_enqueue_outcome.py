@@ -72,7 +72,7 @@ async def test_first_send_is_inserted(session: AsyncSession) -> None:
     """A fresh ``(to, subject, body)`` triple lands a row."""
     outcome = await enqueue_email_outcome(
         settings=None,  # type: ignore[arg-type]
-        to="alex@example.com",
+        to="user1@example.com",
         subject="Welcome",
         body="hello",
         session=session,
@@ -89,14 +89,14 @@ async def test_duplicate_within_pending_window_is_duplicate(
     """Same triple while the first row is still pending → duplicate."""
     first = await enqueue_email_outcome(
         settings=None,  # type: ignore[arg-type]
-        to="alex@example.com",
+        to="user1@example.com",
         subject="Welcome",
         body="hello",
         session=session,
     )
     second = await enqueue_email_outcome(
         settings=None,  # type: ignore[arg-type]
-        to="alex@example.com",
+        to="user1@example.com",
         subject="Welcome",
         body="hello",
         session=session,
@@ -118,7 +118,7 @@ async def test_post_send_resend_is_inserted(session: AsyncSession) -> None:
     """
     await enqueue_email_outcome(
         settings=None,  # type: ignore[arg-type]
-        to="alex@example.com",
+        to="user1@example.com",
         subject="Welcome",
         body="hello",
         session=session,
@@ -127,14 +127,14 @@ async def test_post_send_resend_is_inserted(session: AsyncSession) -> None:
     await session.execute(
         text(
             "UPDATE email_outbox SET sent_at = CURRENT_TIMESTAMP "
-            "WHERE to_email = 'alex@example.com'",
+            "WHERE to_email = 'user1@example.com'",
         ),
     )
     await session.commit()
 
     second = await enqueue_email_outcome(
         settings=None,  # type: ignore[arg-type]
-        to="alex@example.com",
+        to="user1@example.com",
         subject="Welcome",
         body="hello",
         session=session,

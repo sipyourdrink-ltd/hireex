@@ -107,7 +107,7 @@ async def test_mt80_concurrent_first_login_provisions_once(
     2026-04-26 was the same race after the MT-46 narrowing.
     """
     uid = str(uuid4())
-    await _seed(session, uid=uid, email="alex@example.com")
+    await _seed(session, uid=uid, email="user1@example.com")
 
     user_row = (
         await session.execute(

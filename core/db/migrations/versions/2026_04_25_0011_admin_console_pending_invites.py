@@ -5,9 +5,9 @@ Revises:    2026_04_25_0010
 Create Date: 2026-04-25
 
 Wave 5b / MT-19 — preflight gate, admin console, audit trail. Strict
-additive: no ``op.drop_*`` in :func:`upgrade`. Adds four new tables,
-two columns on ``users``, and seeds two ULTRA-admin rows (idempotent
-``ON CONFLICT (email) DO NOTHING``) plus one regular admin row.
+additive: no ``op.drop_*`` in :func:`upgrade`. Adds four new tables
+and two columns on ``users``, and seeds only the ``app_settings`` mode
+row (no user or admin rows).
 
 Adds:
 

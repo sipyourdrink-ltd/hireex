@@ -37,6 +37,9 @@ def _fake_user() -> MagicMock:
     u = MagicMock()
     u.id = uuid.UUID("8b23d90e-3e15-48fa-997c-fa23f5778934")
     u.is_admin = False
+    # No impersonation: a bare MagicMock would auto-create a truthy
+    # ``_real_user`` and let ``require_admin`` treat it as an admin actor.
+    u._real_user = None
     return u
 
 
@@ -886,12 +889,24 @@ async def test_list_jobs_q_rejects_oversized() -> None:
 
 
 @pytest.mark.asyncio
-async def test_blacklist_company_requires_admin() -> None:
+async def test_blacklist_company_requires_admin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """``POST /jobs/{id}/blacklist-company`` is admin-gated post-MT-510.
 
     A free-tier caller could otherwise poison ``settings.toml`` and
     archive every paid tenant's results for that company.
     """
+    # Keep the test hermetic: if the gate ever regresses, the route must
+    # not write the job's company into the real ``config/settings.toml``.
+    from core.filters import stoplists as _stoplists
+
+    writes: list[str] = []
+    monkeypatch.setattr(
+        _stoplists.Stoplists,
+        "add_company",
+        staticmethod(lambda company, settings_path="": writes.append(company) or True),
+    )
     session = _FakeSession(list_rows=[_JOB_ROW])
     # Default override returns is_admin=False — see _fake_user above.
     _override_db(session)
@@ -902,10 +917,12 @@ async def test_blacklist_company_requires_admin() -> None:
             base_url="http://test",
         ) as client:
             resp = await client.post("/jobs/1/blacklist-company")
-        assert resp.status_code in (401, 403), (
+        assert resp.status_code == 403, (
             "MT-510 regression: non-admin caller can still poison the "
             "global company blacklist."
         )
+        assert resp.json() == {"detail": "Admin only."}
+        assert writes == [], "non-admin request reached the stoplist write"
     finally:
         _clear_override()
 
@@ -923,6 +940,7 @@ def _admin_user() -> MagicMock:
     u.is_admin = True
     u.is_ultra_admin = False
     u.email = "admin@example.com"
+    u._real_user = None
     return u
 
 

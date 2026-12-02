@@ -10,14 +10,16 @@
  *
  * An optional operator contact is read from ``NEXT_PUBLIC_SUPPORT_EMAIL``;
  * when it is unset no contact line is rendered.
+ *
+ * excluded-pending-rewrite: the shared Card component is not in this
+ * tree, so a plain element with the same card classes stands in for it.
  */
-import { Card } from "@/components/ui/card";
 
 const SUPPORT_EMAIL = process.env.NEXT_PUBLIC_SUPPORT_EMAIL?.trim() ?? "";
 
 export default function LoginPage() {
   return (
-    <Card className="w-full max-w-md gap-6 p-6">
+    <div className="bg-card text-card-foreground flex w-full max-w-md flex-col gap-6 rounded-xl border p-6 shadow-sm">
       <div className="space-y-3 px-6 pt-2">
         {/* Brand lockup. Mark from /public/brand/hireex-mark.svg + an
             Instrument Serif wordmark in DOM so the italic "ex" picks up the
@@ -59,6 +61,6 @@ export default function LoginPage() {
           </p>
         ) : null}
       </div>
-    </Card>
+    </div>
   );
 }

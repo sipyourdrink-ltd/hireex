@@ -22,7 +22,7 @@ from types import ModuleType
 import pytest
 
 
-pytestmark = pytest.mark.skip(reason="excluded-pending-legal: scripts/cleanup_openrouter_orphan_keys.py is not in this tree")
+pytestmark = pytest.mark.skip(reason="cut-step-2: scripts/cleanup_openrouter_orphan_keys.py was removed as an ops script")
 
 # --------------------------------------------------------------------------- #
 # Module loader — keep the script importable without polluting sys.path

@@ -75,7 +75,7 @@ def _make_app(fake_session: _FakeSession) -> FastAPI:
 @pytest.mark.asyncio
 async def test_get_does_not_mutate_state() -> None:
     """MT-630: scanner prefetch GET must not write to email_suppressions."""
-    token = sign_unsubscribe_token("alex@example.com", _TEST_JWT_SECRET)
+    token = sign_unsubscribe_token("user1@example.com", _TEST_JWT_SECRET)
     fake_session = _FakeSession()
     app = _make_app(fake_session)
 
@@ -119,7 +119,7 @@ async def test_get_with_bad_token_returns_400_no_mutation() -> None:
 @pytest.mark.asyncio
 async def test_post_commits_suppression() -> None:
     """RFC 8058 path still flips the suppression row."""
-    token = sign_unsubscribe_token("alex@example.com", _TEST_JWT_SECRET)
+    token = sign_unsubscribe_token("user1@example.com", _TEST_JWT_SECRET)
     fake_session = _FakeSession()
     app = _make_app(fake_session)
 
@@ -135,4 +135,4 @@ async def test_post_commits_suppression() -> None:
     assert len(fake_session.executes) == 1
     assert fake_session.commits == 1
     _stmt, params = fake_session.executes[0]
-    assert params == {"email": "alex@example.com", "token": token[:200]}
+    assert params == {"email": "user1@example.com", "token": token[:200]}

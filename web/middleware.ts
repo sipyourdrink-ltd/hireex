@@ -294,11 +294,6 @@ const ALLOW = [
   /^\/auth\/callback$/,
   /^\/api\/auth\/me$/,
   /^\/api\/auth\/logout$/,
-  // MT-344: /pricing is the public marketing-grade plan comparison page;
-  // anonymous visitors must be able to read it without bouncing to /login.
-  // The CTAs themselves are gated client-side and route through /login when
-  // there is no session cookie on file.
-  /^\/pricing$/,
   /^\/_next\//,
   /^\/favicon\.ico$/,
   /^\/healthz$/,

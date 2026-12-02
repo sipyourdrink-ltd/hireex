@@ -1,13 +1,15 @@
 name: PR Size Labeler
 
-# Cheap (<1 min). Triggers only on PR open / synchronize / reopen so we
-# don't burn minutes on every push to a draft branch.
+# Manual only, like ci.yml, so it spends no Actions minutes by default.
+# The labeler needs a pull-request context; restore the pull_request
+# trigger below to label PRs automatically.
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+  # pull_request:
+  #   types: [opened, synchronize, reopened]
 
 concurrency:
-  group: pr-size-${{ github.event.pull_request.number }}
+  group: pr-size-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 permissions: read-all

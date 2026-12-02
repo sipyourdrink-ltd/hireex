@@ -114,7 +114,7 @@ async def test_send_gotrue_otp_includes_xff(monkeypatch: pytest.MonkeyPatch) -> 
 
     await auth_module._send_gotrue_otp(
         settings=settings,  # type: ignore[arg-type]
-        email="alex@example.com",
+        email="user1@example.com",
         locale="en",
         subject_key="magic_link_subject",
         body_key="magic_link_body_intro",

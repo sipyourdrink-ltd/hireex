@@ -21,7 +21,6 @@ import { DEFAULT_LOCALE, LOCALES } from "@/i18n/config";
 
 const PUBLIC_PATHS: readonly string[] = [
   "/", // landing / hero
-  "/pricing", // MT-344: public Free/Plus/Pro comparison page
 ];
 
 /** Operator-configured public origin. No default: without it the
