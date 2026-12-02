@@ -83,9 +83,9 @@ moment.
 
 ## What runs when
 
-Maintenance jobs are defined in `core/maintenance/scheduler.py`
-(`_job_specs()`). All run inside the `api-worker` container under a Postgres
-advisory lock so multiple worker replicas never double-fire. Full schedule:
+The maintenance scheduler and the `api-worker` container are removed
+(excluded-pending-rewrite). The table below is the schedule they ran; each job
+ran under a Postgres advisory lock so worker replicas never double-fired:
 
 | Job                   | Cadence              | What it does                                |
 | --------------------- | -------------------- | ------------------------------------------- |

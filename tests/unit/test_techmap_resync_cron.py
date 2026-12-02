@@ -18,17 +18,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from core.maintenance.scheduler import _job_specs
 from core.maintenance.techmap_resync import run_techmap_resync
-
-
-def test_techmap_resync_is_registered_and_sunday_only() -> None:
-    specs = _job_specs()
-    techmap = next((s for s in specs if s.name == "techmap_resync"), None)
-    assert techmap is not None, "techmap_resync must be in JOB_SPECS"
-    assert techmap.day_of_week == "sun"
-    assert techmap.hour == "3"
-    assert techmap.minute == "0"
 
 
 @pytest.mark.asyncio
