@@ -21,6 +21,7 @@ from core.db.models import JobListing
 from core.sources.base import SourceAdapter, raise_if_refused
 from core.sources.registry import register_source
 from core.sources.remote_rss.parsers import parse_remoteok_item
+from core.sources.robots import ensure_allowed
 from core.utils.user_agent import user_agent
 
 log = logging.getLogger(__name__)
@@ -88,6 +89,7 @@ class RemoteOKAdapter(SourceAdapter):
             await self.initialize()
         assert self._client is not None
 
+        await ensure_allowed(self._client, _REMOTEOK_URL, self.source_name)
         resp = await self._client.get(_REMOTEOK_URL)
         raise_if_refused(resp, self.source_name)
         resp.raise_for_status()

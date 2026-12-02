@@ -30,8 +30,8 @@ services:
       POSTGRES_HOST: /var/run/postgresql
       PGPORT: 5432
       POSTGRES_PORT: 5432
-      PGPASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
       PGDATABASE: ${POSTGRES_DB:-hireex}
       POSTGRES_DB: ${POSTGRES_DB:-hireex}
     volumes:
@@ -99,7 +99,7 @@ services:
       GOTRUE_API_HOST: "0.0.0.0"
       GOTRUE_API_PORT: "9999"
       GOTRUE_DB_DRIVER: postgres
-      GOTRUE_DB_DATABASE_URL: postgres://${GOTRUE_DB_USER:-gotrue}:${GOTRUE_DB_PASSWORD:-gotrue}@db:5432/${POSTGRES_DB:-hireex}?search_path=auth&sslmode=disable
+      GOTRUE_DB_DATABASE_URL: postgres://${GOTRUE_DB_USER:-gotrue}:${GOTRUE_DB_PASSWORD:?GOTRUE_DB_PASSWORD is required}@db:5432/${POSTGRES_DB:-hireex}?search_path=auth&sslmode=disable
       GOTRUE_SITE_URL: ${HIREEX_PUBLIC_ORIGIN:-http://localhost:3000}
       GOTRUE_URI_ALLOW_LIST: ${HIREEX_PUBLIC_ORIGIN:-http://localhost:3000},http://localhost:3000
       GOTRUE_DISABLE_SIGNUP: "false"
@@ -188,21 +188,22 @@ services:
   # --------------------------------------------------------------------------
   # api-worker — former RQ worker for the per-user agent lifecycle (MT-11).
   # --------------------------------------------------------------------------
+  # Same image as the API (the single Dockerfile); a container command runs
+  # instead of the API (deploy/lite/entrypoint.sh). No default secrets.
   api-worker:
     container_name: hireex-api-worker
     build:
       context: .
       dockerfile: Dockerfile
-    # The image's entrypoint serves the API; the worker runs its own.
-    entrypoint: ["python", "-m", "core.discovery.worker"]
+    command: ["python", "-m", "core.discovery.worker"]
     env_file:
       - path: .env
         required: false
     environment:
-      HIREEX_DATABASE__URL: postgresql+asyncpg://app_user_login:${APP_USER_LOGIN_PASSWORD:-app_user_login_dev}@db:5432/${POSTGRES_DB:-postgres}
-      HIREEX_DATABASE__MAINTENANCE_URL: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-postgres}
+      HIREEX_DATABASE__URL: postgresql+asyncpg://app_user_login:${APP_USER_LOGIN_PASSWORD:?APP_USER_LOGIN_PASSWORD is required}@db:5432/${POSTGRES_DB:-postgres}
+      HIREEX_DATABASE__MAINTENANCE_URL: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:-postgres}
       REDIS_URL: redis://redis:6379/0
-      HIREEX_AUTH__JWT_SECRET: ${GOTRUE_JWT_SECRET:-change-me-32+-bytes-of-base64}
+      HIREEX_AUTH__JWT_SECRET: ${GOTRUE_JWT_SECRET:?GOTRUE_JWT_SECRET is required}
     depends_on:
       db:
         condition: service_healthy
@@ -255,7 +256,7 @@ services:
       db:
         condition: service_healthy
     environment:
-      PGPASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
       PGHOST: db
       PGPORT: "5432"
       PGUSER: postgres

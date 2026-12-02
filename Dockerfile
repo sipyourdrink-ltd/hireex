@@ -19,17 +19,20 @@
 # ---------------------------------------------------------------------------
 # Reserved stage: web UI build.
 #
-# The web UI (web/) is being rebuilt separately and is not part of this
-# repository yet. When it returns, enable a stage like the one below and the
-# COPY line in the runtime stage; the API serves /app/web-dist at "/" when it
-# contains an index.html (api/routes/setup.py).
+# web/ builds offline after the package install (checked: the build step
+# below with --network=none succeeds). It stays disabled: next.config sets
+# output "standalone" (a Node server, not a static export), and several page
+# paths (/sources, /profile, /status, /notifications) are also API routes on
+# the same origin. Serving it needs a decision on how the UI reaches the API
+# (prefix or proxy) and Node in the runtime image. The API serves
+# /app/web-dist at "/" when it contains an index.html (api/routes/setup.py).
 #
-#   FROM node:22-slim AS web
+#   FROM node:22-bookworm AS web
 #   WORKDIR /web
-#   COPY web/package.json web/package-lock.json ./
-#   RUN npm ci
+#   COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+#   RUN corepack enable && pnpm install --frozen-lockfile
 #   COPY web/ ./
-#   RUN npm run build
+#   RUN --network=none pnpm build
 # ---------------------------------------------------------------------------
 
 FROM python:3.12-slim-trixie AS runtime

@@ -1,7 +1,7 @@
 """Add the local-model columns to ``user_settings``.
 
 Revision ID: 2026_12_02_0001
-Revises:    baseline_0001
+Revises:    2026_12_03_0003
 Create Date: 2026-12-02
 
 A user can run every LLM call on their own Ollama server (``backend =
@@ -20,7 +20,7 @@ from alembic import op
 
 
 revision: str = "2026_12_02_0001"
-down_revision: str | None = "baseline_0001"
+down_revision: str | None = "2026_12_03_0003"
 branch_labels = None
 depends_on = None
 

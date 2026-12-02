@@ -221,6 +221,7 @@ async def test_settings_lookup_error_after_key_removal_raises(
 @pytest.mark.asyncio
 async def test_user_id_less_backend_keeps_master_key(
     monkeypatch: pytest.MonkeyPatch,
+    operator_cli: None,
 ) -> None:
     """Daemons / boot probes (no user_id) cannot refresh — master stays.
 

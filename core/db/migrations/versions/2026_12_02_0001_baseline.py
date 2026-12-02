@@ -22,7 +22,7 @@ What this revision creates
   No passwords are set; the operator sets them.
 * 37 tables: every table ``SQLModel.metadata`` (``core/db/models.py``)
   declared when the history was replaced (later revisions add their own
-  tables and columns, starting with the local-model columns of
+  tables and columns, for example the local-model columns of
   ``2026_12_02_0001``) plus the tables the kept code reads and writes
   through raw SQL
   (admin audit, invitations, settings, pricing config, payment

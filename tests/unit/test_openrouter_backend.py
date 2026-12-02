@@ -22,6 +22,9 @@ import respx
 from core.config import Settings
 from core.llm.backends.openrouter import OpenRouterBackend
 
+# User-less backend mechanics: run as an opted-in CLI command (review).
+pytestmark = pytest.mark.usefixtures("operator_cli")
+
 
 class _FooOut(BaseModel):
     match_score: int

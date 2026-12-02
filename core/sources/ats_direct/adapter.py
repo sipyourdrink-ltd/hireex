@@ -36,6 +36,7 @@ from core.sources.ats_direct.parsers import (
 )
 from core.sources.base import SourceAdapter, raise_if_refused
 from core.sources.registry import register_source
+from core.sources.robots import ensure_allowed
 from core.utils.user_agent import user_agent
 
 log = logging.getLogger(__name__)
@@ -129,6 +130,7 @@ class GreenhouseAdapter(_ATSBase):
         for slug in self._slugs:
             url = f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs"
             try:
+                await ensure_allowed(self._client, url, self.source_name)
                 r = await self._client.get(url, params={"content": "true"})
                 raise_if_refused(r, self.source_name)
                 r.raise_for_status()
@@ -173,6 +175,7 @@ class LeverAdapter(_ATSBase):
         for slug in self._slugs:
             url = f"https://api.lever.co/v0/postings/{slug}"
             try:
+                await ensure_allowed(self._client, url, self.source_name)
                 r = await self._client.get(url, params={"mode": "json"})
                 raise_if_refused(r, self.source_name)
                 r.raise_for_status()
@@ -219,6 +222,7 @@ class AshbyAdapter(_ATSBase):
         for slug in self._slugs:
             url = f"https://api.ashbyhq.com/posting-api/job-board/{slug}"
             try:
+                await ensure_allowed(self._client, url, self.source_name)
                 r = await self._client.get(
                     url,
                     params={"includeCompensation": "true"},

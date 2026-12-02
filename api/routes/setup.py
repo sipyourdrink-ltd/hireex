@@ -48,6 +48,7 @@ class SetupStatus(BaseModel):
     auth_mode: str
     llm: LLMStatus
     sources_enabled: list[str]
+    sources_available: list[str]
     steps: list[SetupStep]
 
 
@@ -65,8 +66,12 @@ async def setup_status(current_user: CurrentUser) -> SetupStatus:
     """Report what the first-run flow still has to do for this user."""
     user = load_user_settings(current_user.id)
     llm = _llm_status(user)
+    # Every source is off until the user turns it on (verdict 187); the
+    # "sources" step stays open until at least one is enabled in settings
+    # (``POST /settings`` with ``source_enabled``).
+    available = get_enabled_names_all()
     flags = user.get("source_enabled") or {}
-    enabled = sorted(name for name, on in flags.items() if on)
+    enabled = sorted(name for name, on in flags.items() if on and name in available)
     steps = [
         SetupStep(id="llm", done=llm.configured, settings_path="/settings/llm"),
         SetupStep(id="sources", done=bool(enabled), settings_path="/settings"),
@@ -79,8 +84,16 @@ async def setup_status(current_user: CurrentUser) -> SetupStatus:
         auth_mode=auth_mode,
         llm=llm,
         sources_enabled=enabled,
+        sources_available=available,
         steps=steps,
     )
+
+
+def get_enabled_names_all() -> list[str]:
+    """Every registered job source, enabled or not (registration order)."""
+    from core.sources import all_sources
+
+    return list(all_sources())
 
 
 def web_dir() -> Path:

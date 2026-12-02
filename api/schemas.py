@@ -341,6 +341,9 @@ class SettingsPayload(BaseModel):
     # map on careers pages. None (default) = the agent runs without
     # any web enrichment; ATS / RSS sources still work unchanged.
     tavily_api_key: str | None = None
+    # Required (true) to store a non-empty ``tavily_api_key`` here, as on
+    # ``PUT /settings/keys/tavily``: the user has read the Tavily notice.
+    tavily_notice_acknowledged: bool = False
     # Per-provider on/off map. Keys = ``source_name`` of registered
     # adapters. Missing keys fall back to the registry defaults.
     source_enabled: dict[str, bool] | None = None

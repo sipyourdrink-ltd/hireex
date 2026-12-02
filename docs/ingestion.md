@@ -50,6 +50,22 @@ layer does not retry it, the remaining queries for that source are skipped,
 and the log says so (`ingest.source_unavailable`). Nothing is retried through
 another address, User-Agent or key.
 
+A robots.txt refusal counts the same (`core.sources.robots`). Before each
+request a source reads the host's `robots.txt` with the honest
+`HireEx/<version>` User-Agent (cached per origin). A rule that disallows the
+endpoint path for `HireEx` makes the source unavailable for the run. When
+robots.txt cannot be read, the choice is conservative:
+
+| robots.txt answer | Result | Cached for |
+|---|---|---|
+| 2xx | rules applied | 24 h |
+| 404, 410, other 4xx | no rules, allowed | 24 h |
+| 401, 403, 429 | unavailable | 1 h |
+| 5xx, timeout, network or parse error | unavailable | 10 min |
+
+The agent's signal fetchers (HN Algolia, TechCrunch RSS) apply the same
+check and skip the tick.
+
 ### Company slugs
 
 ATS slugs come only from the user's own `config/ats_companies.toml` and the

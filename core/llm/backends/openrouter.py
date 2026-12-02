@@ -256,16 +256,20 @@ def _initial_bearer(
     """Return ``(bearer, kind)`` for a new backend.
 
     A backend built for a user runs only on that user's key and raises
-    :class:`UserApiKeyMissingError` without one. An operator-level backend
-    (no user: daemons, boot probes) uses the admin-default key, then the
-    operator's ``OPENROUTER_API_KEY``.
+    :class:`UserApiKeyMissingError` without one. A backend without a user
+    runs only in a CLI or evaluation command that opted in
+    (:mod:`core.llm.operator_key`), on the operator's ``OPENROUTER_API_KEY``;
+    anywhere else it is refused, so no user-facing path can reach an
+    installation-wide key or another user's stored key.
     """
     if user_id is not None:
         if not user_key:
             raise UserApiKeyMissingError(user_id, lookup_failed=lookup_failed)
         return user_key, "byok"
-    if user_key:
-        return user_key, "byok"
+    from core.llm.operator_key import OperatorKeyNotAllowedError, operator_key_allowed
+
+    if not operator_key_allowed():
+        raise OperatorKeyNotAllowedError("A model call without a user")
     if not operator_key:
         raise RuntimeError(
             "OpenRouter API key not set. Set OPENROUTER_API_KEY in the "

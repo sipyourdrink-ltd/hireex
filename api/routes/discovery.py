@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.dependencies import DBDep
 from api.deps.auth import CurrentUser, require_admin
+from api.routes.posting_fields import forbid_llm_during_impersonation
 from core.admin.audit import merge_impersonation_payload, write_audit
 from core.db.models import User
 from core.discovery.limits import AttemptLimits
@@ -295,6 +296,7 @@ async def write_schedule(
     "/attempts",
     response_model=StartAttemptOut,
     status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(forbid_llm_during_impersonation)],
 )
 async def start_attempt(
     current_user: CurrentUser,

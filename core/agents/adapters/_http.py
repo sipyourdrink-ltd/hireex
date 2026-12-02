@@ -15,6 +15,7 @@ import httpx
 import structlog
 
 from core.agents.budgets import TokenBucket
+from core.sources.robots import RobotsDisallowed, ensure_allowed
 from core.utils.user_agent import user_agent
 
 if TYPE_CHECKING:
@@ -89,6 +90,13 @@ async def http_get(
         except Exception:  # pragma: no cover — bucket is best-effort
             log.warning("agent.signal.bucket_error", host=host, exc_info=True)
 
+    try:
+        # A robots.txt that disallows the path (or cannot be read) makes
+        # the signal unavailable for this tick, like a refusal.
+        await ensure_allowed(client, url, host)
+    except RobotsDisallowed as exc:
+        log.warning("agent.signal.robots_unavailable", host=host, reason=exc.reason)
+        return None
     try:
         return await client.get(url)
     except (httpx.HTTPError, httpx.TimeoutException) as exc:

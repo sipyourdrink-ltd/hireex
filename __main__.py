@@ -1810,10 +1810,18 @@ def main() -> None:
     ``web`` is exempt: it serves the API, whose requests carry their own
     markers.
     """
+    from core.llm import operator_key
     from core.llm.impersonation import ADMIN_TOOL_ENV, set_admin_tool_actor
 
     if os.environ.get(ADMIN_TOOL_ENV) is None and sys.argv[1:2] != ["web"]:
         set_admin_tool_actor([_default_user_id()])
+    # Installation-wide keys (OPENROUTER_API_KEY, OPENAI_API_KEY) only for
+    # an explicit CLI/eval opt-in, never for `web` (it serves the API).
+    if "--use-operator-key" in sys.argv:
+        sys.argv.remove("--use-operator-key")
+        os.environ[operator_key.FLAG_ENV] = "1"
+    if operator_key.flag_set() and sys.argv[1:2] != ["web"]:
+        operator_key.allow_for_cli()
     try:
         app()
     except KeyboardInterrupt:

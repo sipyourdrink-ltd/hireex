@@ -1,7 +1,7 @@
 """Create discovery_schedules, discovery_attempts, and discovery_attempt_events tables.
 
 Revision ID: 2026_12_03_0001
-Revises:    2026_12_02_0001
+Revises:    baseline_0001
 Create Date: 2026-12-03
 
 Adds persistent storage for discovery-agent scheduling, bounded attempts,
@@ -16,7 +16,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "2026_12_03_0001"
-down_revision: str | None = "2026_12_02_0001"
+down_revision: str | None = "baseline_0001"
 branch_labels = None
 depends_on = None
 

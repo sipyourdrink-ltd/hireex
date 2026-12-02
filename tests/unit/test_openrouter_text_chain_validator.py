@@ -28,6 +28,9 @@ from core.llm.backends.openrouter import (
     OpenRouterBackend,
 )
 
+# User-less backend mechanics: run as an opted-in CLI command (review).
+pytestmark = pytest.mark.usefixtures("operator_cli")
+
 
 @pytest.fixture(autouse=True)
 def _neutralize_user_settings(monkeypatch: pytest.MonkeyPatch) -> None:

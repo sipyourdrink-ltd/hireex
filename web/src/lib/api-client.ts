@@ -33,6 +33,7 @@ import type {
   InvitationRow,
   JobListResponse,
   OperatorMailHealth,
+  PostingFieldsPayload,
   SettingsPayload,
   SourceDescriptor,
   UserAction,
@@ -589,4 +590,72 @@ export async function fetchOperatorMailHealth(): Promise<OperatorMailHealth> {
     return { ...res.data, is_sample: false };
   }
   return SAMPLE_MAIL_HEALTH;
+}
+
+export async function fetchPostingFields(
+  postingId: number,
+  aiConfigured: boolean,
+): Promise<PostingFieldsPayload> {
+  const res = await apiJson<PostingFieldsPayload>(`/posting-fields/${postingId}`);
+  if (res.ok) {
+    return { ...res.data, is_sample: false };
+  }
+  return {
+    posting_id: postingId,
+    status: aiConfigured ? "pending" : "no_model",
+    status_message: aiConfigured
+      ? "Not structured yet. Run structuring to fill fields from the posting text."
+      : "No AI model is configured. The posting remains usable with its raw text, and structured fields stay unknown until you enable a local model or add your own API key in Sources & AI.",
+    fields: {
+      role_title: null,
+      company_title: null,
+      role_location: null,
+      work_type: null,
+      salary_min: null,
+      salary_max: null,
+      salary_currency: null,
+      keywords_extracted: null,
+    },
+    evidence: {},
+    user_overridden_fields: [],
+    model_used: null,
+    tokens_used: 0,
+    processed_at: null,
+    is_sample: true,
+  };
+}
+
+export async function savePostingFieldCorrection(
+  postingId: number,
+  corrections: Record<string, unknown>,
+): Promise<{ ok: boolean; data?: PostingFieldsPayload }> {
+  const res = await apiJson<PostingFieldsPayload>(`/posting-fields/${postingId}`, {
+    method: "PATCH",
+    body: JSON.stringify(corrections),
+  });
+  return res.ok ? { ok: true, data: res.data } : { ok: false };
+}
+
+export async function rerunPostingFields(
+  postingId: number,
+  postingText?: string,
+): Promise<{ ok: boolean; data?: PostingFieldsPayload }> {
+  const res = await apiJson<PostingFieldsPayload>(
+    `/posting-fields/${postingId}/rerun`,
+    {
+      method: "POST",
+      body: JSON.stringify({ posting_text: postingText ?? null }),
+    },
+  );
+  return res.ok ? { ok: true, data: res.data } : { ok: false };
+}
+
+export async function rerunAllPostingFields(): Promise<{
+  ok: boolean;
+  message?: string;
+}> {
+  const res = await apiJson<{ message: string }>("/posting-fields/rerun-all", {
+    method: "POST",
+  });
+  return res.ok ? { ok: true, message: res.data.message } : { ok: false };
 }

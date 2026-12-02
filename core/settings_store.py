@@ -41,11 +41,13 @@ _DEFAULTS: dict[str, Any] = {
     # ``core.llm.local``. ``None`` base URL = the install's default.
     "llm_local_base_url": None,
     "llm_local_model": None,
+    # Every source is off until the user turns it on, at first run or in
+    # settings (compliance verdict 187): a fresh install fetches nothing.
     "source_enabled": {
-        "greenhouse": True,
-        "lever": True,
-        "ashby": True,
-        "remoteok": True,
+        "greenhouse": False,
+        "lever": False,
+        "ashby": False,
+        "remoteok": False,
     },
     "dedup_cosine_threshold": None,
     "dedup_similar_threshold": None,

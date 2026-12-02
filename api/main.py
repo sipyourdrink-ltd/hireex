@@ -46,6 +46,7 @@ from api.routes import (
     jobs,
     me_match_index,
     onboarding,
+    posting_fields,
     procs,
     profile,
     prompts,
@@ -503,6 +504,8 @@ def create_app() -> FastAPI:
     app.include_router(discovery.router, dependencies=auth_dep)
     # Calm opt-in notifications: preferences, in-app list, mark done.
     app.include_router(alerts.router, dependencies=auth_dep)
+    # Posting text structuring into backend fields with verbatim evidence.
+    app.include_router(posting_fields.router, dependencies=auth_dep)
     # MT-09: ``/billing/checkout`` + ``/billing/portal`` are user-scoped.
     # The webhook router is mounted above (public — HMAC-authenticated).
     app.include_router(billing.router, dependencies=auth_dep)

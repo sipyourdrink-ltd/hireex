@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { AppShell } from "@/components/app-shell";
+import { PostingFieldsPanel } from "@/components/posting-fields-panel";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -737,6 +738,12 @@ export default function PostingsPage() {
                       "Open the original posting link above to read the full description."}
                   </p>
                 </section>
+
+                {/* Structured fields extracted from posting text only (Part C2) */}
+                <PostingFieldsPanel
+                  postingId={selectedJob.id}
+                  postingText={selectedJob.role_description ?? ""}
+                />
 
                 {/* Fit explanation (progressive disclosure: collapsed by default) */}
                 {!hideScores && (

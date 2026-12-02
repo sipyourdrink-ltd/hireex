@@ -18,6 +18,9 @@ import httpx
 from pydantic import BaseModel
 import pytest
 
+# User-less backend mechanics: run as an opted-in CLI command (review).
+pytestmark = pytest.mark.usefixtures("operator_cli")
+
 
 class _DummyScore(BaseModel):
     """Minimal pydantic shape the backend's ``response_format=json_object`` parser accepts."""

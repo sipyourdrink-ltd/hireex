@@ -85,10 +85,12 @@ async def list_sources(
 @router.get(
     "/openrouter/models",
     responses={
+        409: {"description": "The caller is not in own-key mode."},
         502: {"description": "Upstream OpenRouter /models call failed."},
     },
 )
 async def list_openrouter_models(
+    current_user: Annotated[User, Depends(get_current_user)],
     free_only: Annotated[
         bool,
         Query(description="Only return models with zero prompt + completion pricing."),
@@ -99,7 +101,23 @@ async def list_openrouter_models(
     ] = None,
     limit: Annotated[int, Query(ge=1, le=2000)] = 500,
 ) -> dict[str, Any]:
-    """Return the OpenRouter models catalog, optionally filtered."""
+    """Return the OpenRouter models catalog, optionally filtered.
+
+    Only in own-key mode (review round 2): for a local-model or no-key user
+    the route answers 409 ``catalog_needs_own_key`` and makes no call to
+    the provider.
+    """
+    from core.llm.local import MODE_OWN_KEY, llm_mode
+    from core.settings_store import load_user_settings
+
+    if llm_mode(load_user_settings(current_user.id)) != MODE_OWN_KEY:
+        raise HTTPException(
+            409,
+            detail={
+                "kind": "catalog_needs_own_key",
+                "detail": "The provider's model list is shown in own-key mode only.",
+            },
+        )
     models = await _fetch_openrouter_models()
 
     if free_only:

@@ -167,6 +167,15 @@ class OpenAIEmbedder:
         # prefixed ``HIREEX_LLM__OPENAI_API_KEY`` env vars). Constructed on
         # demand so this module stays import-cheap for fastembed-only paths.
         if not api_key:
+            # Review round 2: the installation-wide OpenAI key is for opted-in
+            # CLI/evaluation commands only, never for user-facing embeddings.
+            from core.llm.operator_key import (
+                OperatorKeyNotAllowedError,
+                operator_key_allowed,
+            )
+
+            if not operator_key_allowed():
+                raise OperatorKeyNotAllowedError("The OpenAI embedder")
             from core.config import LLMSettings
 
             api_key = LLMSettings().openai_api_key or None
@@ -267,6 +276,16 @@ def get_embedder(name: str | None = None) -> Embedder:
     if choice in ("local", "fastembed", "bge", "bge-small"):
         return FastEmbedEmbedder()
     if choice in ("openai", "openai-small", "text-embedding-3-small"):
+        from core.llm.operator_key import operator_key_allowed
+
+        if not operator_key_allowed():
+            # The OpenAI embedder runs on an installation-wide key; outside
+            # an opted-in CLI command the local model is used instead, so
+            # profile text never leaves the machine on an operator key.
+            logger.warning(
+                "embedder.openai_needs_cli_opt_in — using the local embedder",
+            )
+            return FastEmbedEmbedder()
         return OpenAIEmbedder()
     raise ValueError(f"Unknown embedder backend: {choice!r}")
 

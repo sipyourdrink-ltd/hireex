@@ -28,6 +28,7 @@ NAME="hireex-smoke-$$"
 VOLUME="hireex-smoke-data-$$"
 UPGRADE_TAG="${IMAGE%%:*}:smoke-upgrade-$$"
 AUDIT_DIR="$(mktemp -d)"
+BODY_FILE="$AUDIT_DIR/body"
 BASE="http://127.0.0.1:$PORT"
 FORBIDDEN='tavily|openrouter|openai|googleapis|11434'
 
@@ -90,8 +91,8 @@ wait_ready() {
     done
 }
 
-api() { curl -sS --noproxy '*' -o /tmp/hireex-smoke-body.$$ -w '%{http_code}' "$@"; }
-body() { cat /tmp/hireex-smoke-body.$$; }
+api() { curl -sS --noproxy '*' -o "$BODY_FILE" -w '%{http_code}' "$@"; }
+body() { cat "$BODY_FILE"; }
 
 docker volume create "$VOLUME" >/dev/null
 
@@ -140,6 +141,10 @@ in_container() {
 req=u.Request('http://127.0.0.1:$PORT'+sys.argv[1], data=(sys.argv[2].encode() if len(sys.argv)>2 else None), method=('POST' if len(sys.argv)>2 else 'GET'), headers={'content-type':'application/json'})
 print(u.urlopen(req, timeout=10).read().decode())" "$@"
 }
+# Every source is off by default; the user turns them on first.
+in_container /setup/status | grep -q '"sources_enabled":\[\]' || fail "a source is on by default"
+settings_on=$(in_container /settings | python3 -c 'import json,sys; s=json.load(sys.stdin); s["source_enabled"]={k: True for k in ("greenhouse","lever","ashby","remoteok")}; print(json.dumps(s))')
+in_container /settings "$settings_on" >/dev/null
 in_container /procs/ingest/action '{"action":"start"}' >/dev/null
 for _ in $(seq 1 90); do
     state=$(in_container /procs/ingest | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state",""))')
