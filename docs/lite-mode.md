@@ -85,11 +85,22 @@ GET  /setup/status
          "sources_enabled": [str], "steps": [...]}
 ```
 
-The two `/local` endpoints fetch a URL you supply. They accept only
-`http`/`https` without credentials, query or fragment, never follow
-redirects, do not use proxy settings from the environment, and time out
-within seconds (60 s for the test generation). In lite and self-hosted mode
-they are expected to reach your own machine.
+The `/settings/llm/local/*` and `/api/local-models/*` endpoints and the
+local backend reach an Ollama address. They accept only `http`/`https`
+without credentials, query or fragment, never follow redirects, do not use
+proxy settings from the environment, and time out within seconds (60 s for
+the test generation). Before every request the host name is resolved and
+each address is checked: link-local addresses (169.254.0.0/16, fe80::/10,
+where cloud metadata lives) and `fd00:ec2::254` are refused with 422
+`blocked_address`, also when a name resolves to them.
+
+Who sets the address:
+
+- **Lite (single user):** you do, in settings; it is expected to reach your
+  own machine.
+- **Multi-user install:** only the operator, with `HIREEX_LOCAL_LLM_BASE_URL`.
+  Users choose a model only; any other address answers 403
+  `local_base_url_operator_only`, and a previously stored one is ignored.
 
 ## Keys
 
