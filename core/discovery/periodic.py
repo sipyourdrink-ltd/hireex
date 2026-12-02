@@ -7,6 +7,7 @@ from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from datetime import UTC, datetime
 import importlib
 import logging
+import os
 from types import TracebackType
 from typing import Any, Final, Literal, TypedDict
 
@@ -19,6 +20,7 @@ logger = logging.getLogger("core.discovery.periodic")
 
 SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 TaskHandler = Callable[..., Awaitable[int]]
+TaskScope = Literal["discovery", "maintenance"]
 
 
 class PeriodicTask(TypedDict):
@@ -27,18 +29,20 @@ class PeriodicTask(TypedDict):
     task_id: str
     lease_id: int
     period_seconds: int
+    scope: TaskScope
     execute: TaskHandler
 
 
 # Declarative schedule table:
-#   task_id -> (lease_id, period_seconds, module_path, entrypoint_attr, uses_redis)
-_SCHEDULE_TABLE: Final[dict[str, tuple[int, int, str, str, bool]]] = {
+#   task_id -> (lease_id, period_seconds, module_path, entrypoint_attr, uses_redis, scope)
+_SCHEDULE_TABLE: Final[dict[str, tuple[int, int, str, str, bool, TaskScope]]] = {
     "retention_sweep": (
         8_741_300_001,
         24 * 3600,
         "core.maintenance.retention",
         "run_retention_sweep",
         False,
+        "maintenance",
     ),
     "cap_recycler": (
         8_741_300_002,
@@ -46,6 +50,7 @@ _SCHEDULE_TABLE: Final[dict[str, tuple[int, int, str, str, bool]]] = {
         "core.maintenance.caps",
         "recycle_caps",
         True,
+        "maintenance",
     ),
     "billing_reconcile": (
         8_741_300_003,
@@ -53,6 +58,7 @@ _SCHEDULE_TABLE: Final[dict[str, tuple[int, int, str, str, bool]]] = {
         "core.maintenance.billing_reconcile",
         "run_billing_reconcile",
         False,
+        "maintenance",
     ),
     "health_snapshot": (
         8_741_300_004,
@@ -60,6 +66,7 @@ _SCHEDULE_TABLE: Final[dict[str, tuple[int, int, str, str, bool]]] = {
         "core.maintenance.health_snapshot",
         "run_health_snapshot",
         False,
+        "maintenance",
     ),
     "scheduler_heartbeat": (
         8_741_300_005,
@@ -67,6 +74,7 @@ _SCHEDULE_TABLE: Final[dict[str, tuple[int, int, str, str, bool]]] = {
         "core.maintenance.scheduler_heartbeat",
         "run_scheduler_heartbeat",
         False,
+        "discovery",
     ),
 }
 
@@ -104,15 +112,35 @@ def _make_handler(
     return _invoke
 
 
-def load_periodic_tasks() -> list[PeriodicTask]:
-    """Materialize all periodic tasks from the declarative schedule table."""
+def _maintenance_opt_in_enabled() -> bool:
+    raw = os.environ.get("HIREEX_ENABLE_MAINTENANCE_JOBS", "").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
+def load_periodic_tasks(*, include_maintenance: bool = True) -> list[PeriodicTask]:
+    """Materialize periodic tasks from the declarative schedule table.
+
+    Pass ``include_maintenance=False`` to restrict scheduling to discovery-scope
+    tasks (the default for ``api-worker`` unless ``HIREEX_ENABLE_MAINTENANCE_JOBS``
+    is explicitly enabled).
+    """
     tasks: list[PeriodicTask] = []
-    for task_id, (lease_id, period_seconds, module_path, attr, uses_redis) in _SCHEDULE_TABLE.items():
+    for task_id, (
+        lease_id,
+        period_seconds,
+        module_path,
+        attr,
+        uses_redis,
+        scope,
+    ) in _SCHEDULE_TABLE.items():
+        if not include_maintenance and scope == "maintenance":
+            continue
         tasks.append(
             PeriodicTask(
                 task_id=task_id,
                 lease_id=lease_id,
                 period_seconds=period_seconds,
+                scope=scope,
                 execute=_make_handler(module_path, attr, uses_redis=uses_redis),
             )
         )
@@ -264,9 +292,20 @@ def attach_periodic_tasks(
     scheduler: Any,
     *,
     session_factory: SessionFactory,
+    include_maintenance: bool | None = None,
 ) -> None:
-    """Register every periodic task from ``load_periodic_tasks`` on APScheduler."""
-    for task in load_periodic_tasks():
+    """Register periodic tasks on APScheduler.
+
+    By default, ``api-worker`` registers only discovery-scope periodic tasks;
+    set ``HIREEX_ENABLE_MAINTENANCE_JOBS=1`` (or pass ``include_maintenance=True``)
+    to opt into legacy maintenance sweeps.
+    """
+    allow_maint = (
+        _maintenance_opt_in_enabled()
+        if include_maintenance is None
+        else include_maintenance
+    )
+    for task in load_periodic_tasks(include_maintenance=allow_maint):
 
         async def _scheduled_entry(entry: PeriodicTask = task) -> None:
             try:

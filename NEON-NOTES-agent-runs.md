@@ -6,9 +6,9 @@ Branch: `neon/agent-runs`
 
 Implemented from `functional-list-agent-runs-20261202.md` (items 1–8) without referencing any prior schema or code.
 
-### Data Model & Indexing (`core/discovery/models.py`, migration `2026_12_02_0001`)
+### Data Model & Indexing (`core/discovery/models.py`, migration `2026_12_03_0001`)
 
-Migration `core/db/migrations/versions/2026_12_02_0001_discovery_attempts.py` chains directly off the newest remaining head (`down_revision = "2026_05_02_0002"`).
+Migration `core/db/migrations/versions/2026_12_03_0001_discovery_attempts.py` chains directly off the newest remaining head (`down_revision = "2026_05_02_0002"`), uses revision `2026_12_03_0001`, adds worker lease/heartbeat columns (`heartbeat_at`, `lease_expires_at`), enforces a unique partial in-flight index per user, and enables Postgres Row-Level Security on all three tables.
 
 - **`discovery_schedules`**: per-user schedule (`enabled`, `cadence_minutes`, `next_due_at`) and default attempt limits (`max_duration_seconds`, `max_network_requests`, `max_model_tokens`). Indexed on `(enabled, next_due_at)`.
 - **`discovery_attempts`**: one row per attempt with `phase` (`queued`, `active`, `completed`, `stopped_by_user`, `limit_reached`, `failed`), `trigger_kind` (`manual`, `scheduled`, `triage_refresh`), `outcome_reason`, `limit_hit` (`time`, `network`, `tokens`), stop actor metadata (`stop_requested_at`, `stop_requested_by`, `stop_actor_role`), activity counters (`sources_checked`, `postings_found`, `postings_new`), snapshotted limits, and actual usage (`elapsed_seconds`, `network_requests_used`, `model_tokens_used`).
@@ -26,7 +26,7 @@ Migration `core/db/migrations/versions/2026_12_02_0001_discovery_attempts.py` ch
 - **`core/discovery/executor.py`**: executes an attempt against kept `core.sources` adapters and `flows.ingest.bulk_save_job_listings`, records per-source progress and structured events, isolates single-source errors, and responds promptly to stop signals (in-process `asyncio.Event` + DB `stop_requested_at`).
 - **`core/discovery/worker.py`**: `python -m core.discovery.worker` runs an `AsyncIOScheduler` (APScheduler, already in `pyproject.toml`) evaluating due `discovery_schedules` under a Postgres transaction advisory lock (`pg_try_advisory_xact_lock`), claiming queued attempts with `FOR UPDATE SKIP LOCKED`, and running periodic maintenance jobs.
 - **`core/discovery/dispatch.py`**: replaces the `excluded-pending-rewrite` stub in `api/routes/triage.py` so `POST /triage/refresh` enqueues a real `triage_refresh` attempt (idempotent when an attempt is already in flight).
-- **`core/discovery/periodic.py`** & **`core/maintenance/run.py`**: replaces the `excluded-pending-rewrite` maintenance scheduler stubs with `PeriodicTask` (`TypedDict`), data-driven `load_periodic_tasks()`, `PostgresLease` context manager / `run_periodic_task()`, and `attach_periodic_tasks()`.
+- **`core/discovery/periodic.py`** & **`core/maintenance/run.py`**: replaces the `excluded-pending-rewrite` maintenance scheduler stubs with `PeriodicTask` (`TypedDict`), data-driven `load_periodic_tasks()`, `PostgresLease` context manager / `run_periodic_task()`, and `attach_periodic_tasks()`. By default `api-worker` schedules discovery-scope tasks only (`scheduler_heartbeat`); legacy maintenance sweeps remain runnable via `python -m core.maintenance.run` or opted in via `HIREEX_ENABLE_MAINTENANCE_JOBS=1`.
 - **Compose**: re-enabled `api-worker` in `docker-compose.yml` and `deploy/vps/compose.yaml` pointing to `python -m core.discovery.worker`.
 
 ### API Endpoints (`api/routes/discovery.py`)

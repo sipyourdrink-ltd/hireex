@@ -160,7 +160,15 @@ class DiscoveryAttempt(SQLModel, table=True):
         Index(
             "idx_discovery_attempts_inflight_user",
             "user_id",
+            unique=True,
             postgresql_where=text("phase IN ('queued', 'active')"),
+            sqlite_where=text("phase IN ('queued', 'active')"),
+        ),
+        Index(
+            "idx_discovery_attempts_active_lease",
+            "lease_expires_at",
+            postgresql_where=text("phase = 'active'"),
+            sqlite_where=text("phase = 'active'"),
         ),
         CheckConstraint(
             "phase IN ('queued', 'active', 'completed', 'stopped_by_user', 'limit_reached', 'failed')",
@@ -228,6 +236,14 @@ class DiscoveryAttempt(SQLModel, table=True):
         sa_column=Column(sa.DateTime(timezone=True), nullable=False),
     )
     started_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(sa.DateTime(timezone=True), nullable=True),
+    )
+    heartbeat_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(sa.DateTime(timezone=True), nullable=True),
+    )
+    lease_expires_at: datetime | None = Field(
         default=None,
         sa_column=Column(sa.DateTime(timezone=True), nullable=True),
     )

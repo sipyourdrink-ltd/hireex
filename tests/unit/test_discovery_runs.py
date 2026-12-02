@@ -41,10 +41,15 @@ from core.discovery.models import (
 from core.discovery.periodic import (
     PeriodicTask,
     PostgresLease,
+    attach_periodic_tasks,
     load_periodic_tasks,
     run_periodic_task,
 )
-from core.discovery.service import enqueue_attempt, request_stop
+from core.discovery.service import (
+    enqueue_attempt,
+    reclaim_stale_attempts,
+    request_stop,
+)
 from core.discovery.worker import (
     claim_next_queued_attempt,
     enqueue_due_scheduled_attempts,
@@ -79,9 +84,17 @@ def _create_sqlite_tables(sync_conn: Any) -> None:
 
 
 @pytest.fixture
-async def db_env() -> AsyncIterator[tuple[AsyncEngine, async_sessionmaker[AsyncSession]]]:
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+async def db_env(
+    tmp_path: Path,
+) -> AsyncIterator[tuple[AsyncEngine, async_sessionmaker[AsyncSession]]]:
+    db_file = tmp_path / "discovery_test.sqlite3"
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///{db_file}",
+        connect_args={"timeout": 15},
+    )
     async with engine.begin() as conn:
+        await conn.execute(text("PRAGMA journal_mode=WAL"))
+        await conn.execute(text("PRAGMA busy_timeout=15000"))
         await conn.run_sync(_create_sqlite_tables)
     maker = async_sessionmaker(engine, expire_on_commit=False)
     try:
@@ -692,11 +705,19 @@ async def test_item7_attempt_event_log_ordered_with_severity(
 @pytest.mark.asyncio
 async def test_item8_admin_reads_all_users_and_stops_any_attempt(
     db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, maker = db_env
     alice = await _insert_user(maker, email="alice-m@example.com")
     bob = await _insert_user(maker, email="bob-m@example.com")
     admin = await _insert_user(maker, email="operator@example.com", is_admin=True)
+
+    audit_calls: list[dict[str, Any]] = []
+
+    async def _spy_write_audit(_session: AsyncSession, **kwargs: Any) -> None:
+        audit_calls.append(kwargs)
+
+    monkeypatch.setattr("api.routes.discovery.write_audit", _spy_write_audit)
 
     async with maker() as s:
         a1, _ = await enqueue_attempt(s, alice.id)
@@ -734,6 +755,62 @@ async def test_item8_admin_reads_all_users_and_stops_any_attempt(
         assert sbody["phase"] == "stopped_by_user"
         assert sbody["stop_actor_role"] == "admin"
         assert sbody["stop_requested_by"] == str(admin.id)
+
+    assert len(audit_calls) == 1
+    assert audit_calls[0]["action"] == "stop_discovery_attempt"
+    assert audit_calls[0]["actor_user_id"] == str(admin.id)
+    assert audit_calls[0]["actor_email"] == "operator@example.com"
+    assert audit_calls[0]["target"] == str(b1_id)
+    assert audit_calls[0]["required"] is True
+
+
+@pytest.mark.asyncio
+async def test_b6_2_admin_stop_during_impersonation_records_real_admin_and_audits(
+    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, maker = db_env
+    target_user = await _insert_user(maker, email="target-imp@example.com")
+    real_admin = await _insert_user(
+        maker, email="real-admin@example.com", is_admin=True
+    )
+
+    audit_calls: list[dict[str, Any]] = []
+
+    async def _spy_write_audit(_session: AsyncSession, **kwargs: Any) -> None:
+        audit_calls.append(kwargs)
+
+    monkeypatch.setattr("api.routes.discovery.write_audit", _spy_write_audit)
+
+    async with maker() as s:
+        a1, _ = await enqueue_attempt(s, target_user.id)
+        await s.commit()
+        a1_id = a1.id
+
+    # Simulate get_current_user returning target_user with _real_user = real_admin.
+    impersonated = SimpleNamespace(
+        id=target_user.id,
+        email=target_user.email,
+        is_admin=False,
+        is_ultra_admin=False,
+        plan="free",
+        _real_user=real_admin,
+    )
+
+    async with _api_client(maker, impersonated) as client:
+        stopped = await client.post(f"/admin/discovery/attempts/{a1_id}/stop")
+        assert stopped.status_code == 200
+        body = stopped.json()
+        assert body["phase"] == "stopped_by_user"
+        assert body["stop_actor_role"] == "admin"
+        assert body["stop_requested_by"] == str(real_admin.id)
+
+    assert len(audit_calls) == 1
+    assert audit_calls[0]["actor_user_id"] == str(real_admin.id)
+    assert audit_calls[0]["actor_email"] == "real-admin@example.com"
+    assert audit_calls[0]["payload"]["impersonated_by"] == "real-admin@example.com"
+    assert audit_calls[0]["payload"]["impersonated_target_email"] == "target-imp@example.com"
+    assert audit_calls[0]["required"] is True
 
 
 # --------------------------------------------------------------------------- #
@@ -803,29 +880,257 @@ def test_alembic_migration_chains_from_newest_head() -> None:
         / "db"
         / "migrations"
         / "versions"
-        / "2026_12_02_0001_discovery_attempts.py"
+        / "2026_12_03_0001_discovery_attempts.py"
     )
     assert mig_path.exists()
     spec = importlib.util.spec_from_file_location("mig_discovery", mig_path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    assert mod.revision == "2026_12_02_0001"
+    assert mod.revision == "2026_12_03_0001"
     assert mod.down_revision == "2026_05_02_0002"
     src = mig_path.read_text(encoding="utf-8")
     assert "idx_discovery_attempts_user_queued" in src
     assert "idx_discovery_attempts_user_phase_queued" in src
     assert "idx_discovery_attempts_inflight_user" in src
+    assert "unique=True" in src
+    assert "lease_expires_at" in src
+    assert "ENABLE ROW LEVEL SECURITY" in src
+
+
+@pytest.mark.asyncio
+async def test_b6_1_orphaned_active_attempt_recovers_via_stop_and_lease_expiry(
+    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+) -> None:
+    _, maker = db_env
+    user = await _insert_user(maker, email="orphan@example.com")
+    t0 = datetime(2026, 12, 2, 10, 0, tzinfo=UTC)
+
+    # 1) Orphaned active attempt (worker claimed it then died before running):
+    #    calling stop ends it immediately and start creates a fresh attempt.
+    async with maker() as s:
+        a1, _ = await enqueue_attempt(s, user.id, now=t0)
+        claimed = await claim_next_queued_attempt(s, now=t0, lease_seconds=60)
+        await s.commit()
+        assert claimed == a1.id
+
+    async with _api_client(maker, user) as client:
+        stopped = await client.post(f"/discovery/attempts/{a1.id}/stop")
+        assert stopped.status_code == 200
+        assert stopped.json()["phase"] == "stopped_by_user"
+        assert stopped.json()["finished_at"] is not None
+
+        status_after_stop = (await client.get("/discovery/status")).json()
+        assert status_after_stop["is_working"] is False
+
+        restarted = (await client.post("/discovery/attempts")).json()
+        assert restarted["already_running"] is False
+        assert restarted["attempt"]["id"] != str(a1.id)
+        a2_id = UUID(restarted["attempt"]["id"])
+
+    # 2) Lease-expiry recovery without manual stop: once lease_expires_at passes,
+    #    reclaim_stale_attempts marks it failed and start/status recover.
+    async with maker() as s:
+        claimed2 = await claim_next_queued_attempt(s, now=t0, lease_seconds=30)
+        await s.commit()
+        assert claimed2 == a2_id
+
+    async with maker() as s:
+        reclaimed = await reclaim_stale_attempts(
+            s, user_id=user.id, now=t0 + timedelta(seconds=45)
+        )
+        await s.commit()
+        assert reclaimed == [a2_id]
+
+        row2 = await s.get(DiscoveryAttempt, a2_id)
+        assert row2 is not None
+        assert row2.phase == AttemptPhase.FAILED.value
+        assert "lease expired" in (row2.outcome_reason or "").lower()
+
+        a3, created3 = await enqueue_attempt(
+            s, user.id, now=t0 + timedelta(seconds=50)
+        )
+        await s.commit()
+        assert created3 is True
+        assert a3.id != a2_id
+
+
+@pytest.mark.asyncio
+async def test_f6_1_mid_source_db_stop_and_time_limit_interrupt_slow_adapter(
+    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+) -> None:
+    _, maker = db_env
+    user = await _insert_user(maker, email="slow-source@example.com")
+
+    class _SlowAdapter:
+        source_name = "slow_board"
+        display_label = "Slow Board"
+
+        def __init__(self, started_ev: asyncio.Event) -> None:
+            self._started = started_ev
+            self.cancelled = False
+
+        async def search_jobs(
+            self,
+            query: str = "",
+            location: str | None = None,
+            limit: int = 25,
+        ) -> list[dict[str, Any]]:
+            del query, location, limit
+            self._started.set()
+            try:
+                await asyncio.sleep(10)
+            except asyncio.CancelledError:
+                self.cancelled = True
+                raise
+            return []
+
+        def parse_job_listing(self, raw: dict[str, Any]) -> Any:
+            return raw
+
+    # Cross-process DB stop (without signalling local in-process event).
+    async with maker() as s:
+        a1, _ = await enqueue_attempt(s, user.id)
+        await s.commit()
+        a1_id = a1.id
+
+    started = asyncio.Event()
+    slow = _SlowAdapter(started)
+
+    async def _db_stop_from_other_process() -> None:
+        await started.wait()
+        async with maker() as s:
+            row = await s.get(DiscoveryAttempt, a1_id)
+            assert row is not None
+            row.stop_requested_at = datetime.now(UTC)
+            row.stop_actor_role = "user"
+            await s.commit()
+
+    stopper_task = asyncio.create_task(_db_stop_from_other_process())
+    result = await execute_attempt(
+        maker,
+        a1_id,
+        adapter_loader=lambda _u: [slow],
+        posting_saver=lambda _s, _j: asyncio.sleep(0, result=0),
+        stop_poll_interval=0.05,
+    )
+    await stopper_task
+    assert slow.cancelled is True
+    assert result is not None
+    assert result.phase == AttemptPhase.STOPPED_BY_USER.value
+
+    # Mid-source wall time limit interrupts slow adapter promptly.
+    async with maker() as s:
+        a2, _ = await enqueue_attempt(
+            s,
+            user.id,
+            limits_override=AttemptLimits(
+                max_duration_seconds=1,
+                max_network_requests=10,
+                max_model_tokens=1000,
+            ),
+        )
+        await s.commit()
+        a2_id = a2.id
+
+    started2 = asyncio.Event()
+    fake_now = [0.0]
+
+    def _advancing_clock() -> float:
+        if started2.is_set():
+            fake_now[0] += 0.6
+        return fake_now[0]
+
+    slow2 = _SlowAdapter(started2)
+    res2 = await execute_attempt(
+        maker,
+        a2_id,
+        adapter_loader=lambda _u: [slow2],
+        posting_saver=lambda _s, _j: asyncio.sleep(0, result=0),
+        clock=_advancing_clock,
+        stop_poll_interval=0.02,
+    )
+    assert slow2.cancelled is True
+    assert res2 is not None
+    assert res2.phase == AttemptPhase.LIMIT_REACHED.value
+    assert res2.limit_hit == LimitKind.TIME.value
+
+
+@pytest.mark.asyncio
+async def test_f6_2_real_httpx_pagination_counts_against_network_limit(
+    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+) -> None:
+    _, maker = db_env
+    user = await _insert_user(maker, email="httpx-net@example.com")
+
+    async with maker() as s:
+        a1, _ = await enqueue_attempt(
+            s,
+            user.id,
+            limits_override=AttemptLimits(
+                max_duration_seconds=60,
+                max_network_requests=2,
+                max_model_tokens=1000,
+            ),
+        )
+        await s.commit()
+        a1_id = a1.id
+
+    class _PaginatedHttpxAdapter:
+        source_name = "paginated"
+        display_label = "Paginated Board"
+
+        async def search_jobs(
+            self,
+            query: str = "",
+            location: str | None = None,
+            limit: int = 25,
+        ) -> list[dict[str, Any]]:
+            del query, location, limit
+            transport = httpx.MockTransport(
+                lambda _req: httpx.Response(200, json={"jobs": []})
+            )
+            async with httpx.AsyncClient(transport=transport) as client:
+                for page in range(5):
+                    await client.get(f"https://example.test/jobs?page={page}")
+            return []
+
+        def parse_job_listing(self, raw: dict[str, Any]) -> Any:
+            return raw
+
+    res = await execute_attempt(
+        maker,
+        a1_id,
+        adapter_loader=lambda _u: [_PaginatedHttpxAdapter()],
+        posting_saver=lambda _s, _j: asyncio.sleep(0, result=0),
+    )
+    assert res is not None
+    assert res.phase == AttemptPhase.LIMIT_REACHED.value
+    assert res.limit_hit == LimitKind.NETWORK.value
+    assert res.network_requests_used == 2
 
 
 @pytest.mark.asyncio
 async def test_maintenance_scheduler_specs_and_advisory_lock(
     db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, maker = db_env
-    tasks = load_periodic_tasks()
+    tasks = load_periodic_tasks(include_maintenance=True)
     ids = {task["task_id"] for task in tasks}
     assert {"retention_sweep", "cap_recycler", "health_snapshot", "scheduler_heartbeat"} <= ids
+
+    # F6-4: Default api-worker schedule restricts to discovery-scope tasks unless opted in.
+    monkeypatch.delenv("HIREEX_ENABLE_MAINTENANCE_JOBS", raising=False)
+    registered_ids: list[str] = []
+
+    class _FakeScheduler:
+        def add_job(self, _fn: Any, **kwargs: Any) -> None:
+            registered_ids.append(str(kwargs["id"]))
+
+    attach_periodic_tasks(_FakeScheduler(), session_factory=maker)
+    assert "periodic_scheduler_heartbeat" in registered_ids
+    assert "periodic_retention_sweep" not in registered_ids
 
     ran: list[str] = []
 
@@ -837,6 +1142,7 @@ async def test_maintenance_scheduler_specs_and_advisory_lock(
         "task_id": "dummy_job",
         "lease_id": 999_001,
         "period_seconds": 60,
+        "scope": "discovery",
         "execute": _dummy_handler,
     }
     touched = await run_periodic_task(maker, task)

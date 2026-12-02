@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.dependencies import DBDep
 from api.deps.auth import CurrentUser, require_admin
+from core.admin.audit import merge_impersonation_payload, write_audit
 from core.db.models import User
 from core.discovery.limits import AttemptLimits
 from core.discovery.models import (
@@ -388,14 +389,46 @@ async def stop_attempt(
     session: Annotated[AsyncSession, DBDep],
 ) -> AttemptOut:
     """Stop one of the current user's in-progress discovery attempts."""
-    attempt = await request_stop(
-        session,
-        attempt_id,
-        actor_user_id=current_user.id,
-        is_admin=False,
-    )
-    if attempt is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Discovery attempt not found.")
+    real_actor = getattr(current_user, "_real_user", None)
+    if real_actor is not None:
+        attempt = await request_stop(
+            session,
+            attempt_id,
+            actor_user_id=real_actor.id,
+            owner_user_id=current_user.id,
+            is_admin=True,
+        )
+        if attempt is None:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, "Discovery attempt not found."
+            )
+        await write_audit(
+            session,
+            actor_user_id=str(real_actor.id),
+            actor_email=getattr(real_actor, "email", None),
+            action="stop_discovery_attempt",
+            target=str(attempt_id),
+            payload=merge_impersonation_payload(
+                current_user,
+                {
+                    "attempt_id": str(attempt_id),
+                    "owner_user_id": str(attempt.user_id),
+                    "phase": attempt.phase,
+                },
+            ),
+            required=True,
+        )
+    else:
+        attempt = await request_stop(
+            session,
+            attempt_id,
+            actor_user_id=current_user.id,
+            is_admin=False,
+        )
+        if attempt is None:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, "Discovery attempt not found."
+            )
     await session.commit()
     return _serialize_attempt(attempt, current_user.email)
 
@@ -510,14 +543,31 @@ async def admin_stop_attempt(
     session: Annotated[AsyncSession, DBDep],
 ) -> AttemptOut:
     """Stop any user's in-progress discovery attempt as an administrator."""
+    real_actor = getattr(admin, "_real_user", None) or admin
     attempt = await request_stop(
         session,
         attempt_id,
-        actor_user_id=admin.id,
+        actor_user_id=real_actor.id,
         is_admin=True,
     )
     if attempt is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Discovery attempt not found.")
+    await write_audit(
+        session,
+        actor_user_id=str(real_actor.id),
+        actor_email=getattr(real_actor, "email", None),
+        action="stop_discovery_attempt",
+        target=str(attempt_id),
+        payload=merge_impersonation_payload(
+            admin,
+            {
+                "attempt_id": str(attempt_id),
+                "owner_user_id": str(attempt.user_id),
+                "phase": attempt.phase,
+            },
+        ),
+        required=True,
+    )
     await session.commit()
     row = await get_attempt(session, attempt_id, user_id=None)
     email = row[1] if row is not None else None

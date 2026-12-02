@@ -1,20 +1,24 @@
 """Execution engine for a single discovery attempt.
 
 Uses the kept source adapters (``core.sources``) and ingest pipeline
-(``flows.ingest``) while enforcing user-configured bounds (wall time, network
-requests, model tokens) and responsive user/admin cancellation.
+(``flows.ingest``) while enforcing user-configured bounds (wall time, real
+HTTP network requests, model tokens), worker lease heartbeats, and prompt
+in-process or cross-process user/admin cancellation.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
-from contextlib import AbstractAsyncContextManager
+from contextlib import AbstractAsyncContextManager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import logging
 from typing import Any
 from uuid import UUID
 
+import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.discovery.limits import (
@@ -25,7 +29,9 @@ from core.discovery.limits import (
 )
 from core.discovery.models import AttemptPhase, DiscoveryAttempt, EventLevel
 from core.discovery.service import (
+    DEFAULT_LEASE_SECONDS,
     append_event,
+    refresh_attempt_heartbeat,
     register_active_stop_signal,
     unregister_active_stop_signal,
 )
@@ -40,6 +46,36 @@ PostIngestHook = Callable[
     [UUID, list[Any], LimitTracker, EventLogger],
     Awaitable[None],
 ]
+
+# Context-local tracker so every real httpx.AsyncClient.send call made inside
+# an adapter (including pagination and retries) counts against the attempt's
+# network request limit.
+_ACTIVE_HTTP_TRACKER: ContextVar[LimitTracker | None] = ContextVar(
+    "discovery_active_http_tracker",
+    default=None,
+)
+_HTTPX_HOOK_STATE: dict[str, bool] = {"installed": False}
+
+
+def _ensure_httpx_instrumented() -> None:
+    """Wrap ``httpx.AsyncClient.send`` once to charge active discovery trackers."""
+    if _HTTPX_HOOK_STATE["installed"]:
+        return
+    orig_send = httpx.AsyncClient.send
+
+    async def _tracked_send(
+        self: httpx.AsyncClient,
+        request: httpx.Request,
+        *args: Any,
+        **kwargs: Any,
+    ) -> httpx.Response:
+        tracker = _ACTIVE_HTTP_TRACKER.get()
+        if tracker is not None:
+            tracker.record_network_request(1)
+        return await orig_send(self, request, *args, **kwargs)
+
+    httpx.AsyncClient.send = _tracked_send  # type: ignore[method-assign]
+    _HTTPX_HOOK_STATE["installed"] = True
 
 
 @dataclass(slots=True)
@@ -83,8 +119,76 @@ async def _assert_not_stopped(
 
     async with session_factory() as session:
         row = await session.get(DiscoveryAttempt, attempt_id)
-        if row is not None and row.stop_requested_at is not None:
+        if row is not None and (
+            row.stop_requested_at is not None
+            or row.phase == AttemptPhase.STOPPED_BY_USER.value
+        ):
             raise StopRequestedError(row.stop_actor_role or "user")
+
+
+async def _await_with_stop_and_deadline(
+    coro: Awaitable[Any],
+    *,
+    session_factory: SessionFactory,
+    attempt_id: UUID,
+    tracker: LimitTracker,
+    stop_signal: asyncio.Event,
+    stop_poll_interval: float = 0.25,
+    heartbeat_interval: float = 30.0,
+    lease_seconds: int = DEFAULT_LEASE_SECONDS,
+) -> Any:
+    """Run ``coro`` while enforcing time limits, cross-process stop, and heartbeats."""
+    work_task: asyncio.Task[Any] = asyncio.create_task(coro)  # type: ignore[arg-type]
+    last_heartbeat = datetime.now(UTC)
+
+    async def _watch() -> None:
+        nonlocal last_heartbeat
+        while not work_task.done():
+            tracker.check_time()
+            remaining = max(
+                0.0, tracker.limits.max_duration_seconds - tracker.elapsed_seconds
+            )
+            wait_secs = min(stop_poll_interval, max(0.01, remaining))
+            with suppress(TimeoutError):
+                await asyncio.wait_for(stop_signal.wait(), timeout=wait_secs)
+            if work_task.done():
+                break
+
+            tracker.check_time()
+            await _assert_not_stopped(session_factory, attempt_id, stop_signal)
+
+            now_utc = datetime.now(UTC)
+            if (now_utc - last_heartbeat).total_seconds() >= heartbeat_interval:
+                async with session_factory() as s:
+                    await refresh_attempt_heartbeat(
+                        s,
+                        attempt_id,
+                        now=now_utc,
+                        lease_seconds=lease_seconds,
+                    )
+                    await s.commit()
+                last_heartbeat = now_utc
+
+    watch_task = asyncio.create_task(_watch())
+    try:
+        done, pending = await asyncio.wait(
+            {work_task, watch_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+        if watch_task in done and watch_task.exception() is not None:
+            raise watch_task.exception()  # type: ignore[misc]
+        return work_task.result()
+    finally:
+        for task in (work_task, watch_task):
+            if not task.done():
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
 
 
 async def _persist_progress(
@@ -92,7 +196,10 @@ async def _persist_progress(
     attempt_id: UUID,
     progress: _AttemptProgress,
     tracker: LimitTracker,
+    *,
+    lease_seconds: int = DEFAULT_LEASE_SECONDS,
 ) -> None:
+    now_utc = datetime.now(UTC)
     async with session_factory() as session:
         row = await session.get(DiscoveryAttempt, attempt_id)
         if row is not None:
@@ -102,6 +209,9 @@ async def _persist_progress(
             row.elapsed_seconds = tracker.elapsed_seconds
             row.network_requests_used = tracker.network_requests_used
             row.model_tokens_used = tracker.model_tokens_used
+            if row.phase == AttemptPhase.ACTIVE.value:
+                row.heartbeat_at = now_utc
+                row.lease_expires_at = now_utc + timedelta(seconds=lease_seconds)
             await session.commit()
 
 
@@ -116,10 +226,13 @@ async def _run_sources(
     query: str,
     per_source_limit: int,
     tracker: LimitTracker,
-    stop_signal: Any,
+    stop_signal: asyncio.Event,
     log_event: EventLogger,
     progress: _AttemptProgress,
+    stop_poll_interval: float,
+    lease_seconds: int,
 ) -> None:
+    _ensure_httpx_instrumented()
     await _assert_not_stopped(session_factory, attempt_id, stop_signal)
     tracker.check_time()
 
@@ -132,24 +245,53 @@ async def _run_sources(
 
     for adapter in adapters:
         await _assert_not_stopped(session_factory, attempt_id, stop_signal)
+        tracker.check_time()
         source_name = str(getattr(adapter, "source_name", type(adapter).__name__))
         source_label = str(getattr(adapter, "display_label", "") or source_name)
 
-        tracker.record_network_request(1)
+        # Ensure at least one request slot remains before starting the source.
+        if tracker.network_requests_used >= tracker.limits.max_network_requests:
+            tracker.record_network_request(1)
 
+        before_reqs = tracker.network_requests_used
+        token = _ACTIVE_HTTP_TRACKER.set(tracker)
         try:
-            raw_jobs = await adapter.search_jobs(
-                query=query,
-                location=None,
-                limit=per_source_limit,
+            raw_jobs = await _await_with_stop_and_deadline(
+                adapter.search_jobs(
+                    query=query,
+                    location=None,
+                    limit=per_source_limit,
+                ),
+                session_factory=session_factory,
+                attempt_id=attempt_id,
+                tracker=tracker,
+                stop_signal=stop_signal,
+                stop_poll_interval=stop_poll_interval,
+                lease_seconds=lease_seconds,
             )
+        except (StopRequestedError, AttemptLimitExceededError):
+            raise
         except Exception as exc:
+            if tracker.network_requests_used == before_reqs:
+                tracker.record_network_request(1)
             progress.sources_checked += 1
+            logger.warning(
+                "discovery.source_failed source=%s attempt_id=%s err=%s",
+                source_name,
+                attempt_id,
+                exc,
+            )
             await log_event(
                 EventLevel.ERROR,
-                f"Failed to read {source_label}: {type(exc).__name__}: {exc}",
+                f"Failed to read {source_label} ({type(exc).__name__}).",
             )
             continue
+        finally:
+            _ACTIVE_HTTP_TRACKER.reset(token)
+
+        # Fallback for stub/non-httpx adapters: count at least 1 request per source.
+        if tracker.network_requests_used == before_reqs:
+            tracker.record_network_request(1)
 
         progress.sources_checked += 1
         found_count = len(raw_jobs)
@@ -160,9 +302,12 @@ async def _run_sources(
             try:
                 parsed_jobs.append(adapter.parse_job_listing(raw))
             except Exception as exc:
+                logger.debug(
+                    "discovery.parse_skipped source=%s err=%s", source_name, exc
+                )
                 await log_event(
                     EventLevel.WARNING,
-                    f"Skipped one malformed posting from {source_label}: {exc}",
+                    f"Skipped one malformed posting from {source_label}.",
                 )
 
         saved_count = await save_postings(source_name, parsed_jobs)
@@ -173,7 +318,13 @@ async def _run_sources(
             EventLevel.INFO,
             f"Checked {source_label}: found {found_count} postings, {saved_count} new.",
         )
-        await _persist_progress(session_factory, attempt_id, progress, tracker)
+        await _persist_progress(
+            session_factory,
+            attempt_id,
+            progress,
+            tracker,
+            lease_seconds=lease_seconds,
+        )
         await _assert_not_stopped(session_factory, attempt_id, stop_signal)
         tracker.check_time()
 
@@ -190,6 +341,8 @@ async def _run_sources(
 async def _prepare_attempt(
     session_factory: SessionFactory,
     attempt_id: UUID,
+    *,
+    lease_seconds: int = DEFAULT_LEASE_SECONDS,
 ) -> tuple[UUID, AttemptLimits] | DiscoveryAttempt | None:
     """Transition a queued attempt to active, or short-circuit if terminal/stopped."""
     async with session_factory() as session:
@@ -220,6 +373,8 @@ async def _prepare_attempt(
         now_start = datetime.now(UTC)
         attempt.phase = AttemptPhase.ACTIVE.value
         attempt.started_at = attempt.started_at or now_start
+        attempt.heartbeat_at = now_start
+        attempt.lease_expires_at = now_start + timedelta(seconds=lease_seconds)
         limits = AttemptLimits(
             max_duration_seconds=attempt.limit_duration_seconds,
             max_network_requests=attempt.limit_network_requests,
@@ -251,23 +406,29 @@ async def _finalize_attempt(
     async with session_factory() as session:
         attempt = await session.get(DiscoveryAttempt, attempt_id)
         if attempt is not None:
-            attempt.phase = final_phase
-            attempt.outcome_reason = final_reason[:500]
-            attempt.limit_hit = limit_hit
-            attempt.finished_at = finished_at
+            already_stopped = (
+                attempt.phase == AttemptPhase.STOPPED_BY_USER.value
+                and attempt.finished_at is not None
+            )
+            if not already_stopped:
+                attempt.phase = final_phase
+                attempt.outcome_reason = final_reason[:500]
+                attempt.limit_hit = limit_hit
+                attempt.finished_at = finished_at
             attempt.sources_checked = progress.sources_checked
             attempt.postings_found = progress.postings_found
             attempt.postings_new = progress.postings_new
             attempt.elapsed_seconds = tracker.elapsed_seconds
             attempt.network_requests_used = tracker.network_requests_used
             attempt.model_tokens_used = tracker.model_tokens_used
-            await append_event(
-                session,
-                attempt_id,
-                final_level,
-                final_reason,
-                occurred_at=finished_at,
-            )
+            if not already_stopped:
+                await append_event(
+                    session,
+                    attempt_id,
+                    final_level,
+                    final_reason,
+                    occurred_at=finished_at,
+                )
             await session.commit()
             await session.refresh(attempt)
         return attempt
@@ -283,6 +444,8 @@ async def execute_attempt(
     query: str = "",
     per_source_limit: int = 25,
     clock: Callable[[], float] | None = None,
+    stop_poll_interval: float = 0.25,
+    lease_seconds: int = DEFAULT_LEASE_SECONDS,
 ) -> DiscoveryAttempt | None:
     """Execute one queued/active discovery attempt end-to-end."""
     load_adapters = adapter_loader or _default_adapter_loader
@@ -290,7 +453,11 @@ async def execute_attempt(
     stop_signal = register_active_stop_signal(attempt_id)
 
     try:
-        prepared = await _prepare_attempt(session_factory, attempt_id)
+        prepared = await _prepare_attempt(
+            session_factory,
+            attempt_id,
+            lease_seconds=lease_seconds,
+        )
         if prepared is None or isinstance(prepared, DiscoveryAttempt):
             return prepared
 
@@ -318,6 +485,8 @@ async def execute_attempt(
                 stop_signal=stop_signal,
                 log_event=_log,
                 progress=progress,
+                stop_poll_interval=stop_poll_interval,
+                lease_seconds=lease_seconds,
             )
             final_phase = AttemptPhase.COMPLETED.value
             final_reason = (
@@ -341,7 +510,7 @@ async def execute_attempt(
         except Exception as exc:
             logger.exception("discovery.attempt_failed attempt_id=%s", attempt_id)
             final_phase = AttemptPhase.FAILED.value
-            final_reason = f"Failed due to {type(exc).__name__}: {exc}"
+            final_reason = f"Failed due to unexpected {type(exc).__name__}."
             limit_hit = None
             final_level = EventLevel.ERROR
 

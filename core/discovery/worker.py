@@ -36,7 +36,11 @@ from core.discovery.models import (
     DiscoverySchedule,
     TriggerKind,
 )
-from core.discovery.service import enqueue_attempt
+from core.discovery.service import (
+    DEFAULT_LEASE_SECONDS,
+    enqueue_attempt,
+    reclaim_stale_attempts,
+)
 
 logger = logging.getLogger("core.discovery.worker")
 
@@ -78,6 +82,8 @@ async def enqueue_due_scheduled_attempts(
         if not acquired:
             return []
 
+        await reclaim_stale_attempts(session, now=ts)
+
         stmt = select(DiscoverySchedule).where(
             DiscoverySchedule.enabled.is_(True),
             (DiscoverySchedule.next_due_at.is_(None))
@@ -104,8 +110,17 @@ async def enqueue_due_scheduled_attempts(
 
 async def claim_next_queued_attempt(
     session: AsyncSession,
+    *,
+    now: datetime | None = None,
+    lease_seconds: int = DEFAULT_LEASE_SECONDS,
 ) -> UUID | None:
-    """Atomically claim the oldest queued attempt and mark it active."""
+    """Atomically claim the oldest queued attempt and establish its worker lease."""
+    ts = now or datetime.now(UTC)
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=UTC)
+
+    await reclaim_stale_attempts(session, now=ts, lease_seconds=lease_seconds)
+
     stmt = (
         select(DiscoveryAttempt)
         .where(DiscoveryAttempt.phase == AttemptPhase.QUEUED.value)
@@ -120,7 +135,9 @@ async def claim_next_queued_attempt(
         return None
 
     attempt.phase = AttemptPhase.ACTIVE.value
-    attempt.started_at = datetime.now(UTC)
+    attempt.started_at = ts
+    attempt.heartbeat_at = ts
+    attempt.lease_expires_at = ts + timedelta(seconds=lease_seconds)
     await session.flush()
     return attempt.id
 

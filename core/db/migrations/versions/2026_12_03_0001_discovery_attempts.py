@@ -1,13 +1,12 @@
 """Create discovery_schedules, discovery_attempts, and discovery_attempt_events tables.
 
-Revision ID: 2026_12_02_0001
+Revision ID: 2026_12_03_0001
 Revises:    2026_05_02_0002
-Create Date: 2026-12-02
+Create Date: 2026-12-03
 
 Adds persistent storage for discovery-agent scheduling, bounded attempts,
-resource usage counters, and time-ordered event logs. Indexes are designed
-for years of attempts per user (newest-first paging and outcome filtering)
-plus cross-user administrator visibility and queue claiming.
+heartbeat/lease recovery, resource usage counters, time-ordered event logs,
+and Postgres Row-Level Security policies.
 """
 
 from __future__ import annotations
@@ -16,7 +15,7 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "2026_12_02_0001"
+revision: str = "2026_12_03_0001"
 down_revision: str | None = "2026_05_02_0002"
 branch_labels = None
 depends_on = None
@@ -128,6 +127,8 @@ def upgrade() -> None:
             server_default=sa.text("NOW()"),
         ),
         sa.Column("started_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("heartbeat_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("lease_expires_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column(
             "limit_duration_seconds",
@@ -224,7 +225,14 @@ def upgrade() -> None:
         "idx_discovery_attempts_inflight_user",
         "discovery_attempts",
         ["user_id"],
+        unique=True,
         postgresql_where=sa.text("phase IN ('queued', 'active')"),
+    )
+    op.create_index(
+        "idx_discovery_attempts_active_lease",
+        "discovery_attempts",
+        ["lease_expires_at"],
+        postgresql_where=sa.text("phase = 'active'"),
     )
 
     op.create_table(
@@ -267,14 +275,92 @@ def upgrade() -> None:
         ["attempt_id", "seq"],
     )
 
+    # Row-Level Security (second defence layer behind app-side user_id scoping).
+    for table in ("discovery_schedules", "discovery_attempts"):
+        op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
+        op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
+        op.execute(
+            f"""
+            CREATE POLICY {table}_tenant_select ON {table}
+              FOR SELECT
+              USING (
+                current_setting('app.current_user_is_admin', true) = 'true'
+                OR user_id::text = current_setting('app.current_user_id', true)
+              )
+            """
+        )
+        op.execute(
+            f"""
+            CREATE POLICY {table}_tenant_modify ON {table}
+              FOR ALL
+              USING (
+                current_setting('app.current_user_is_admin', true) = 'true'
+                OR user_id::text = current_setting('app.current_user_id', true)
+              )
+              WITH CHECK (
+                current_setting('app.current_user_is_admin', true) = 'true'
+                OR user_id::text = current_setting('app.current_user_id', true)
+              )
+            """
+        )
+
+    op.execute("ALTER TABLE discovery_attempt_events ENABLE ROW LEVEL SECURITY")
+    op.execute("ALTER TABLE discovery_attempt_events FORCE ROW LEVEL SECURITY")
+    op.execute(
+        """
+        CREATE POLICY discovery_attempt_events_tenant_select ON discovery_attempt_events
+          FOR SELECT
+          USING (
+            current_setting('app.current_user_is_admin', true) = 'true'
+            OR EXISTS (
+              SELECT 1 FROM discovery_attempts da
+              WHERE da.id = discovery_attempt_events.attempt_id
+                AND da.user_id::text = current_setting('app.current_user_id', true)
+            )
+          )
+        """
+    )
+    op.execute(
+        """
+        CREATE POLICY discovery_attempt_events_tenant_modify ON discovery_attempt_events
+          FOR ALL
+          USING (
+            current_setting('app.current_user_is_admin', true) = 'true'
+            OR EXISTS (
+              SELECT 1 FROM discovery_attempts da
+              WHERE da.id = discovery_attempt_events.attempt_id
+                AND da.user_id::text = current_setting('app.current_user_id', true)
+            )
+          )
+          WITH CHECK (
+            current_setting('app.current_user_is_admin', true) = 'true'
+            OR EXISTS (
+              SELECT 1 FROM discovery_attempts da
+              WHERE da.id = discovery_attempt_events.attempt_id
+                AND da.user_id::text = current_setting('app.current_user_id', true)
+            )
+          )
+        """
+    )
+
 
 def downgrade() -> None:
+    op.execute("DROP POLICY IF EXISTS discovery_attempt_events_tenant_modify ON discovery_attempt_events")
+    op.execute("DROP POLICY IF EXISTS discovery_attempt_events_tenant_select ON discovery_attempt_events")
+    for table in ("discovery_attempts", "discovery_schedules"):
+        op.execute(f"DROP POLICY IF EXISTS {table}_tenant_modify ON {table}")
+        op.execute(f"DROP POLICY IF EXISTS {table}_tenant_select ON {table}")
+
     op.drop_index(
         "idx_discovery_attempt_events_attempt_seq",
         table_name="discovery_attempt_events",
     )
     op.drop_table("discovery_attempt_events")
 
+    op.drop_index(
+        "idx_discovery_attempts_active_lease",
+        table_name="discovery_attempts",
+    )
     op.drop_index(
         "idx_discovery_attempts_inflight_user",
         table_name="discovery_attempts",

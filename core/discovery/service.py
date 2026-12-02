@@ -7,7 +7,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, event as sa_event, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.db.models import User
@@ -22,6 +23,10 @@ from core.discovery.models import (
     EventLevel,
     TriggerKind,
 )
+
+# Default worker lease duration before an active attempt with no heartbeat is
+# considered orphaned (e.g. worker crash or container restart) and reclaimed.
+DEFAULT_LEASE_SECONDS: int = 300
 
 # In-process stop wakeup registry: maps attempt_id -> asyncio.Event so a stop
 # requested within the same process interrupts an active attempt immediately,
@@ -50,6 +55,19 @@ def unregister_active_stop_signal(attempt_id: UUID) -> None:
     _ACTIVE_STOP_SIGNALS.pop(attempt_id, None)
 
 
+def _signal_after_commit(session: AsyncSession, attempt_id: UUID) -> None:
+    """Wake any in-process worker only after the stop transaction commits."""
+    sync_sess = getattr(session, "sync_session", None)
+    if sync_sess is None:
+        signal_active_stop(attempt_id)
+        return
+
+    def _on_commit(_sess: Any) -> None:
+        signal_active_stop(attempt_id)
+
+    sa_event.listen(sync_sess, "after_commit", _on_commit, once=True)
+
+
 def _ensure_utc(dt: datetime | None) -> datetime | None:
     if dt is None:
         return None
@@ -67,25 +85,111 @@ async def append_event(
     details: dict[str, Any] | None = None,
     occurred_at: datetime | None = None,
 ) -> DiscoveryAttemptEvent:
-    """Append a monotonically sequenced event to ``attempt_id``'s log."""
+    """Append a monotonically sequenced event to ``attempt_id``'s log.
+
+    Retries inside a savepoint on sequence collisions so concurrent writers
+    (e.g. API stop + worker progress) never crash on ``(attempt_id, seq)``.
+    """
     sev = severity.value if isinstance(severity, EventLevel) else str(severity)
-    res = await session.execute(
-        select(func.coalesce(func.max(DiscoveryAttemptEvent.seq), 0)).where(
-            DiscoveryAttemptEvent.attempt_id == attempt_id,
-        ),
+    ts = _ensure_utc(occurred_at) or datetime.now(UTC)
+
+    for attempt_num in range(5):
+        res = await session.execute(
+            select(func.coalesce(func.max(DiscoveryAttemptEvent.seq), 0)).where(
+                DiscoveryAttemptEvent.attempt_id == attempt_id,
+            ),
+        )
+        next_seq = int(res.scalar_one()) + 1
+        event = DiscoveryAttemptEvent(
+            attempt_id=attempt_id,
+            seq=next_seq,
+            occurred_at=ts,
+            severity=sev,
+            message=message[:1000],
+            details_json=details,
+        )
+        try:
+            async with session.begin_nested():
+                session.add(event)
+                await session.flush()
+        except IntegrityError:
+            if attempt_num == 4:
+                raise
+        else:
+            return event
+    raise RuntimeError("Unreachable event sequence retry exhaustion")
+
+
+def _is_attempt_lease_expired(
+    attempt: DiscoveryAttempt,
+    now: datetime,
+    *,
+    lease_seconds: int = DEFAULT_LEASE_SECONDS,
+) -> bool:
+    """Return True when an active attempt's worker lease has expired."""
+    if attempt.phase != AttemptPhase.ACTIVE.value:
+        return False
+    lease_exp = _ensure_utc(attempt.lease_expires_at)
+    if lease_exp is not None:
+        return lease_exp <= now
+    anchor = _ensure_utc(attempt.heartbeat_at or attempt.started_at or attempt.queued_at)
+    if anchor is None:
+        return True
+    return (anchor + timedelta(seconds=lease_seconds)) <= now
+
+
+async def reclaim_stale_attempts(
+    session: AsyncSession,
+    *,
+    user_id: UUID | None = None,
+    now: datetime | None = None,
+    lease_seconds: int = DEFAULT_LEASE_SECONDS,
+) -> list[UUID]:
+    """Finalize orphaned ``active`` attempts whose worker lease has expired."""
+    ts = _ensure_utc(now) or datetime.now(UTC)
+    stmt = select(DiscoveryAttempt).where(
+        DiscoveryAttempt.phase == AttemptPhase.ACTIVE.value,
     )
-    next_seq = int(res.scalar_one()) + 1
-    event = DiscoveryAttemptEvent(
-        attempt_id=attempt_id,
-        seq=next_seq,
-        occurred_at=_ensure_utc(occurred_at) or datetime.now(UTC),
-        severity=sev,
-        message=message[:1000],
-        details_json=details,
-    )
-    session.add(event)
-    await session.flush()
-    return event
+    if user_id is not None:
+        stmt = stmt.where(DiscoveryAttempt.user_id == user_id)
+
+    active_rows = list((await session.execute(stmt)).scalars().all())
+    reclaimed: list[UUID] = []
+    for row in active_rows:
+        if not _is_attempt_lease_expired(row, ts, lease_seconds=lease_seconds):
+            continue
+        row.phase = AttemptPhase.FAILED.value
+        row.outcome_reason = (
+            "Worker lease expired; attempt ended after worker restart or interruption."
+        )
+        row.finished_at = ts
+        await append_event(
+            session,
+            row.id,
+            EventLevel.WARNING,
+            "Attempt recovered after worker heartbeat expired.",
+            occurred_at=ts,
+        )
+        reclaimed.append(row.id)
+    if reclaimed:
+        await session.flush()
+    return reclaimed
+
+
+async def refresh_attempt_heartbeat(
+    session: AsyncSession,
+    attempt_id: UUID,
+    *,
+    now: datetime | None = None,
+    lease_seconds: int = DEFAULT_LEASE_SECONDS,
+) -> None:
+    """Extend the worker lease for an actively executing attempt."""
+    ts = _ensure_utc(now) or datetime.now(UTC)
+    row = await session.get(DiscoveryAttempt, attempt_id)
+    if row is not None and row.phase == AttemptPhase.ACTIVE.value:
+        row.heartbeat_at = ts
+        row.lease_expires_at = ts + timedelta(seconds=lease_seconds)
+        await session.flush()
 
 
 async def get_or_default_schedule(
@@ -141,8 +245,11 @@ async def update_schedule(
 async def find_inflight_attempt(
     session: AsyncSession,
     user_id: UUID,
+    *,
+    now: datetime | None = None,
 ) -> DiscoveryAttempt | None:
-    """Return the user's currently queued or active attempt, if any."""
+    """Return the user's currently queued or active attempt, reclaiming stale ones."""
+    await reclaim_stale_attempts(session, user_id=user_id, now=now)
     stmt = (
         select(DiscoveryAttempt)
         .where(
@@ -169,7 +276,7 @@ async def enqueue_attempt(
     Returns ``(attempt, created)`` where ``created`` is ``False`` when an
     in-flight attempt was reused (idempotent start).
     """
-    existing = await find_inflight_attempt(session, user_id)
+    existing = await find_inflight_attempt(session, user_id, now=now)
     if existing is not None:
         return existing, False
 
@@ -190,8 +297,16 @@ async def enqueue_attempt(
         limit_network_requests=limits.max_network_requests,
         limit_model_tokens=limits.max_model_tokens,
     )
-    session.add(attempt)
-    await session.flush()
+    try:
+        async with session.begin_nested():
+            session.add(attempt)
+            await session.flush()
+    except IntegrityError:
+        # Partial unique index caught a concurrent enqueue race; return the winner.
+        winner = await find_inflight_attempt(session, user_id, now=now)
+        if winner is not None:
+            return winner, False
+        raise
 
     trigger_label = {
         TriggerKind.MANUAL: "Started on demand.",
@@ -213,16 +328,21 @@ async def request_stop(
     attempt_id: UUID,
     *,
     actor_user_id: UUID,
+    owner_user_id: UUID | None = None,
     is_admin: bool = False,
     now: datetime | None = None,
 ) -> DiscoveryAttempt | None:
     """Stop a queued or active attempt.
 
     Returns ``None`` if the attempt does not exist or belongs to another user
-    when ``is_admin`` is False.
+    when ``is_admin`` is False (or when ``owner_user_id`` does not match).
+    Finalizes immediately when queued or when no live in-process worker owns
+    the attempt (including orphaned active attempts after a worker restart).
     """
     attempt = await session.get(DiscoveryAttempt, attempt_id)
     if attempt is None:
+        return None
+    if owner_user_id is not None and attempt.user_id != owner_user_id:
         return None
     if not is_admin and attempt.user_id != actor_user_id:
         return None
@@ -231,7 +351,7 @@ async def request_stop(
         return attempt
 
     ts = _ensure_utc(now) or datetime.now(UTC)
-    actor_role = "admin" if (is_admin and attempt.user_id != actor_user_id) else "user"
+    actor_role = "admin" if is_admin else "user"
     actor_text = "administrator" if actor_role == "admin" else "user"
 
     attempt.stop_requested_at = attempt.stop_requested_at or ts
@@ -249,7 +369,9 @@ async def request_stop(
             f"Attempt stopped by {actor_text} while queued.",
             occurred_at=ts,
         )
-    else:
+    elif attempt.id in _ACTIVE_STOP_SIGNALS and not _is_attempt_lease_expired(
+        attempt, ts
+    ):
         await append_event(
             session,
             attempt.id,
@@ -257,7 +379,23 @@ async def request_stop(
             f"Stop requested by {actor_text}.",
             occurred_at=ts,
         )
-        signal_active_stop(attempt.id)
+        _signal_after_commit(session, attempt.id)
+    else:
+        # No live in-process worker owns this attempt (e.g. separate worker
+        # process or orphaned after crash/restart). Finalize immediately so
+        # the attempt never stays stuck active and a new start is unblocked;
+        # a live remote worker observes stop_requested_at and halts cleanly.
+        attempt.phase = AttemptPhase.STOPPED_BY_USER.value
+        attempt.outcome_reason = f"Stopped by {actor_text}."
+        attempt.finished_at = ts
+        await append_event(
+            session,
+            attempt.id,
+            EventLevel.WARNING,
+            f"Attempt stopped by {actor_text}.",
+            occurred_at=ts,
+        )
+        _signal_after_commit(session, attempt.id)
 
     await session.flush()
     return attempt
@@ -385,6 +523,7 @@ async def get_admin_discovery_health(
     session: AsyncSession,
 ) -> dict[str, Any]:
     """Cross-user discovery health snapshot for operators (Spec item 8 & Web item 12)."""
+    await reclaim_stale_attempts(session)
     active_count = int(
         (
             await session.execute(
