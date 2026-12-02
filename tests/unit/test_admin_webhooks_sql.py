@@ -3,7 +3,7 @@
 The admin webhook routes (``/admin/webhooks*``) historically SELECTed
 ``event_type`` / ``last_error`` from ``webhook_inbox`` — neither column
 exists. Real schema (per
-``core/db/migrations/versions/2026_04_25_0008_billing_substrate.py``)
+``core/db/migrations/versions/2026_12_02_0001_baseline.py``)
 uses ``kind`` and ``error``. Every call 500'd on
 ``psycopg.errors.UndefinedColumn``.
 
