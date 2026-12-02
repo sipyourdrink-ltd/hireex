@@ -119,6 +119,9 @@ Discovery uses the public job-board sources listed in
 at first run or in settings (`POST /settings` with
 `{"source_enabled": {"remoteok": true, ...}}`); `/setup/status` lists them
 in `sources_available` and keeps the `sources` step open until one is on.
+The first discovery run that deduplicates postings downloads the local
+embedding model (fastembed, about 100 MB, from Hugging Face) into the
+container, once; starting the container itself makes no outbound connection.
 Discovery runs inside the container — no worker container and no queue:
 
 - on demand: `POST /procs/ingest/action` with `{"action": "start"}`;

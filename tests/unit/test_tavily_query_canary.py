@@ -123,3 +123,67 @@ async def test_without_a_user_key_no_tavily_request_is_made(
         assert out == []
         assert get_enabled_web_search(cfg, user_id=USER) is None
         assert route.call_count == 0
+
+
+# --------------------------------------------------------------------------- #
+# Review round 2: the query sources upstream of the wrappers.
+# --------------------------------------------------------------------------- #
+
+_LADDERS = {
+    "ladders": {
+        "tier1_direct_hit": {"keywords": ["staff python engineer"]},
+        "tier2_proximal": {"keywords": ["platform engineer remote"]},
+    }
+}
+
+
+def _canary_profile() -> dict[str, object]:
+    return {
+        "candidateProfile": {
+            "summary": CANARIES[0],
+            "notes": CANARIES[2],
+            "target_titles": ["Staff Engineer"],
+            "core_stack": ["python"],
+        },
+        "archetype": CANARIES[1],
+    }
+
+
+def test_seed_queries_come_from_the_query_ladders_only() -> None:
+    """The deterministic seed-query merge adds ladder keywords, nothing else."""
+    from core.agents.boot_schemas import BootInputs
+    from core.agents.probes.boot_decomposition import BootDecompositionProbe
+
+    inputs = BootInputs.model_validate(
+        {"profile": _canary_profile(), "search_queries": _LADDERS}
+    )
+    merged = BootDecompositionProbe()._merge_seed_queries([], inputs)
+    texts = [q.text for q in merged]
+    assert texts == ["staff python engineer", "platform engineer remote"]
+    for canary in CANARIES:
+        assert all(canary not in t for t in texts)
+
+
+def test_scheduler_passes_plan_query_text_unchanged() -> None:
+    """``fire_query`` tasks carry the plan's query text, never profile text."""
+    from core.agents.boot_schemas import BootPlan, SeedQuery
+    from core.agents.scheduler import PriorityScheduler
+    from core.agents.tasks import TaskKind
+
+    plan = BootPlan(
+        seed_companies=[],
+        seed_queries=[SeedQuery(text="staff python engineer", channel="web")],
+        signal_channels=[],
+        expansion_rules=[],
+        negative_filters=[],
+    )
+    scheduler = PriorityScheduler(config=AgentConfig())
+    scheduler.seed_from_plan(plan, profile=_canary_profile())
+    texts: list[str] = []
+    while (task := scheduler.pop()) is not None:
+        if task.kind == TaskKind.FIRE_QUERY:
+            texts.append(task.metadata["text"])
+    assert texts == ["staff python engineer"]
+    blob = json.dumps(texts)
+    for canary in CANARIES:
+        assert canary not in blob

@@ -30,8 +30,8 @@ services:
       POSTGRES_HOST: /var/run/postgresql
       PGPORT: 5432
       POSTGRES_PORT: 5432
-      PGPASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
       PGDATABASE: ${POSTGRES_DB:-hireex}
       POSTGRES_DB: ${POSTGRES_DB:-hireex}
     volumes:
@@ -99,7 +99,7 @@ services:
       GOTRUE_API_HOST: "0.0.0.0"
       GOTRUE_API_PORT: "9999"
       GOTRUE_DB_DRIVER: postgres
-      GOTRUE_DB_DATABASE_URL: postgres://${GOTRUE_DB_USER:-gotrue}:${GOTRUE_DB_PASSWORD:-gotrue}@db:5432/${POSTGRES_DB:-hireex}?search_path=auth&sslmode=disable
+      GOTRUE_DB_DATABASE_URL: postgres://${GOTRUE_DB_USER:-gotrue}:${GOTRUE_DB_PASSWORD:?GOTRUE_DB_PASSWORD is required}@db:5432/${POSTGRES_DB:-hireex}?search_path=auth&sslmode=disable
       GOTRUE_SITE_URL: ${HIREEX_PUBLIC_ORIGIN:-http://localhost:3000}
       GOTRUE_URI_ALLOW_LIST: ${HIREEX_PUBLIC_ORIGIN:-http://localhost:3000},http://localhost:3000
       GOTRUE_DISABLE_SIGNUP: "false"
@@ -267,7 +267,7 @@ services:
       db:
         condition: service_healthy
     environment:
-      PGPASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
       PGHOST: db
       PGPORT: "5432"
       PGUSER: postgres
