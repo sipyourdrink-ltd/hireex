@@ -148,7 +148,11 @@ async def _await_with_stop_and_deadline(
             remaining = max(
                 0.0, tracker.limits.max_duration_seconds - tracker.elapsed_seconds
             )
-            wait_secs = min(stop_poll_interval, max(0.01, remaining))
+            wait_secs = min(
+                stop_poll_interval,
+                heartbeat_interval,
+                max(0.01, remaining),
+            )
             with suppress(TimeoutError):
                 await asyncio.wait_for(stop_signal.wait(), timeout=wait_secs)
             if work_task.done():
@@ -230,6 +234,7 @@ async def _run_sources(
     log_event: EventLogger,
     progress: _AttemptProgress,
     stop_poll_interval: float,
+    heartbeat_interval: float,
     lease_seconds: int,
 ) -> None:
     _ensure_httpx_instrumented()
@@ -267,6 +272,7 @@ async def _run_sources(
                 tracker=tracker,
                 stop_signal=stop_signal,
                 stop_poll_interval=stop_poll_interval,
+                heartbeat_interval=heartbeat_interval,
                 lease_seconds=lease_seconds,
             )
         except (StopRequestedError, AttemptLimitExceededError):
@@ -310,7 +316,18 @@ async def _run_sources(
                     f"Skipped one malformed posting from {source_label}.",
                 )
 
-        saved_count = await save_postings(source_name, parsed_jobs)
+        saved_count = int(
+            await _await_with_stop_and_deadline(
+                save_postings(source_name, parsed_jobs),
+                session_factory=session_factory,
+                attempt_id=attempt_id,
+                tracker=tracker,
+                stop_signal=stop_signal,
+                stop_poll_interval=stop_poll_interval,
+                heartbeat_interval=heartbeat_interval,
+                lease_seconds=lease_seconds,
+            )
+        )
         progress.postings_new += saved_count
         progress.collected_listings.extend(parsed_jobs)
 
@@ -330,11 +347,20 @@ async def _run_sources(
 
     if post_ingest_hook is not None and progress.collected_listings:
         await _assert_not_stopped(session_factory, attempt_id, stop_signal)
-        await post_ingest_hook(
-            user_id,
-            progress.collected_listings,
-            tracker,
-            log_event,
+        await _await_with_stop_and_deadline(
+            post_ingest_hook(
+                user_id,
+                progress.collected_listings,
+                tracker,
+                log_event,
+            ),
+            session_factory=session_factory,
+            attempt_id=attempt_id,
+            tracker=tracker,
+            stop_signal=stop_signal,
+            stop_poll_interval=stop_poll_interval,
+            heartbeat_interval=heartbeat_interval,
+            lease_seconds=lease_seconds,
         )
 
 
@@ -406,11 +432,17 @@ async def _finalize_attempt(
     async with session_factory() as session:
         attempt = await session.get(DiscoveryAttempt, attempt_id)
         if attempt is not None:
-            already_stopped = (
-                attempt.phase == AttemptPhase.STOPPED_BY_USER.value
+            already_terminal = (
+                attempt.phase
+                in (
+                    AttemptPhase.STOPPED_BY_USER.value,
+                    AttemptPhase.FAILED.value,
+                    AttemptPhase.COMPLETED.value,
+                    AttemptPhase.LIMIT_REACHED.value,
+                )
                 and attempt.finished_at is not None
             )
-            if not already_stopped:
+            if not already_terminal:
                 attempt.phase = final_phase
                 attempt.outcome_reason = final_reason[:500]
                 attempt.limit_hit = limit_hit
@@ -421,7 +453,7 @@ async def _finalize_attempt(
             attempt.elapsed_seconds = tracker.elapsed_seconds
             attempt.network_requests_used = tracker.network_requests_used
             attempt.model_tokens_used = tracker.model_tokens_used
-            if not already_stopped:
+            if not already_terminal:
                 await append_event(
                     session,
                     attempt_id,
@@ -524,6 +556,7 @@ async def execute_attempt(
     per_source_limit: int = 25,
     clock: Callable[[], float] | None = None,
     stop_poll_interval: float = 0.25,
+    heartbeat_interval: float = 30.0,
     lease_seconds: int = DEFAULT_LEASE_SECONDS,
 ) -> DiscoveryAttempt | None:
     """Execute one queued/active discovery attempt end-to-end."""
@@ -579,6 +612,7 @@ async def execute_attempt(
                 log_event=_log,
                 progress=progress,
                 stop_poll_interval=stop_poll_interval,
+                heartbeat_interval=heartbeat_interval,
                 lease_seconds=lease_seconds,
             )
             final_phase = AttemptPhase.COMPLETED.value

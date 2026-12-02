@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 import ipaddress
 import json
 import os
+import socket
 from typing import Any, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -51,6 +52,34 @@ class InvalidModelBaseUrlError(ValueError):
     """Raised when a user-configured model base URL fails safety validation."""
 
 
+def _check_resolved_ip(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+    *,
+    permit_private: bool,
+) -> None:
+    """Validate one resolved or literal IP address against the SSRF policy."""
+    candidates: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = [ip]
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        candidates.append(ip.ipv4_mapped)
+
+    for candidate in candidates:
+        if (
+            str(candidate) in _BLOCKED_METADATA_HOSTS
+            or candidate.is_link_local
+            or candidate.is_unspecified
+            or candidate.is_multicast
+        ):
+            raise InvalidModelBaseUrlError(
+                f"IP address '{candidate}' is blocked by SSRF policy."
+            )
+        if not permit_private and (
+            candidate.is_private or candidate.is_loopback or candidate.is_reserved
+        ):
+            raise InvalidModelBaseUrlError(
+                f"Private/loopback IP '{candidate}' is not allowed for remote model providers."
+            )
+
+
 def validate_model_base_url(
     raw_url: str,
     *,
@@ -61,11 +90,14 @@ def validate_model_base_url(
     Security policy:
     - Requires ``http://`` or ``https://`` and a non-empty hostname.
     - Rejects embedded credentials (``user:pass@host``).
+    - Normalizes trailing DNS dots (``localhost.`` -> ``localhost``).
     - Always rejects cloud metadata and link-local addresses (``169.254.0.0/16``,
       ``fe80::/10``, ``0.0.0.0``, ``metadata.google.internal``).
     - For own-key remote providers (``allow_private_local=False``), or in
       multi-user deployments with ``HIREEX_MULTI_USER_BLOCK_LOCAL_MODELS=1``,
-      rejects loopback and RFC1918 / private IP ranges to prevent SSRF.
+      rejects single-label internal hostnames (e.g. ``db``, ``redis``),
+      loopback, RFC1918 / private IP ranges, and any DNS name that resolves to
+      a blocked IP address.
     """
     cleaned = (raw_url or "").strip().rstrip("/")
     if not cleaned:
@@ -78,7 +110,8 @@ def validate_model_base_url(
         raise InvalidModelBaseUrlError(
             "Model base URL must not contain embedded credentials."
         )
-    host = (parsed.hostname or "").strip().lower()
+    raw_host = (parsed.hostname or "").strip().lower()
+    host = raw_host.rstrip(".")
     if not host:
         raise InvalidModelBaseUrlError("Model base URL is missing a hostname.")
     if host in _BLOCKED_METADATA_HOSTS:
@@ -102,14 +135,32 @@ def validate_model_base_url(
         ip = None
 
     if ip is not None:
-        if ip.is_link_local or ip.is_unspecified or ip.is_multicast:
-            raise InvalidModelBaseUrlError(
-                f"IP address '{ip}' is blocked by SSRF policy."
-            )
-        if not permit_private and (ip.is_private or ip.is_loopback or ip.is_reserved):
-            raise InvalidModelBaseUrlError(
-                f"Private/loopback IP '{ip}' is not allowed for remote model providers."
-            )
+        _check_resolved_ip(ip, permit_private=permit_private)
+        return cleaned
+
+    if not permit_private and "." not in host:
+        raise InvalidModelBaseUrlError(
+            f"Single-label internal host '{host}' is not allowed for remote model providers."
+        )
+
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        addr_infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise InvalidModelBaseUrlError(
+            f"Model base URL host '{host}' could not be resolved."
+        ) from exc
+
+    if not addr_infos:
+        raise InvalidModelBaseUrlError(
+            f"Model base URL host '{host}' resolved to no addresses."
+        )
+
+    for info in addr_infos:
+        sockaddr = info[4]
+        raw_ip = str(sockaddr[0]).split("%", 1)[0]
+        resolved_ip = ipaddress.ip_address(raw_ip)
+        _check_resolved_ip(resolved_ip, permit_private=permit_private)
 
     return cleaned
 

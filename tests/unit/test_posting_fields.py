@@ -924,7 +924,36 @@ def test_b9_2_and_f9_1_stored_llm_settings_adapter_and_ssrf_validation(
     # Empty settings resolve to mode='none'.
     assert adapt_stored_llm_settings({}).mode == "none"
 
-    # F9-1: SSRF validation policy.
+    # F9-1 & H9-5: SSRF validation policy (DNS-aware, offline via mocked getaddrinfo).
+    import socket as _socket
+
+    def _fake_getaddrinfo(
+        host: str,
+        port: Any,
+        *args: Any,
+        **kwargs: Any,
+    ) -> list[Any]:
+        del args, kwargs
+        p = int(port or 80)
+        mapping = {
+            "openrouter.ai": [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("104.18.2.115", p))],
+            "localhost": [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("127.0.0.1", p))],
+            "127.0.0.1.nip.io": [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("127.0.0.1", p))],
+            "169.254.169.254.nip.io": [
+                (_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("169.254.169.254", p))
+            ],
+            "db": [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("172.18.0.2", p))],
+            "redis": [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("172.18.0.3", p))],
+        }
+        if host in mapping:
+            return mapping[host]
+        raise _socket.gaierror(f"unresolvable test host: {host}")
+
+    monkeypatch.setattr(
+        "core.posting_fields.model_client.socket.getaddrinfo",
+        _fake_getaddrinfo,
+    )
+
     assert (
         validate_model_base_url("http://localhost:11434/", allow_private_local=True)
         == "http://localhost:11434"
@@ -938,12 +967,22 @@ def test_b9_2_and_f9_1_stored_llm_settings_adapter_and_ssrf_validation(
         "http://user:pass@openrouter.ai/api/v1",
         "http://169.254.169.254/latest/meta-data",
         "http://metadata.google.internal/computeMetadata/v1",
+        "http://metadata.google.internal./computeMetadata/v1",
+        "http://169.254.169.254.nip.io/latest/meta-data",
     ):
         with pytest.raises(InvalidModelBaseUrlError):
             validate_model_base_url(bad_url, allow_private_local=True)
 
-    with pytest.raises(InvalidModelBaseUrlError):
-        validate_model_base_url("http://127.0.0.1:8080", allow_private_local=False)
+    for remote_blocked_url in (
+        "http://127.0.0.1:8080",
+        "http://[::ffff:127.0.0.1]:8000",
+        "http://db:5432",
+        "http://redis:6379",
+        "http://localhost.:5432",
+        "http://127.0.0.1.nip.io:8000",
+    ):
+        with pytest.raises(InvalidModelBaseUrlError):
+            validate_model_base_url(remote_blocked_url, allow_private_local=False)
 
 
 @pytest.mark.asyncio
@@ -973,7 +1012,7 @@ async def test_b9_3_f9_2_f9_3_impersonation_guard_bounded_rerun_all_and_posting_
         )
         await s.commit()
 
-    # B9-3: Impersonating admin is rejected with 403 on BOTH re-run routes.
+    # B9-3 & B9-4: Impersonating admin is rejected with 403 on re-run routes AND POST /discovery/attempts.
     impersonated = SimpleNamespace(
         id=user.id,
         email=user.email,
@@ -985,8 +1024,10 @@ async def test_b9_3_f9_2_f9_3_impersonation_guard_bounded_rerun_all_and_posting_
     async with _api_client(maker, impersonated) as imp_client:
         r_one = await imp_client.post("/posting-fields/10/rerun")
         r_all = await imp_client.post("/posting-fields/rerun-all")
+        r_disc = await imp_client.post("/discovery/attempts", json={})
         assert r_one.status_code == 403
         assert r_all.status_code == 403
+        assert r_disc.status_code == 403
 
     # F9-3: Nonexistent posting returns 404 on PATCH and rerun.
     async with _api_client(maker, user) as client:
@@ -1036,3 +1077,92 @@ async def test_b9_3_f9_2_f9_3_impersonation_guard_bounded_rerun_all_and_posting_
         bdata = bounded.json()
         assert bdata["processed"] == 1
         assert bdata["unprocessed_limit"] == 2
+
+
+@pytest.mark.asyncio
+async def test_i1_heartbeat_refreshes_during_post_ingest_and_finalize_preserves_reclaimed_attempt(
+    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+) -> None:
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from core.discovery.models import DiscoveryAttempt
+
+    _, maker = db_env
+    user = await _insert_user(maker, email="heartbeat-i1@example.com")
+
+    class _FastAdapter:
+        source_name = "remoteok"
+        display_label = "Remote OK"
+
+        async def search_jobs(self, **_kw: Any) -> list[dict[str, Any]]:
+            return [{"id": 901, "role_description": "Kestrel Labs hiring Staff Engineer."}]
+
+        def parse_job_listing(self, raw: dict[str, Any]) -> Any:
+            return SimpleNamespace(**raw)
+
+    # Part A: heartbeats advance while post_ingest_hook is executing.
+    async with maker() as s:
+        a1, _ = await enqueue_attempt(s, user.id)
+        await s.commit()
+        a1_id = a1.id
+
+    observed_heartbeats: list[datetime | None] = []
+
+    async def _slow_hook(
+        _uid: Any,
+        _listings: list[Any],
+        _tracker: Any,
+        _log: Any,
+    ) -> None:
+        async with maker() as s:
+            row = await s.get(DiscoveryAttempt, a1_id)
+            observed_heartbeats.append(row.heartbeat_at if row else None)
+        await asyncio.sleep(0.16)
+        async with maker() as s:
+            row = await s.get(DiscoveryAttempt, a1_id)
+            observed_heartbeats.append(row.heartbeat_at if row else None)
+
+    done1 = await execute_attempt(
+        maker,
+        a1_id,
+        adapter_loader=lambda _u: [_FastAdapter()],
+        posting_saver=lambda _s, jobs: asyncio.sleep(0, result=len(jobs)),
+        post_ingest_hook=_slow_hook,
+        stop_poll_interval=0.02,
+        heartbeat_interval=0.04,
+    )
+    assert done1 is not None and done1.phase == AttemptPhase.COMPLETED.value
+    assert observed_heartbeats[0] is not None and observed_heartbeats[1] is not None
+    assert observed_heartbeats[1] > observed_heartbeats[0]
+
+    # Part B: _finalize_attempt does NOT clobber an attempt already reclaimed as failed.
+    async with maker() as s:
+        a2, _ = await enqueue_attempt(s, user.id)
+        await s.commit()
+        a2_id = a2.id
+
+    async def _hook_reclaimed_midflight(
+        _uid: Any,
+        _listings: list[Any],
+        _tracker: Any,
+        _log: Any,
+    ) -> None:
+        async with maker() as s:
+            row = await s.get(DiscoveryAttempt, a2_id)
+            assert row is not None
+            row.phase = AttemptPhase.FAILED.value
+            row.outcome_reason = "Reclaimed after lease expiry."
+            row.finished_at = datetime.now(UTC)
+            await s.commit()
+
+    done2 = await execute_attempt(
+        maker,
+        a2_id,
+        adapter_loader=lambda _u: [_FastAdapter()],
+        posting_saver=lambda _s, jobs: asyncio.sleep(0, result=len(jobs)),
+        post_ingest_hook=_hook_reclaimed_midflight,
+    )
+    assert done2 is not None
+    assert done2.phase == AttemptPhase.FAILED.value
+    assert done2.outcome_reason == "Reclaimed after lease expiry."
