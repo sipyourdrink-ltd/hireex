@@ -92,18 +92,67 @@ _SessionStop = Literal[
 ]
 
 
-# excluded-pending-rewrite: the extraction cascade (core.agents.extraction)
-# is removed. This placeholder keeps the coordinator constructible; any
-# extraction call raises until a rewrite.
-class ExtractionCascade:
-    """Placeholder for the removed extraction cascade."""
 
-    async def extract(self, *_args: Any, **_kwargs: Any) -> Any:
-        """Raise: extraction is excluded pending a rewrite."""
-        raise NotImplementedError(
-            "excluded-pending-rewrite: extraction cascade removed"
+class PostingTextStructurer:
+    """Clean-room replacement for the removed extraction placeholder.
+
+    Delegates raw posting text structuring to :mod:`core.posting_fields`
+    using only the user's configured model (local or own key).
+    """
+
+    def __init__(self, user_id: str | None = None) -> None:
+        self._user_id = user_id
+
+    async def extract(self, posting_text: str, *_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        """Structure raw posting text using the user's chosen model, if configured."""
+        from core.posting_fields.model_client import (
+            SYSTEM_PROMPT,
+            ModelCallRequest,
+            invoke_user_model,
+            resolve_user_model_selection,
+        )
+        from core.posting_fields.service import (
+            NO_MODEL_EXPLANATION,
+            validate_and_ground_extraction,
         )
 
+        if not self._user_id:
+            return {
+                "status": "no_model",
+                "message": NO_MODEL_EXPLANATION,
+                "fields": {},
+                "evidence": {},
+            }
+        selection = resolve_user_model_selection(self._user_id)
+        if not selection.is_configured:
+            return {
+                "status": "no_model",
+                "message": NO_MODEL_EXPLANATION,
+                "fields": {},
+                "evidence": {},
+            }
+        req = ModelCallRequest(
+            model=selection.model,
+            system_prompt=SYSTEM_PROMPT,
+            posting_text=posting_text,
+        )
+        resp = await invoke_user_model(selection, req)
+        fields, evidence = validate_and_ground_extraction(
+            resp.fields,
+            resp.evidence,
+            posting_text,
+        )
+        return {
+            "status": "structured",
+            "fields": fields,
+            "evidence": evidence,
+            "tokens_used": resp.tokens_used,
+            "model_used": resp.model_used,
+        }
+
+
+# Backwards-compatible alias for callers expecting the old class name.
+ExtractionCascade = PostingTextStructurer
 
 class AgentDisabledError(RuntimeError):
     """Raised when ``[agent].enabled = false`` and a ``run_*`` is requested."""
@@ -197,7 +246,7 @@ class Coordinator:
         self._pause_event.set()
         self._log = structlog.get_logger("agent.coordinator")
         self._boot_plan: BootPlan | None = None
-        self._cascade = ExtractionCascade()
+        self._cascade = PostingTextStructurer(user_id=self.user_id)
         self._classify_probe = ClassifySignalProbe()
         self._relevance_probe = RelevanceGateProbe()
         self._boot_probe = BootDecompositionProbe()
@@ -408,28 +457,25 @@ class Coordinator:
     async def _emit_tavily_boot_probe(self) -> None:
         """Write a single ``tavily.ready`` or ``tavily.unavailable`` row.
 
-        Resolves the owning user's own key through
-        :meth:`AgentTools.resolve_tavily_key_with_source`; there is no
-        installation-wide key, so a coordinator without a user, or a user
-        without a key, records ``tavily.unavailable`` with a plain
-        message. No live HTTP call is made — the audit row is a
-        key-resolution ground truth, not an upstream-liveness check.
+        Resolves the key through :meth:`AgentTools.resolve_tavily_key_with_source`
+        so the audit row records *which* source (``settings`` / ``env`` /
+        ``pydantic``) surfaced the key — the one piece of information the
+        user needs to diagnose "I saved a key but the agent says it is
+        unavailable" without grepping their .env + user_settings.json by
+        hand. No live HTTP call is made — the audit row is a key-resolution
+        ground truth, not an upstream-liveness check.
         """
         try:
-            resolved = self.config.tools.resolve_tavily_key_with_source(
-                self.user_id,
-            )
+            resolved = self.config.tools.resolve_tavily_key_with_source()
         except Exception:
             # A settings-store crash must not abort boot; treat it as
             # "no key" and move on. The structlog mirror is written
             # inside ``resolve_tavily_key_with_source`` callers.
             resolved = None
         if resolved is None:
-            from core.agents.config import TAVILY_NO_USER_KEY_MESSAGE
-
             await self._audit_safe(
                 event="tavily.unavailable",
-                ref_ids={"reason": "no_key", "detail": TAVILY_NO_USER_KEY_MESSAGE},
+                ref_ids={"reason": "no_key"},
             )
             return
         key, source = resolved
