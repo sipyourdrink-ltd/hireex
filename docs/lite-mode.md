@@ -1,0 +1,147 @@
+# Lite mode: one container, no external services
+
+Lite mode runs HireEx for one person on their own machine: one image, one
+`docker run`, no account, no key, no external service. PostgreSQL (with
+pgvector) and Redis run inside the container on `127.0.0.1`; all state lives
+in a named Docker volume.
+
+## Quickstart
+
+1. `git clone https://github.com/sipyourdrink-ltd/hireex-oss && cd hireex-oss`
+2. `docker build -t hireex .`
+3. `docker run -d --name hireex -p 127.0.0.1:8080:8080 --add-host=host.docker.internal:host-gateway -v hireex-data:/data hireex`
+
+When the log (`docker logs hireex`) shows `Open http://localhost:8080`, open
+that address. Measured on a laptop: 5–6 seconds from `docker run` to that
+line on a fresh volume. `GET /setup/status` reports what the first run still
+needs (an LLM mode, job sources). No env file is needed: keys are entered in
+settings, the database password is generated on first start.
+
+`docker compose -f compose.lite.yml up -d` does the same with Compose.
+
+To use another port, set it on both sides, e.g.
+`-e HIREEX_PORT=9090 -p 127.0.0.1:9090:9090`; the log line follows
+`HIREEX_PORT`.
+
+## Single local user
+
+There is no login in lite mode. Every request runs as one local user
+(`owner@localhost`, created on first use, admin of its own instance). This is
+safe only while the port is published on loopback (`-p 127.0.0.1:...`), as
+in the commands above. Do not publish a lite container on a public address;
+use the multi-user deployment (external PostgreSQL, Redis and GoTrue) for
+that.
+
+## Local models (Ollama)
+
+Choose an LLM mode in settings:
+
+| Mode | Calls go to | Key |
+|---|---|---|
+| `local` | your Ollama server (`<base_url>/v1`, OpenAI-compatible) | none |
+| `own_key` | OpenRouter, on your own key | yours, write-only |
+| `none` | nowhere; AI features are off | — |
+
+In `local` mode no call goes to any other provider. The default address is
+`http://localhost:11434`; the image sets `HIREEX_LOCAL_LLM_BASE_URL` to
+`http://host.docker.internal:11434`, so the container reaches Ollama on the
+host (this needs `--add-host=host.docker.internal:host-gateway`, or the
+`extra_hosts` entry in `compose.lite.yml`). Ollama must listen on an address
+the container can reach (for example `OLLAMA_HOST=0.0.0.0`).
+
+API:
+
+```
+GET  /settings/llm
+     -> {"mode": "local"|"own_key"|"none",
+         "local": {"base_url": str, "model": str|null},
+         "own_key": {"key_set": bool}}
+PUT  /settings/llm
+     <- {"mode": ..., "local": {"base_url": str?, "model": str?},
+         "own_key": {"key": str?}}          # key is write-only, never returned
+GET  /settings/llm/local/models?base_url=http://localhost:11434
+     -> {"models": [str]}                    # 422 bad URL, 502 unreachable
+POST /settings/llm/local/test   <- {"base_url": str, "model": str}
+     -> {"ok": bool, "message": str}
+GET  /settings/keys
+     -> {"openrouter": {"key_set", "enabled", "used_for", "notice"},
+         "tavily":     {"key_set", "enabled", "used_for", "notice"}}
+PUT  /settings/keys/{openrouter|tavily}   <- {"key": str}   # "" removes it
+GET  /setup/status
+     -> {"first_run": bool, "auth_mode": str,
+         "llm": {"mode": str, "configured": bool},
+         "sources_enabled": [str], "steps": [...]}
+```
+
+The two `/local` endpoints fetch a URL you supply. They accept only
+`http`/`https` without credentials, query or fragment, never follow
+redirects, do not use proxy settings from the environment, and time out
+within seconds (60 s for the test generation). In lite and self-hosted mode
+they are expected to reach your own machine.
+
+## Keys
+
+Every keyed service runs only on a key you enter in settings, as an opt-in:
+OpenRouter (own-key mode) and Tavily (web search). Nothing ships with a key,
+and there is no installation-wide key: without your key the feature is off
+and the API says so (`llm_key_missing`, `key_set: false`). Tavily shows a
+notice before you enable it: search queries are sent to Tavily and may be
+used to train its models.
+
+## Job discovery
+
+Discovery uses the public job-board sources listed in
+[ingestion.md](ingestion.md). It runs inside the container — no worker
+container and no queue:
+
+- on demand: `POST /procs/ingest/action` with `{"action": "start"}`;
+- on a schedule: set `auto_pipeline` in settings (or `HIREEX_AUTO_PIPELINE=true`);
+  the API's supervisor then starts the ingest command every 30 minutes.
+
+Both are off at startup, so starting the container makes no outbound
+connection.
+
+## Why embedded PostgreSQL and not SQLite
+
+The code cannot run on SQLite without a rewrite:
+
+- `pgvector` columns and an HNSW index (semantic dedup);
+- row-level security policies, driven by `set_config` session variables, on
+  every user-scoped table;
+- `JSONB` columns with GIN indexes, `INET` and `CITEXT` types;
+- `pg_try_advisory_lock` leader election in the supervisor;
+- raw SQL with `ON CONFLICT`, `CAST(... AS jsonb)` and other
+  PostgreSQL-only syntax in about 80 migrations.
+
+So the image carries PostgreSQL 17 with pgvector from the Debian archive and
+runs it on `127.0.0.1` only. The superuser password is random per volume
+(`/data/secrets/db_password`, mode 600).
+
+## Redis
+
+Redis is embedded, not replaced: about twenty modules use it for caches,
+rate limits, daily caps and single-flight locks. The code already fails open
+without Redis, but that would silently drop the rate limits and locks. The
+embedded `redis-server` listens on `127.0.0.1` only and keeps nothing on
+disk (cache data only). Set `REDIS_URL` to use an external Redis instead.
+
+## Data, upgrades and backups
+
+`/data` (the named volume) holds the database (`postgres/`), per-user files
+(`users/`), run state (`state/`) and generated secrets (`secrets/`). An
+upgrade is a new image on the same volume: the entrypoint runs the
+migrations on every start. Back up the volume while the container is
+stopped.
+
+## Using external services
+
+Set `HIREEX_DATABASE__URL` (and `REDIS_URL`) and the same image starts no
+embedded service and does not enable the single local user.
+
+## Smoke test
+
+`scripts/lite_smoke.sh [image]` checks the points above against a built
+image: one `docker run`, the `Open http://localhost:<port>` line, time to
+ready, `/` and `/setup/status`, a setting surviving stop/start and an image
+upgrade on the same volume, no outbound connection at startup, and one
+offline discovery run that attempts only job-board hosts.

@@ -103,7 +103,7 @@ services:
       GOTRUE_SITE_URL: ${HIREEX_PUBLIC_ORIGIN:-http://localhost:3000}
       GOTRUE_URI_ALLOW_LIST: ${HIREEX_PUBLIC_ORIGIN:-http://localhost:3000},http://localhost:3000
       GOTRUE_DISABLE_SIGNUP: "false"
-      GOTRUE_JWT_SECRET: ${GOTRUE_JWT_SECRET:-change-me-32+-bytes-of-base64}
+      GOTRUE_JWT_SECRET: ${GOTRUE_JWT_SECRET:?GOTRUE_JWT_SECRET is required}
       # MT-933: bump the GoTrue access-token TTL from 1h → 24h. This stack
       # uses the JWT itself as the session vehicle (HttpOnly cookie set by
       # ``api/routes/auth.py::callback_post`` whose ``Max-Age`` is derived
@@ -146,14 +146,14 @@ services:
     container_name: hireex-api
     build:
       context: .
-      dockerfile: Dockerfile.api
+      dockerfile: Dockerfile
     env_file:
       - path: .env
         required: false
     environment:
       # Container-side overrides: point at service DNS, not 127.0.0.1.
       # MT-26: use app_user_login so RLS is enforced in dev too.
-      HIREEX_DATABASE__URL: postgresql+asyncpg://app_user_login:${APP_USER_LOGIN_PASSWORD:-app_user_login_dev}@db:5432/${POSTGRES_DB:-postgres}
+      HIREEX_DATABASE__URL: postgresql+asyncpg://app_user_login:${APP_USER_LOGIN_PASSWORD:?APP_USER_LOGIN_PASSWORD is required}@db:5432/${POSTGRES_DB:-postgres}
       # MT-594 — pin the cache to DB-0 explicitly (dev-prod parity).
       # The RQ queue lives on DB-3 (HIREEX_REDIS__RQ_DB below) and that
       # split is documented in core/cache/redis_helper.py.
@@ -162,7 +162,7 @@ services:
       # MT-02 — auth wiring. ``HIREEX_AUTH__JWT_SECRET`` MUST match the
       # GoTrue container's ``GOTRUE_JWT_SECRET`` (HS256 verification).
       HIREEX_AUTH__GOTRUE_URL: http://auth:9999
-      HIREEX_AUTH__JWT_SECRET: ${GOTRUE_JWT_SECRET:-change-me-32+-bytes-of-base64}
+      HIREEX_AUTH__JWT_SECRET: ${GOTRUE_JWT_SECRET:?GOTRUE_JWT_SECRET is required}
       HIREEX_AUTH__COOKIE_NAME: ${HIREEX_AUTH__COOKIE_NAME:-hireex-session}
       HIREEX_AUTH__COOKIE_DOMAIN: ${HIREEX_AUTH__COOKIE_DOMAIN:-}
       HIREEX_AUTH__COOKIE_SECURE: ${HIREEX_AUTH__COOKIE_SECURE:-true}
@@ -195,22 +195,22 @@ services:
   #   container_name: hireex-api-worker
   #   build:
   #     context: .
-  #     dockerfile: Dockerfile.api
+  #     dockerfile: Dockerfile
   #   command: ["python", "-m", "core.runners.run_worker"]
   #   env_file:
   #     - path: .env
   #       required: false
   #   environment:
   #     # MT-26: worker uses the same RLS-aware role as the API.
-  #     HIREEX_DATABASE__URL: postgresql+asyncpg://app_user_login:${APP_USER_LOGIN_PASSWORD:-app_user_login_dev}@db:5432/${POSTGRES_DB:-postgres}
-  #     DATABASE_URL: postgresql://app_user_login:${APP_USER_LOGIN_PASSWORD:-app_user_login_dev}@db:5432/${POSTGRES_DB:-postgres}
+  #     HIREEX_DATABASE__URL: postgresql+asyncpg://app_user_login:${APP_USER_LOGIN_PASSWORD:?APP_USER_LOGIN_PASSWORD is required}@db:5432/${POSTGRES_DB:-postgres}
+  #     DATABASE_URL: postgresql://app_user_login:${APP_USER_LOGIN_PASSWORD:?APP_USER_LOGIN_PASSWORD is required}@db:5432/${POSTGRES_DB:-postgres}
   #     # MT-594 — pin the cache to DB-0 explicitly (dev-prod parity).
   #     # The RQ queue lives on DB-3 (HIREEX_REDIS__RQ_DB below) and that
   #     # split is documented in core/cache/redis_helper.py.
   #     REDIS_URL: redis://redis:6379/0
   #     HIREEX_REDIS__RQ_DB: "3"
   #     HIREEX_AGENT__MAX_RUN_SECONDS: "14400"
-  #     HIREEX_AUTH__JWT_SECRET: ${GOTRUE_JWT_SECRET:-change-me-32+-bytes-of-base64}
+  #     HIREEX_AUTH__JWT_SECRET: ${GOTRUE_JWT_SECRET:?GOTRUE_JWT_SECRET is required}
   #   depends_on:
   #     db:
   #       condition: service_healthy

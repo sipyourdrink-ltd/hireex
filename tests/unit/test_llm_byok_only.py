@@ -64,9 +64,11 @@ async def test_require_user_llm_key() -> None:
     """The route-level pre-check raises without a stored key, passes with one."""
     from core.settings_store import require_user_llm_key
 
-    def _session(value: Any) -> Any:
+    def _session(
+        value: Any, backend: str | None = None, model: str | None = None
+    ) -> Any:
         result = MagicMock()
-        result.first.return_value = None if value is None else (value,)
+        result.first.return_value = None if value is None else (value, backend, model)
         session = MagicMock()
         session.execute = AsyncMock(return_value=result)
         return session
@@ -76,6 +78,13 @@ async def test_require_user_llm_key() -> None:
     with pytest.raises(UserApiKeyMissingError):
         await require_user_llm_key(_session("   "), uuid4())
     await require_user_llm_key(_session("sk-or-user-own"), uuid4())
+    # Local models need no key, but a chosen model.
+    await require_user_llm_key(_session("", "ollama", "llama3.2"), uuid4())
+    with pytest.raises(UserApiKeyMissingError):
+        await require_user_llm_key(_session("", "ollama", None), uuid4())
+    # Mode "none" switches AI features off even with a stored key.
+    with pytest.raises(UserApiKeyMissingError):
+        await require_user_llm_key(_session("sk-or-user-own", "none"), uuid4())
 
 
 @pytest.mark.asyncio

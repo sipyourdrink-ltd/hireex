@@ -37,13 +37,15 @@ _DEFAULTS: dict[str, Any] = {
     "prefilter_model": None,
     "openrouter_api_key": None,
     "tavily_api_key": None,
+    # Local models (Ollama). ``backend = "ollama"`` selects them; see
+    # ``core.llm.local``. ``None`` base URL = the install's default.
+    "llm_local_base_url": None,
+    "llm_local_model": None,
     "source_enabled": {
         "greenhouse": True,
         "lever": True,
         "ashby": True,
-        "workable": False,
         "remoteok": True,
-        "wwr": True,
     },
     "dedup_cosine_threshold": None,
     "dedup_similar_threshold": None,
@@ -64,6 +66,8 @@ _DB_COLUMNS = (
     "dedup_similar_threshold",
     "openrouter_api_key",
     "tavily_api_key",
+    "llm_local_base_url",
+    "llm_local_model",
 )
 
 
@@ -132,7 +136,8 @@ def load_user_settings(user_id: UUID | None = None) -> dict[str, Any]:
                         "       model_default, model_fallback, base_url, "
                         "       prefilter_model, source_enabled, "
                         "       dedup_cosine_threshold, dedup_similar_threshold, "
-                        "       openrouter_api_key, tavily_api_key "
+                        "       openrouter_api_key, tavily_api_key, "
+                        "       llm_local_base_url, llm_local_model "
                         "  FROM user_settings "
                         " WHERE user_id = :uid",
                     ).bindparams(uid=resolved),
@@ -171,7 +176,8 @@ def save_user_settings(user_id: UUID, data: dict[str, Any]) -> None:
         source_enabled = json.dumps(source_enabled)
 
     # MT-146: bind ``skipped_onboarding`` as None when the caller did not
-    # explicitly include it. Combined with the COALESCE-everywhere SET
+    # explicitly include it. A first save inserts FALSE (the column is NOT
+    # NULL); an update keeps the stored value. Combined with the COALESCE-everywhere SET
     # list below, an absent key preserves the prior value; ``True`` /
     # ``False`` only flow through when the caller meant it. The previous
     # ``bool(data.get("skipped_onboarding", False))`` swallowed every
@@ -194,6 +200,8 @@ def save_user_settings(user_id: UUID, data: dict[str, Any]) -> None:
         "dedup_similar_threshold": data.get("dedup_similar_threshold"),
         "openrouter_api_key": data.get("openrouter_api_key"),
         "tavily_api_key": data.get("tavily_api_key"),
+        "llm_local_base_url": data.get("llm_local_base_url"),
+        "llm_local_model": data.get("llm_local_model"),
     }
 
     async def _save() -> None:
@@ -206,18 +214,21 @@ def save_user_settings(user_id: UUID, data: dict[str, Any]) -> None:
                         model_default, model_fallback, base_url, prefilter_model,
                         source_enabled, dedup_cosine_threshold,
                         dedup_similar_threshold, openrouter_api_key,
-                        tavily_api_key, updated_at
+                        tavily_api_key, llm_local_base_url, llm_local_model,
+                        updated_at
                     ) VALUES (
-                        :user_id, :archetype, :skipped_onboarding, :backend,
+                        :user_id, :archetype, COALESCE(:skipped_onboarding, FALSE),
+                        :backend,
                         :model_default, :model_fallback, :base_url, :prefilter_model,
                         CAST(:source_enabled AS jsonb), :dedup_cosine_threshold,
                         :dedup_similar_threshold, :openrouter_api_key,
-                        :tavily_api_key, now()
+                        :tavily_api_key, :llm_local_base_url, :llm_local_model,
+                        now()
                     )
                     ON CONFLICT (user_id) DO UPDATE SET
                         archetype               = COALESCE(EXCLUDED.archetype,
                                                            user_settings.archetype),
-                        skipped_onboarding      = COALESCE(EXCLUDED.skipped_onboarding,
+                        skipped_onboarding      = COALESCE(:skipped_onboarding,
                                                            user_settings.skipped_onboarding),
                         backend                 = COALESCE(EXCLUDED.backend,
                                                            user_settings.backend),
@@ -239,6 +250,10 @@ def save_user_settings(user_id: UUID, data: dict[str, Any]) -> None:
                                                            user_settings.openrouter_api_key),
                         tavily_api_key          = COALESCE(EXCLUDED.tavily_api_key,
                                                            user_settings.tavily_api_key),
+                        llm_local_base_url      = COALESCE(EXCLUDED.llm_local_base_url,
+                                                           user_settings.llm_local_base_url),
+                        llm_local_model         = COALESCE(EXCLUDED.llm_local_model,
+                                                           user_settings.llm_local_model),
                         updated_at              = now()
                     """,
                 ),
@@ -249,10 +264,11 @@ def save_user_settings(user_id: UUID, data: dict[str, Any]) -> None:
 
 
 async def require_user_llm_key(session: Any, user_id: UUID | str) -> None:
-    """Raise :class:`UserApiKeyMissingError` unless the user stored a provider key.
+    """Raise :class:`UserApiKeyMissingError` unless the user has a model provider.
 
-    LLM features run on the caller's own OpenRouter key only. Routes call
-    this before queueing background LLM work so the client gets an
+    LLM features run on the caller's own OpenRouter key or on the caller's
+    own local model (``backend = "ollama"`` with a model chosen). Routes
+    call this before queueing background LLM work so the client gets an
     immediate, actionable error instead of a silent background failure.
 
     Args:
@@ -260,18 +276,28 @@ async def require_user_llm_key(session: Any, user_id: UUID | str) -> None:
         user_id: ``users.id`` of the caller.
 
     Raises:
-        UserApiKeyMissingError: No non-empty ``user_settings.openrouter_api_key``.
+        UserApiKeyMissingError: AI features are off for this user (no key,
+            mode ``none``, or local mode without a chosen model).
     """
     from core.llm.errors import UserApiKeyMissingError
+    from core.llm.local import MODE_LOCAL, MODE_OWN_KEY, llm_mode
 
     row = (
         await session.execute(
             text(
-                "SELECT openrouter_api_key FROM user_settings WHERE user_id = :uid",
+                "SELECT openrouter_api_key, backend, llm_local_model "
+                "  FROM user_settings WHERE user_id = :uid",
             ).bindparams(uid=user_id if isinstance(user_id, UUID) else UUID(str(user_id))),
         )
     ).first()
-    if row is None or not (row[0] or "").strip():
+    if row is None:
+        raise UserApiKeyMissingError(user_id)
+    mode = llm_mode({"openrouter_api_key": row[0], "backend": row[1]})
+    if mode == MODE_LOCAL:
+        if not (row[2] or "").strip():
+            raise UserApiKeyMissingError(user_id, local_model_missing=True)
+        return
+    if mode != MODE_OWN_KEY:
         raise UserApiKeyMissingError(user_id)
 
 

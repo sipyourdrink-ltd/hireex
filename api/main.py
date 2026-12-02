@@ -50,6 +50,8 @@ from api.routes import (
     rescore,
     score,
     settings,
+    settings_llm,
+    setup,
     stats,
     triage,
     unsubscribe,
@@ -393,7 +395,7 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=_cors_origins(),
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=[
             "Authorization",
             "Content-Type",
@@ -443,6 +445,8 @@ def create_app() -> FastAPI:
     auth_dep = [Depends(get_current_user)]
     app.include_router(jobs.router, dependencies=auth_dep)
     app.include_router(settings.router, dependencies=auth_dep)
+    app.include_router(settings_llm.router, dependencies=auth_dep)
+    app.include_router(setup.router, dependencies=auth_dep)
     app.include_router(prompts.router, dependencies=auth_dep)
     app.include_router(rescore.router, dependencies=auth_dep)
     app.include_router(score.router, dependencies=auth_dep)
@@ -466,6 +470,9 @@ def create_app() -> FastAPI:
         build_admin_router(),
         dependencies=[Depends(require_admin)],
     )
+    # ``/``: the bundled web build when present, else a pointer to
+    # ``/setup/status``. Last, so every API path keeps priority.
+    setup.mount_root(app)
     return app
 
 

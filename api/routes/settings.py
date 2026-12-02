@@ -152,10 +152,18 @@ ProfileFormat = Literal["toml", "yaml", "json"]
 # ---------------------------------------------------------------------------
 
 
+_WRITE_ONLY_KEYS: Final[tuple[str, ...]] = ("openrouter_api_key", "tavily_api_key")
+
+
+def _public_settings(data: dict[str, Any]) -> SettingsPayload:
+    """Build the response payload with every key redacted (write-only)."""
+    return SettingsPayload(**{**data, **dict.fromkeys(_WRITE_ONLY_KEYS)})
+
+
 @router.get("/settings", response_model=SettingsPayload)
 async def read_settings(current_user: CurrentUser) -> SettingsPayload:
-    """Return the current user settings, defaults-merged."""
-    return SettingsPayload(**load_user_settings(current_user.id))
+    """Return the current user settings, defaults-merged, keys redacted."""
+    return _public_settings(load_user_settings(current_user.id))
 
 
 @router.post("/settings", response_model=SettingsPayload)
@@ -166,11 +174,11 @@ async def write_settings(
     """Persist the submitted settings and echo the merged result.
 
     A pasted OpenRouter key (bring-your-own-key) is accepted on every
-    plan; runtime calls then use it as the bearer.
+    plan; runtime calls then use it as the bearer. Keys are never echoed.
     """
     data = payload.model_dump()
     save_user_settings(current_user.id, data)
-    return SettingsPayload(**load_user_settings(current_user.id))
+    return _public_settings(load_user_settings(current_user.id))
 
 
 # ---------------------------------------------------------------------------

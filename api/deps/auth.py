@@ -169,6 +169,8 @@ async def get_current_user(
         HTTPException: 401 on missing / invalid / email-less / revoked
             token.
     """
+    if settings.auth.local_single_user:
+        return await _local_single_user(session, settings)
     # MT-188: prefer the prefixed name when present (host-only deploy);
     # fall back to the legacy name during the rollout window so
     # in-flight sessions don't get bounced.
@@ -414,6 +416,27 @@ async def get_current_user(
     # blank the vars mid-request. ``get_db``'s finally-block clears
     # them before the connection returns to the pool so a fresh
     # checkout never inherits the previous user's identity.
+    await set_session_user(session, user.id, is_admin=bool(user.is_admin))
+    return user
+
+
+async def _local_single_user(session: AsyncSession, settings: Settings) -> User:
+    """Resolve the one local user of a lite install (no token, no auth service).
+
+    The row is created on first use and is the admin of its own instance.
+    The RLS context is stamped exactly as for a token-authenticated user.
+    """
+    email = settings.auth.local_user_email.strip().lower()
+    user = (
+        await session.execute(select(User).where(User.email == email))
+    ).scalar_one_or_none()
+    if user is None:
+        user = User(email=email, display_name="Owner", is_admin=True)
+        session.add(user)
+        await session.flush()
+    user.last_active_at = datetime.now(UTC)
+    await session.commit()
+    await session.refresh(user)
     await set_session_user(session, user.id, is_admin=bool(user.is_admin))
     return user
 

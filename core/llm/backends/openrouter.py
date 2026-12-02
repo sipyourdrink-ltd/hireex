@@ -1,7 +1,10 @@
-"""OpenRouter scoring backend.
+"""OpenRouter scoring backend (also serves local Ollama models).
 
-Direct ``httpx`` client against OpenRouter's OpenAI-compatible
-``/chat/completions`` endpoint. One retry layer (tenacity); provider
+Direct ``httpx`` client against an OpenAI-compatible
+``/chat/completions`` endpoint: OpenRouter on the user's own key, or the
+user's own Ollama server when their LLM mode is ``local`` (see
+:mod:`core.llm.local`). In local mode every call — every tier, every
+override — goes to the local server with no key. One retry layer (tenacity); provider
 fallback is handled by OpenRouter itself. Model-level fallback
 (default -> secondary) kicks in on 5xx, transport errors, or pydantic
 validation failures.
@@ -38,6 +41,7 @@ from tenacity import (
 
 from core.config import Settings
 from core.llm.errors import UserApiKeyMissingError  # noqa: F401  # re-exported
+from core.llm.local import MODE_LOCAL, MODE_NONE, llm_mode, openai_base
 from core.settings_store import load_user_settings
 
 log = logging.getLogger(__name__)
@@ -290,6 +294,7 @@ class OpenRouterBackend:
         self._bearer_cached_at: float = 0.0
         # "master" | "byok" | "none" (user-scoped, no key on file)
         self._bearer_kind_cached: str = "master"
+        self._injected_client = client
         s = settings.openrouter
 
         # MT-90: prefer the actor's user_settings row (MT-50). Zero-arg
@@ -314,6 +319,17 @@ class OpenRouterBackend:
             log.warning("user_settings load failed (%s)", exc)
             settings_lookup_failed = True
             user = {}
+
+        # Local mode: the user's own Ollama server, no key, no other host.
+        # Constructor overrides (base URL, models, chain) are ignored so a
+        # caller cannot route a local-mode user's call elsewhere.
+        self._local = user_id is not None and llm_mode(user) == MODE_LOCAL
+        if self._local:
+            self._init_local(user, user_id)
+            return
+        if user_id is not None and (user.get("backend") or "").strip() == MODE_NONE:
+            # The user switched AI features off; a stored key stays unused.
+            raise UserApiKeyMissingError(user_id)
 
         # Bring-your-own-key: the key the user pasted into
         # ``user_settings.openrouter_api_key`` is the bearer for every call
@@ -383,6 +399,41 @@ class OpenRouterBackend:
         else:
             configured = tuple(getattr(settings.agent.llm, "fallback_chain", ()))
             self._chain = configured or (self._default, self._fallback)
+
+    def _init_local(self, user: dict[str, Any], user_id: Any) -> None:
+        """Configure the backend for the user's local Ollama server.
+
+        Raises:
+            UserApiKeyMissingError: local mode is selected but no model is
+                chosen yet (the feature is off until the user picks one).
+        """
+        model = (user.get("llm_local_model") or "").strip()
+        if not model:
+            raise UserApiKeyMissingError(user_id, local_model_missing=True)
+        self._base = openai_base(user.get("llm_local_base_url"))
+        self._default = model
+        self._fallback = model
+        self._chain = (model,)
+        self._bearer_kind_cached = "local"
+        log.info("OpenRouterBackend configured for local model %s at %s", model, self._base)
+        if self._injected_client is not None:
+            self._client = self._injected_client
+            return
+        # Local generation can be slow on a laptop; the user's own server is
+        # reached directly (no proxy from the environment, no redirects).
+        self._client = httpx.AsyncClient(
+            timeout=httpx.Timeout(300.0, connect=5.0),
+            headers={"Content-Type": "application/json"},
+            follow_redirects=False,
+            trust_env=False,
+        )
+
+    def _tiers(self, chain: Sequence[str] | None) -> tuple[str, ...]:
+        """Return the model tiers for one call; local mode has exactly one."""
+        if self._local:
+            return self._chain
+        tiers: tuple[str, ...] = tuple(chain) if chain is not None else self._chain
+        return tiers or (self._default, self._fallback)
 
     async def _resolve_bearer(self) -> str:
         """Return the bearer token for the next wire call (MT-898).
@@ -458,6 +509,9 @@ class OpenRouterBackend:
         Thin shim over :meth:`_resolve_bearer` so the two hot paths
         (``_call`` JSON + ``_call_text``) share one wire format.
         """
+        if self._local:
+            # Ollama needs no key; nothing is sent.
+            return {}
         return {"Authorization": f"Bearer {await self._resolve_bearer()}"}
 
     async def complete(self, *, prompt: str, response_model: type[M]) -> M:
@@ -526,9 +580,7 @@ class OpenRouterBackend:
             AllTiersExhausted: Every tier exhausted its 2-attempt budget
                 or failed validation.
         """
-        tiers: tuple[str, ...] = tuple(chain) if chain is not None else self._chain
-        if not tiers:
-            tiers = (self._default, self._fallback)
+        tiers = self._tiers(chain)
 
         attempts: list[tuple[int, str, BaseException]] = []
         for tier_index, model in enumerate(tiers):
@@ -707,10 +759,7 @@ class OpenRouterBackend:
         Raises:
             AllTiersExhausted: every tier exhausted its 2-attempt budget.
         """
-        tiers: tuple[str, ...] = tuple(chain) if chain is not None else self._chain
-        if not tiers:
-            # Legacy back-compat: mirror the 2-tier ``complete()`` chain.
-            tiers = (self._default, self._fallback)
+        tiers = self._tiers(chain)
 
         attempts: list[tuple[int, str, BaseException]] = []
         for tier_index, model in enumerate(tiers):

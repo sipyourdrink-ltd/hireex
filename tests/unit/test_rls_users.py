@@ -79,7 +79,9 @@ def test_migration_grants_runtime_role(migration_text: str) -> None:
 def test_migration_revision_chain_consistent(migration_text: str) -> None:
     """Rev id + down rev correct for the most recent merged head."""
     assert 'revision: str = "2026_05_01_0007"' in migration_text
-    assert 'down_revision: str | None = "2026_05_01_0005"' in migration_text
+    # 2026_05_01_0004/0005 were removed with their features; the chain
+    # now continues from their parent.
+    assert 'down_revision: str | None = "2026_05_01_0003"' in migration_text
 
 
 def test_legacy_rls_policy_lists_unchanged() -> None:

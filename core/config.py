@@ -445,6 +445,14 @@ class AuthSettings(BaseSettings):
     default_user: str = "admin@example.com"
     strict_user_config: bool = False
 
+    # Lite mode: one person on their own machine, no auth service. Every
+    # request runs as ``local_user_email`` (created on first use, admin of
+    # the instance); tokens are not read. Safe only when the port is
+    # published on loopback (``-p 127.0.0.1:...``), as the lite docs say.
+    # Set by the lite entrypoint (``HIREEX_AUTH__LOCAL_SINGLE_USER``).
+    local_single_user: bool = False
+    local_user_email: str = "owner@localhost"
+
     # MT-502 — XFF trust list. ONLY honour ``X-Forwarded-For`` /
     # ``X-Real-IP`` when the connecting peer (`request.client.host`)
     # falls inside one of these CIDRs. An empty list means "do not
