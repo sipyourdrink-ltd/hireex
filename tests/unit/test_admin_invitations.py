@@ -83,9 +83,12 @@ def test_migration_revision_chain_is_correct(migration_text: str) -> None:
 def test_migration_seeds_no_admin_users(migration_text: str) -> None:
     """No admin account is seeded: admins come only from the env allow-list."""
     assert "INSERT INTO users" not in migration_text
-    assert "@" not in migration_text.split("def upgrade()")[1].split(
-        "def downgrade()",
-    )[0]
+    assert (
+        "@"
+        not in migration_text.split("def upgrade()")[1].split(
+            "def downgrade()",
+        )[0]
+    )
 
 
 def test_migration_no_destructive_ops_in_upgrade(migration_text: str) -> None:

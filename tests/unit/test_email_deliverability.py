@@ -200,12 +200,18 @@ def test_branded_footer_support_line_is_optional() -> None:
     from core.admin.email_client import render_branded_email
 
     bare = render_branded_email(
-        eyebrow="e", headline="h", body="b", support_address="",
+        eyebrow="e",
+        headline="h",
+        body="b",
+        support_address="",
     )
     assert "Questions?" not in bare
     assert "mailto:" not in bare
     with_support = render_branded_email(
-        eyebrow="e", headline="h", body="b", support_address="help@example.com",
+        eyebrow="e",
+        headline="h",
+        body="b",
+        support_address="help@example.com",
     )
     assert 'href="mailto:help@example.com"' in with_support
 

@@ -151,7 +151,6 @@ def upgrade() -> None:
     )
 
 
-
 def downgrade() -> None:
     """Tear down the new artefacts; corpus rows untouched."""
     op.execute("DROP INDEX IF EXISTS idx_admin_audit_actor_created")

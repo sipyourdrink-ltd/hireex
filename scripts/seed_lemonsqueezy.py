@@ -335,7 +335,9 @@ async def main() -> int:
         return 2
     for key in skipped:
         logger.info(
-            "skip %s — %s is not set", key, _price_env_name(key),
+            "skip %s — %s is not set",
+            key,
+            _price_env_name(key),
         )
     if not specs:
         logger.error(

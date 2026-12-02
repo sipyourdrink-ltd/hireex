@@ -28,6 +28,7 @@ MIGRATION_PATH = (
     / "2026_04_25_0002_users_and_sessions.py"
 )
 
+
 @pytest.fixture(scope="module")
 def migration_text() -> str:
     return MIGRATION_PATH.read_text(encoding="utf-8")

@@ -127,7 +127,6 @@ def upgrade() -> None:
     )
 
 
-
 def downgrade() -> None:
     """Drop the two new tables in FK-safe order; leave citext in place."""
     op.drop_index("ix_user_sessions_user_id", table_name="user_sessions")

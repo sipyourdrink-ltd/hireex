@@ -74,7 +74,8 @@ def _ls_config_jsonb() -> dict[str, Any]:
     config: dict[str, Any] = {
         "api_key": os.environ.get("LEMONSQUEEZY_API_KEY", "").strip(),
         "webhook_secret": os.environ.get(
-            "LEMONSQUEEZY_WEBHOOK_SECRET", "",
+            "LEMONSQUEEZY_WEBHOOK_SECRET",
+            "",
         ).strip(),
         "store_id": os.environ.get("LEMONSQUEEZY_STORE_ID", "").strip(),
         "api_base": os.environ.get(
@@ -109,9 +110,7 @@ def upgrade() -> None:
             else sa.String(length=36),
             primary_key=True,
             server_default=(
-                sa.text("gen_random_uuid()")
-                if dialect == "postgresql"
-                else None
+                sa.text("gen_random_uuid()") if dialect == "postgresql" else None
             ),
             nullable=False,
         ),
@@ -125,9 +124,7 @@ def upgrade() -> None:
         ),
         sa.Column(
             "config_jsonb",
-            sa.dialects.postgresql.JSONB
-            if dialect == "postgresql"
-            else sa.Text,
+            sa.dialects.postgresql.JSONB if dialect == "postgresql" else sa.Text,
             nullable=False,
             server_default=sa.text("'{}'::jsonb")
             if dialect == "postgresql"
@@ -179,9 +176,7 @@ def upgrade() -> None:
             else sa.String(length=36),
             primary_key=True,
             server_default=(
-                sa.text("gen_random_uuid()")
-                if dialect == "postgresql"
-                else None
+                sa.text("gen_random_uuid()") if dialect == "postgresql" else None
             ),
             nullable=False,
         ),
