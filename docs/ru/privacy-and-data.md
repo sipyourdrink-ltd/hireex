@@ -113,8 +113,8 @@ RLS-политики гарантируют изоляцию на уровне �
 
 ### Job-board API
 
-- **ATS** — публичные API бордов Greenhouse, Lever, Ashby, Workable.
-- **Remote-фиды** — публичный JSON API Remote OK и RSS We Work Remotely.
+- **ATS** — публичные API бордов Greenhouse, Lever, Ashby.
+- **Remote-фиды** — публичный JSON API Remote OK.
 
 Используются только официальные эндпоинты без авторизации: креды сторонних
 аккаунтов не хранятся и не передаются, браузерной автоматизации нет. Запросы
