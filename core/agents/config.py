@@ -22,7 +22,7 @@ invariant.
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -136,24 +136,44 @@ class AgentScheduler(BaseSettings):
     )
 
 
+#: Shown wherever agent web search is off because the user has no key.
+TAVILY_NO_USER_KEY_MESSAGE = (
+    "Web search is off: add your own Tavily API key in settings. "
+    "Searches run only on your own key, never on a shared one."
+)
+
+
+def user_tavily_key(user_settings: dict[str, Any] | None) -> str | None:
+    """Return the Tavily key stored in one user's settings row, or ``None``.
+
+    The single place that reads the key from a ``user_settings`` row: the
+    agent resolver below and the ``/settings/keys`` view both use it.
+    """
+    key = ((user_settings or {}).get("tavily_api_key") or "").strip()
+    return key or None
+
+
 class AgentTools(BaseSettings):
     """Optional external-tool toggles (§13 — Tavily retrieval).
 
-    Tavily runs only on the key the user stored in their own settings
-    (``user_settings.tavily_api_key``), as an opt-in. There is no
-    installation-wide key and no environment fallback: without a user key
-    the tool is off and callers skip it with ``TavilySkipReason.NO_KEY``.
+    Agent web search runs only on the Tavily key the user stored in
+    their own settings (``user_settings.tavily_api_key``). There is no
+    installation-wide key: ``TAVILY_API_KEY``,
+    ``AGENT_TOOLS_TAVILY_API_KEY`` and a ``tavily_api_key`` entry in
+    ``settings.toml`` are all ignored. Without a user, or for a user
+    with no key, the tool is off (:data:`TAVILY_NO_USER_KEY_MESSAGE`).
 
-    ``tavily_enabled`` is implicitly ``True`` whenever the user's key
-    resolves. Set it to ``False`` explicitly to disable the tool despite a
-    stored key (useful for dry-run tests).
+    ``tavily_enabled`` defaults to ``True`` so a user who pastes a key
+    does not also have to flip a flag. Set it to ``False`` explicitly
+    to disable the tool despite a stored key (useful for dry-run tests).
     """
 
     tavily_enabled: bool = True
-    # T-507: two Tavily call sites (boot_decomp fresh-news + fire_query
-    # augment) are default-off. Both respect ``TickBudget`` + the per-tick
-    # cap below. The explicit env aliases (``AGENT_TAVILY_*``) override the
-    # ``AGENT_TOOLS_*`` prefix. These are toggles, not keys.
+    # T-507: two new Tavily call sites (boot_decomp fresh-news + fire_query
+    # augment) are default-off until we see cost-per-call data. Both
+    # respect ``TickBudget`` + the per-tick cap below. The explicit env
+    # aliases (``AGENT_TAVILY_*``) override the ``AGENT_TOOLS_*`` prefix
+    # so the ticket's documented env vars just work.
     tavily_boot_decomp: bool = Field(
         default=False,
         validation_alias="AGENT_TAVILY_BOOT_DECOMP",
@@ -173,24 +193,25 @@ class AgentTools(BaseSettings):
         populate_by_name=True,
     )
 
-    def tavily_key_for(self, user_id: object | None) -> str | None:
-        """Return the user's own Tavily key, or ``None`` when the tool is off.
+    def tavily_key_for_user(self, user_id: Any | None) -> str | None:
+        """Return ``user_id``'s own stored Tavily key, or ``None``.
 
-        Args:
-            user_id: The user the call runs for. ``None`` (no user) always
-                resolves to ``None`` — there is no operator key.
+        Every Tavily call site resolves its key here, so no caller can
+        reach an installation-wide key.
         """
         resolved = self.resolve_tavily_key_with_source(user_id)
         return resolved[0] if resolved else None
 
     def resolve_tavily_key_with_source(
         self,
-        user_id: object | None = None,
+        user_id: Any | None = None,
     ) -> tuple[str, str] | None:
-        """Return ``(key, "settings")`` for the user's stored key, else ``None``.
+        """Return ``(key, "user")`` for ``user_id``'s own Tavily key.
 
-        The source is always ``"settings"``: the user's own settings are
-        the only place a Tavily key can come from.
+        Returns ``None`` when ``user_id`` is ``None``, when the user has
+        no key on file, or when the settings lookup fails. Environment
+        variables and ``settings.toml`` are never consulted. The source
+        label is kept for the T-507 boot-probe audit row.
         """
         if user_id is None:
             return None
@@ -199,10 +220,10 @@ class AgentTools(BaseSettings):
         try:
             user = load_user_settings(user_id) or {}
         except Exception:
-            user = {}
-        from_user = (user.get("tavily_api_key") or "").strip()
+            return None
+        from_user = user_tavily_key(user)
         if from_user:
-            return from_user, "settings"
+            return from_user, "user"
         return None
 
 
@@ -271,6 +292,7 @@ class AgentConfig(BaseSettings):
 
 
 __all__ = (
+    "TAVILY_NO_USER_KEY_MESSAGE",
     "AgentAudit",
     "AgentBudgets",
     "AgentConfig",
@@ -279,4 +301,5 @@ __all__ = (
     "AgentSignals",
     "AgentTools",
     "TavilySkipReason",
+    "user_tavily_key",
 )

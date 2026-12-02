@@ -100,7 +100,7 @@ class TavilyWebSearch:
                 available" and returns ``None`` to the caller.
         """
         if not api_key:
-            raise TavilyUnavailable("no Tavily key: add your own key in settings")
+            raise TavilyUnavailable("Tavily API key missing")
         self._key = api_key
         self._client = client or httpx.AsyncClient(timeout=self._TIMEOUT)
         self._bucket = bucket or TokenBucket(

@@ -211,12 +211,9 @@ async def run_eval(
 
     backend: OpenRouterBackend | None = None
     if scorer is None:
-        # MT-28 (L4): thread the resolved actor so eval runs bill the
-        # user's per-user OR sub-key (defaults to admin via the resolver
-        # above). Pre-fix the ctor saw ``user_id=None`` and fell through
-        # to ``load_user_settings()`` (admin defaults) — fine in practice
-        # because eval is admin-only today, but the path was structurally
-        # un-attributed and the L4 cap was a no-op.
+        # Thread the resolved actor (admin by default, via the resolver
+        # above) so eval runs use that user's own provider key; the
+        # backend raises when the user has none.
         backend = OpenRouterBackend(s, user_id=user)
         scorer = JobScorer(s, backend)
 

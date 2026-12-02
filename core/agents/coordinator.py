@@ -408,11 +408,12 @@ class Coordinator:
     async def _emit_tavily_boot_probe(self) -> None:
         """Write a single ``tavily.ready`` or ``tavily.unavailable`` row.
 
-        Resolves the key through :meth:`AgentTools.resolve_tavily_key_with_source`
-        for the coordinator's user. The only source is the user's own
-        settings (``settings``); there is no installation-wide key. No live
-        HTTP call is made — the audit row is a key-resolution
-        ground truth, not an upstream-liveness check.
+        Resolves the owning user's own key through
+        :meth:`AgentTools.resolve_tavily_key_with_source`; there is no
+        installation-wide key, so a coordinator without a user, or a user
+        without a key, records ``tavily.unavailable`` with a plain
+        message. No live HTTP call is made — the audit row is a
+        key-resolution ground truth, not an upstream-liveness check.
         """
         try:
             resolved = self.config.tools.resolve_tavily_key_with_source(
@@ -424,9 +425,11 @@ class Coordinator:
             # inside ``resolve_tavily_key_with_source`` callers.
             resolved = None
         if resolved is None:
+            from core.agents.config import TAVILY_NO_USER_KEY_MESSAGE
+
             await self._audit_safe(
                 event="tavily.unavailable",
-                ref_ids={"reason": "no_key"},
+                ref_ids={"reason": "no_key", "detail": TAVILY_NO_USER_KEY_MESSAGE},
             )
             return
         key, source = resolved

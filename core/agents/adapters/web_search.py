@@ -109,12 +109,12 @@ def get_enabled_web_search(
 ) -> WebSearchTool | None:
     """Return the first enabled :class:`WebSearchTool`, or ``None``.
 
-    The key is the user's own stored Tavily key
-    (:meth:`AgentTools.tavily_key_for`); there is no installation-wide key.
-    Returns ``None`` when the toggle is explicitly off or the user has no
-    key —
-    the scheduler treats that as "tool unavailable" and degrades to the
-    other channels without crashing the tick.
+    The key is ``user_id``'s own stored Tavily key
+    (:meth:`AgentTools.tavily_key_for_user`); there is no installation-wide
+    key. Returns ``None`` when the toggle is explicitly off, when no user
+    is given, or when the user has no key — the scheduler treats that as
+    "tool unavailable" and degrades to the other channels without
+    crashing the tick.
 
     MT-593: ``user_id`` (when supplied) namespaces the per-domain
     ratelimit bucket so one tenant's burst on ``api.tavily.com`` cannot
@@ -122,7 +122,7 @@ def get_enabled_web_search(
     """
     if not config.tools.tavily_enabled:
         return None
-    key = config.tools.tavily_key_for(user_id)
+    key = config.tools.tavily_key_for_user(user_id)
     if not key:
         return None
     # Lazy import so callers that never enable Tavily never pay the

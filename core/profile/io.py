@@ -21,6 +21,7 @@ from typing import Final, Literal
 from fastapi import HTTPException
 
 from core.profile.schema import CandidateProfile
+from core.profile.traits import strip_excluded_profile_traits
 
 ProfileFormat = Literal["toml", "yaml", "json"]
 
@@ -44,7 +45,7 @@ def load_profile(path: Path = DEFAULT_PROFILE_PATH) -> CandidateProfile:
         return CandidateProfile()
     with path.open("rb") as fh:
         raw = tomllib.load(fh)
-    return CandidateProfile.model_validate(raw)
+    return CandidateProfile.model_validate(strip_excluded_profile_traits(raw))
 
 
 def _require_tomli_w() -> ModuleType:  # noqa: F821 - forward ref for mypy
@@ -93,10 +94,16 @@ def dumps(profile: CandidateProfile, fmt: ProfileFormat) -> str:
         HTTPException: 400 when ``fmt`` is unsupported, or 500 when the
             optional dependency for the chosen format is not installed.
     """
-    payload = profile.model_dump(mode="json")
+    # Every typed write (settings editor, import, auto-profile commit,
+    # onboarding finalize) serialises through here: strip trait fields
+    # even if they reached the model without validation.
+    raw_payload = profile.model_dump(mode="json")
+    payload = strip_excluded_profile_traits(raw_payload)
 
     if fmt == "json":
-        return profile.model_dump_json(indent=2)
+        if payload == raw_payload:
+            return profile.model_dump_json(indent=2)
+        return json.dumps(payload, indent=2, ensure_ascii=False)
 
     if fmt == "toml":
         tomli_w = _require_tomli_w()
@@ -144,7 +151,7 @@ def loads(text: str, fmt: ProfileFormat) -> CandidateProfile:
         raise HTTPException(status_code=400, detail=f"unsupported format: {fmt!r}")
 
     try:
-        return CandidateProfile.model_validate(raw)
+        return CandidateProfile.model_validate(strip_excluded_profile_traits(raw))
     except Exception as exc:  # pydantic.ValidationError and friends
         raise HTTPException(status_code=400, detail=f"invalid profile: {exc}") from exc
 

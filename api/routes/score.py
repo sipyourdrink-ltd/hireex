@@ -16,6 +16,7 @@ meter (see :mod:`core.billing.features`); :func:`consume_cap` resolves
 from __future__ import annotations
 
 import logging
+import re
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
@@ -24,7 +25,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.dependencies import get_db
-from api.deps.auth import CurrentUser, get_current_user
+from api.deps.auth import (
+    CurrentUser,
+    forbid_llm_during_impersonation,
+    get_current_user,
+)
 from api.deps.plans import consume_cap
 from core.settings_store import require_user_llm_key
 from flows.score import score_jobs
@@ -63,7 +68,10 @@ async def _run_score(*, user_id: str, batch_size: int | None, one_pass: bool) ->
 @router.post(
     "/score/run",
     status_code=202,
-    dependencies=[Depends(consume_cap("score.rescore"))],
+    dependencies=[
+        Depends(forbid_llm_during_impersonation),
+        Depends(consume_cap("score.rescore")),
+    ],
 )
 async def run_score(
     tasks: BackgroundTasks,
@@ -94,6 +102,12 @@ async def run_score(
 # ---------------------------------------------------------------------------
 
 
+# Provider model ids look like ``vendor/model-name:variant``. The id is
+# only forwarded to the user's own provider, but keep it short and plain.
+_MODEL_ID_MAX_LEN = 128
+_MODEL_ID_RE = re.compile(r"[A-Za-z0-9._:/@+-]+")
+
+
 class RescoreOneRequest(BaseModel):
     """Body of ``POST /score/rescore-one``."""
 
@@ -112,7 +126,10 @@ class RescoreOneResponse(BaseModel):
 @router.post(
     "/score/rescore-one",
     status_code=status.HTTP_202_ACCEPTED,
-    dependencies=[Depends(consume_cap("score.rescore"))],
+    dependencies=[
+        Depends(forbid_llm_during_impersonation),
+        Depends(consume_cap("score.rescore")),
+    ],
 )
 async def rescore_one(
     payload: RescoreOneRequest,
@@ -130,6 +147,12 @@ async def rescore_one(
     model = payload.model.strip()
     if not model:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "model must not be empty")
+    if len(model) > _MODEL_ID_MAX_LEN or not _MODEL_ID_RE.fullmatch(model):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "model must be a provider model id: letters, digits and . _ : / @ + -, "
+            f"at most {_MODEL_ID_MAX_LEN} characters",
+        )
 
     # MT-605: refuse a rescore against a job_id the caller has no
     # job_scores pivot for.
@@ -153,7 +176,7 @@ async def rescore_one(
         job_id=payload.job_id,
         model=model,
     )
-    return RescoreOneResponse(job_id=payload.job_id, model=payload.model)
+    return RescoreOneResponse(job_id=payload.job_id, model=model)
 
 
 async def _run_rescore_one(*, user_id: str, job_id: int, model: str) -> None:

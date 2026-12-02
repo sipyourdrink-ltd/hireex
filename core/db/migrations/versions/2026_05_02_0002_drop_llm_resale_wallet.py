@@ -28,10 +28,13 @@ The optional subscription tables (plans, snapshots, invoices, processor
 catalogue) are untouched. No data is seeded.
 
 Downgrade recreates the dropped tables and columns empty, with their
-original column types and defaults and the main indexes. Dropped rows,
-balances, row-level-security policies and grants on the recreated tables
-are not restored. Both directions are idempotent
-(``IF EXISTS`` / ``IF NOT EXISTS``).
+original column types and the main indexes. Dropped rows, balances,
+row-level-security policies and grants on the recreated tables are not
+restored, and neither are the CHECK constraints (non-negative balances,
+ledger integrity). Recreated NOT NULL columns get a ``DEFAULT`` so they
+can be added to existing rows; ``pricing_config.monthly_credit_cents``
+therefore comes back with ``DEFAULT 0``, which it did not have before.
+Both directions are idempotent (``IF EXISTS`` / ``IF NOT EXISTS``).
 """
 
 from __future__ import annotations

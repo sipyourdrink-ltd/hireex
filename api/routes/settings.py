@@ -27,6 +27,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from pathlib import Path
+import tomllib
 from typing import Annotated, Any, Final, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
@@ -36,7 +37,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.cache import TTLCache
 from api.dependencies import DBDep
-from api.deps.auth import CurrentUser, require_engine_room_writes
+from api.deps.auth import (
+    CurrentUser,
+    forbid_llm_during_impersonation,
+    require_engine_room_writes,
+)
 from api.schemas import SettingsPayload
 from core.billing.plans import Plan, at_least
 from core.config import get_settings_for_user
@@ -53,6 +58,7 @@ from core.profile import (
     load_profile,
     loads,
 )
+from core.profile.traits import sanitize_profile_toml
 from core.scoring.per_user import GEO_BUCKETS, ROLE_CATALOGUE
 from core.scoring_prompts import (
     ARCHETYPES,
@@ -469,11 +475,14 @@ def _assert_generatable(key: str) -> GeneratableKey:
 
 
 def _load_profile_toml(user_id: Any) -> str:
-    """Return the current candidate profile as TOML, raising if absent.
+    """Return the current candidate profile as TOML for a model prompt.
 
-    MT-91: prefers the per-user profile; falls back to the legacy
-    global file when the user has not yet committed (read-side back-
-    compat). Writes always go to the per-user path.
+    MT-91: reads the per-user profile only. The text is parsed and
+    re-serialised through :func:`core.profile.traits.sanitize_profile_toml`
+    so psychological / health trait sections and keys (and comments)
+    never reach the model, even from a legacy file written before they
+    were removed. A file that does not parse is refused with 422 rather
+    than sent raw.
     """
     target = _resolve_profile_path(user_id)
     if not target.exists():
@@ -484,7 +493,14 @@ def _load_profile_toml(user_id: Any) -> str:
                 "via /settings/auto_profile first"
             ),
         )
-    return target.read_text(encoding="utf-8")
+    raw = target.read_text(encoding="utf-8")
+    try:
+        return sanitize_profile_toml(raw, preserve_layout=False)
+    except tomllib.TOMLDecodeError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="candidate profile is not valid TOML; fix it before generating",
+        ) from exc
 
 
 async def _llm_generate(
@@ -742,7 +758,11 @@ async def skip_personalization(current_user: CurrentUser) -> None:
     _PERSONALIZATION_CACHE.delete(f"personalization:{current_user.id}")
 
 
-@router.post("/settings/generate/{key}", response_model=DraftResponse)
+@router.post(
+    "/settings/generate/{key}",
+    response_model=DraftResponse,
+    dependencies=[Depends(forbid_llm_during_impersonation)],
+)
 async def generate_file(
     key: str,
     current_user: CurrentUser,

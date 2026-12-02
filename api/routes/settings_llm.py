@@ -22,10 +22,11 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
-from api.deps.auth import CurrentUser
+from api.deps.auth import CurrentUser, forbid_llm_during_impersonation
+from core.agents.config import user_tavily_key
 from core.llm.local import (
     BACKEND_FOR_MODE,
     MODE_LOCAL,
@@ -165,7 +166,7 @@ def _llm_view(user: dict[str, Any]) -> LLMSettings:
 
 def _keys_view(user: dict[str, Any]) -> ServiceKeys:
     or_set = _has(user.get("openrouter_api_key"))
-    tv_set = _has(user.get("tavily_api_key"))
+    tv_set = user_tavily_key(user) is not None
     return ServiceKeys(
         openrouter=ServiceKeyStatus(
             key_set=or_set,
@@ -264,7 +265,12 @@ async def read_local_models(
     return LocalModels(models=models)
 
 
-@router.post("/settings/llm/local/test", response_model=LocalModelTestResult)
+@router.post(
+    "/settings/llm/local/test",
+    response_model=LocalModelTestResult,
+    # Runs a model for the user: refused while an admin impersonates.
+    dependencies=[Depends(forbid_llm_during_impersonation)],
+)
 async def run_local_model_test(
     body: LocalModelTest,
     current_user: CurrentUser,
