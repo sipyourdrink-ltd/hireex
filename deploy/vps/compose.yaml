@@ -221,11 +221,13 @@ services:
       # auth wait for web's healthcheck so a cold deploy doesn't race.
       # MT-369 will add locale-aware paths (en/he/ru); for v1 we ship
       # English only — GoTrue has no native ``Accept-Language`` plumb.
-      GOTRUE_MAILER_TEMPLATES_MAGIC_LINK: http://web:3000/email-templates/magic_link.html
-      GOTRUE_MAILER_TEMPLATES_CONFIRMATION: http://web:3000/email-templates/confirmation.html
-      GOTRUE_MAILER_TEMPLATES_RECOVERY: http://web:3000/email-templates/recovery.html
-      GOTRUE_MAILER_TEMPLATES_INVITE: http://web:3000/email-templates/invite.html
-      GOTRUE_MAILER_TEMPLATES_EMAIL_CHANGE: http://web:3000/email-templates/email_change.html
+      # excluded-pending-rewrite: the templates were served by the removed
+      # web container; GoTrue uses its built-in templates until a rewrite.
+      # GOTRUE_MAILER_TEMPLATES_MAGIC_LINK: http://web:3000/email-templates/magic_link.html
+      # GOTRUE_MAILER_TEMPLATES_CONFIRMATION: http://web:3000/email-templates/confirmation.html
+      # GOTRUE_MAILER_TEMPLATES_RECOVERY: http://web:3000/email-templates/recovery.html
+      # GOTRUE_MAILER_TEMPLATES_INVITE: http://web:3000/email-templates/invite.html
+      # GOTRUE_MAILER_TEMPLATES_EMAIL_CHANGE: http://web:3000/email-templates/email_change.html
       # MT-41: subject lines — first-person plural, no first-name, no exclamation.
       GOTRUE_MAILER_SUBJECTS_MAGIC_LINK: "We're holding the door for you"
       GOTRUE_MAILER_SUBJECTS_CONFIRMATION: "One click and we're ready"
@@ -372,36 +374,38 @@ services:
   #       max-size: "10m"
   #       max-file: "3"
 
-  web:
-    image: ghcr.io/${IMAGE_REGISTRY:-sipyourdrink-ltd}/hireex-web:${IMAGE_TAG:?MT-645 IMAGE_TAG is unset; refusing to fall back to the moving latest tag - set sha-<short> via deploy.yml or .env}
-    container_name: hireex-web
-    <<: *restart_policy
-    mem_limit: 512m
-    depends_on:
-      api:
-        condition: service_healthy
-    environment:
-      NODE_ENV: production
-      HOSTNAME: 0.0.0.0
-      PORT: "3000"
-    networks:
-      deploy_hireex:
-        aliases: [web]
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/ >/dev/null 2>&1 || exit 1"]
-      # Faster checks so docker compose up --wait sees "Healthy" within
-      # the deploy.yml --wait-timeout 180 budget. Next.js standalone
-      # cold-starts in ~5–10 s, so 5 s start_period + 5 s interval +
-      # 5 retries gives 30 s headroom — well under the 180 s ceiling.
-      interval: 5s
-      timeout: 5s
-      retries: 5
-      start_period: 5s
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+  # excluded-pending-rewrite: the web app (web/) is removed; this service
+  # stays commented out until a rewrite.
+  # web:
+  #   image: ghcr.io/${IMAGE_REGISTRY:-sipyourdrink-ltd}/hireex-web:${IMAGE_TAG:?MT-645 IMAGE_TAG is unset; refusing to fall back to the moving latest tag - set sha-<short> via deploy.yml or .env}
+  #   container_name: hireex-web
+  #   <<: *restart_policy
+  #   mem_limit: 512m
+  #   depends_on:
+  #     api:
+  #       condition: service_healthy
+  #   environment:
+  #     NODE_ENV: production
+  #     HOSTNAME: 0.0.0.0
+  #     PORT: "3000"
+  #   networks:
+  #     deploy_hireex:
+  #       aliases: [web]
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "wget -qO- http://localhost:3000/ >/dev/null 2>&1 || exit 1"]
+  #     # Faster checks so docker compose up --wait sees "Healthy" within
+  #     # the deploy.yml --wait-timeout 180 budget. Next.js standalone
+  #     # cold-starts in ~5–10 s, so 5 s start_period + 5 s interval +
+  #     # 5 retries gives 30 s headroom — well under the 180 s ceiling.
+  #     interval: 5s
+  #     timeout: 5s
+  #     retries: 5
+  #     start_period: 5s
+  #   logging:
+  #     driver: json-file
+  #     options:
+  #       max-size: "10m"
+  #       max-file: "3"
 
   # MT-643: rolling encrypted pg_dump every 10 min, retained for ~2 days
   # (288 dumps). The dump pipes through ``gpg --symmetric`` with a

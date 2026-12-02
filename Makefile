@@ -69,8 +69,8 @@ all: ## Full stack (db + redis + api + web) in one command
 back: ## Terminal 1: backend — docker stack + alembic + FastAPI (reload) on :8000
 	bash scripts/run_back.sh
 
-front: ## Terminal 2: frontend — Next.js dev on :3000
-	bash scripts/run_front.sh
+# excluded-pending-rewrite: the web app (web/) and its dev script are
+# removed; the front target returns with a rewrite.
 
 stop: ## Stop docker compose stack
 	docker compose down

@@ -237,21 +237,23 @@ services:
   #   deploy:
   #     replicas: 1
 
-  web:
-    container_name: hireex-web
-    build:
-      context: .
-      dockerfile: web/Dockerfile
-      args:
-        # Inlined into the client bundle; browser hits the host-mapped api port.
-        NEXT_PUBLIC_API_BASE: http://localhost:8000
-    depends_on:
-      - api
-    # Loopback-only bind (MT-218).
-    ports:
-      - "127.0.0.1:3000:3000"
-    restart: unless-stopped
-    logging: *default-logging
+  # excluded-pending-rewrite: the web app (web/) is removed; this service
+  # stays commented out until a rewrite.
+  # web:
+  #   container_name: hireex-web
+  #   build:
+  #     context: .
+  #     dockerfile: web/Dockerfile
+  #     args:
+  #       # Inlined into the client bundle; browser hits the host-mapped api port.
+  #       NEXT_PUBLIC_API_BASE: http://localhost:8000
+  #   depends_on:
+  #     - api
+  #   # Loopback-only bind (MT-218).
+  #   ports:
+  #     - "127.0.0.1:3000:3000"
+  #   restart: unless-stopped
+  #   logging: *default-logging
 
   # --------------------------------------------------------------------------
   # db-backup — rolling pg_dump every 10 min into ./dev/archive/db-backups/.

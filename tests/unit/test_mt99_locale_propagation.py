@@ -19,28 +19,7 @@ We assert two things:
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from core.i18n import locale_from_request
-
-_API_TS = Path(__file__).resolve().parents[2] / "web" / "src" / "lib" / "api.ts"
-
-
-def test_request_helper_reads_locale_cookie_and_sets_header() -> None:
-    """``request<T>()`` must wire ``hireex-locale`` cookie → ``Accept-Language``."""
-    src = _API_TS.read_text(encoding="utf-8")
-    assert "readLocaleCookie" in src, (
-        "MT-99: ``readLocaleCookie`` helper must exist in web/src/lib/api.ts"
-    )
-    assert "Accept-Language" in src, (
-        "MT-99: ``request<T>`` must forward an ``Accept-Language`` header"
-    )
-    # The multipart fetches (autoProfile, classifyArchetype) bypass the
-    # ``request<T>`` helper, so they must each carry their own header.
-    assert src.count("Accept-Language") >= 3, (
-        "MT-99: locale must propagate through ``request<T>``, ``autoProfile``, "
-        "and ``classifyArchetype`` — three separate header writes."
-    )
 
 
 def test_resolver_prefers_cookie_over_header() -> None:

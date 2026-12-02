@@ -32,6 +32,9 @@ DEFAULT_LOCALE: Final[str] = "en"
 # Locate `web/messages/` relative to this file. The repo layout is
 # `<repo>/core/i18n/messages.py` and `<repo>/web/messages/<lang>/...`,
 # so two `parent` calls land on the repo root.
+# excluded-pending-rewrite: ``web/`` is removed, so these catalogs are
+# missing and ``t()`` falls back to the raw key until a rewrite restores
+# the backend email copy.
 _REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[2]
 _MESSAGES_ROOT: Final[Path] = _REPO_ROOT / "web" / "messages"
 
