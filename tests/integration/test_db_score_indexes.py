@@ -129,10 +129,13 @@ async def test_uuid_bind_picks_user_scoped_index(engine: Any) -> None:
         # get a seq scan trivially and the test would be vacuous.
         await conn.execute(text("SET LOCAL enable_seqscan = OFF"))
 
+        # ``js.id`` is selected so the planner cannot remove the LEFT JOIN:
+        # with the (user_id, job_id) unique index, ``SELECT 1`` lets
+        # PostgreSQL drop job_scores from the plan entirely (review B2).
         plan_row = await conn.execute(
             text(
                 "EXPLAIN (FORMAT JSON) "
-                "SELECT 1 "
+                "SELECT js.id "
                 "  FROM job_listings jl "
                 "  LEFT JOIN job_scores js "
                 "    ON js.job_id = jl.id AND js.user_id = :user_id "
@@ -144,10 +147,30 @@ async def test_uuid_bind_picks_user_scoped_index(engine: Any) -> None:
         if isinstance(explain, str):
             explain = json.loads(explain)
         plan = explain[0]["Plan"] if isinstance(explain, list) else explain["Plan"]
+        # Every job_scores index whose leading column is user_id. On a
+        # fresh, empty table the planner rightly prefers the composite
+        # (user_id, job_id) unique index for this join; MT-584 guards that
+        # the UUID bind can use *a* user-scoped index at all (review B2).
+        user_indexes = {
+            row[0]
+            for row in (
+                await conn.execute(
+                    text(
+                        "SELECT i.relname FROM pg_index x "
+                        "JOIN pg_class i ON i.oid = x.indexrelid "
+                        "JOIN pg_class t ON t.oid = x.indrelid "
+                        "JOIN pg_attribute a ON a.attrelid = t.oid "
+                        " AND a.attnum = x.indkey[0] "
+                        "WHERE t.relname = 'job_scores' AND a.attname = 'user_id'",
+                    ),
+                )
+            ).all()
+        }
 
-    assert _plan_node_has_index_scan_on(plan, "ix_job_scores_user_id"), (
-        "MT-584 regression: planner did not pick ix_job_scores_user_id "
-        f"for a UUID-typed bind. Plan: {json.dumps(plan, indent=2)[:500]}"
+    assert "ix_job_scores_user_id" in user_indexes
+    assert any(_plan_node_has_index_scan_on(plan, name) for name in user_indexes), (
+        "MT-584 regression: planner did not use a user_id index of "
+        f"job_scores for a UUID-typed bind. Plan: {json.dumps(plan, indent=2)[:500]}"
     )
 
 

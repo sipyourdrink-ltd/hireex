@@ -36,6 +36,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 
+from tests.integration.rls_helpers import act_as_app_user, seed_job_listing
+
 
 # ---------------------------------------------------------------------
 # DSN discovery + skipping when DB is missing.
@@ -147,21 +149,6 @@ async def _table_exists(engine: Any, name: str) -> bool:
         return bool(row)
 
 
-_DUMMY_JOB_COUNTER = 0
-
-
-def _next_dummy_job(slot: str) -> int:
-    """Return a fresh fake ``job_listings.id`` for the seed.
-
-    ``job_scores.job_id`` references ``job_listings`` with no FK
-    constraint in dev; we synthesise an id from a process-local counter
-    and the slot string so two parallel test runs don't collide.
-    """
-    global _DUMMY_JOB_COUNTER
-    _DUMMY_JOB_COUNTER += 1
-    return 9_000_000 + _DUMMY_JOB_COUNTER + (1 if slot == "score_a" else 2)
-
-
 def _uid_short(u: UUID) -> str:
     """Short stable suffix of a UUID for unique email synthesis."""
     return u.hex[:8]
@@ -203,7 +190,7 @@ async def _seed_users_and_scores(
                     "VALUES (:uid, :jid, 'native') "
                     "RETURNING id",
                 ),
-                {"uid": str(uid), "jid": _next_dummy_job(slot)},
+                {"uid": str(uid), "jid": await seed_job_listing(conn, tag=slot)},
             )
             row = res.first()
             if slot == "score_a":
@@ -219,7 +206,12 @@ async def _stamp(
     *,
     is_admin: bool,
 ) -> None:
-    """Apply the MT-24 RLS context to ``session`` (transaction-local)."""
+    """Apply the MT-24 RLS context to ``session`` (transaction-local).
+
+    The observing transaction runs as the RLS-bound app role; the seed
+    connection's superuser would bypass every policy.
+    """
+    await act_as_app_user(session, "job_scores")
     await session.execute(
         text("SELECT set_config('app.current_user_id', :uid, true)"),
         {"uid": "" if user_id is None else str(user_id)},
