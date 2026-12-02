@@ -409,15 +409,15 @@ class Coordinator:
         """Write a single ``tavily.ready`` or ``tavily.unavailable`` row.
 
         Resolves the key through :meth:`AgentTools.resolve_tavily_key_with_source`
-        so the audit row records *which* source (``settings`` / ``env`` /
-        ``pydantic``) surfaced the key — the one piece of information the
-        user needs to diagnose "I saved a key but the agent says it is
-        unavailable" without grepping their .env + user_settings.json by
-        hand. No live HTTP call is made — the audit row is a key-resolution
+        for the coordinator's user. The only source is the user's own
+        settings (``settings``); there is no installation-wide key. No live
+        HTTP call is made — the audit row is a key-resolution
         ground truth, not an upstream-liveness check.
         """
         try:
-            resolved = self.config.tools.resolve_tavily_key_with_source()
+            resolved = self.config.tools.resolve_tavily_key_with_source(
+                self.user_id,
+            )
         except Exception:
             # A settings-store crash must not abort boot; treat it as
             # "no key" and move on. The structlog mirror is written

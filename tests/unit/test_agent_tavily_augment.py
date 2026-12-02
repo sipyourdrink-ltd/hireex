@@ -25,6 +25,18 @@ from core.agents.tavily_gate import TickTavilyBudget, emit_called, emit_skipped
 
 pytestmark = pytest.mark.asyncio
 
+_USER = "00000000-0000-0000-0000-0000000000aa"
+
+
+def _user_key(monkeypatch: pytest.MonkeyPatch, key: str | None) -> None:
+    """Store ``key`` as the user's own Tavily key (settings store stub)."""
+    from core import settings_store
+
+    def _load(user_id: object | None = None) -> dict[str, Any]:
+        return {"tavily_api_key": key} if user_id else {}
+
+    monkeypatch.setattr(settings_store, "load_user_settings", _load)
+
 
 class _AuditSpy:
     """Minimal :class:`AuditLog` stand-in recording every ``write`` call."""
@@ -124,7 +136,6 @@ async def test_boot_news_skipped_when_feature_flag_off() -> None:
     audit = _AuditSpy()
     cfg = AgentConfig(
         tools=AgentTools(
-            tavily_api_key="tvly-x",
             tavily_boot_decomp=False,
         )
     )
@@ -142,12 +153,13 @@ async def test_boot_news_skipped_when_feature_flag_off() -> None:
 async def test_boot_news_skipped_when_no_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Make sure no env or settings-store key leaks into the resolver.
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    # An installation-wide env key must be ignored: only the user's key counts.
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-env")
+    monkeypatch.setenv("AGENT_TOOLS_TAVILY_API_KEY", "tvly-env")
+    _user_key(monkeypatch, None)
     audit = _AuditSpy()
     cfg = AgentConfig(
         tools=AgentTools(
-            tavily_api_key=None,
             tavily_boot_decomp=True,
         )
     )
@@ -156,6 +168,7 @@ async def test_boot_news_skipped_when_no_key(
         config=cfg,
         budget=None,
         audit=audit,
+        user_id=_USER,
     )
     assert out == []
     assert audit.events[-1]["ref_ids"]["reason"] == "no_key"
@@ -164,11 +177,10 @@ async def test_boot_news_skipped_when_no_key(
 async def test_boot_news_skipped_when_budget_exhausted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    _user_key(monkeypatch, "tvly-x")
     audit = _AuditSpy()
     cfg = AgentConfig(
         tools=AgentTools(
-            tavily_api_key="tvly-x",
             tavily_boot_decomp=True,
         )
     )
@@ -178,6 +190,7 @@ async def test_boot_news_skipped_when_budget_exhausted(
         config=cfg,
         budget=budget,
         audit=audit,
+        user_id=_USER,
     )
     assert out == []
     # Last event must be budget_exhausted — preceding feature flag + key
@@ -195,7 +208,6 @@ async def test_fire_query_augment_skipped_when_feature_flag_off() -> None:
     audit = _AuditSpy()
     cfg = AgentConfig(
         tools=AgentTools(
-            tavily_api_key="tvly-x",
             tavily_fire_query_augment=False,
         )
     )
@@ -213,11 +225,9 @@ async def test_fire_query_augment_skipped_when_feature_flag_off() -> None:
 async def test_fire_query_augment_skipped_when_yield_already_high(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
     audit = _AuditSpy()
     cfg = AgentConfig(
         tools=AgentTools(
-            tavily_api_key="tvly-x",
             tavily_fire_query_augment=True,
         )
     )
@@ -236,11 +246,10 @@ async def test_fire_query_augment_skipped_when_yield_already_high(
 async def test_fire_query_augment_skipped_when_budget_exhausted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    _user_key(monkeypatch, "tvly-x")
     audit = _AuditSpy()
     cfg = AgentConfig(
         tools=AgentTools(
-            tavily_api_key="tvly-x",
             tavily_fire_query_augment=True,
         )
     )
@@ -251,6 +260,7 @@ async def test_fire_query_augment_skipped_when_budget_exhausted(
         config=cfg,
         budget=budget,
         audit=audit,
+        user_id=_USER,
     )
     assert out == []
     reasons = [e["ref_ids"]["reason"] for e in audit.events]
@@ -298,19 +308,11 @@ async def test_offline_mode_both_augmentors_return_empty(
     callers fall back to non-Tavily branches." Both call sites must
     emit a ``no_key`` skip and return an empty list without raising.
     """
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
     # Stub the settings store to return no key.
-    from core import settings_store
-
-    monkeypatch.setattr(
-        settings_store,
-        "load_user_settings",
-        lambda: {},
-    )
+    _user_key(monkeypatch, None)
     audit = _AuditSpy()
     cfg = AgentConfig(
         tools=AgentTools(
-            tavily_api_key=None,
             tavily_boot_decomp=True,
             tavily_fire_query_augment=True,
         )

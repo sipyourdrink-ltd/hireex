@@ -109,10 +109,10 @@ def get_enabled_web_search(
 ) -> WebSearchTool | None:
     """Return the first enabled :class:`WebSearchTool`, or ``None``.
 
-    Key resolution delegates to :attr:`AgentTools.resolved_tavily_key`
-    which walks user_settings → env → pydantic default in that order, so
-    the /settings UI override wins over .env without a restart. Returns
-    ``None`` when the toggle is explicitly off or no key is available —
+    The key is the user's own stored Tavily key
+    (:meth:`AgentTools.tavily_key_for`); there is no installation-wide key.
+    Returns ``None`` when the toggle is explicitly off or the user has no
+    key —
     the scheduler treats that as "tool unavailable" and degrades to the
     other channels without crashing the tick.
 
@@ -122,7 +122,7 @@ def get_enabled_web_search(
     """
     if not config.tools.tavily_enabled:
         return None
-    key = config.tools.resolved_tavily_key
+    key = config.tools.tavily_key_for(user_id)
     if not key:
         return None
     # Lazy import so callers that never enable Tavily never pay the

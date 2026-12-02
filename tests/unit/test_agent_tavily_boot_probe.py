@@ -20,6 +20,18 @@ from core.agents.scheduler import PriorityScheduler
 
 pytestmark = pytest.mark.asyncio
 
+_USER = "00000000-0000-0000-0000-0000000000bb"
+
+
+def _user_key(monkeypatch: pytest.MonkeyPatch, key: str | None) -> None:
+    """Store ``key`` as the coordinator user's own Tavily key."""
+    from core import settings_store
+
+    def _load(user_id: object | None = None) -> dict[str, Any]:
+        return {"tavily_api_key": key} if user_id else {}
+
+    monkeypatch.setattr(settings_store, "load_user_settings", _load)
+
 
 class _AuditSpy:
     """Records every ``audit.write`` call for later assertion."""
@@ -76,15 +88,69 @@ def _make_coord(
         scheduler=sched,
         audit=spy,  # type: ignore[arg-type]
         session_factory=_session_factory,
+        user_id=_USER,
     )
     return coord, sched
 
 
-async def test_boot_emits_tavily_ready_when_key_in_env(
+async def test_boot_ignores_installation_wide_env_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Env-scoped ``TAVILY_API_KEY`` → one ``tavily.ready {source: env}`` row."""
+    """An env ``TAVILY_API_KEY`` is never used → ``tavily.unavailable``."""
     monkeypatch.setenv("TAVILY_API_KEY", "tvly-abcdef-xyz")
+    monkeypatch.setenv("AGENT_TOOLS_TAVILY_API_KEY", "tvly-abcdef-xyz")
+    _user_key(monkeypatch, None)
+    spy = _AuditSpy()
+    cfg = AgentConfig(enabled=True, tools=AgentTools())
+    plan = BootPlan(
+        seed_companies=[],
+        seed_queries=[],
+        signal_channels=[],
+        expansion_rules=[],
+        negative_filters=[],
+    )
+    coord, _ = _make_coord(cfg, spy)
+    monkeypatch.setattr(coord, "_boot_probe", AsyncMock(return_value=plan))
+
+    await coord.boot()
+
+    unavail = [e for e in spy.events if e["event"] == "tavily.unavailable"]
+    assert len(unavail) == 1
+    assert unavail[0]["ref_ids"]["reason"] == "no_key"
+    assert not any(e["event"] == "tavily.ready" for e in spy.events)
+
+
+async def test_boot_emits_tavily_unavailable_when_no_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No key anywhere → one ``tavily.unavailable {reason: no_key}`` row."""
+    _user_key(monkeypatch, None)
+    spy = _AuditSpy()
+    cfg = AgentConfig(enabled=True, tools=AgentTools())
+    plan = BootPlan(
+        seed_companies=[],
+        seed_queries=[],
+        signal_channels=[],
+        expansion_rules=[],
+        negative_filters=[],
+    )
+    coord, _ = _make_coord(cfg, spy)
+    monkeypatch.setattr(coord, "_boot_probe", AsyncMock(return_value=plan))
+
+    await coord.boot()
+
+    unavail = [e for e in spy.events if e["event"] == "tavily.unavailable"]
+    assert len(unavail) == 1
+    assert unavail[0]["ref_ids"]["reason"] == "no_key"
+    # No ``tavily.ready`` either — mutually exclusive per the ticket.
+    assert not any(e["event"] == "tavily.ready" for e in spy.events)
+
+
+async def test_boot_emits_tavily_ready_with_settings_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The user's stored key → ``source: settings`` audit row."""
+    _user_key(monkeypatch, "tvly-ui-saved")
     spy = _AuditSpy()
     cfg = AgentConfig(enabled=True, tools=AgentTools())
     plan = BootPlan(
@@ -101,78 +167,10 @@ async def test_boot_emits_tavily_ready_when_key_in_env(
 
     ready = [e for e in spy.events if e["event"] == "tavily.ready"]
     assert len(ready) == 1
-    assert ready[0]["ref_ids"]["source"] == "env"
-    # The key hint must be a truncated prefix, never the full key.
-    assert ready[0]["ref_ids"]["key_hint"].startswith("tvly-a")
-    assert "tvly-abcdef-xyz" not in ready[0]["ref_ids"]["key_hint"]
-    # And no ``tavily.unavailable`` row — exactly one of the two, not both.
-    assert not any(e["event"] == "tavily.unavailable" for e in spy.events)
-
-
-async def test_boot_emits_tavily_unavailable_when_no_key(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """No key anywhere → one ``tavily.unavailable {reason: no_key}`` row."""
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
-    spy = _AuditSpy()
-    cfg = AgentConfig(enabled=True, tools=AgentTools(tavily_api_key=None))
-    plan = BootPlan(
-        seed_companies=[],
-        seed_queries=[],
-        signal_channels=[],
-        expansion_rules=[],
-        negative_filters=[],
-    )
-    coord, _ = _make_coord(cfg, spy)
-    monkeypatch.setattr(coord, "_boot_probe", AsyncMock(return_value=plan))
-    # Prevent the settings-store lookup from returning a stray key.
-    monkeypatch.setattr(
-        "core.agents.config.load_user_settings",
-        lambda: {},
-        raising=False,
-    )
-
-    await coord.boot()
-
-    unavail = [e for e in spy.events if e["event"] == "tavily.unavailable"]
-    assert len(unavail) == 1
-    assert unavail[0]["ref_ids"]["reason"] == "no_key"
-    # No ``tavily.ready`` either — mutually exclusive per the ticket.
-    assert not any(e["event"] == "tavily.ready" for e in spy.events)
-
-
-async def test_boot_emits_tavily_ready_with_settings_source(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Key from ``user_settings.json`` → ``source: settings`` audit row."""
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
-    # The settings-store is imported lazily inside ``AgentTools.resolve_…``;
-    # stub it here on the ``core.settings_store`` module so the resolver
-    # sees the patched value.
-    from core import settings_store
-
-    monkeypatch.setattr(
-        settings_store,
-        "load_user_settings",
-        lambda: {"tavily_api_key": "tvly-ui-saved"},
-    )
-    spy = _AuditSpy()
-    cfg = AgentConfig(enabled=True, tools=AgentTools(tavily_api_key=None))
-    plan = BootPlan(
-        seed_companies=[],
-        seed_queries=[],
-        signal_channels=[],
-        expansion_rules=[],
-        negative_filters=[],
-    )
-    coord, _ = _make_coord(cfg, spy)
-    monkeypatch.setattr(coord, "_boot_probe", AsyncMock(return_value=plan))
-
-    await coord.boot()
-
-    ready = [e for e in spy.events if e["event"] == "tavily.ready"]
-    assert len(ready) == 1
     assert ready[0]["ref_ids"]["source"] == "settings"
+    # The key hint must be a truncated prefix, never the full key.
+    assert ready[0]["ref_ids"]["key_hint"].startswith("tvly-u")
+    assert "tvly-ui-saved" not in ready[0]["ref_ids"]["key_hint"]
 
 
 async def test_boot_with_flag_on_fires_one_call_per_new_company(
@@ -185,7 +183,7 @@ async def test_boot_with_flag_on_fires_one_call_per_new_company(
     Tavily HTTP adapter. Proves the coordinator wires through the
     config flag + invokes the augmentor per seed company.
     """
-    monkeypatch.setenv("TAVILY_API_KEY", "tvly-abc")
+    _user_key(monkeypatch, "tvly-abc")
     monkeypatch.setenv("AGENT_TAVILY_BOOT_DECOMP", "true")
     import core.agents.tavily_augment as aug_mod
 
@@ -198,6 +196,7 @@ async def test_boot_with_flag_on_fires_one_call_per_new_company(
         budget: Any,
         audit: Any,
         session_factory: Any = None,
+        user_id: Any = None,
     ) -> list[Any]:
         calls.append({"company_domain": company_domain})
         return []
@@ -236,7 +235,7 @@ async def test_boot_with_flag_off_never_calls_augmentor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Default flags OFF → ``tavily.ready`` fires but the augmentor does not."""
-    monkeypatch.setenv("TAVILY_API_KEY", "tvly-abc")
+    _user_key(monkeypatch, "tvly-abc")
     monkeypatch.delenv("AGENT_TAVILY_BOOT_DECOMP", raising=False)
     import core.agents.tavily_augment as aug_mod
 

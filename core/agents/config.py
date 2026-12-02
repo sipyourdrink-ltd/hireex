@@ -139,28 +139,21 @@ class AgentScheduler(BaseSettings):
 class AgentTools(BaseSettings):
     """Optional external-tool toggles (§13 — Tavily retrieval).
 
-    Resolution order for ``tavily_api_key`` at runtime:
+    Tavily runs only on the key the user stored in their own settings
+    (``user_settings.tavily_api_key``), as an opt-in. There is no
+    installation-wide key and no environment fallback: without a user key
+    the tool is off and callers skip it with ``TavilySkipReason.NO_KEY``.
 
-    1. Explicit operator override in
-       ``config/user_settings.json::tavily_api_key`` (written by the
-       ``/settings → Backend`` UI).
-    2. ``TAVILY_API_KEY`` env var.
-    3. ``AGENT_TOOLS_TAVILY_API_KEY`` env var.
-    4. Pydantic default (``None`` — tool off, agent degrades gracefully).
-
-    ``tavily_enabled`` is implicitly ``True`` whenever a non-empty key
-    resolves — a separate toggle is redundant and trips operators who
-    paste a key but forget to flip the flag. Set to ``False`` explicitly
-    to disable despite a present key (useful for dry-run tests).
+    ``tavily_enabled`` is implicitly ``True`` whenever the user's key
+    resolves. Set it to ``False`` explicitly to disable the tool despite a
+    stored key (useful for dry-run tests).
     """
 
     tavily_enabled: bool = True
-    tavily_api_key: str | None = None
-    # T-507: two new Tavily call sites (boot_decomp fresh-news + fire_query
-    # augment) are default-off until we see cost-per-call data. Both
-    # respect ``TickBudget`` + the per-tick cap below. The explicit env
-    # aliases (``AGENT_TAVILY_*``) override the ``AGENT_TOOLS_*`` prefix
-    # so the ticket's documented env vars just work.
+    # T-507: two Tavily call sites (boot_decomp fresh-news + fire_query
+    # augment) are default-off. Both respect ``TickBudget`` + the per-tick
+    # cap below. The explicit env aliases (``AGENT_TAVILY_*``) override the
+    # ``AGENT_TOOLS_*`` prefix. These are toggles, not keys.
     tavily_boot_decomp: bool = Field(
         default=False,
         validation_alias="AGENT_TAVILY_BOOT_DECOMP",
@@ -180,44 +173,36 @@ class AgentTools(BaseSettings):
         populate_by_name=True,
     )
 
-    @property
-    def resolved_tavily_key(self) -> str | None:
-        """Return the first non-empty Tavily key from the resolution chain.
+    def tavily_key_for(self, user_id: object | None) -> str | None:
+        """Return the user's own Tavily key, or ``None`` when the tool is off.
 
-        Keeps the resolution policy in one place so every caller
-        (adapter ctor, tests, Settings endpoint) agrees on which key
-        wins when multiple sources disagree.
+        Args:
+            user_id: The user the call runs for. ``None`` (no user) always
+                resolves to ``None`` — there is no operator key.
         """
-        resolved = self.resolve_tavily_key_with_source()
+        resolved = self.resolve_tavily_key_with_source(user_id)
         return resolved[0] if resolved else None
 
-    def resolve_tavily_key_with_source(self) -> tuple[str, str] | None:
-        """Return ``(key, source)`` for the first non-empty Tavily key.
+    def resolve_tavily_key_with_source(
+        self,
+        user_id: object | None = None,
+    ) -> tuple[str, str] | None:
+        """Return ``(key, "settings")`` for the user's stored key, else ``None``.
 
-        ``source`` is one of ``"settings"`` (user_settings.json),
-        ``"env"`` (TAVILY_API_KEY), or ``"pydantic"`` (ctor default).
-        Returned for the T-507 startup probe so the audit row can record
-        which source the coordinator resolved from. Returns ``None`` when
-        every source is empty.
+        The source is always ``"settings"``: the user's own settings are
+        the only place a Tavily key can come from.
         """
-        import os
-
+        if user_id is None:
+            return None
         from core.settings_store import load_user_settings
 
         try:
-            user = load_user_settings() or {}
+            user = load_user_settings(user_id) or {}
         except Exception:
             user = {}
         from_user = (user.get("tavily_api_key") or "").strip()
         if from_user:
             return from_user, "settings"
-        from_env = (os.environ.get("TAVILY_API_KEY") or "").strip()
-        if from_env:
-            return from_env, "env"
-        if self.tavily_api_key:
-            stripped = self.tavily_api_key.strip()
-            if stripped:
-                return stripped, "pydantic"
         return None
 
 
