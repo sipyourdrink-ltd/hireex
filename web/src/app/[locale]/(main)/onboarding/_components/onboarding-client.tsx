@@ -191,33 +191,6 @@ export function OnboardingClient() {
     hydratedRef.current = true;
   }, [sk, blankFlag]);
 
-  // Umami goal — fire ``app-first-session`` once per browser tab when the
-  // onboarding shell mounts after a magic-link sign-in. Dedup via
-  // sessionStorage so an F5 mid-onboarding does not double-count, and
-  // gate on ``window.umami`` so a blocked / not-yet-loaded tracker
-  // never throws. The user id is intentionally NOT used as the dedup
-  // key because we want exactly-once-per-tab semantics; cross-tab
-  // counting is done by Umami via the per-session cookieless fingerprint.
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const sentKey = "hireex_umami_first_session_sent";
-    try {
-      if (window.sessionStorage.getItem(sentKey) === "1") return;
-    } catch {
-      // sessionStorage may throw in iframes / private mode — fall through
-      // and just fire the event once per mount.
-    }
-    const tracker = (window as unknown as { umami?: { track: (n: string) => void } })
-      .umami;
-    if (!tracker) return;
-    tracker.track("app-first-session");
-    try {
-      window.sessionStorage.setItem(sentKey, "1");
-    } catch {
-      // Silent — see above.
-    }
-  }, []);
-
   // MT-298 + MT-534: persist on every meaningful change. ``firstSavedAt``
   // is preserved across writes so the 24 h TTL is anchored to the first
   // save, not the most recent.

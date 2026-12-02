@@ -74,7 +74,7 @@ def test_default_plans_match_amendment_table() -> None:
     assert free.retention_days == 7
     assert free.monthly_credit_cents == 0
 
-    assert plus.price_cents == 900
+    assert plus.price_cents == 0  # operator-set; no shipped price
     assert plus.queries_max == 3
     assert plus.runs_per_day == 2
     assert plus.ranked_jobs_per_day == 30
@@ -83,7 +83,7 @@ def test_default_plans_match_amendment_table() -> None:
     assert plus.retention_days == 30
     assert plus.monthly_credit_cents == 500
 
-    assert pro.price_cents == 2400
+    assert pro.price_cents == 0  # operator-set; no shipped price
     assert pro.queries_max is None
     assert pro.runs_per_day == 4
     assert pro.ranked_jobs_per_day is None

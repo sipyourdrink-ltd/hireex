@@ -4,7 +4,7 @@
  * the URL until the operator picks one. Filter values round-trip through
  * `useSearchParams` so a deep link like
  *   /triage?work_type=remote,hybrid&posted_within=72h&score_floor=70
- *     &source=greenhouse,linkedin
+ *     &source=greenhouse,lever
  * survives a refresh + a share.
  *
  * The hook is intentionally separate from `use-jobs-filters.ts` (the
@@ -68,7 +68,7 @@ export const SCORE_FLOOR_VALUES: readonly Exclude<ScoreFloor, null>[] = [
 ] as const;
 
 export interface TriageFiltersState {
-  /** Multi-select source/provider tokens (e.g. "greenhouse", "linkedin").
+  /** Multi-select source/provider tokens (e.g. "greenhouse", "lever").
    *  Empty = no filter. */
   source: string[];
   /** Multi-select work-type tokens. Empty = no filter. */

@@ -5,7 +5,8 @@
 
 ## Обзор
 
-Пайплайн ингеста забирает вакансии из четырёх типов адаптеров, дедупит, прогоняет
+Пайплайн ингеста забирает вакансии из двух семейств адаптеров (API ATS-бордов и
+remote-фиды), дедупит, прогоняет
 лёгкий LLM-префильтр и сохраняет канонические `JobListing`. Wave-оркестратор
 диспатчит на несколько источников конкурентно (cap = 2), так что падение одного
 не блокирует остальных.
@@ -16,47 +17,14 @@
 (`core/sources/registry.py:29-60`). Реестр опрашивается перед каждым циклом
 ингеста (`core/sources/registry.py:83-97`).
 
-### 1. LinkedIn (`core/sources/linkedin/`)
+Используются только официальные документированные эндпоинты: публичные API
+ATS-бордов и опубликованные JSON/RSS-фиды. Ни один адаптер не логинится в
+сторонний аккаунт, не управляет браузером и не обходит защиту от ботов. Каждый
+запрос несёт честный User-Agent `HireEx/<version>`; `HIREEX_HTTP__CONTACT`
+(URL или email, по умолчанию пусто) добавляет `(+<contact>)`, чтобы операторы
+апстрима могли связаться с владельцем инстанса (`core/utils/user_agent.py`).
 
-**Точка входа**: `LinkedInAdapter` (`core/sources/linkedin/adapter.py:33-80`).
-
-Делегирует существующему LinkedIn-клиенту. По умолчанию тащит с **guest-endpoint**
-(`/jobs-guest/jobs/api/seeMoreJobPostings/search`) — без логина. Креды
-опциональные; при наличии доступен legacy Voyager (authenticated), но default-off.
-
-- **Rate limiting**: `core/sources/linkedin/rate_limiter.py`.
-- **Retry logic**: `core/sources/linkedin/retry_ladder.py` — exp backoff +
-  jitter.
-- **Session guard**: `core/sources/linkedin/session_guard.py`.
-
-**Возвращает**: async-генератор `JobListing` через `_Voyager`. Парсер в
-`core/sources/linkedin/parser.py`.
-
-**Креды**: `linkedin_username`, `linkedin_password` из `user_settings` (MT-115;
-`flows/ingest.py:34` пробрасывает `user_id`).
-
-### 2. JobSpy (`core/sources/jobspy/`)
-
-**Точки входа**: `IndeedAdapter`, `GlassdoorAdapter`, `GoogleJobsAdapter`,
-`ZipRecruiterAdapter` и др. (`core/sources/jobspy/adapter.py:95-180`).
-
-Оборачивает внешнюю библиотеку `jobspy` (scrapy). Каждая публичная доска
-(Indeed, Glassdoor, Google Jobs, ZipRecruiter, Bayt, Naukri) — отдельный
-подкласс `SourceAdapter`, чтобы UI `/settings` мог тогглить независимо. Все
-делегируют `_JobSpyBase`, который зовёт `jobspy.scrape_jobs` с нужным
-`site_name`.
-
-- **Location mapping**: `_LOCATION_TO_COUNTRY` (line 45-70) маппит локации в
-  whitelist JobSpy. Фоллбэк — "usa".
-- **Normalization**: `core/sources/jobspy/normalize.py` уплощает pandas
-  DataFrame в `JobListing`.
-
-**Требует**: `pip install -e '.[jobspy]'`. При отсутствии `initialize()`
-кидает RuntimeError с подсказкой.
-
-**Возвращает**: async-список `JobListing`.
-
-### 3. ATS Direct (`core/sources/ats_direct/`)
+### 1. ATS Direct (`core/sources/ats_direct/`)
 
 **Точки входа**: `GreenhouseAdapter`, `LeverAdapter`, `AshbyAdapter`,
 `WorkableAdapter` (`adapter.py:52-180`).
@@ -71,14 +39,18 @@ public HTTP GET. Per-slug HTTP-ошибки логируются и пропус
   phase-locking.
 - **Парсеры**: один на ATS (`parse_greenhouse_job`, `parse_lever_job`, ...).
 
-### 4. Remote RSS (`core/sources/remote_rss/`)
+### 2. Remote-фиды (`core/sources/remote_rss/`)
 
-**Точки входа**: `RemoteOKAdapter`, `WeWorkRemotelyAdapter`
-(`adapter.py:40-130`).
+**Точки входа**: `RemoteOKAdapter`, `WWRAdapter` (`adapter.py`).
 
 Public RSS/JSON. Оба remote-only; адаптеры hardcode `work_type = "remote"`.
 
-- **RemoteOK**: JSON-feed на `https://remoteok.com/remote-jobs.json`.
+- **Remote OK**: публичный JSON API на `https://remoteok.com/remote-jobs.json`.
+  Условия API требуют указывать Remote OK как источник и ставить ссылку на
+  него. Адаптер подписывает источник "Remote OK" в каталоге источников и
+  сохраняет собственную страницу вакансии на remoteok.com (поле `url` API) как
+  `job_posting_url`, так что каждая вакансия ведёт обратно на Remote OK. При
+  изменении отображения вакансий сохраните оба пункта.
 - **WWR**: пять RSS per category (`remote-programming-jobs`, ...).
 
 ## Поток ингеста: `flows/ingest.py`
@@ -164,21 +136,20 @@ Public RSS/JSON. Оба remote-only; адаптеры hardcode `work_type = "rem
 
 ## Rate-limit и устойчивость
 
-- **LinkedIn rate limiter**: per-user budget; при истощении — sleep до сброса.
-- **LinkedIn retry ladder**: exp backoff + jitter на 429/503; 401/404 — fail
-  fast.
+- **Вежливость к хостам**: ATS-адаптеры спят 1 сек (±0.5 сек jitter) между
+  slug'ами; все запросы идут через shared-fetch-кэш ниже.
 - **Shared-fetch caching**: два юзера с одинаковыми `(source, query, location,
   filters)` в окне 30 мин делят один upstream-запрос. Tunable
   `HIREEX_INGEST_SHARED_FETCH_TTL`; floor 60 сек.
 
 ## Чекпоинты: `core/checkpoint.py`
 
-`IngestCheckpoint` (MT-256) трекает per-source state across restarts: offset,
-timestamp, failure count, last error. Чекпоинты переживают рестарты daemon'а.
+`IngestCheckpoint` (MT-256) трекает per-source state across restarts:
+завершённые в этом цикле комбинации (query, location, filters). Чекпоинты переживают рестарты daemon'а.
 
 ## Запись в БД
 
-Все четыре адаптера возвращают список raw-dict'ов. Поток зовёт
+Каждый адаптер возвращает список raw-dict'ов. Поток зовёт
 `normalize_job_listing()` → `_save_jobs_to_db()`:
 
 1. Upsert в `job_listings` по `(source, external_id)`.

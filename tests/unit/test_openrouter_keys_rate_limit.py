@@ -145,7 +145,7 @@ async def test_first_three_creates_succeed(
     for _ in range(3):
         result = await ork.create_user_key_rate_limited(
             uid,
-            "alex@example.com",
+            "user1@example.com",
             max_per_day=3,
         )
         assert result.full_key == "sk-or-v1-test"
@@ -166,7 +166,7 @@ async def test_fourth_create_raises_rate_limited(
     for _ in range(3):
         await ork.create_user_key_rate_limited(
             uid,
-            "alex@example.com",
+            "user1@example.com",
             max_per_day=3,
         )
 
@@ -174,7 +174,7 @@ async def test_fourth_create_raises_rate_limited(
     with pytest.raises(ork.OpenRouterKeyCreateRateLimited):
         await ork.create_user_key_rate_limited(
             uid,
-            "alex@example.com",
+            "user1@example.com",
             max_per_day=3,
         )
     # The wrapped create must NOT have run — the limiter short-circuits.
@@ -221,7 +221,7 @@ async def test_first_hit_seals_window_with_expire(
     uid = uuid4()
     await ork.create_user_key_rate_limited(
         uid,
-        "alex@example.com",
+        "user1@example.com",
         max_per_day=3,
     )
 
@@ -249,7 +249,7 @@ async def test_redis_unavailable_open_fails(
     for _ in range(10):
         await ork.create_user_key_rate_limited(
             uid,
-            "alex@example.com",
+            "user1@example.com",
             max_per_day=3,
         )
     assert fake_provision.await_count == 10
@@ -277,7 +277,7 @@ async def test_create_emits_caller_attribution_log(
     async def caller_under_a_known_name(uid: Any) -> None:
         await ork.create_user_key_rate_limited(
             uid,
-            "alex@example.com",
+            "user1@example.com",
             max_per_day=3,
         )
 
@@ -304,14 +304,14 @@ async def test_rate_limit_emits_loud_log(
     for _ in range(3):
         await ork.create_user_key_rate_limited(
             uid,
-            "alex@example.com",
+            "user1@example.com",
             max_per_day=3,
         )
 
     with pytest.raises(ork.OpenRouterKeyCreateRateLimited):
         await ork.create_user_key_rate_limited(
             uid,
-            "alex@example.com",
+            "user1@example.com",
             max_per_day=3,
         )
 
@@ -348,7 +348,7 @@ async def test_failed_provision_rolls_back_counter(
         with pytest.raises(httpx.TimeoutException):
             await ork.create_user_key_rate_limited(
                 uid,
-                "alex@example.com",
+                "user1@example.com",
                 max_per_day=3,
             )
 
@@ -370,7 +370,7 @@ async def test_failed_provision_rolls_back_counter(
     )
     result = await ork.create_user_key_rate_limited(
         uid,
-        "alex@example.com",
+        "user1@example.com",
         max_per_day=3,
     )
     assert result.full_key == "sk-or-v1-test"
@@ -391,7 +391,7 @@ async def test_pipeline_seals_window_with_expire(
     for _ in range(2):
         await ork.create_user_key_rate_limited(
             uid,
-            "alex@example.com",
+            "user1@example.com",
             max_per_day=3,
         )
 

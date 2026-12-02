@@ -96,9 +96,15 @@ class AgentDedup(BaseSettings):
 
 
 class AgentAudit(BaseSettings):
-    """HMAC-chain secret for ``agent_audit_entries`` (§11)."""
+    """HMAC-chain secret for ``agent_audit_entries`` (§11).
 
-    hmac_secret: str = "dev-only-change-me"  # noqa: S105 — dev default
+    Env-only (``AGENT_AUDIT_HMAC_SECRET``); there is no default. The
+    audit writer resolves the key through
+    :func:`core.agents.audit.hmac_secret_from_env`, which raises when the
+    variable is unset.
+    """
+
+    hmac_secret: str = ""
 
     model_config = SettingsConfigDict(
         env_prefix="AGENT_AUDIT_",
@@ -225,17 +231,8 @@ class AgentSignals(BaseSettings):
     channel doesn't require a config shipment to light up.
     """
 
-    yc_batch: bool = True
     funding_rss: bool = True
     hn_who_hiring: bool = True
-    # conf_speaker: unreliable upstream (timeout / redirect) — opt in.
-    conf_speaker: bool = False
-    # x_post: requires rsshub mirror + curated handles — opt in.
-    x_post: bool = False
-    # github_contributor: needs GH token + org list to be useful — opt in.
-    github_contributor: bool = False
-    # employee_update: LinkedIn guest endpoint is challenge-gated.
-    employee_update: bool = False
 
     model_config = SettingsConfigDict(
         env_prefix="AGENT_SIGNALS_",

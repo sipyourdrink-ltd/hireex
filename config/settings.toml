@@ -22,7 +22,11 @@ batch_size = 10
 max_retries = 10
 retry_delay = 5
 sources = [
-    "linkedin",
+    "greenhouse",
+    "lever",
+    "ashby",
+    "remoteok",
+    "wwr",
 ]
 min_batch_delay = 3
 max_batch_delay = 8
@@ -52,59 +56,15 @@ max_tokens = 4000
 
 [filters]
 fuzz_threshold = 35
+# Sample title stoplist: case-insensitive substrings that drop a job by its
+# title. Operators edit this list for their own deployment.
 title_blacklist = [
-    "qa engineer",
-    "test automation",
-    "selenium",
-    "sdet",
-    "sysadmin",
-    "helpdesk",
-    "support engineer",
-    "technician",
     "intern",
-    "graduate program",
-    "junior",
     "trainee",
     "apprentice",
-    "werkstudent",
-    "engineering manager",
-    "people manager",
-    "vp engineering",
-    "vp of engineering",
-    "head of engineering",
-    "director of engineering",
-    "sales engineer",
-    "solution sales",
-    "account executive",
-    "account manager",
-    "recruiter",
-    "hr manager",
-    "supply planner",
-    "business analyst",
-    "php",
-    "wordpress",
-    ".net developer",
-    "salesforce developer",
-    "salesforce consultant",
-    "sap consultant",
-    "servicenow",
-    "rpa developer",
-    "ai trainer",
-    "freelance ai trainer",
-    "game developer",
-    "unreal engine",
-    "webgl",
 ]
-company_blacklist = [
-    "Google",
-    "Mindrift",
-    "Copperleaf Technologies Inc.",
-    "OpenAI",
-    "DLOCAL",
-    "GitLab",
-    "LangChain",
-    "Anthropic",
-]
+# Company stoplist ships empty; operators add company names here.
+company_blacklist = []
 
 [api]
 host = "0.0.0.0"
@@ -114,11 +74,6 @@ debug = true
 [keys]
 source = "env"
 json_path = "config/single_key.json"
-
-[linkedin]
-quiet_hours = "22:00-07:00"
-rate_per_minute = 30
-session_path = "config/linkedin_session.json"
 
 [agent]
 enabled = false
@@ -178,20 +133,9 @@ w_cost = 1.5
 tavily_enabled = false
 tavily_api_key = ""
 
-[agent.audit]
-hmac_secret = "dev-only-change-me"
-
 [agent.signals]
-yc_batch = true
 funding_rss = true
 hn_who_hiring = true
-conf_speaker = false
-x_post = false
-github_contributor = false
-employee_update = false
-
-[agent.signal_config.yc_batch]
-batch = "W26"
 
 [agent.signal_config.funding_rss]
 feeds = [
@@ -200,19 +144,3 @@ feeds = [
 
 [agent.signal_config.hn_who_hiring]
 api_base = "https://hn.algolia.com/api/v1"
-
-[agent.signal_config.conf_speaker]
-urls = [
-    "https://neurips.cc/Conferences/2025/Speakers",
-    "https://icml.cc/Conferences/2025/Speakers",
-]
-
-[agent.signal_config.x_post]
-rss_base = "https://rsshub.app/twitter/user"
-handles = []
-
-[agent.signal_config.github_contributor]
-orgs = []
-token = ""
-
-[agent.signal_config.employee_update]

@@ -131,11 +131,15 @@ def test_charged_above_rack_for_paid_rows() -> None:
 
 def test_expected_charged_helper_returns_ceil_of_rack_times_markup() -> None:
     haiku = CATALOG["anthropic/claude-haiku-4.5"]
-    # 0.12 * 5 = 0.60 → ceil = 1
+    # 0.12 * 1.0 = 0.12 → ceil = 1
     assert expected_charged(haiku) == 1
     sonnet = CATALOG["anthropic/claude-sonnet-4.6"]
-    # 0.45 * 5 = 2.25 → ceil = 3 (strictly above the published 2¢)
-    assert expected_charged(sonnet) == 3
+    # 0.45 * 1.0 = 0.45 → ceil = 1
+    assert expected_charged(sonnet) == 1
+    # A per-row markup is honoured: 0.45 * 5 = 2.25 → ceil = 3.
+    assert expected_charged(
+        ModelEntry("x", "pro", 5.0, 0.45, 3),
+    ) == 3
 
 
 def test_plan_allows_gates_pro_for_plus_and_free() -> None:
@@ -159,18 +163,19 @@ def test_plan_allows_free_models_for_everyone() -> None:
 
 
 def test_charged_cents_match_ticket_table() -> None:
-    """Snapshot of the ¢-per-call values — MT-16 base + MT-810 extras + MT-880 markup-floor.
+    """Each paid row charges ``ceil(rack * DEFAULT_MARKUP)``.
 
-    Each paid row must equal ``ceil(rack * 5)`` (the published 5x
-    markup). Pre-MT-880 Sonnet was 2¢ (sub-floor by 1), Grok 1¢ (sub-
-    floor by 3), StepFun 1¢ (sub-floor by 2); the catalog now honours
-    the contract on every row.
+    The default markup is 1.0 (pass-through), so every paid row in
+    the shipped catalog is charged at its rack rate rounded up to
+    the next whole cent.
     """
-    assert CATALOG["openai/gpt-5-mini"].charged_cents_per_call == 1   # ceil(0.05 * 5)
-    assert CATALOG["anthropic/claude-haiku-4.5"].charged_cents_per_call == 1  # ceil(0.12 * 5)
-    assert CATALOG["anthropic/claude-sonnet-4.6"].charged_cents_per_call == 3  # ceil(0.45 * 5)
-    assert CATALOG["x-ai/grok-4.1-fast"].charged_cents_per_call == 4   # ceil(0.78 * 5)
-    assert CATALOG["stepfun/step-3.5-flash"].charged_cents_per_call == 3  # ceil(0.42 * 5)
+    assert DEFAULT_MARKUP == 1.0
+    for slug, entry in CATALOG.items():
+        if entry.markup == 0.0:
+            continue
+        assert entry.charged_cents_per_call == expected_charged(entry), slug
+    assert CATALOG["anthropic/claude-sonnet-4.6"].charged_cents_per_call == 1
+    assert CATALOG["x-ai/grok-4.1-fast"].charged_cents_per_call == 1
     for free_slug in (
         "inclusionai/ling-2.6-flash:free",
         "openai/gpt-oss-120b:free",
@@ -180,7 +185,7 @@ def test_charged_cents_match_ticket_table() -> None:
 
 
 def test_assert_charged_meets_markup_floor_passes_default_catalog() -> None:
-    """MT-880: every paid row honours the 5x markup floor on the shipped catalog.
+    """MT-880: every paid row honours its markup floor on the shipped catalog.
 
     This is the boot-time + drift guard that prevents future
     operator-pinned models (UX-symmetry pricing, promo entries,
@@ -202,7 +207,7 @@ def test_assert_charged_meets_markup_floor_raises_on_synthetic_sub_markup_entry(
     bad_catalog["evil/sub-markup"] = ModelEntry(
         display="sub-markup",
         tier_min="plus",
-        markup=DEFAULT_MARKUP,
+        markup=5.0,  # explicit per-row markup
         rack_cents_per_call=1.0,  # rack = 1¢
         charged_cents_per_call=2,  # charged = 2¢; floor is ceil(1 * 5) = 5
     )

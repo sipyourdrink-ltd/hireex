@@ -131,14 +131,13 @@ def _minimal_llm_plan() -> dict[str, Any]:
         "seed_queries": [
             {
                 "text": "Forward Deployed Engineer",
-                "channel": "linkedin",
+                "channel": "web",
                 "intent": "primary target",
             },
         ],
         "signal_channels": [
-            {"kind": "yc_batch", "poll_freq": "weekly"},
+            {"kind": "retired_channel", "poll_freq": "weekly"},
             {"kind": "funding_rss", "poll_freq": "daily"},
-            {"kind": "hn_who_hiring", "poll_freq": "monthly"},
         ],
         "expansion_rules": [],
         "negative_filters": [],
@@ -161,7 +160,7 @@ async def test_cache_hit_skips_llm(
     cached_plan = BootPlan(
         seed_companies=[SeedCompany(domain="cached.example.com")],
         seed_queries=[
-            SeedQuery(text="cached-q", channel="linkedin"),
+            SeedQuery(text="cached-q", channel="web"),
         ],
         signal_channels=list(_DEFAULT_SIGNAL_CHANNELS),
         expansion_rules=list(_DEFAULT_EXPANSION_RULES),
@@ -272,9 +271,9 @@ async def test_deterministic_signal_channels_merge(
     settings_fx: Settings,
     boot_inputs: BootInputs,
 ) -> None:
-    """LLM returns 3 channels → final plan has all 7 built-ins."""
+    """Unsupported LLM channels are dropped; missing built-ins backfilled."""
     llm_plan = _minimal_llm_plan()
-    assert len(llm_plan["signal_channels"]) == 3
+    assert len(llm_plan["signal_channels"]) == 2
     respx.post(_BOOT_URL).mock(
         return_value=httpx.Response(200, json=_llm_body(llm_plan)),
     )
@@ -294,16 +293,8 @@ async def test_deterministic_signal_channels_merge(
     finally:
         await backend.aclose()
 
-    kinds = {c.kind for c in plan.signal_channels}
-    assert {
-        "yc_batch",
-        "funding_rss",
-        "hn_who_hiring",
-        "conf_speaker",
-        "x_post",
-        "github_contributor",
-        "employee_update",
-    } <= kinds
+    kinds = [c.kind for c in plan.signal_channels]
+    assert sorted(kinds) == ["funding_rss", "hn_who_hiring"]
 
 
 @pytest.mark.asyncio
@@ -333,7 +324,9 @@ async def test_all_tiers_exhausted_fallback(
         await backend.aclose()
 
     assert len(plan.seed_queries) > 0
-    assert len(plan.signal_channels) == 7
+    # Deterministic seeds run through the web-search channel.
+    assert {q.channel for q in plan.seed_queries} == {"web"}
+    assert len(plan.signal_channels) == len(_DEFAULT_SIGNAL_CHANNELS)
     assert len(plan.expansion_rules) == 2
     assert any(nf.kind == "title_blacklist" for nf in plan.negative_filters)
     session.add.assert_called_once()
@@ -378,7 +371,7 @@ async def test_fallback_survives_audit_write_runtimeerror(
         await backend.aclose()
 
     assert len(plan.seed_queries) > 0
-    assert len(plan.signal_channels) == 7
+    assert len(plan.signal_channels) == len(_DEFAULT_SIGNAL_CHANNELS)
     session.add.assert_called_once()
     audit.write.assert_awaited_once()
 
@@ -388,9 +381,9 @@ async def test_round_trip_json() -> None:
     """``model_dump_json`` → ``model_validate_json`` is an identity."""
     plan = BootPlan(
         seed_companies=[SeedCompany(domain="anthropic.com", reason="fl")],
-        seed_queries=[SeedQuery(text="x", channel="linkedin")],
+        seed_queries=[SeedQuery(text="x", channel="web")],
         signal_channels=[
-            SignalChannelSpec(kind="yc_batch", poll_freq="weekly"),
+            SignalChannelSpec(kind="funding_rss", poll_freq="daily"),
         ],
         expansion_rules=[ExpansionRule(trigger="t", action="a")],
         negative_filters=[
@@ -477,7 +470,7 @@ async def test_invalid_json_all_tiers_fallback(
     finally:
         await backend.aclose()
 
-    assert len(plan.signal_channels) == 7
+    assert len(plan.signal_channels) == len(_DEFAULT_SIGNAL_CHANNELS)
     assert len(plan.expansion_rules) == 2
     audit.write.assert_awaited_once()
 

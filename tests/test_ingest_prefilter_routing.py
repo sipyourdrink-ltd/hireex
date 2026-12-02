@@ -19,7 +19,7 @@ class TestIngestPrefilterRouting:
     def sample_job_listing(self):
         """Create a sample JobListing for testing."""
         return JobListing(
-            source="linkedin",
+            source="greenhouse",
             external_id="test-job-123",
             role_title="Senior Python Developer",
             company_title="Test Company",
@@ -35,19 +35,11 @@ class TestIngestPrefilterRouting:
     def sample_raw_job(self):
         """Create sample raw job data."""
         return {
-            "entityUrn": "urn:li:fsd_jobPosting:test-job-123",
-            "title": "Senior Python Developer",
-            "companyDetails": {
-                "com.linkedin.voyager.deco.jobs.web.shared.WebCompactJobPostingCompany": {
-                    "companyResolutionResult": {
-                        "name": "Test Company",
-                    },
-                },
-            },
-            "formattedLocation": "Remote",
-            "description": {
-                "text": "We are looking for a senior Python developer...",
-            },
+            "external_id": "test-job-123",
+            "role_title": "Senior Python Developer",
+            "company_title": "Test Company",
+            "role_location": "Remote",
+            "role_description": "We are looking for a senior Python developer...",
         }
 
     @pytest.mark.asyncio
@@ -91,8 +83,8 @@ class TestIngestPrefilterRouting:
             # Run process_job_batch with prefiltering enabled
             saved, filtered, failed, _ = await process_job_batch(
                 raw_jobs=[sample_raw_job],
-                source_name="linkedin",
-                credentials={"username": "test", "password": "test"},
+                source_name="greenhouse",
+                credentials={},
                 fetch_details=True,
                 prefilter_enabled=True,
                 prefilter_threshold=0.45,
@@ -151,8 +143,8 @@ class TestIngestPrefilterRouting:
             # Run process_job_batch with prefiltering enabled
             saved, filtered, failed, _ = await process_job_batch(
                 raw_jobs=[sample_raw_job],
-                source_name="linkedin",
-                credentials={"username": "test", "password": "test"},
+                source_name="greenhouse",
+                credentials={},
                 fetch_details=True,
                 prefilter_enabled=True,
                 prefilter_threshold=0.45,
@@ -198,8 +190,8 @@ class TestIngestPrefilterRouting:
             # Run process_job_batch with prefiltering disabled
             saved, filtered, failed, _ = await process_job_batch(
                 raw_jobs=[sample_raw_job],
-                source_name="linkedin",
-                credentials={"username": "test", "password": "test"},
+                source_name="greenhouse",
+                credentials={},
                 fetch_details=True,
                 prefilter_enabled=False,
                 prefilter_threshold=0.45,
@@ -248,8 +240,8 @@ class TestIngestPrefilterRouting:
             # Run process_job_batch with prefiltering enabled
             saved, filtered, failed, _ = await process_job_batch(
                 raw_jobs=[sample_raw_job],
-                source_name="linkedin",
-                credentials={"username": "test", "password": "test"},
+                source_name="greenhouse",
+                credentials={},
                 fetch_details=True,
                 prefilter_enabled=True,
                 prefilter_threshold=0.45,
@@ -305,8 +297,8 @@ class TestIngestPrefilterRouting:
             # Run process_job_batch with prefiltering enabled
             _saved, _filtered, _failed, _ = await process_job_batch(
                 raw_jobs=[sample_raw_job],
-                source_name="linkedin",
-                credentials={"username": "test", "password": "test"},
+                source_name="greenhouse",
+                credentials={},
                 fetch_details=True,
                 prefilter_enabled=True,
                 prefilter_threshold=0.45,

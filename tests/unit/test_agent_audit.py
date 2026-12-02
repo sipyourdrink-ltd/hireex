@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-import logging
 import os
 
 import pytest
@@ -267,14 +266,12 @@ async def test_replay_yields_in_order(
     assert ids == sorted(ids)
 
 
-def test_hmac_secret_from_env_missing_logs_warning(
+def test_hmac_secret_from_env_missing_raises(
     monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Unset ``AGENT_AUDIT_HMAC_SECRET`` emits a warning and a default."""
+    """Unset ``AGENT_AUDIT_HMAC_SECRET`` raises; there is no default secret."""
+    from core.agents.audit import AuditSecretMissingError
+
     monkeypatch.delenv("AGENT_AUDIT_HMAC_SECRET", raising=False)
-    with caplog.at_level(logging.WARNING, logger="core.agents.audit"):
-        secret = hmac_secret_from_env()
-    assert isinstance(secret, bytes)
-    assert len(secret) > 0
-    assert any("AGENT_AUDIT_HMAC_SECRET" in rec.getMessage() for rec in caplog.records)
+    with pytest.raises(AuditSecretMissingError, match="AGENT_AUDIT_HMAC_SECRET"):
+        hmac_secret_from_env()

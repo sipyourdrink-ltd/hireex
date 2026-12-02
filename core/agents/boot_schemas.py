@@ -35,7 +35,7 @@ class SeedQuery(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     text: str
-    channel: str  # "linkedin" | "google" | "greenhouse" | ...
+    channel: str  # "web" (wired); "google" / "duckduckgo" are aliases
     intent: str = "primary target"
 
 

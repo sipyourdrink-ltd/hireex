@@ -111,6 +111,11 @@ def stub_classifier(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     # Also patch the module-level symbol the classifier imports from —
     # used when the route calls the classifier via the shared function.
     monkeypatch.setattr(archetype_classifier, "classify_archetype", _stub)
+    # Calls made for a user need that user's own key (no operator fallback).
+    monkeypatch.setattr(
+        "core.llm.backends.openrouter.load_user_settings",
+        lambda *_a, **_kw: {"openrouter_api_key": "sk-user-test-unused"},
+    )
     return calls
 
 

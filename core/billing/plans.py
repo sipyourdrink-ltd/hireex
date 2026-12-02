@@ -3,11 +3,11 @@
 Single source of truth for HireEx tier definitions. Plan slugs are
 ``free`` / ``plus`` / ``pro`` (per amendment 2026-04-25-b — the older
 ``standard`` / ``premium`` slugs from earlier drafts map to ``plus`` /
-``pro``). The ``DEFAULT_PLANS`` shape mirrors Kreon's
-``services/api/creative_builder/billing.py:18-106`` so MT-09 can graft
-the billing-snapshot machinery without re-shaping data; the values are
-the HireEx-specific ones from amendment 2026-04-25-b plus the earlier
-revenue-pivot amendment (``monthly_credit_cents``).
+``pro``). ``DEFAULT_PLANS`` carries the cap / quota values per tier.
+Plan prices default to ``0``: a self-hosted deployment sets its own
+prices through the admin pricing tab (``pricing_config`` rows), and
+nothing is charged unless a billing provider is configured
+(``HIREEX_BILLING__PROVIDER``).
 
 Numbers are wired through to :mod:`core.billing.features` (cap rows)
 and :mod:`api.deps.plans` (``require_plan``); see also
@@ -76,9 +76,9 @@ AdvancedEdit = bool | Literal["partial"]
 class PlanEntry:
     """One row of the ``DEFAULT_PLANS`` table.
 
-    Mirrors Kreon's ``DEFAULT_PLANS`` *shape* (price + cap fields) plus
-    the HireEx-specific revenue knobs (``monthly_credit_cents`` from
-    the 2026-04-25 monetisation pivot).
+    Price + cap fields plus the included monthly wallet credit
+    (``monthly_credit_cents``). ``price_cents`` is operator-set and
+    defaults to ``0`` on every tier.
     """
 
     price_cents: int
@@ -115,7 +115,7 @@ DEFAULT_PLANS: Final[dict[str, PlanEntry]] = {
         posting_freshness_delay_hours=24,
     ),
     "plus": PlanEntry(
-        price_cents=900,
+        price_cents=0,  # operator-set
         queries_max=3,
         runs_per_day=2,
         ranked_jobs_per_day=30,
@@ -127,7 +127,7 @@ DEFAULT_PLANS: Final[dict[str, PlanEntry]] = {
         posting_freshness_delay_hours=0,
     ),
     "pro": PlanEntry(
-        price_cents=2900,
+        price_cents=0,  # operator-set
         queries_max=None,
         runs_per_day=4,
         ranked_jobs_per_day=None,

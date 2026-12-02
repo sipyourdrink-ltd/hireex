@@ -180,7 +180,7 @@ class _InviteFakeSession:
 def _ultra_admin() -> User:
     return User(
         id=uuid4(),
-        email="admin@hireex.ai",
+        email="admin@example.com",
         is_admin=True,
         is_ultra_admin=True,
         plan="free",
@@ -210,7 +210,7 @@ def _build_app(
         s = Settings()
         s.auth.gotrue_url = "http://gotrue.test"
         s.auth.gotrue_anon_key = "anon-test"
-        s.admin.ultra_admins = ["admin@hireex.ai"]
+        s.admin.ultra_admins = ["admin@example.com"]
         s.admin.bulk_chunk_size = 100
         s.admin.bulk_chunk_pause_seconds = 0
         s.resend.api_key = ""
@@ -399,7 +399,7 @@ def test_admin_invite_requires_ultra_admin() -> None:
     session = _InviteFakeSession()
     # ``ultra_override=False`` lets the real ``require_ultra_admin`` run
     # against the resolved user; the test app pins
-    # ``settings.admin.ultra_admins = ["admin@hireex.ai"]``, so the
+    # ``settings.admin.ultra_admins = ["admin@example.com"]``, so the
     # regular user with email ``alice@example.com`` is denied.
     app = _build_app(session, user, ultra_override=False)
     with TestClient(app) as client:

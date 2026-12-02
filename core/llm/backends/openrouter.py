@@ -70,14 +70,6 @@ _last_call_meta_var: contextvars.ContextVar[_LastCallMeta] = contextvars.Context
     default=(None, None, None),
 )
 
-# MT-885: 60-second TTL cache for the BYOK plan lookup.  The lookup sits on
-# the hot path (backend __init__); caching avoids a raw DB round-trip on
-# every scoring call while still catching subscription changes within one
-# minute.  Dict entries are ``(plan_slug, monotonic_timestamp)``.
-_BYOK_PLAN_CACHE: dict[str, tuple[str, float]] = {}
-_BYOK_PLAN_TTL: float = 60.0
-
-
 class OpenRouterPayloadError(Exception):
     """HTTP-200 but the body is malformed or carries an ``error`` field.
 
@@ -90,96 +82,33 @@ class OpenRouterPayloadError(Exception):
     """
 
 
-class BYOKNotAllowed(Exception):
-    """Raised when a non-Pro user has pasted a BYOK key into /settings.
+class UserApiKeyMissingError(RuntimeError):
+    """An LLM call was made for a user who has no model-provider key on file.
 
-    MT-83: BYOK is a Pro-only affordance. Free / Plus users who paste
-    their own OpenRouter key bypass the per-user sub-key + L4 cap and
-    can hit paid models on their own quota — wallet bookkeeping never
-    decrements because OR sees a different bearer token. This exception
-    fires at backend init so the breach never reaches a wire call.
+    Calls made for a user run only on that user's own key; the operator's
+    ``OPENROUTER_API_KEY`` is never used in its place. Raised when a
+    backend is built for a user without a key, and on a call after the
+    user's key was removed. Not retryable: the user has to add a key in
+    settings first.
     """
 
-
-def _user_plan_for_byok(user_id: Any | None) -> str:
-    """Best-effort sync lookup of the user's effective plan for BYOK gating.
-
-    MT-83 helper.  Returns ``"free"`` on any error (fail-closed).
-
-    MT-885: expands the SELECT to include staleness columns so a Pro row
-    whose webhook hasn't fired yet is still treated as Free.  Conditions
-    that force ``"free"`` regardless of ``users.plan``:
-
-    * ``deleted_at IS NOT NULL`` — account deleted.
-    * ``billing_subscription_id IS NULL`` — sub cancelled or expired.
-    * ``plan_renews_at < now()`` — renewal window has passed.
-    * ``payment_grace_until < now()`` — grace period expired.
-
-    Result is cached for :data:`_BYOK_PLAN_TTL` seconds per ``user_id``
-    to avoid a raw DB hit on every scoring-call backend init.
-    """
-    if user_id is None:
-        return "free"
-    uid_str = str(user_id)
-    cached = _BYOK_PLAN_CACHE.get(uid_str)
-    if cached is not None and time.monotonic() - cached[1] < _BYOK_PLAN_TTL:
-        return cached[0]
-    try:
-        from datetime import UTC as _UTC, datetime as _dt
-
-        from sqlalchemy import text as _text
-
-        from core.db.engine import get_session
-        from core.settings_store import _run_async
-
-        async def _fetch_plan() -> str:
-            async with get_session() as sess:
-                row = (
-                    await sess.execute(
-                        _text(
-                            "SELECT plan, plan_renews_at, payment_grace_until, "
-                            "       deleted_at, billing_subscription_id "
-                            "  FROM users WHERE id = CAST(:uid AS uuid)",
-                        ),
-                        {"uid": uid_str},
-                    )
-                ).first()
-            if row is None:
-                return "free"
-            plan = str(row[0] or "free").lower()
-            if plan != "pro":
-                return plan
-            # MT-885: validate Pro is still live; stale-webhook window must
-            # fail closed rather than letting BYOK slip through.
-            now = _dt.now(_UTC)
-            plan_renews_at, payment_grace_until, deleted_at, sub_id = (
-                row[1],
-                row[2],
-                row[3],
-                row[4],
+    def __init__(
+        self, user_id: Any | None = None, *, lookup_failed: bool = False
+    ) -> None:
+        if lookup_failed:
+            message = (
+                "Could not load this user's model-provider API key, and the "
+                "operator key is not used in its place. If none is set, add "
+                "your model-provider API key in settings."
             )
-            if deleted_at is not None:
-                return "free"
-            if sub_id is None:
-                return "free"
-            if plan_renews_at is not None and plan_renews_at < now:
-                return "free"
-            if payment_grace_until is not None and payment_grace_until < now:
-                return "free"
-            return plan
-
-        result = str(_run_async(_fetch_plan))
-    except Exception:
-        log.error(
-            "openrouter.byok_plan_lookup_failed user_id=%s",
-            user_id,
-            exc_info=True,
-        )
-        # MT-911: fail closed (raise) instead of silently returning "free".
-        raise
-    # MT-885/890: 60s TTL cache so we don't hit the DB on every BYOK call.
-    _BYOK_PLAN_CACHE[uid_str] = (result, time.monotonic())
-    return result
+        else:
+            message = (
+                "No model-provider API key on file for this user: add your "
+                "model-provider API key in settings."
+            )
+        super().__init__(message)
+        self.user_id = user_id
+        self.lookup_failed = lookup_failed
 
 
 class AllTiersExhausted(Exception):
@@ -405,14 +334,42 @@ def _build_cache_key(
     return "llm:resp:" + sha256(payload.encode("utf-8")).hexdigest()[:32]
 
 
-# MT-898: per-process dedup so the "default model is paid for a plan
-# that can't afford it" warning emits once per (slug, plan) combo.
-_DEFAULT_MODEL_PAID_WARNED: set[tuple[str, str]] = set()
+# MT-898: per-process dedup so the "default model is paid" warning
+# emits once per model slug.
+_DEFAULT_MODEL_PAID_WARNED: set[str] = set()
 
 # MT-898: per-instance bearer-refresh TTL. 30s is short enough that a
 # revoked BYOK key clears within half a minute on long-lived flows but
 # long enough that the per-call DB round-trip stays out of the hot path.
 _BYOK_BEARER_TTL_S: float = 30.0
+
+
+def _initial_bearer(
+    user_id: Any | None,
+    *,
+    user_key: str,
+    operator_key: str,
+    lookup_failed: bool,
+) -> tuple[str, str]:
+    """Return ``(bearer, kind)`` for a new backend.
+
+    A backend built for a user runs only on that user's key and raises
+    :class:`UserApiKeyMissingError` without one. An operator-level backend
+    (no user: daemons, boot probes) uses the admin-default key, then the
+    operator's ``OPENROUTER_API_KEY``.
+    """
+    if user_id is not None:
+        if not user_key:
+            raise UserApiKeyMissingError(user_id, lookup_failed=lookup_failed)
+        return user_key, "byok"
+    if user_key:
+        return user_key, "byok"
+    if not operator_key:
+        raise RuntimeError(
+            "OpenRouter API key not set. Set OPENROUTER_API_KEY in the "
+            "environment for operator-level jobs.",
+        )
+    return operator_key, "master"
 
 
 class OpenRouterBackend:
@@ -442,16 +399,18 @@ class OpenRouterBackend:
         # MT-159: hold the actor id so the failed-tier audit row can be
         # attributed to the right tenant (cost canary keys on user_id).
         self._user_id: Any | None = user_id
-        # MT-898: keep the master OR API key for the fallback path AND
-        # for refreshes when a BYOK key gets revoked / swapped. The bearer
-        # is resolved per-call (not baked into ``self._client.headers``)
-        # so revocation / rotation propagates within ``_BYOK_BEARER_TTL_S``
-        # instead of the flow lifetime (which can be hours / unbounded
-        # for daemon-mode scoring).
+        # MT-898: the bearer is resolved per-call (not baked into
+        # ``self._client.headers``) so revocation / rotation of a user's
+        # key propagates within ``_BYOK_BEARER_TTL_S`` instead of the
+        # flow lifetime (which can be hours / unbounded for daemon-mode
+        # scoring). The operator (master) key is used only by backends
+        # built without a user (daemons, boot probes); a backend built for
+        # a user never falls back to it.
         self._master_api_key: str = ""
         self._bearer_cached: str = ""
         self._bearer_cached_at: float = 0.0
-        self._bearer_kind_cached: str = "master"  # "master" | "byok"
+        # "master" | "byok" | "none" (user-scoped, no key on file)
+        self._bearer_kind_cached: str = "master"
         s = settings.openrouter
 
         # MT-90: prefer the actor's user_settings row (MT-50). Zero-arg
@@ -460,6 +419,7 @@ class OpenRouterBackend:
         # actor. Routes always pass ``user_id`` so wallet attribution
         # lands on the right tenant. MT-111: emit a structured warning on
         # zero-arg construction so unscoped sites are grep-able.
+        settings_lookup_failed = False
         try:
             if user_id is None:
                 slog.warning(
@@ -472,75 +432,36 @@ class OpenRouterBackend:
             else:
                 user = load_user_settings(user_id)
         except Exception as exc:
-            log.warning("user_settings load failed (%s); falling back to env", exc)
+            log.warning("user_settings load failed (%s)", exc)
+            settings_lookup_failed = True
             user = {}
 
-        # MT-83: BYOK gate. If the user has pasted their own OR key into
-        # ``user_settings.openrouter_api_key`` we MUST refuse the bearer
-        # for non-Pro plans — otherwise the per-user sub-key (L4 cap)
-        # and wallet (L3 quote) are bypassed entirely; OR sees a
-        # different bearer token, our wallet never decrements, and a
-        # Free user can ride paid models on their own quota. Pro is the
-        # only tier where BYOK is contractually allowed; even there we
-        # only honour the user's key as the bootstrap for OR Management
-        # API calls (out of scope here) — runtime calls still ride the
-        # per-user sub-key. Implementation: ignore the user's key for
-        # any non-Pro caller (force the master/sub-key path), and emit a
-        # WARNING audit line for Pro callers so the operator can spot
-        # BYOK adoption against the contract.
-        # MT-566: fail-closed BYOK gate. Pre-fix the non-Pro path silently
-        # zeroed ``user_byok_key`` and fell through to the master key —
-        # the user's settings UI showed "BYOK active" while every wire
-        # call billed our master pool. Raise :class:`BYOKNotAllowed` so
-        # the route can surface a 4xx and the user actually sees that
-        # their key was rejected. The settings handler is responsible
-        # for catching this on a save attempt; runtime call sites that
-        # do not catch will surface 500/502 — by design, since silently
-        # falling back is the bug we are fixing.
-        user_byok_key = user.get("openrouter_api_key") or ""
+        # Bring-your-own-key: the key the user pasted into
+        # ``user_settings.openrouter_api_key`` is the bearer for every call
+        # made for that user, on every plan, and OpenRouter bills it to the
+        # user. A backend built for a user never falls back to the
+        # operator's key: building one for a user without a key raises
+        # :class:`UserApiKeyMissingError`, and so does a call after the key
+        # is removed (see :meth:`_resolve_bearer`).
+        user_byok_key = (user.get("openrouter_api_key") or "").strip()
         if user_byok_key:
-            try:
-                user_plan = _user_plan_for_byok(user_id)
-            except Exception as exc:
-                slog.warning(
-                    "openrouter.byok_plan_lookup_failed",
-                    user_id=str(user_id) if user_id is not None else None,
-                    err=str(exc)[:200],
-                )
-                raise BYOKNotAllowed(
-                    "Could not validate Pro plan for BYOK; refusing to "
-                    "fall back to master key.",
-                ) from exc
-            if user_plan != "pro":
-                slog.warning(
-                    "openrouter.byok_blocked",
-                    user_id=str(user_id) if user_id is not None else None,
-                    plan=user_plan,
-                    note="BYOK pasted by non-Pro user; refusing fallback.",
-                )
-                raise BYOKNotAllowed(
-                    f"BYOK requires Pro plan (got plan={user_plan!r}).",
-                )
-            slog.warning(
+            slog.info(
                 "openrouter.byok_in_use",
                 user_id=str(user_id) if user_id is not None else None,
-                plan=user_plan,
             )
-        api_key = user_byok_key or s.api_key
-        if not api_key:
-            raise RuntimeError(
-                "OpenRouter API key not set. Set OPENROUTER_API_KEY in the "
-                "environment, or open /settings in the dashboard and paste "
-                "it there.",
-            )
+        api_key, self._bearer_kind_cached = _initial_bearer(
+            user_id,
+            user_key=user_byok_key,
+            operator_key=s.api_key,
+            lookup_failed=settings_lookup_failed,
+        )
+        if user_id is None:
+            self._master_api_key = api_key
 
-        # MT-898: stash the master key + the initial bearer so per-call
-        # refresh can fall back when BYOK gets revoked. ``_bearer_cached``
-        # is the value injected on the next wire call (TTL-gated below).
-        self._master_api_key = s.api_key or api_key
+        # MT-898: ``_bearer_cached`` is the value injected on the next wire
+        # call (TTL-gated in :meth:`_resolve_bearer`).
         self._bearer_cached = api_key
         self._bearer_cached_at = time.monotonic()
-        self._bearer_kind_cached = "byok" if user_byok_key else "master"
 
         self._base = (base_url or user.get("base_url") or s.base_url).rstrip("/")
         self._default = model_default or user.get("model_default") or s.model_default
@@ -568,14 +489,19 @@ class OpenRouterBackend:
         # headers — bearer is now injected per ``_client.post()`` call so
         # BYOK revocation / rotation lands within ``_BYOK_BEARER_TTL_S``
         # (vs. flow lifetime). The other headers (Referer / Title /
-        # Content-Type) are stable and stay baked in.
+        # Content-Type) are stable and stay baked in. ``HTTP-Referer``
+        # is operator-set (``OPENROUTER_HTTP_REFERER``) and omitted when
+        # unset so no attribution is sent on the operator's behalf.
+        default_headers = {
+            "Content-Type": "application/json",
+            "X-Title": "HireEx",
+        }
+        referer = (getattr(s, "http_referer", "") or "").strip()
+        if referer:
+            default_headers["HTTP-Referer"] = referer
         self._client = client or httpx.AsyncClient(
             timeout=httpx.Timeout(60.0, connect=10.0),
-            headers={
-                "Content-Type": "application/json",
-                "HTTP-Referer": "https://hireex.ai",
-                "X-Title": "HireEx",
-            },
+            headers=default_headers,
         )
 
         # Resolve the N-tier agent chain (ticket A-02). Explicit ctor kwarg
@@ -590,20 +516,17 @@ class OpenRouterBackend:
             self._chain = configured or (self._default, self._fallback)
 
     def _maybe_warn_default_model_paid(self, user_id: Any | None) -> None:
-        """MT-897: log a structured warning when ``_default`` is paid for a
-        plan that will plan-gate the user.
+        """MT-897: log a structured warning when ``_default`` is a paid model.
 
-        Pre-fix an env override to a paid model
-        (``OPENROUTER_MODEL_DEFAULT=anthropic/claude-sonnet-4.6``) silently
-        broke every Free user — quote_call raised ``PlanGated``, the
-        scoring flow logged once per cycle, and the user's queue stayed
-        unscored forever. The warning here makes the misconfiguration
-        visible to the operator on the first backend ctor; the per-process
-        dedup set keeps a legitimate Pro override from spamming logs.
+        An env override to a paid model (``OPENROUTER_MODEL_DEFAULT``)
+        plan-gates every actor whose plan does not cover the model's
+        tier: ``quote_call`` raises ``PlanGated`` and their queue stays
+        unscored. The warning makes the misconfiguration visible on the
+        first backend ctor; the per-process dedup set (keyed on the slug)
+        keeps a deliberate override from spamming logs.
 
-        Best-effort: any catalog miss / plan-lookup error logs the gap
-        and falls through silently — this hook is observability, not a
-        hard gate.
+        Best-effort: a catalog miss logs the gap and falls through — this
+        hook is observability, not a hard gate.
         """
         from core.billing.pricing import PricingError, get_entry
 
@@ -621,19 +544,13 @@ class OpenRouterBackend:
             return
         if entry.tier_min == "free":
             return  # Free-tier default; everyone can hit it.
-        try:
-            plan = _user_plan_for_byok(user_id) if user_id is not None else "free"
-        except Exception:  # observational; never fail ctor on lookup
-            plan = "unknown"
-        key = (self._default, plan)
-        if key in _DEFAULT_MODEL_PAID_WARNED:
+        if self._default in _DEFAULT_MODEL_PAID_WARNED:
             return
-        _DEFAULT_MODEL_PAID_WARNED.add(key)
+        _DEFAULT_MODEL_PAID_WARNED.add(self._default)
         slog.warning(
             "openrouter.default_model_paid",
             model=self._default,
             tier_min=entry.tier_min,
-            plan=plan,
             user_id=str(user_id) if user_id is not None else None,
             note="OPENROUTER_MODEL_DEFAULT pinned to a paid model — every "
             "actor whose plan does not cover the tier will be PlanGated. "
@@ -644,17 +561,15 @@ class OpenRouterBackend:
         """Return the bearer token for the next wire call (MT-898).
 
         Uses a 30-second TTL cache so a long-lived flow does NOT round-trip
-        the DB on every score, but a revoked / rotated BYOK key still
-        propagates within half a minute. Fail-closed: any DB / plan lookup
-        error falls back to the master key (the safer default — refusing
-        to bill a tenant's now-bad BYOK is preferable to billing them
-        silently after revocation).
+        the DB on every score, but a revoked / rotated user key still
+        propagates within half a minute. A backend built for a user only
+        ever uses that user's key: when none is on file the call raises
+        :class:`UserApiKeyMissingError`; a settings lookup error keeps the
+        user's last known key, or raises when there is none.
 
-        The plan re-check inside the refresh window catches Pro→Plus
-        downgrades mid-flow: a user who was Pro at ctor time and dropped
-        to Plus while the daemon was scoring keeps the BYOK header from
-        ctor pre-MT-898; now the next ``_call`` re-validates and falls
-        back to master.
+        Raises:
+            UserApiKeyMissingError: the backend is user-scoped and the user has
+                no model-provider key on file.
         """
         # Hot path: still inside TTL — return cached bearer unchanged.
         now = time.monotonic()
@@ -673,30 +588,27 @@ class OpenRouterBackend:
         try:
             user = load_user_settings(self._user_id)
         except Exception as exc:
+            if self._bearer_cached:
+                log.warning(
+                    "openrouter.bearer_refresh_failed user_id=%s err=%s — "
+                    "keeping the user's last known key",
+                    self._user_id,
+                    exc,
+                )
+                self._bearer_cached_at = now
+                return self._bearer_cached
             log.warning(
                 "openrouter.bearer_refresh_failed user_id=%s err=%s — "
-                "falling back to master",
+                "no user key on file",
                 self._user_id,
                 exc,
             )
-            self._bearer_cached = self._master_api_key
-            self._bearer_cached_at = now
-            self._bearer_kind_cached = "master"
-            return self._bearer_cached
+            raise UserApiKeyMissingError(self._user_id, lookup_failed=True) from exc
 
         byok_key = (user.get("openrouter_api_key") or "").strip()
-        next_bearer = self._master_api_key
-        next_kind = "master"
-        if byok_key:
-            # Re-run the BYOK plan gate so a Pro→Plus downgrade clears
-            # the BYOK header within the TTL window.
-            try:
-                plan = _user_plan_for_byok(self._user_id)
-            except Exception:
-                plan = "free"  # fail-closed
-            if plan == "pro":
-                next_bearer = byok_key
-                next_kind = "byok"
+        # A removed or rotated user key propagates within the TTL window.
+        next_bearer = byok_key
+        next_kind = "byok" if byok_key else "none"
 
         if next_kind != self._bearer_kind_cached:
             slog.info(
@@ -709,6 +621,8 @@ class OpenRouterBackend:
         self._bearer_cached = next_bearer
         self._bearer_cached_at = now
         self._bearer_kind_cached = next_kind
+        if not next_bearer:
+            raise UserApiKeyMissingError(self._user_id)
         return next_bearer
 
     async def _auth_header(self) -> dict[str, str]:

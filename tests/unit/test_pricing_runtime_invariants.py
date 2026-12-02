@@ -195,7 +195,7 @@ def test_assert_runtime_invariants_chains_markup_floor(
     catalog["evil/sub-floor"] = ModelEntry(
         display="Sub floor",
         tier_min="plus",
-        markup=DEFAULT_MARKUP,
+        markup=5.0,  # explicit per-row markup
         rack_cents_per_call=1.0,
         charged_cents_per_call=2,  # floor = 5¢, sub-floor by 3
     )

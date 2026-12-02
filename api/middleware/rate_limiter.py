@@ -199,8 +199,8 @@ def _collapse_ip_for_quota(ip: str) -> str:
 def _normalize_email_for_quota(email: str) -> str:
     """Collapse Gmail-style aliases onto a single quota bucket.
 
-    Gmail treats ``alex+1@gmail.com``, ``a.l.e.x@gmail.com``, and
-    ``alex@gmail.com`` as the same mailbox, so an attacker with one
+    Gmail treats ``first.last+tag@gmail.com``, ``f.i.r.s.t.last@gmail.com``,
+    and ``firstlast@gmail.com`` as the same mailbox, so an attacker with one
     address can mint N spellings to multiply the per-email cap by N.
     Strip ``+suffix`` and remove dots from the local-part for known
     aliasing domains; leave non-Gmail addresses untouched (their
@@ -550,8 +550,8 @@ def _retry_after_seconds(
 async def per_email_limiter(payload: _EmailIn) -> None:
     """Cap magic-link sends per canonical mailbox at 5 / hour (MT-02 + MT-65).
 
-    Canonicalises the email so plus-tag (``alex+x@gmail.com``) and dot
-    (``a.l.e.x@gmail.com``) variants share a quota bucket. Prefers a
+    Canonicalises the email so plus-tag (``first.last+tag@gmail.com``) and
+    dot (``f.i.r.s.t.last@gmail.com``) variants share a quota bucket. Prefers a
     Redis sorted-set window so the cap survives multi-replica deploys;
     falls back to a bounded in-memory LRU when Redis is unavailable
     (single-replica dev, brief Redis outage). The fallback caps total

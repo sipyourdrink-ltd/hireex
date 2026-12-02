@@ -9,8 +9,8 @@ freeform :class:`AgentSignal` onto a :class:`AgentCompany` row:
 2. **Alias / canonical name** — case-insensitive / whitespace-trimmed
    against ``Company.aliases`` + ``Company.name_canonical``.
 3. **Structured extraction** — when the adapter supplies a canonical
-   ``company_name`` / ``domain`` inside ``entity_mentions`` (``yc_batch``,
-   ``funding_rss``, ``conf_speaker``), honour it verbatim.
+   ``company_name`` / ``domain`` inside ``entity_mentions``
+   (``funding_rss``), honour it verbatim.
 4. **RapidFuzz ≥ 92** — ``token_set_ratio`` between ``raw_text`` and
    ``name_canonical`` / each alias; the first row ≥ 92 wins.
 5. **``classify_signal`` probe** — the only LLM hop. Verdict
@@ -165,7 +165,7 @@ def _extract_domain(signal: AgentSignal) -> str | None:
                 continue
             # ``first.last`` handles (two alpha labels, no real TLD)
             # look like domains to the bare-domain regex. Skip them so
-            # a ``conf_speaker`` / ``github_contributor`` personal
+            # a personal handle in a free-text signal
             # mention never mints a company row.
             if is_person_domain_like(cand):
                 continue
@@ -204,7 +204,7 @@ def _signal_is_person_only(signal: AgentSignal) -> bool:
         name = first.get("name")
         if kind in {"person", "handle"} and isinstance(name, str):
             # Only declare "person-only" when no company name is also
-            # listed — conf_speaker signals carry BOTH the person and
+            # listed — some signals carry BOTH the person and
             # the affiliation, and the resolver should still mint the
             # company from the affiliation side.
             has_company = any(
@@ -305,7 +305,7 @@ async def _step2_alias(
 
 
 _TRUSTED_STRUCTURED_CHANNELS: frozenset[str] = frozenset(
-    {"yc_batch", "funding_rss", "conf_speaker"},
+    {"funding_rss"},
 )
 
 
@@ -499,11 +499,11 @@ async def resolve_signal(
     step = ResolutionStep.AMBIGUOUS
     company: AgentCompany | None = None
 
-    # Person-mention gate. conf_speaker / github_contributor signals can
+    # Person-mention gate. Free-text signals (HN comments, web hits) can
     # land with a raw_text / entity_mention shaped like a personal handle
-    # (``hani.benhabiles``, ``Mansur Ashraf``). Without this gate the
+    # (``jane.doe``, ``Jane Doe``). Without this gate the
     # bare-domain regex would accept ``first.last`` as a domain and mint
-    # a company row named "Hani" — garbage that bloats /agent/companies.
+    # a company row named "Jane" — garbage that bloats /agent/companies.
     if _signal_is_person_only(signal):
         return await _finalise_skip(
             signal,
@@ -622,7 +622,7 @@ _SERIES_A_PLUS: frozenset[str] = frozenset(
 # a resolved company without waiting for a funding or duplicate-signal
 # corroboration. Blueprint §4.1 pins these at strength ≥ 0.80.
 _CURATED_CHANNELS: frozenset[str] = frozenset(
-    {"yc_batch", "hn_who_hiring", "conf_speaker"},
+    {"hn_who_hiring"},
 )
 
 
@@ -681,7 +681,7 @@ async def apply_expansion_rules(
 
     Rule C — *curated channel auto-promote*:
         When the triggering signal came from a curated channel
-        (``yc_batch``, ``hn_who_hiring``, ``conf_speaker``), bump
+        (``hn_who_hiring``), bump
         ``hiring_probability = max(existing, 0.5)`` and transition
         dormant companies to ``tracked``. Those channels are
         human-curated enough to warrant promotion without waiting
@@ -756,7 +756,7 @@ async def _count_corroborating_signals(
       write ``resolved_company_id`` into ``meta`` directly on row
       construction, which bypasses the UPDATE trigger).
     * ``entity_mentions @> [{"domain": <company.domain>}]`` — adapters
-      like ``yc_batch`` / ``funding_rss`` stamp the canonical domain
+      like ``funding_rss`` stamp the canonical domain
       into ``entity_mentions`` at crawl time.
     * ``url ILIKE '%<domain>%'`` — catches raw signal URLs that point
       at the company's domain (HN "who is hiring" comments linking to

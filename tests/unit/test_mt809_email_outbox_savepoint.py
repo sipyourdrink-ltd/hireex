@@ -96,7 +96,7 @@ async def test_enqueue_returns_failed_when_session_execute_raises(
     with patch.object(session, "execute", side_effect=_boom):
         outcome = await enqueue_email_outcome(
             settings=None,  # type: ignore[arg-type]
-            to="alex@example.com",
+            to="user1@example.com",
             subject="Polite decline",
             body="thanks for trying...",
             session=session,
@@ -127,7 +127,7 @@ async def test_session_still_usable_after_enqueue_failure(
     with patch.object(session, "execute", side_effect=_selective):
         outcome = await enqueue_email_outcome(
             settings=None,  # type: ignore[arg-type]
-            to="alex@example.com",
+            to="user1@example.com",
             subject="Polite decline",
             body="hi",
             session=session,

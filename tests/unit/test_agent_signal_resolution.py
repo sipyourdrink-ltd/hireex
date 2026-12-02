@@ -268,17 +268,17 @@ async def test_step1_creates_new_dormant_company(
 
 @pytest.mark.asyncio
 async def test_step2_alias_match(session: AsyncSession) -> None:
-    """``Bernstein Labs announced...`` matches a company with that alias."""
+    """``Zeta Labs announced...`` matches a company with that alias."""
     existing = await _insert_company(
         session,
-        name_canonical="Bernstein",
-        domain="bernstein.io",
-        aliases=["Bernstein Labs"],
+        name_canonical="Zeta",
+        domain="zeta.example.com",
+        aliases=["Zeta Labs"],
     )
     signal = await _insert_signal(
         session,
         source_channel="hn_who_hiring",
-        raw_text="Bernstein Labs announced a new hiring round.",
+        raw_text="Zeta Labs announced a new hiring round.",
     )
     outcome = await resolve_signal(signal, session=session, plan=None)
 
@@ -288,17 +288,17 @@ async def test_step2_alias_match(session: AsyncSession) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Test 3 — Step 3 structured (yc_batch / funding_rss / conf_speaker).
+# Test 3 — Step 3 structured (funding_rss).
 # --------------------------------------------------------------------------- #
 
 
 @pytest.mark.asyncio
 async def test_step3_structured_domain(session: AsyncSession) -> None:
-    """``yc_batch`` signal with ``entity_mentions[*].domain`` resolves there."""
+    """``funding_rss`` signal with ``entity_mentions[*].domain`` resolves there."""
     signal = await _insert_signal(
         session,
-        source_channel="yc_batch",
-        raw_text="YC S24: Acme",
+        source_channel="funding_rss",
+        raw_text="Acme raises Series A",
         entity_mentions=[
             {"kind": "company", "name": "Acme", "domain": "acme.com"},
         ],
@@ -340,7 +340,7 @@ async def test_step4_fuzzy_match(session: AsyncSession) -> None:
     # entity so Step 3 skips; RapidFuzz fires.
     signal = await _insert_signal(
         session,
-        source_channel="employee_update",
+        source_channel="web",
         raw_text="Stripe announced new hiring initiatives this week.",
     )
     outcome = await resolve_signal(signal, session=session, plan=None)
@@ -362,7 +362,7 @@ async def test_step4_fuzzy_only(session: AsyncSession) -> None:
     )
     signal = await _insert_signal(
         session,
-        source_channel="employee_update",
+        source_channel="web",
         raw_text="Incorporated Stripes posted new engineer roles.",
     )
     outcome = await resolve_signal(signal, session=session, plan=None)
@@ -382,7 +382,7 @@ async def test_step5_probe_company_domain_creates_new(
     """Steps 1-4 fail → probe verdict company_domain mints a new company."""
     signal = await _insert_signal(
         session,
-        source_channel="employee_update",
+        source_channel="web",
         raw_text="zzqxxz new hiring round",  # nothing fuzzy matches.
     )
     probe = _make_classify_probe(
@@ -424,7 +424,7 @@ async def test_step5_probe_ambiguous_still_consumes_signal(
     """``ambiguous`` verdict → no company; signal still marked consumed."""
     signal = await _insert_signal(
         session,
-        source_channel="employee_update",
+        source_channel="web",
         raw_text="zzqxxz unresolvable text",
     )
     probe = _make_classify_probe(
@@ -531,7 +531,7 @@ async def test_expansion_rule_two_signals_30d(
     for offset_days in (0, 5):
         sig = await _insert_signal(
             session,
-            source_channel="employee_update",
+            source_channel="web",
             raw_text="Beta Co update",
             observed_ts=now - timedelta(days=offset_days),
             meta={"resolved_company_id": int(company.id)},
@@ -540,7 +540,7 @@ async def test_expansion_rule_two_signals_30d(
 
     trigger_signal = await _insert_signal(
         session,
-        source_channel="employee_update",
+        source_channel="web",
         raw_text="Beta Co — another signal",
         meta={"resolved_company_id": int(company.id)},
     )
@@ -589,12 +589,12 @@ async def test_expansion_rule_two_signals_via_entity_mentions(
         hiring_probability=0.3,
     )
     now = datetime.now(UTC)
-    # Signal 1 — entity_mentions carries the canonical domain (yc_batch
-    # adapter shape).
+    # Signal 1 — entity_mentions carries the canonical domain
+    # (funding_rss adapter shape).
     await _insert_signal(
         session,
-        source_channel="yc_batch",
-        raw_text="YC S25: Gamma Co",
+        source_channel="funding_rss",
+        raw_text="Gamma Co raises seed round",
         entity_mentions=[{"kind": "company", "domain": "gamma.example"}],
         observed_ts=now - timedelta(days=3),
     )
@@ -627,7 +627,7 @@ async def test_expansion_rule_two_signals_via_entity_mentions(
 
 
 # --------------------------------------------------------------------------- #
-# Test 8c — Rule C: curated-channel auto-promote (yc_batch / hn_who_hiring).
+# Test 8c — Rule C: curated-channel auto-promote (hn_who_hiring).
 # --------------------------------------------------------------------------- #
 
 
@@ -635,7 +635,7 @@ async def test_expansion_rule_two_signals_via_entity_mentions(
 async def test_expansion_rule_curated_channel_promotes(
     session: AsyncSession,
 ) -> None:
-    """A yc_batch signal alone promotes the company to tracked / hp≥0.5."""
+    """An hn_who_hiring signal alone promotes the company to tracked / hp≥0.5."""
     company = await _insert_company(
         session,
         name_canonical="Kappa Co",
@@ -645,8 +645,8 @@ async def test_expansion_rule_curated_channel_promotes(
     )
     signal = await _insert_signal(
         session,
-        source_channel="yc_batch",
-        raw_text="YC W26: Kappa Co",
+        source_channel="hn_who_hiring",
+        raw_text="Kappa Co | Remote | Hiring backend engineers",
         entity_mentions=[{"kind": "company", "domain": "kappa.example"}],
     )
     await apply_expansion_rules(company, signal, None, session)
@@ -711,7 +711,7 @@ async def test_expansion_rule_hn_who_hiring_promotes(
 async def test_expansion_rule_curated_preserves_higher_hp(
     session: AsyncSession,
 ) -> None:
-    """Rule C never demotes: hp=0.8 stays 0.8 after a yc_batch signal."""
+    """Rule C never demotes: hp=0.8 stays 0.8 after an hn_who_hiring signal."""
     company = await _insert_company(
         session,
         name_canonical="Mu Co",
@@ -721,8 +721,8 @@ async def test_expansion_rule_curated_preserves_higher_hp(
     )
     signal = await _insert_signal(
         session,
-        source_channel="yc_batch",
-        raw_text="YC W26: Mu Co",
+        source_channel="hn_who_hiring",
+        raw_text="Mu Co | Remote | Hiring",
     )
     await apply_expansion_rules(company, signal, None, session)
 

@@ -1,10 +1,10 @@
-"""Shared HTTP + audit helpers for the seven A-09 signal adapters.
+"""Shared HTTP + audit helpers for the A-09 signal adapters.
 
 One wrapper (``http_get``) owns the httpx + TokenBucket handshake, the
 timeout behaviour, and the swallow-on-error policy. One audit helper
 (``audit_fetch_failure``) writes the single ``signal_fetch_failed``
 row the ticket specifies. Keeping both centralised here means the
-seven adapter modules never repeat the same try/except boilerplate.
+adapter modules never repeat the same try/except boilerplate.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import httpx
 import structlog
 
 from core.agents.budgets import TokenBucket
+from core.utils.user_agent import user_agent
 
 if TYPE_CHECKING:
     from core.agents.state import GraphState
@@ -27,27 +28,17 @@ log = structlog.get_logger(__name__)
 _DEFAULT_CAPACITY = 5
 _DEFAULT_REFILL = 1.0
 
-# Realistic browser User-Agent. Many upstreams (TechCrunch, YC, Cloudflare-
-# fronted sites) silently 403 or return an empty body on generic bot UAs.
-# Appending ``HireEx-Agent/1.0`` keeps the identifier honest for log review
-# while still presenting a browser-class prefix so the request survives
-# conservative WAF rules.
-DEFAULT_USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_1) "
-    "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 "
-    "Safari/605.1.15 HireEx-Agent/1.0"
-)
-
 
 def default_headers(extra: dict[str, str] | None = None) -> dict[str, str]:
     """Return the shared header bundle; callers may layer ``extra``.
 
-    Every adapter should funnel through this so the User-Agent, Accept-
-    Language, and cache-friendly hints stay consistent — a mismatch here
-    caused the first-tick silent failures on TechCrunch + YC.
+    The User-Agent is the honest ``HireEx/<version>`` identifier plus
+    the operator contact from ``HIREEX_HTTP__CONTACT`` when set (see
+    :func:`core.utils.user_agent.user_agent`). Every adapter funnels
+    through this so outbound identity stays consistent.
     """
     headers = {
-        "User-Agent": DEFAULT_USER_AGENT,
+        "User-Agent": user_agent(),
         "Accept-Language": "en-US,en;q=0.9",
     }
     if extra:
@@ -187,7 +178,6 @@ def _resolve_bucket(state: GraphState) -> TokenBucket | None:
 
 
 __all__ = (
-    "DEFAULT_USER_AGENT",
     "audit_fetch_failure",
     "default_headers",
     "http_get",

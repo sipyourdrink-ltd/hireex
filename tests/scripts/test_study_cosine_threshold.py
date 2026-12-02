@@ -205,8 +205,8 @@ class TestReportWriter:
             recommendation=rec,
             run_config={
                 "audit_rows": len(_FIXTURE_ROWS),
-                "synthetic_profiles": ["synthetic_senior_backend@hireex.dev"],
-                "live_profiles": ["admin@hireex.ai"],
+                "synthetic_profiles": ["synthetic_senior_backend@example.com"],
+                "live_profiles": ["admin@example.com"],
                 "sample_jobs": 500,
                 "seed": _RNG_SEED,
                 "embedding_model": "BAAI/bge-small-en-v1.5",

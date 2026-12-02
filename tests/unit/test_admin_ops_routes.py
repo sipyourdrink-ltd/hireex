@@ -40,6 +40,9 @@ from core.config import Settings, get_settings
 from core.db.models import User
 
 
+pytestmark = pytest.mark.skip(reason="excluded-pending-legal: api.routes.admin.ops is not in this tree")
+
+
 # ---------------------------------------------------------------------
 # Minimal fake session — covers both the ``maintenance_runs`` SELECT
 # paths and the ``admin_audit`` INSERT the trigger handler issues.
@@ -142,7 +145,7 @@ class _OpsFakeSession:
 def _ultra_admin() -> User:
     return User(
         id=uuid4(),
-        email="admin@hireex.ai",
+        email="admin@example.com",
         is_admin=True,
         is_ultra_admin=True,
         plan="pro",
@@ -165,7 +168,7 @@ def _build_app(session: Any, user: User, *, ultra: bool = True) -> FastAPI:
 
     def _settings() -> Settings:
         s = Settings()
-        s.admin.ultra_admins = ["admin@hireex.ai"]
+        s.admin.ultra_admins = ["admin@example.com"]
         return s
 
     async def _db() -> AsyncIterator[Any]:
@@ -322,7 +325,7 @@ def test_trigger_known_job_returns_202_and_writes_audit() -> None:
     audit = session.audit_rows[0]
     assert audit["action"] == "admin.ops.trigger"
     assert audit["target"] == "health_snapshot"
-    assert audit["actor_email"] == "admin@hireex.ai"
+    assert audit["actor_email"] == "admin@example.com"
 
 
 def test_trigger_rejects_non_admin() -> None:

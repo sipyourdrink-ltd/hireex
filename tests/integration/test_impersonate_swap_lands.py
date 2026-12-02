@@ -43,7 +43,7 @@ from core.config import Settings, get_settings
 from core.db.models import User
 
 _SECRET = "test-secret-please-change-in-prod-32-bytes-min"
-_ULTRA_ADMIN = "admin@hireex.ai"
+_ULTRA_ADMIN = "admin@example.com"
 
 
 class _FakeResult:

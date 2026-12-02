@@ -150,7 +150,9 @@ async def test_parallel_scripts() -> None:
             async with get_session() as session:
                 # Simulate loading existing IDs
                 result = await session.execute(
-                    text("SELECT COUNT(*) FROM job_listings WHERE source = 'linkedin'"),
+                    text(
+                        "SELECT COUNT(*) FROM job_listings WHERE source = 'greenhouse'"
+                    ),
                 )
                 count = result.scalar()
                 logger.info(f"Ingest: Iteration {i + 1}, found {count} existing jobs")

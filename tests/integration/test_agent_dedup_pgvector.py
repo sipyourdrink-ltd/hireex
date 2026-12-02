@@ -296,7 +296,7 @@ async def test_layer3_cosine_hit_persists_duplicate_of(
         session,
         company_id=company_id,
         external_id="new-job-1",
-        source_channel="linkedin",
+        source_channel="web",
         role_title="Backend Engineer",
         role_location="Remote",
         description=near_desc,
@@ -317,7 +317,7 @@ async def test_layer3_cosine_hit_persists_duplicate_of(
     dto = _make_dto(
         domain=domain,
         external_id="new-job-1",
-        source_channel="linkedin",
+        source_channel="web",
         role_title="Backend Engineer",
         role_location="Remote",
         description=near_desc,
@@ -338,7 +338,7 @@ async def test_layer3_cosine_hit_persists_duplicate_of(
     dto2 = _make_dto(
         domain=domain,
         external_id="new-job-2",
-        source_channel="linkedin",
+        source_channel="web",
         role_title="Backend Engineer",
         role_location="Remote",
         description=near_desc,
@@ -372,7 +372,7 @@ async def test_layer3_skips_when_description_under_min_chars(
         session,
         company_id=company_id,
         external_id="tiny-1",
-        source_channel="linkedin",
+        source_channel="web",
         role_title="E",
         role_location=None,
         description=desc,
@@ -382,7 +382,7 @@ async def test_layer3_skips_when_description_under_min_chars(
     dto = _make_dto(
         domain=domain,
         external_id="tiny-new",
-        source_channel="linkedin",
+        source_channel="web",
         role_title="E",
         role_location=None,
         description="y",
@@ -424,7 +424,7 @@ async def test_raising_threshold_drops_borderline_matches(
     dto = _make_dto(
         domain=domain,
         external_id="borderline-new",
-        source_channel="linkedin",
+        source_channel="web",
         role_title="Frontend Engineer",
         role_location="Berlin",
         description=desc_b,

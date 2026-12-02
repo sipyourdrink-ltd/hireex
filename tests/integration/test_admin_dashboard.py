@@ -111,7 +111,7 @@ def _wipe_dashboard_cache() -> None:
 def _build_app(session: Any) -> FastAPI:
     user = User(
         id=uuid4(),
-        email="admin@hireex.ai",
+        email="admin@example.com",
         is_admin=True,
         is_ultra_admin=True,
         plan="free",
@@ -121,7 +121,7 @@ def _build_app(session: Any) -> FastAPI:
 
     def _settings_override() -> Settings:
         s = Settings()
-        s.admin.ultra_admins = ["admin@hireex.ai"]
+        s.admin.ultra_admins = ["admin@example.com"]
         return s
 
     async def _db_override() -> AsyncIterator[Any]:

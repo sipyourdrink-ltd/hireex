@@ -18,7 +18,8 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 
-const SUPPORT_EMAIL = "support@hireex.ai";
+// Optional operator support address; contact lines are hidden when unset.
+const SUPPORT_EMAIL = process.env.NEXT_PUBLIC_SUPPORT_EMAIL?.trim() ?? "";
 
 interface Props {
   email: string | null;
@@ -123,16 +124,6 @@ export function PrivacySection({ email }: Props) {
           Delete
         </Button>
       </PrivacyRow>
-      <PrivacyRow label="Privacy policy" helper="What we store and why.">
-        <a
-          href="/privacy"
-          target="_blank"
-          rel="noreferrer"
-          className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground hover:no-underline"
-        >
-          Open
-        </a>
-      </PrivacyRow>
       {confirming ? (
         <DeleteDialog
           email={email}
@@ -211,15 +202,19 @@ function DeleteDialog({
         <p className="mt-2 text-sm text-muted-foreground">
           This is permanent. Your profile, applications, and saved roles
           will be erased within 30 days. Active subscriptions will be
-          cancelled at the end of the current billing period — no refund
-          unless requested via{" "}
-          <a
-            href={`mailto:${SUPPORT_EMAIL}?subject=HireEx%20refund%20request`}
-            className="underline"
-          >
-            {SUPPORT_EMAIL}
-          </a>
-          .
+          cancelled at the end of the current billing period.
+          {SUPPORT_EMAIL ? (
+            <>
+              {" "}Billing questions:{" "}
+              <a
+                href={`mailto:${SUPPORT_EMAIL}?subject=HireEx%20billing%20question`}
+                className="underline"
+              >
+                {SUPPORT_EMAIL}
+              </a>
+              .
+            </>
+          ) : null}
         </p>
         <label
           htmlFor="delete-account-confirm"

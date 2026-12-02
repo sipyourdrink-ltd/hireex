@@ -40,7 +40,7 @@ def _silence_prefect_logger(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _make_listing(eid: str = "abc") -> JobListing:
     return JobListing(
-        source="linkedin",
+        source="greenhouse",
         external_id=eid,
         role_title="Staff AI Engineer",
         company_title="Example Inc",
@@ -100,7 +100,7 @@ async def test_bulk_save_computes_dedup_hash_and_stamps_provenance(
     # The provenance helper was invoked with the expected args.
     assert stamp_mock.await_count == 1
     kwargs = stamp_mock.await_args.kwargs
-    assert kwargs["source"] == "linkedin"
+    assert kwargs["source"] == "greenhouse"
     assert sorted(kwargs["external_ids"]) == ["a", "b"]
     assert kwargs["dedup_hashes"] == expected_hashes
     assert kwargs["search_query"] == "ai engineer"
@@ -116,7 +116,7 @@ async def test_stamp_provenance_issues_update_with_first_and_last_seen() -> None
 
     await _stamp_provenance(
         session,
-        source="linkedin",
+        source="greenhouse",
         external_ids=["x1"],
         dedup_hashes={"x1": "deadbeef"},
         search_query="python",
@@ -132,7 +132,7 @@ async def test_stamp_provenance_issues_update_with_first_and_last_seen() -> None
     assert "dedup_hash" in sql
     assert "search_query" in sql
     assert "search_location" in sql
-    assert params["source"] == "linkedin"
+    assert params["source"] == "greenhouse"
     assert params["eids"] == ["x1"]
     assert params["hashes"] == ["deadbeef"]
     assert params["search_query"] == "python"
@@ -147,7 +147,7 @@ async def test_stamp_provenance_duplicates_preserve_first_seen() -> None:
 
     await _stamp_provenance(
         session,
-        source="linkedin",
+        source="greenhouse",
         external_ids=["dup-1"],
         dedup_hashes={"dup-1": "h1"},
         search_query=None,

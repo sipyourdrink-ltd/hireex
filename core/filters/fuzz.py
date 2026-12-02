@@ -1,7 +1,8 @@
 """RapidFuzz-based query relevance check.
 
-A cheap pre-LLM gate that rejects scraper-drift results (e.g. LinkedIn
-"related jobs" polluting a narrow search). See ADR-013 and ticket 321.
+A cheap pre-LLM gate that rejects off-topic results (e.g. a broad feed
+or board returning unrelated roles for a narrow search). See ADR-013
+and ticket 321.
 """
 
 from __future__ import annotations

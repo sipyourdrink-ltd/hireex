@@ -40,7 +40,7 @@ class JobRow(BaseModel):
     posting_date: datetime | None = None
     # Ingest-time observation timestamp. Fallback anchor for the freshness
     # bonus when the source row does not carry a ``posting_date``
-    # (JobSpy / RSS adapters typically omit it).
+    # (RSS adapters typically omit it).
     collection_date: datetime | None = None
 
     # legacy 1-99 axes (populated by T220 scorer)
@@ -295,12 +295,11 @@ class JobFacets(BaseModel):
 class SettingsPayload(BaseModel):
     """Writable user settings mirrored in ``config/user_settings.json``.
 
-    ``backend`` is a ``Literal`` today; the CLI-agent backend exists as a
-    stub in ``core/llm/backends/cli_agent.py`` but is not selectable in v1.
+    ``backend`` is a ``Literal``: OpenRouter is the only scoring backend.
 
-    Optional fields (``openrouter_api_key``, ``linkedin_username``,
-    ``linkedin_password``, ``prefilter_model``) let a fresh install be
-    fully configured from the web UI — no ``.env`` edit required.
+    Optional fields (``openrouter_api_key``, ``tavily_api_key``,
+    ``prefilter_model``) let a fresh install be fully configured
+    from the web UI — no ``.env`` edit required.
     When set, they override any equivalent environment variable.
     """
 
@@ -310,13 +309,11 @@ class SettingsPayload(BaseModel):
     base_url: str
     prefilter_model: str | None = None
     openrouter_api_key: str | None = None
-    linkedin_username: str | None = None
-    linkedin_password: str | None = None
     # Optional Tavily key — when set, the discovery agent uses Tavily
     # for web-search (fire_query channel=web), HTML extraction
     # (extraction-cascade Path D fallback), and domain crawl / sitemap
     # map on careers pages. None (default) = the agent runs without
-    # any web enrichment; LinkedIn + ATS paths still work unchanged.
+    # any web enrichment; ATS / RSS sources still work unchanged.
     tavily_api_key: str | None = None
     # Per-provider on/off map. Keys = ``source_name`` of registered
     # adapters. Missing keys fall back to the registry defaults.

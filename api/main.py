@@ -8,7 +8,7 @@ by ``api.deps.auth.get_current_user`` — see MT-02.
 CORS allow-list:
 
 * Production: only ``settings.web.public_origin`` (e.g.
-  ``https://app.hireex.ai``).
+  ``https://app.example.com``).
 * Dev (``settings.web.cors_dev=True``): also accepts
   ``http://localhost:3000`` / ``http://127.0.0.1:3000`` so a local
   Next.js dev server can hit the API without TLS.
@@ -60,6 +60,7 @@ from api.routes import (
 )
 from api.routes.admin import build_admin_router
 from core.config import get_settings
+from core.llm.backends.openrouter import UserApiKeyMissingError
 from core.observability.auth_log_handler import install as install_auth_log_handler
 from core.observability.json_logging import configure_json_logging
 from core.observability.sentry import init_sentry
@@ -263,8 +264,8 @@ def _cors_origins() -> list[str]:
 def _register_auth_error_handlers(app: FastAPI) -> None:
     """Wire P1-auth error-shape handlers onto *app*.
 
-    Two handlers land here so every auth-flow error path emits the
-    documented body contract:
+    These handlers make every auth-flow error path, and a missing user
+    model key, emit the documented body contract:
 
     * :class:`AuthRateLimitedError` -> ``{"detail": str, "retry_after_s": int}``
       with ``Retry-After`` header. The default
@@ -277,6 +278,9 @@ def _register_auth_error_handlers(app: FastAPI) -> None:
       offending field is ``email``. Other 422s on other routes keep
       FastAPI's default body to avoid leaking the friendly auth copy
       onto unrelated paths.
+    * :class:`UserApiKeyMissingError` -> 400 with
+      ``{"detail": {"kind": "llm_key_missing", "detail": str}}`` when a
+      language-model call is made for a user with no key on file.
 
     Args:
         app: The :class:`FastAPI` instance under construction.
@@ -330,8 +334,21 @@ def _register_auth_error_handlers(app: FastAPI) -> None:
             status_code=422,
         )
 
+    async def _user_api_key_missing(
+        _request: Request,
+        exc: UserApiKeyMissingError,
+    ) -> JSONResponse:
+        # An LLM call was made for a user with no model-provider key on
+        # file. The operator key is never used in its place, so tell the
+        # user what to do instead of answering with a bare 500.
+        return JSONResponse(
+            {"detail": {"kind": "llm_key_missing", "detail": str(exc)}},
+            status_code=400,
+        )
+
     app.add_exception_handler(AuthRateLimitedError, _rate_limited)
     app.add_exception_handler(RequestValidationError, _validation_error)
+    app.add_exception_handler(UserApiKeyMissingError, _user_api_key_missing)
 
 
 def create_app() -> FastAPI:

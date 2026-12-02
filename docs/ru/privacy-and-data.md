@@ -1,7 +1,7 @@
 # Конфиденциальность и данные
 
-HireEx — это multi-tenant SaaS на **app.hireex.ai**. Пользовательские данные
-живут в managed Postgres и object storage. Здесь — что хранится, где, сколько и
+HireEx — это self-hosted multi-user веб-приложение. Пользовательские данные
+живут в Postgres и object storage оператора. Здесь — что хранится, где, сколько и
 как защищается.
 
 ---
@@ -34,7 +34,7 @@ RLS-политики гарантируют изоляцию на уровне �
 
 - **GoTrue (auth-контейнер)**: magic-link токены, email verification state. TTL
   24 часа.
-- **Resend (account B, домен hireex.ai)**: метаданные транзакционной почты
+- **Resend (аккаунт и домен оператора)**: метаданные транзакционной почты
   (delivery, bounce, sent_at). Retention настраивается в дашборде Resend.
 
 ### Redis (эфемерное)
@@ -115,12 +115,13 @@ RLS-политики гарантируют изоляцию на уровне �
 
 ### Job-board API
 
-- **LinkedIn** — пользовательские креды, читает то, что аккаунт может видеть. ToS
-  LinkedIn применимы.
-- **JobSpy** — Indeed, Google Jobs, Glassdoor, ZipRecruiter, Bayt, Naukri.
-  Public API / robots.txt.
-- **ATS** — Greenhouse, Lever, Ashby, Workable, RemoteOK, WeWorkRemotely.
-  Только публичные фиды.
+- **ATS** — публичные API бордов Greenhouse, Lever, Ashby, Workable.
+- **Remote-фиды** — публичный JSON API Remote OK и RSS We Work Remotely.
+
+Используются только официальные эндпоинты без авторизации: креды сторонних
+аккаунтов не хранятся и не передаются, браузерной автоматизации нет. Запросы
+представляются как `HireEx/<version>`, плюс контакт оператора, если задан
+`HIREEX_HTTP__CONTACT`.
 
 ### Email
 
@@ -129,7 +130,7 @@ RLS-политики гарантируют изоляцию на уровне �
 
 ### Третьи стороны
 
-- **Lemon Squeezy** — webhook'и подписок на `api.hireex.ai/webhooks/lemonsqueezy`
+- **Lemon Squeezy** — webhook'и подписок на `/webhooks/billing` развёртывания (только при `HIREEX_BILLING__PROVIDER=lemonsqueezy`)
   (email, plan, subscription id в payload).
 - **GitHub** — CI/CD-логи только для коллабораторов приватного репо.
 
@@ -176,7 +177,7 @@ GitHub. Privacy policies каждого:
 ## Чем управляет пользователь
 
 В `/settings`: archetype, target roles, skills; источники (вкл/выкл); LLM
-провайдер и модель (BYOK); API-ключи и креды (LinkedIn, Tavily, OpenRouter).
+провайдер и модель (BYOK); API-ключи (Tavily, OpenRouter).
 Хранятся в `user_settings`, всегда encrypted in transit (HTTPS).
 
 ---
@@ -187,7 +188,7 @@ GitHub. Privacy policies каждого:
 2. **Data export** (CSV/JSON) для GDPR.
 3. **Шифрование резюме** на уровне поля.
 4. **Резюме PDF**: где хранятся (BYTEA или S3) — нужен аудит.
-5. **Retention page** на hireex.ai/privacy.
+5. **Retention page** на развёртывании.
 6. **IP logging** — нужно ли хранить IP в `admin_audit` / `model_calls`?
 7. **Webhook log retention** — оставить 14 дней или дольше?
 8. **Long-memory scope** — `boot_complete` и `task_completed` 365 дней даже на
@@ -195,9 +196,9 @@ GitHub. Privacy policies каждого:
 
 **Чек-лист оператора**:
 
-- [ ] Privacy policy на hireex.ai/privacy (включая sub-processors).
+- [ ] Privacy policy на развёртывании (включая sub-processors).
 - [ ] Retention policy опубликована.
-- [ ] Refund policy на hireex.ai/refund.
+- [ ] Refund policy, если billing включён.
 - [ ] GDPR DPA доступна (если ожидаются EU юзеры).
 - [ ] Резидентность (Израиль) подтверждена с Supabase + Upstash.
 - [ ] Регулярные тесты восстановления бэкапов (минимум еженедельно).

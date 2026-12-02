@@ -1,7 +1,6 @@
 # HireEx — public Compose bundle.
 # Pulls prebuilt images from GHCR; no source checkout, no toolchain.
-# Usage:
-#   curl -fsSL https://hireex.ai/compose.public.yml -o compose.public.yml
+# Usage: copy this file from the repository root, then run
 #   docker compose -f compose.public.yml up -d --pull always
 
 # Shared logging policy — caps json-file logs at 30 MiB / service so a runaway
@@ -62,7 +61,7 @@ services:
     logging: *default-logging
 
   api:
-    image: ghcr.io/hireex/api:latest
+    image: ghcr.io/sipyourdrink-ltd/hireex-api:latest
     restart: unless-stopped
     depends_on:
       db: {condition: service_healthy}
@@ -82,17 +81,16 @@ services:
     logging: *default-logging
 
   web:
-    image: ghcr.io/hireex/web:latest
+    image: ghcr.io/sipyourdrink-ltd/hireex-web:latest
     restart: unless-stopped
     depends_on:
       api: {condition: service_started}
     environment:
       NEXT_PUBLIC_API_URL: http://localhost:8000
-      # Cloudflare Turnstile siteverify secret. The PUBLIC sitekey is
-      # baked into the JS bundle at build time (workflows/docker.yml
-      # build-args). The SECRET stays runtime-only so it never lands in
-      # image layers. Set TURNSTILE_SECRET_KEY in the VPS .env next to
-      # this compose file; compose substitutes ${...} from there.
+      # Optional Turnstile CAPTCHA secret. Only meaningful when the web
+      # image was built with your own NEXT_PUBLIC_TURNSTILE_SITE_KEY;
+      # the published image ships without one. Keep the secret in the
+      # .env next to this compose file; compose substitutes ${...}.
       TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
     ports: ["3000:3000"]
     healthcheck:

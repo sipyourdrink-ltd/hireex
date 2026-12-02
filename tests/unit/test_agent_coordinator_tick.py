@@ -153,7 +153,7 @@ async def test_fire_query_new_postings_counted(
     """Regression: ``_tally_outcome`` must fold ``fire_query.new`` counts.
 
     Without the fold, ``TickReport.new_postings`` stays at 0 even when
-    the LinkedIn fan-out inserts rows, which silently breaks the §13.2
+    the web-search fan-out inserts rows, which silently breaks the §13.2
     diminishing-returns detector in ``run_session``.
     """
 
@@ -168,7 +168,7 @@ async def test_fire_query_new_postings_counted(
             "kind": "fire_query",
             "new": 7,
             "dup": 3,
-            "channel": "linkedin",
+            "channel": "web",
         }
 
     monkeypatch.setattr(
@@ -182,7 +182,7 @@ async def test_fire_query_new_postings_counted(
             due_ts=datetime.now(tz=UTC),
             kind=TaskKind.FIRE_QUERY,
             target_id=uuid4(),
-            metadata={"text": "AI Engineer", "channel": "linkedin"},
+            metadata={"text": "AI Engineer", "channel": "web"},
         ),
     )
 

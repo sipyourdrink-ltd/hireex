@@ -1,19 +1,19 @@
 # Начало работы
 
-HireEx — это multi-tenant SaaS на **app.hireex.ai**. Гид покрывает и регистрацию
-конечного пользователя, и подъём свежего dev-окружения.
+HireEx — это self-hosted multi-user веб-приложение. Гид покрывает и регистрацию
+конечного пользователя на развёртывании, и подъём свежего dev-окружения.
 
 ---
 
-## Конечному пользователю: регистрация на app.hireex.ai
+## Конечному пользователю: регистрация на вашем развёртывании
 
-1. **Зайдите на [app.hireex.ai](https://app.hireex.ai)** и нажмите «Sign up».
+1. **Откройте URL вашего развёртывания** (например, `https://app.example.com`) и нажмите «Sign up».
 2. **Введите email** и нажмите magic-link. В почте — ссылка от GoTrue (отправлена
    через Resend).
 3. **Кликните ссылку**, чтобы подтвердить email и создать аккаунт. По умолчанию
    тариф Free.
 4. **Настройте профиль:**
-   - [app.hireex.ai/settings](https://app.hireex.ai/settings).
+   - Откройте `/settings` на вашем развёртывании.
    - Добавьте OpenRouter API key (бесплатный тариф на
      [openrouter.ai](https://openrouter.ai)) или BYOK.
    - Выставьте archetype, источники вакансий, предпочтения скоринга.
@@ -153,7 +153,7 @@ per-user `user_settings`, админский `app_settings`, фича-флаги
 
 1. `RESEND_SMTP_PASS_HIREEX` должен совпадать с ключом аккаунта.
 2. `docker compose logs auth`.
-3. Sender: `RESEND_SMTP_FROM_HIREEX=no-reply@hireex.ai`.
+3. Sender: `RESEND_SMTP_FROM_HIREEX` — адрес на домене, подтверждённом в вашем аккаунте Resend (например, `no-reply@example.com`).
 
 **«Скоринг падает с LLM-ошибкой»**
 

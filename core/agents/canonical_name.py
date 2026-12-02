@@ -20,8 +20,8 @@ signal onto a human-readable canonical name:
   ``entity_mentions[*]`` of kind ``company``) and falls back to the
   domain extractor.
 * :func:`is_person_domain_like` detects ``first.last`` handles so we
-  never mint a company row for a personal name harvested out of a
-  ``conf_speaker`` / ``github_contributor`` signal.
+  never mint a company row for a personal name found in a
+  free-text signal.
 * :func:`is_rejected_domain` rejects ``*.github.io`` personal pages
   and other host patterns that should never become company rows.
 
@@ -128,7 +128,7 @@ _NUMERIC_SUFFIX_RE = re.compile(r"-\d+$")
 
 
 # Valid domain shape — at least one dot and a two-plus-char TLD. Used
-# to tell ``hani.benhabiles`` (a personal handle) apart from
+# to tell ``jane.doe`` (a personal handle) apart from
 # ``temporal.io`` (a real domain).
 _VALID_DOMAIN_RE = re.compile(
     r"^[a-z0-9][a-z0-9.-]*\.[a-z]{2,24}$",
@@ -143,7 +143,7 @@ _PERSON_NAME_RE = re.compile(r"^[A-Z][a-z]+\s+[A-Z][a-z]+$")
 
 # "first.last" handle — two dotted labels, each pure alphabetic, total
 # length short, and the right-hand label does not look like a TLD
-# (``hani.benhabiles``, ``mansur.ashraf``). We treat these as personal.
+# (``jane.doe``, ``john.roe``). We treat these as personal.
 _PERSON_DOTTED_RE = re.compile(r"^[a-z]{2,}\.[a-z]{3,}$", re.IGNORECASE)
 
 
@@ -175,11 +175,11 @@ def is_person_domain_like(value: str | None) -> bool:
 
     Catches two shapes:
 
-    * ``first.last`` with no TLD (``hani.benhabiles``, ``manish.gill``)
+    * ``first.last`` with no TLD (``jane.doe``, ``john.roe``)
       — two dotted alphabetic labels where the right side is not a
       valid TLD.
-    * ``First Last`` Title-case pair (``Hani Benhabiles``) — the
-      conf_speaker adapter's raw_text prefix before the em-dash.
+    * ``First Last`` Title-case pair (``Jane Doe``) — the
+      typical speaker / author prefix before an em-dash.
     """
     if not value:
         return False
@@ -355,7 +355,7 @@ def canonical_name_from_signal(signal: AgentSignal) -> str | None:
     Preference order:
 
     1. ``signal.meta_['company_name']`` or ``signal.meta_['organization']``
-       — adapters like ``yc_batch`` / ``funding_rss`` stamp a verbatim
+       — adapters like ``funding_rss`` stamp a verbatim
        name there. This is the highest-fidelity source.
     2. First ``entity_mentions[*]`` of ``kind == 'company'``: use its
        ``name`` when present, otherwise derive from its ``domain``.

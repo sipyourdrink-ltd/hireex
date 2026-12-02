@@ -1,9 +1,10 @@
 """HMAC audit-chain helpers for ``agent_audit_entries`` (blueprint §11).
 
-Pure functions only: no DB I/O, no side effects apart from the optional
-``logging.warning`` emitted by :func:`hmac_secret_from_env` when
-``AGENT_AUDIT_HMAC_SECRET`` is unset. The chain helpers are called by
-A-18 (audit emission) and by the unit tests that ship with this ticket.
+Pure functions only: no DB I/O, no side effects.
+:func:`hmac_secret_from_env` fails closed — it raises
+:class:`AuditSecretMissingError` when ``AGENT_AUDIT_HMAC_SECRET`` is
+unset. The chain helpers are called by A-18 (audit emission) and by
+the unit tests that ship with this ticket.
 """
 
 from __future__ import annotations
@@ -12,16 +13,18 @@ from collections.abc import Iterable
 import hashlib
 import hmac
 import json
-import logging
 import os
 from typing import Any
 
-logger = logging.getLogger(__name__)
-
-# Dev-default secret. Local-only tool, single user — see Notes §N2 of the
-# A-01 ticket. Production must set ``AGENT_AUDIT_HMAC_SECRET`` in env.
-_DEV_DEFAULT_SECRET = b"hireex-agent-audit-dev-default-v1"
 _ENV_VAR = "AGENT_AUDIT_HMAC_SECRET"
+
+
+class AuditSecretMissingError(RuntimeError):
+    """Raised when ``AGENT_AUDIT_HMAC_SECRET`` is not set.
+
+    There is no built-in fallback secret: a shared default would let
+    anyone with the source forge audit-chain entries.
+    """
 
 
 def canonical_form(payload: dict[str, Any]) -> bytes:
@@ -117,20 +120,21 @@ def verify_chain_entries(
 
 
 def hmac_secret_from_env() -> bytes:
-    """Return the HMAC secret from env, falling back to the dev default.
-
-    Reads ``AGENT_AUDIT_HMAC_SECRET``. Emits a single ``warning`` via
-    stdlib ``logging`` when the variable is unset so dev boots stay loud
-    about the insecure default. Returns UTF-8 encoded bytes.
+    """Return the audit HMAC secret from ``AGENT_AUDIT_HMAC_SECRET``.
 
     Returns:
-        Bytes suitable for use as an HMAC key.
+        UTF-8 bytes suitable for use as an HMAC key.
+
+    Raises:
+        AuditSecretMissingError: The variable is unset or empty. Generate
+            one with ``python -c "import secrets; print(secrets.token_hex(32))"``
+            and set it in the environment.
     """
-    raw = os.environ.get(_ENV_VAR)
+    raw = os.environ.get(_ENV_VAR, "").strip()
     if not raw:
-        logger.warning(
-            "%s not set; using dev-default HMAC secret. Set this in prod.",
-            _ENV_VAR,
+        raise AuditSecretMissingError(
+            f"{_ENV_VAR} is not set. The agent audit chain has no default "
+            "secret; set a random value (e.g. 32 bytes of hex) in the "
+            "environment.",
         )
-        return _DEV_DEFAULT_SECRET
     return raw.encode("utf-8")

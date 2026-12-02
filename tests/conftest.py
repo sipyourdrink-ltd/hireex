@@ -11,6 +11,7 @@ unaffected — the override is applied to ``api.main.app`` only.
 from __future__ import annotations
 
 from collections.abc import Iterator
+import os
 from uuid import uuid4
 
 import pytest
@@ -43,3 +44,37 @@ def _override_get_current_user() -> Iterator[None]:
         yield
     finally:
         app.dependency_overrides.pop(get_current_user, None)
+
+
+@pytest.fixture(autouse=True)
+def _agent_audit_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Provide the agent audit HMAC key; production has no default.
+
+    ``core.agents.audit.hmac_secret_from_env`` raises when
+    ``AGENT_AUDIT_HMAC_SECRET`` is unset. Tests that assert that failure
+    ``monkeypatch.delenv`` it themselves.
+    """
+    if not os.environ.get("AGENT_AUDIT_HMAC_SECRET"):
+        monkeypatch.setenv("AGENT_AUDIT_HMAC_SECRET", "test-only-agent-audit-secret")
+
+
+def _enable_billing(monkeypatch: pytest.MonkeyPatch, provider: str) -> None:
+    """Switch ``HIREEX_BILLING__PROVIDER`` on for one test (default is ``none``)."""
+    from core.billing.processors import registry
+
+    monkeypatch.setenv("HIREEX_BILLING__PROVIDER", provider)
+    if not os.environ.get("LEMONSQUEEZY_STORE_ID"):
+        monkeypatch.setenv("LEMONSQUEEZY_STORE_ID", "test-store-1")
+    registry.clear_cache()
+
+
+@pytest.fixture
+def billing_lemonsqueezy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Enable the Lemon Squeezy billing provider for a billing test."""
+    _enable_billing(monkeypatch, "lemonsqueezy")
+
+
+@pytest.fixture
+def billing_manual(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Enable the stub ``manual`` billing provider for a registry test."""
+    _enable_billing(monkeypatch, "manual")

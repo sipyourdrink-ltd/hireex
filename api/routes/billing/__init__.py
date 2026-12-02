@@ -50,7 +50,13 @@ if _legacy_module_name not in _sys.modules:
         )
     _legacy = _importlib_util.module_from_spec(_spec)
     _sys.modules[_legacy_module_name] = _legacy
-    _spec.loader.exec_module(_legacy)
+    try:
+        _spec.loader.exec_module(_legacy)
+    except BaseException:
+        # Drop the half-initialised module so a later import re-raises
+        # the real error instead of "module has no attribute 'router'".
+        _sys.modules.pop(_legacy_module_name, None)
+        raise
 else:
     _legacy = _sys.modules[_legacy_module_name]
 

@@ -45,7 +45,7 @@ Prerequisites
 5) Verify App Against Local
 - Connectivity: `python3 __main__.py check-db -t 10`
 - Sample data: `python3 __main__.py list-jobs --limit 10`
-- Optional flows: `python3 __main__.py db-manage stats`, `./run.sh update --check-all --min-score 70`
+- Optional flows: `python3 __main__.py db-manage stats`
 - Quick smoke: `./scripts/local_db_ops.py smoke` (30s timeouts where possible)
 
 Maintenance

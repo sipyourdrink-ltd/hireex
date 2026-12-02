@@ -464,24 +464,24 @@ async def test_unique_conflict_skipped(session: AsyncSession) -> None:
 
 
 @pytest.mark.asyncio
-async def test_invariant_linkedin_unchanged(session: AsyncSession) -> None:
-    """With zero agent rows + ``enabled=True``, a linkedin row remains intact.
+async def test_invariant_source_row_unchanged(session: AsyncSession) -> None:
+    """With zero agent rows + ``enabled=True``, a source row remains intact.
 
     Regression sentinel for the §14.2 pre-agent invariant: running the
     bridge over an empty agent table must not touch a pre-existing
-    linkedin ``job_listings`` row or create spurious entries. We also
-    assert the imported linkedin adapter module still loads, guarding
-    against stray imports in ``flows.agent_ingest``.
+    ``job_listings`` row from a source adapter or create spurious
+    entries. We also assert the ATS adapter module still loads,
+    guarding against stray imports in ``flows.agent_ingest``.
     """
-    # 1. Pre-seed a linkedin row as the baseline the dashboard would show.
+    # 1. Pre-seed a source row as the baseline the dashboard would show.
     baseline = JobListing(
-        source="linkedin",
+        source="greenhouse",
         external_id="4127890765",
         role_title="Senior Platform Engineer",
         company_title="Example GmbH",
         role_location="Berlin, Germany",
         role_description="We build scalable platforms on GCP.",
-        job_posting_url="https://linkedin.com/jobs/view/4127890765",
+        job_posting_url="https://boards.example.test/example/jobs/4127890765",
         collection_date=datetime.now(tz=UTC),
     )
     session.add(baseline)
@@ -502,17 +502,17 @@ async def test_invariant_linkedin_unchanged(session: AsyncSession) -> None:
     assert await _count_job_listings(session) == 1
     row = await _select_listing(
         session,
-        source="linkedin",
+        source="greenhouse",
         external_id="4127890765",
     )
     assert row is not None
     assert row["role_title"] == "Senior Platform Engineer"
     assert row["company_title"] == "Example GmbH"
 
-    # 3. Sanity import: the linkedin adapter module still imports cleanly,
+    # 3. Sanity import: the ATS adapter module still imports cleanly,
     #    confirming no cycle was introduced by the A-15 wiring.
-    linkedin_mod = importlib.import_module("core.sources.linkedin")
-    assert hasattr(linkedin_mod, "__name__")
+    ats_mod = importlib.import_module("core.sources.ats_direct")
+    assert hasattr(ats_mod, "__name__")
 
 
 def test_agent_disabled_error_is_runtime_error() -> None:

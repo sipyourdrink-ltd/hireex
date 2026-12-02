@@ -12,7 +12,6 @@ assets/external/
 .web
 .data/
 .data/
-playwright_test.png
 temp/
 database/backups/
 config/candidate_profile.toml
@@ -263,10 +262,10 @@ tests/scripts/__pycache__/
 # Superpowers planning artifacts (local-only)
 docs/superpowers/
 
-# Bernstein orchestrator state — ephemeral, never committed
+# Local agent-orchestrator state — ephemeral, never committed
 .sdd/
 
-# Bernstein config (per-host; ticket workflow lives in dev/tickets/)
+# Local agent-orchestrator config (per-host; ticket workflow lives in dev/tickets/)
 bernstein.yaml
 
 # Claude Code session-local state

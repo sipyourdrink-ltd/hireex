@@ -228,12 +228,12 @@ def test_seed_from_plan_produces_expected_task_counts() -> None:
             _FakeSeedCompany(domain="bar.co"),
         ],
         seed_queries=[
-            _FakeSeedQuery(text="AI engineer", channel="linkedin"),
+            _FakeSeedQuery(text="AI engineer", channel="web"),
             _FakeSeedQuery(text="ML engineer", channel="google"),
             _FakeSeedQuery(text="Applied Scientist", channel="greenhouse"),
         ],
         signal_channels=[
-            _FakeChannelSpec(kind="yc_batch"),
+            _FakeChannelSpec(kind="funding_rss"),
             _FakeChannelSpec(kind="funding_rss"),
         ],
     )
@@ -247,8 +247,8 @@ def test_seed_from_plan_emits_correct_kinds() -> None:
     """Companies → POLL_ATS; queries → FIRE_QUERY; channels → CRAWL_SIGNAL_CHANNEL."""
     plan = _FakeBootPlan(
         seed_companies=[_FakeSeedCompany(domain="foo.com")],
-        seed_queries=[_FakeSeedQuery(text="AI engineer", channel="linkedin")],
-        signal_channels=[_FakeChannelSpec(kind="yc_batch")],
+        seed_queries=[_FakeSeedQuery(text="AI engineer", channel="web")],
+        signal_channels=[_FakeChannelSpec(kind="funding_rss")],
     )
     sched = _make_scheduler()
     sched.seed_from_plan(plan)
@@ -285,10 +285,10 @@ def test_seed_from_plan_tasks_clear_priority_floor() -> None:
     plan = _FakeBootPlan(
         seed_companies=[_FakeSeedCompany(domain="foo.com")],
         seed_queries=[
-            _FakeSeedQuery(text="AI engineer", channel="linkedin"),
+            _FakeSeedQuery(text="AI engineer", channel="web"),
             _FakeSeedQuery(text="ML engineer", channel="google"),
         ],
-        signal_channels=[_FakeChannelSpec(kind="yc_batch")],
+        signal_channels=[_FakeChannelSpec(kind="funding_rss")],
     )
     sched = _make_scheduler()
     sched.seed_from_plan(plan)
@@ -328,8 +328,8 @@ def test_scheduler_issues_zero_llm_calls() -> None:
 
     plan = _FakeBootPlan(
         seed_companies=[_FakeSeedCompany(domain="foo.com")],
-        seed_queries=[_FakeSeedQuery(text="Engineer", channel="linkedin")],
-        signal_channels=[_FakeChannelSpec(kind="yc_batch")],
+        seed_queries=[_FakeSeedQuery(text="Engineer", channel="web")],
+        signal_channels=[_FakeChannelSpec(kind="funding_rss")],
     )
     sched.seed_from_plan(plan)
 

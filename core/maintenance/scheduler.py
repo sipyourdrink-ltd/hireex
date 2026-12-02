@@ -100,7 +100,6 @@ def _job_specs() -> tuple[JobSpec, ...]:
     # MT-14 / MT-09's optional modules can defer-load on first tick. The
     # ``noqa: PLC0415`` exemptions are deliberate.
     from core.billing.free_pool import refresh_free_pool
-    from core.growth.anti_churn import run_anti_churn_sweep
     from core.maintenance.alert_dispatcher import run_alert_dispatcher
     from core.maintenance.authorising_sweep import run_authorising_sweep
     from core.maintenance.billing_reconcile import run_billing_reconcile
@@ -406,19 +405,6 @@ def _job_specs() -> tuple[JobSpec, ...]:
                 "(still works, just stale)."
             ),
             register_in_scheduler=False,
-        ),
-        # MT-928: anti-churn cadence — daily at 09:00 UTC. The hour is
-        # picked so EU and US users get the email near the start of
-        # their working day; the body internally feature-gates against
-        # ``app_settings.anti_churn_enabled`` so the operator can leave
-        # this scheduled but inactive while iterating copy.
-        JobSpec(
-            name="anti_churn_sweep",
-            hour="9",
-            minute="0",
-            second=None,
-            minute_interval=None,
-            body=run_anti_churn_sweep,
         ),
     )
 

@@ -72,6 +72,11 @@ def mock_llm(
 ) -> None:
     """Patch the OpenRouter chain so we can inspect the prompt payload."""
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-unused")
+    # Calls made for a user need that user's own key (no operator fallback).
+    monkeypatch.setattr(
+        "core.llm.backends.openrouter.load_user_settings",
+        lambda *_a, **_kw: {"openrouter_api_key": "sk-user-test-unused"},
+    )
 
     async def _chain(
         self: object,

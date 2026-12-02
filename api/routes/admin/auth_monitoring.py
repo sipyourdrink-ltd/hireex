@@ -216,7 +216,7 @@ async def replay(response: Response) -> ReplayResponse:
     trace_id = new_auth_trace_id()
     response.headers[AUTH_TRACE_ID_HEADER] = trace_id
 
-    synthetic_email = "synthetic+replay@hireex.ai"
+    synthetic_email = "synthetic+replay@example.com"
     synthetic_ip = "192.0.2.42"  # RFC 5737 TEST-NET — never a real client.
 
     emit_auth_event(

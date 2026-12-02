@@ -7,8 +7,8 @@ HireEx is a multi-tenant SaaS: one codebase, one Postgres database, per-user pro
 ```
                        ┌─────────────────────────┐
                        │  Ingest Adapters        │
-                       │ LinkedIn, JobSpy,       │
-                       │ ATS Direct, RemoteOK RSS│
+                       │ ATS Direct (GH/Lever/   │
+                       │ Ashby/Workable), RSS    │
                        └────────────┬────────────┘
                                     │
                                     v
@@ -82,23 +82,11 @@ HireEx is a multi-tenant SaaS: one codebase, one Postgres database, per-user pro
 
 ## Ingestion layer (`core/sources/`)
 
-Four adapters, all registered via `@register_source` decorator:
-
-### LinkedIn (`core/sources/linkedin/`)
-
-- **File**: `core/sources/linkedin/adapter.py` + `core/sources/linkedin/api.py`
-- **Auth**: Session-based (cookies + session state).
-- **Capabilities**: Search by keyword, location, filters (salary, company, date posted).
-- **Checkpoint**: `.hireex/` on-disk state (removed in multi-tenant; now in-memory per session).
-- **Rate limiter**: `AsyncTokenBucket` per session to avoid detection.
-- **Fallback**: Mock adapter via `HIREEX_USE_MOCK_LINKEDIN=true` for testing.
-
-### JobSpy (`core/sources/jobspy/`)
-
-- **File**: `core/sources/jobspy/adapter.py`
-- **Wraps**: JobSpy library (six public boards: Indeed, Glassdoor, ZipRecruiter, LinkedIn, Google Jobs, Bayt).
-- **Cheap**: No auth, public feeds.
-- **Idempotent**: Dedup via `dedup_hash` (title + company + source + location).
+Two adapter families, all registered via `@register_source` decorator. Only
+official endpoints are called (public ATS board APIs, published JSON / RSS
+feeds); no adapter logs in to a third-party account or drives a browser.
+Outbound requests carry `HireEx/<version>` plus the optional operator
+contact from `HIREEX_HTTP__CONTACT`.
 
 ### ATS Direct (`core/sources/ats_direct/`)
 
@@ -109,12 +97,15 @@ Four adapters, all registered via `@register_source` decorator:
 ### RemoteOK + WeWorkRemotely (`core/sources/remote_rss/`)
 
 - **File**: `core/sources/remote_rss/adapter.py`
-- **Feed**: RSS (remote-first job boards).
+- **Feed**: Remote OK public JSON API + We Work Remotely RSS (remote-first job
+  boards). Remote OK listings keep their remoteok.com URL and the source is
+  labelled "Remote OK", as its API terms require.
 
 **Registry** (`core/sources/registry.py`):
 - `get_enabled_adapters(user_id)` returns list of active adapters per tenant's `user_settings.source_enabled` flags.
 - `all_sources()` returns full registry.
-- Default-OFF policy; LinkedIn is default-ON only if `HIREEX_LINKEDIN_GRANDFATHERED=true`.
+- Default-OFF policy: a source runs only when the tenant's `source_enabled`
+  (or the `core/settings_store.py` defaults) turns it on.
 
 ## Ingestion flow (`flows/ingest.py`, `flows/agent_ingest.py`)
 
@@ -352,8 +343,7 @@ GET /api/jobs?unscored=true
 
 **Environment variables**:
 - `HIREEX_INGEST_SHARED_FETCH_TTL` — Ingest cache TTL (default: 1800 s).
-- `HIREEX_USE_MOCK_LINKEDIN` — Use mock adapter instead of real (testing).
-- `HIREEX_LINKEDIN_GRANDFATHERED` — LinkedIn default-on (default: false).
+- `HIREEX_HTTP__CONTACT` — Contact appended to the outbound User-Agent (default: empty).
 - `HIREEX_AUTO_PIPELINE` — Enable admin auto-cycle (default: false).
 - `HIREEX_AGENT__RESEED_FROM_DB` — Coordinator DB re-seed (default: true).
 - `OPENROUTER_API_KEY` — OpenRouter credentials.
@@ -368,7 +358,7 @@ GET /api/jobs?unscored=true
 
 ## Performance notes
 
-**Concurrency**: Asyncio semaphores per adapter (LinkedIn rate-limit bucket, scoring batch concurrency).
+**Concurrency**: Asyncio semaphores per adapter (ingest wave cap, scoring batch concurrency).
 
 **Dedup**: Rapidfuzz token-set ratio on in-memory batch (O(n²) for n < 500).
 

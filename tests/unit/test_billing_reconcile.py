@@ -22,6 +22,10 @@ import pytest
 from core.maintenance import billing_reconcile as br
 
 
+# The drift check runs only with the Lemon Squeezy provider enabled.
+pytestmark = pytest.mark.usefixtures("billing_lemonsqueezy")
+
+
 async def test_run_billing_reconcile_handles_dict_return(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -79,7 +79,7 @@ def app() -> FastAPI:
         s.auth.cookie_secure = False  # localhost-style for the test
         s.auth.cookie_domain = None
         s.auth.cookie_name = "hireex-session"
-        s.web.public_origin = "https://app.hireex.ai"
+        s.web.public_origin = "https://app.example.com"
         # MT-19: live mode so the route doesn't try the pending-row path.
         s.admin.mode = "live"
         return s
@@ -476,13 +476,13 @@ def test_logout_rejects_cross_origin_post(app: FastAPI) -> None:
 def test_logout_accepts_same_origin_post(app: FastAPI) -> None:
     """The legitimate same-origin POST still revokes + clears cookies.
 
-    The test fixture pins ``public_origin = https://app.hireex.ai``; an
+    The test fixture pins ``public_origin = https://app.example.com``; an
     Origin header matching that string passes the MT-509 gate.
     """
     with TestClient(app) as client:
         r = client.post(
             "/auth/logout",
-            headers={"origin": "https://app.hireex.ai"},
+            headers={"origin": "https://app.example.com"},
         )
     assert r.status_code == 204, r.text
 
@@ -509,7 +509,7 @@ def test_callback_get_renders_safe_html(app: FastAPI) -> None:
             params={
                 "token": "x",
                 "type": "magiclink",
-                "redirect_to": "https://app.hireex.ai",
+                "redirect_to": "https://app.example.com",
             },
         )
     assert r.status_code == 200
@@ -765,7 +765,7 @@ def test_callback_uses_host_prefix_when_secure(app: FastAPI) -> None:
         s.auth.cookie_secure = True
         s.auth.cookie_domain = None
         s.auth.cookie_name = "hireex-session"
-        s.web.public_origin = "https://app.hireex.ai"
+        s.web.public_origin = "https://app.example.com"
         s.admin.mode = "live"
         return s
 
@@ -978,7 +978,7 @@ def test_login_503_when_db_unreachable() -> None:
         s.auth.gotrue_url = "http://gotrue.test"
         s.auth.cookie_secure = False
         s.auth.cookie_domain = None
-        s.web.public_origin = "https://app.hireex.ai"
+        s.web.public_origin = "https://app.example.com"
         s.admin.mode = "live"
         return s
 

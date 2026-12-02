@@ -7,7 +7,7 @@ HireEx is a multi-tenant SaaS platform that ranks job postings against a candida
 - **Multi-tenant**: one PostgreSQL database, per-user profile embeddings, per-(user, job) score records.
 - **SaaS backend** (`api/`): FastAPI on Uvicorn, JWT auth via GoTrue (in-house auth container), wallet billing (Lemonsqueezy webhook → `model_calls` audit + `wallet_ledger`).
 - **Web frontend** (`web/`): Next.js 16 App Router, TanStack Query + Table 8, dark-mode-first design.
-- **Ingestion**: four adapters (LinkedIn, JobSpy, ATS Direct, RemoteOK/WeWorkRemotely RSS) poll sources and land normalized `JobListing` rows in Postgres.
+- **Ingestion**: official-API adapters (ATS Direct for Greenhouse / Lever / Ashby / Workable, Remote OK JSON, We Work Remotely RSS) poll sources and land normalized `JobListing` rows in Postgres.
 - **LLM pipeline**: ingest → prefilter (LLM drop pass) → score (per-user fit) → wallet debit → dashboard triage.
 - **Scoring reuse**: Pro users can copy scores from similar donors (profile embedding nearest-neighbour) to save wallet spend; Plus users shadow-mode test it.
 
@@ -15,7 +15,7 @@ HireEx is a multi-tenant SaaS platform that ranks job postings against a candida
 
 | Phase | Input | Output | File |
 |-------|-------|--------|------|
-| **Ingest** | Source queries (LinkedIn, Indeed, etc.) | Normalized `job_listings` rows | `flows/ingest.py` |
+| **Ingest** | Source queries (ATS boards, Remote OK, WWR) | Normalized `job_listings` rows | `flows/ingest.py` |
 | **Prefilter** | Unscored jobs | LLM pass/fail stamp on `filtered_jobs` | `flows/prefilter.py` |
 | **Score** | Job + candidate profile | Per-user `job_scores` + cost audit | `flows/score.py`, `core/scoring/with_quote.py` |
 | **Present** | Scored jobs | Triage UI (sort, archive, apply) | `web/`, `api/routes/jobs.py` |
@@ -24,8 +24,8 @@ HireEx is a multi-tenant SaaS platform that ranks job postings against a candida
 
 ```
 ┌────────────────────────────────────┐
-│ Ingestion (four adapters)          │
-│ linkedin + jobspy + ats + rss      │
+│ Ingestion (official APIs)          │
+│ ats_direct + remote_rss            │
 └──────────────┬─────────────────────┘
                │ normalized Job rows
                v
@@ -54,7 +54,7 @@ HireEx is a multi-tenant SaaS platform that ranks job postings against a candida
 
 ## Key components
 
-- **Ingestion adapters** (`core/sources/{linkedin,jobspy,ats_direct,remote_rss}/`): Source-specific API clients. LinkedIn uses session auth; JobSpy wraps public boards. Ingest flow fans out via `core.sources.registry.get_enabled_adapters(user_id)` to honor per-user toggles.
+- **Ingestion adapters** (`core/sources/{ats_direct,remote_rss}/`): Source-specific clients for public ATS board APIs and published remote-job feeds; no account logins, no browser automation. Ingest flow fans out via `core.sources.registry.get_enabled_adapters(user_id)` to honor per-user toggles.
 - **LLM pre-filtering** (`flows/prefilter.py`, `core/filters/llm_prefilter.py`): Quick pass/fail on title + description. Cheap model, drops obvious non-matches into `filtered_jobs` table.
 - **Scoring engine** (`flows/score.py`, `core/scoring/engine.py`): Per-user LLM call against `prompts/score_job.md`. Outputs structured JSON (axes: match, penalty, risk, friction, unified; reasoning; tailoring hint). Routes through `core.scoring.with_quote.score_and_persist_with_wallet` for cost audit + wallet debit.
 - **Wallet & billing** (`core/billing/wallet.py`): Quote-before-call + consume-on-success. Plus/Pro plan gates via `core.billing.pricing`. Free model path skips debit but still audits in `model_calls`.

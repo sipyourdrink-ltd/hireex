@@ -2,7 +2,7 @@
 
 Verifies the decorator round-trip, per-channel config gating, the
 ``not_implemented`` skip, and the duplicate-registration guard. The
-seven concrete adapter modules are imported at module scope so the
+concrete adapter modules are imported at module scope so the
 decorators fire before any test runs.
 """
 
@@ -11,13 +11,8 @@ from __future__ import annotations
 import pytest
 
 from core.agents.adapters import (
-    conf_speaker,
-    employee_update,
     funding_rss,
-    github_contributor,
     hn_who_hiring,
-    x_post,
-    yc_batch,
 )
 from core.agents.adapters.registry import (
     all_signal_sources,
@@ -29,80 +24,56 @@ from core.agents.config import AgentConfig, AgentSignals
 # Keep the module refs alive for the linter — importing them is the
 # side-effect we care about.
 _IMPORTED = (
-    yc_batch,
     funding_rss,
     hn_who_hiring,
-    conf_speaker,
-    x_post,
-    github_contributor,
-    employee_update,
 )
 
 
-def test_all_signal_sources_contains_seven_adapters() -> None:
-    """The registry exposes every ticket-named channel exactly once."""
+def test_all_signal_sources_contains_registered_adapters() -> None:
+    """The registry exposes every shipped channel exactly once."""
     sources = all_signal_sources()
-    expected = {
-        "yc_batch",
-        "funding_rss",
-        "hn_who_hiring",
-        "conf_speaker",
-        "x_post",
-        "github_contributor",
-        "employee_update",
-    }
+    expected = {"funding_rss", "hn_who_hiring"}
     assert expected.issubset(set(sources.keys()))
 
 
-def test_enabled_adapters_skips_not_implemented_by_default() -> None:
-    """Default config enables only the three reliable channels.
-
-    ``conf_speaker`` / ``x_post`` / ``github_contributor`` /
-    ``employee_update`` ship ``False`` in defaults because they depend
-    on external keys or flaky upstreams — operators flip them on
-    explicitly via ``[agent.signals]``.
-    """
+def test_enabled_adapters_default_config() -> None:
+    """Default config enables both shipped channels."""
     cfg = AgentConfig()
     adapters = get_enabled_signal_adapters(cfg)
     kinds = {a.kind for a in adapters}
-    # Defaults-off channels stay off until operator opts in.
-    assert "employee_update" not in kinds
-    assert "conf_speaker" not in kinds
-    assert "x_post" not in kinds
-    assert "github_contributor" not in kinds
-    # Reliable trio is always enabled.
-    for kind in ("yc_batch", "funding_rss", "hn_who_hiring"):
+    for kind in ("funding_rss", "hn_who_hiring"):
         assert kind in kinds
 
 
 def test_enabled_adapters_respects_config_toggle() -> None:
-    """Setting ``config.signals.yc_batch = False`` drops that channel."""
+    """Setting ``config.signals.funding_rss = False`` drops that channel."""
     cfg = AgentConfig(
-        signals=AgentSignals(yc_batch=False),
+        signals=AgentSignals(funding_rss=False),
     )
     adapters = get_enabled_signal_adapters(cfg)
     kinds = {a.kind for a in adapters}
-    assert "yc_batch" not in kinds
+    assert "funding_rss" not in kinds
     # Other defaults-on channels remain.
-    assert "funding_rss" in kinds
     assert "hn_who_hiring" in kinds
 
 
-def test_enabled_adapters_opt_in_flips_back() -> None:
-    """Operator override: setting a defaults-off channel to ``True`` re-enables it."""
+def test_enabled_adapters_toggle_flips_back() -> None:
+    """Operator override: re-enabling a disabled channel brings it back."""
     cfg = AgentConfig(
-        signals=AgentSignals(conf_speaker=True),
+        signals=AgentSignals(hn_who_hiring=False),
     )
-    adapters = get_enabled_signal_adapters(cfg)
-    kinds = {a.kind for a in adapters}
-    assert "conf_speaker" in kinds
+    assert "hn_who_hiring" not in {a.kind for a in get_enabled_signal_adapters(cfg)}
+    cfg = AgentConfig(
+        signals=AgentSignals(hn_who_hiring=True),
+    )
+    assert "hn_who_hiring" in {a.kind for a in get_enabled_signal_adapters(cfg)}
 
 
 def test_duplicate_registration_raises() -> None:
     """A second ``@register_signal_source`` on the same ``kind`` is fatal."""
 
     class _Dup:
-        kind = "yc_batch"
+        kind = "funding_rss"
         poll_freq_seconds = 60
         signal_strength_default = 0.5
         enabled = True
@@ -118,7 +89,7 @@ def test_all_signal_sources_returns_shallow_copy() -> None:
     """Mutating the returned dict must not affect the real registry."""
     snapshot = all_signal_sources()
     before = dict(snapshot)
-    snapshot.pop("yc_batch", None)
+    snapshot.pop("funding_rss", None)
     after = all_signal_sources()
-    assert "yc_batch" in after
-    assert before["yc_batch"] is after["yc_batch"]
+    assert "funding_rss" in after
+    assert before["funding_rss"] is after["funding_rss"]

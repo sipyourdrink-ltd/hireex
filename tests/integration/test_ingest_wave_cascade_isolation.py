@@ -18,11 +18,11 @@ from flows.ingest_wave import ingest_wave
 
 @pytest.mark.asyncio
 async def test_one_source_raise_does_not_block_others() -> None:
-    """LinkedIn raises; Greenhouse + RemoteOK still produce rows."""
+    """Lever raises; Greenhouse + RemoteOK still produce rows."""
 
     async def _stub(query, location, source, limit, user_id, **_kw):
-        if source == "linkedin":
-            raise RuntimeError("LinkedIn adapter enabled but creds are empty.")
+        if source == "lever":
+            raise RuntimeError("lever adapter failed to initialise.")
         return {
             "saved": 7 if source == "greenhouse" else 3,
             "filtered": 0,
@@ -33,7 +33,7 @@ async def test_one_source_raise_does_not_block_others() -> None:
     with (
         patch(
             "flows.ingest_wave.get_enabled_names",
-            return_value=["linkedin", "greenhouse", "remoteok"],
+            return_value=["lever", "greenhouse", "remoteok"],
         ),
         patch("flows.ingest_wave.ingest_jobs", new=AsyncMock(side_effect=_stub)),
     ):
@@ -43,9 +43,9 @@ async def test_one_source_raise_does_not_block_others() -> None:
             user_id="00000000-0000-0000-0000-000000000001",
         )
 
-    assert report["saved"] == 10  # 7 + 3, LinkedIn isolated
+    assert report["saved"] == 10  # 7 + 3, Lever isolated
     assert report["sources_failed"] == 1
-    assert report["per_source"]["linkedin"]["failed"] == 1
+    assert report["per_source"]["lever"]["failed"] == 1
     assert report["per_source"]["greenhouse"]["saved"] == 7
     assert report["per_source"]["remoteok"]["saved"] == 3
 
@@ -65,7 +65,7 @@ async def test_source_init_failed_stat_propagates() -> None:
     """``source_init_failed`` from ingest_jobs counts toward sources_failed."""
 
     async def _stub(query, location, source, limit, user_id, **_kw):
-        if source == "linkedin":
+        if source == "lever":
             return {
                 "saved": 0,
                 "filtered": 0,
@@ -77,7 +77,7 @@ async def test_source_init_failed_stat_propagates() -> None:
     with (
         patch(
             "flows.ingest_wave.get_enabled_names",
-            return_value=["linkedin", "greenhouse"],
+            return_value=["lever", "greenhouse"],
         ),
         patch("flows.ingest_wave.ingest_jobs", new=AsyncMock(side_effect=_stub)),
     ):

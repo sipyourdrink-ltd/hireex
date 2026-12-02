@@ -32,7 +32,10 @@ from sqlalchemy.ext.asyncio import (
 
 from core.agents.audit_log import AuditLog
 from core.agents.boot_schemas import BootInputs, BootPlan
-from core.agents.probes.boot_decomposition import BootDecompositionProbe
+from core.agents.probes.boot_decomposition import (
+    _DEFAULT_SIGNAL_CHANNELS,
+    BootDecompositionProbe,
+)
 from core.cache import redis_helper
 from core.config import Settings
 from core.llm.backends import openrouter as backend_mod
@@ -235,12 +238,11 @@ def _llm_plan_body() -> dict[str, Any]:
         "seed_queries": [
             {
                 "text": "Forward Deployed Engineer",
-                "channel": "linkedin",
+                "channel": "web",
                 "intent": "primary target",
             },
         ],
         "signal_channels": [
-            {"kind": "yc_batch", "poll_freq": "weekly"},
             {"kind": "funding_rss", "poll_freq": "daily"},
         ],
         "expansion_rules": [],
@@ -282,7 +284,7 @@ async def test_end_to_end_writes_probe_and_audit(
 
     # Plan sanity — merges are deterministic.
     assert isinstance(plan, BootPlan)
-    assert len(plan.signal_channels) == 7
+    assert len(plan.signal_channels) == len(_DEFAULT_SIGNAL_CHANNELS)
     assert len(plan.expansion_rules) == 2
     texts_ = {q.text for q in plan.seed_queries}
     assert "LLM Engineer" in texts_
@@ -338,7 +340,7 @@ async def test_fallback_writes_audit_entry(
     await session.commit()
 
     assert isinstance(plan, BootPlan)
-    assert len(plan.signal_channels) == 7
+    assert len(plan.signal_channels) == len(_DEFAULT_SIGNAL_CHANNELS)
     assert len(plan.expansion_rules) == 2
 
     # Audit chain has one entry with the fallback event.
@@ -380,4 +382,4 @@ async def test_second_call_hits_cache(
 
     assert route.call_count == before
     assert isinstance(plan2, BootPlan)
-    assert len(plan2.signal_channels) == 7
+    assert len(plan2.signal_channels) == len(_DEFAULT_SIGNAL_CHANNELS)

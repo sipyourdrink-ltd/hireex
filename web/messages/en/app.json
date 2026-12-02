@@ -42,7 +42,7 @@
     "plan_label": "Plan",
     "email_label": "Email",
     "sign_out": "Sign out",
-    "support_footer": "Need help? Email support@hireex.ai."
+    "support_footer": "Need help? Email {email}."
   },
   "preferences": {
     "page": {

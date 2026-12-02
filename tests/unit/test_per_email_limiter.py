@@ -25,19 +25,19 @@ from api.middleware import rate_limiter as rl
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
-        ("alex@gmail.com", "alex@gmail.com"),
-        ("Alex@gmail.com", "alex@gmail.com"),
-        ("ALEX@GMAIL.COM", "alex@gmail.com"),
-        ("alex+1@gmail.com", "alex@gmail.com"),
-        ("alex+anything@gmail.com", "alex@gmail.com"),
-        ("a.l.e.x@gmail.com", "alex@gmail.com"),
-        ("Alex.@gmail.com", "alex@gmail.com"),
-        ("alex@googlemail.com", "alex@gmail.com"),
+        ("firstlast@gmail.com", "firstlast@gmail.com"),
+        ("FirstLast@gmail.com", "firstlast@gmail.com"),
+        ("FIRSTLAST@GMAIL.COM", "firstlast@gmail.com"),
+        ("first.last+1@gmail.com", "firstlast@gmail.com"),
+        ("first.last+tag@gmail.com", "firstlast@gmail.com"),
+        ("f.i.r.s.t.last@gmail.com", "firstlast@gmail.com"),
+        ("FirstLast.@gmail.com", "firstlast@gmail.com"),
+        ("first.last@googlemail.com", "firstlast@gmail.com"),
         # Non-Gmail: dots are preserved (provider-significant) but
         # plus-tag is still stripped (the most common abuse pattern).
-        ("alex+spam@example.com", "alex@example.com"),
-        ("alex.dot@example.com", "alex.dot@example.com"),
-        ("ALEX@EXAMPLE.COM", "alex@example.com"),
+        ("user1+spam@example.com", "user1@example.com"),
+        ("first.last@example.com", "first.last@example.com"),
+        ("USER1@EXAMPLE.COM", "user1@example.com"),
         # Empty / malformed input falls through cleanly.
         ("", ""),
         ("notanemail", "notanemail"),
@@ -122,7 +122,7 @@ async def test_redis_path_uses_sorted_set_pipeline(
         raising=True,
     )
 
-    count = await rl._redis_limit_check("auth:link:alex@gmail.com", 1_000_000.0)
+    count = await rl._redis_limit_check("auth:link:user1@example.com", 1_000_000.0)
     assert count == 3
     pipe.zremrangebyscore.assert_called_once()
     pipe.zadd.assert_called_once()
@@ -151,7 +151,7 @@ async def test_redis_path_returns_minus_one_on_outage(
 async def test_per_email_limiter_buckets_gmail_variants(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """``alex+1`` and ``a.l.e.x`` share a quota bucket with ``alex``."""
+    """``first.last+1`` and ``f.i.r.s.t.last`` share a quota bucket with ``firstlast``."""
     # Force the in-memory path for this test — Redis would also
     # canonicalise via the same _normalize_email_for_quota helper.
     fake_cache = MagicMock()
@@ -172,11 +172,11 @@ async def test_per_email_limiter_buckets_gmail_variants(
             self.email = e
 
     variants = [
-        "alex@gmail.com",
-        "Alex@gmail.com",
-        "alex+1@gmail.com",
-        "a.l.e.x@gmail.com",
-        "alex@googlemail.com",
+        "firstlast@gmail.com",
+        "FirstLast@gmail.com",
+        "first.last+1@gmail.com",
+        "f.i.r.s.t.last@gmail.com",
+        "first.last@googlemail.com",
     ]
     for v in variants:
         await rl.per_email_limiter(_P(v))
@@ -185,5 +185,5 @@ async def test_per_email_limiter_buckets_gmail_variants(
     from fastapi import HTTPException
 
     with pytest.raises(HTTPException) as excinfo:
-        await rl.per_email_limiter(_P("alex+spam@gmail.com"))
+        await rl.per_email_limiter(_P("first.last+tag@gmail.com"))
     assert excinfo.value.status_code == 429

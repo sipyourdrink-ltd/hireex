@@ -22,10 +22,10 @@ def test_alice_done_does_not_skip_bob(
     monkeypatch.chdir(tmp_path)
 
     ckpt_a = IngestCheckpoint(user_id="alice@example.com")
-    ckpt_a.mark_done("ML engineer", "Remote", {"source": "linkedin"})
+    ckpt_a.mark_done("ML engineer", "Remote", {"source": "greenhouse"})
 
     ckpt_b = IngestCheckpoint(user_id="bob@example.com")
-    assert ckpt_b.is_done("ML engineer", "Remote", {"source": "linkedin"}) is False
+    assert ckpt_b.is_done("ML engineer", "Remote", {"source": "greenhouse"}) is False
 
 
 def test_per_user_paths_are_distinct() -> None:
@@ -46,13 +46,13 @@ def test_legacy_global_path_for_no_user() -> None:
 
 def test_slug_is_filesystem_safe() -> None:
     """The slug must collapse special chars but stay deterministic."""
-    slug_a = _slug_for_user("Alex.O'Brien+test@example.com")
-    slug_b = _slug_for_user("Alex.O'Brien+test@example.com")
+    slug_a = _slug_for_user("First.O'Last+test@example.com")
+    slug_b = _slug_for_user("First.O'Last+test@example.com")
     assert slug_a == slug_b
     assert "/" not in slug_a
     assert "@" not in slug_a
     # Hash suffix preserves uniqueness for collapsing emails.
-    other = _slug_for_user("alex_obrien_test_example.com")
+    other = _slug_for_user("first_olast_test_example.com")
     assert other != slug_a
 
 

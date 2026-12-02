@@ -96,16 +96,27 @@ def test_unsubscribe_token_rejects_expired() -> None:
 
 
 def test_list_unsubscribe_headers_shape() -> None:
-    """Both URL and mailto forms ride together; -Post asserts one-click."""
+    """URL form only by default; -Post asserts one-click; no mailto default."""
     settings = Settings()
     settings.auth.jwt_secret = "shh"
-    settings.web.public_origin = "https://app.hireex.ai"
+    settings.web.public_origin = "https://app.example.com"
+    settings.resend.unsubscribe_address = ""
     headers = list_unsubscribe_headers("alice@example.com", settings)
     assert "List-Unsubscribe" in headers
     assert "List-Unsubscribe-Post" in headers
-    assert "<https://app.hireex.ai/api/unsubscribe?t=" in headers["List-Unsubscribe"]
-    assert "<mailto:unsubscribe@hireex.ai" in headers["List-Unsubscribe"]
+    assert "<https://app.example.com/api/unsubscribe?t=" in headers["List-Unsubscribe"]
+    assert "mailto:" not in headers["List-Unsubscribe"]
     assert headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+
+
+def test_list_unsubscribe_headers_adds_configured_mailto() -> None:
+    """A configured unsubscribe mailbox adds the mailto form."""
+    settings = Settings()
+    settings.auth.jwt_secret = "shh"
+    settings.web.public_origin = "https://app.example.com"
+    settings.resend.unsubscribe_address = "unsubscribe@example.com"
+    headers = list_unsubscribe_headers("alice@example.com", settings)
+    assert "<mailto:unsubscribe@example.com" in headers["List-Unsubscribe"]
 
 
 # ----------------------------------------------------------------------------
@@ -117,11 +128,11 @@ def test_html_to_text_preserves_cta_url() -> None:
     """Anchor hrefs land in the text mirror so text-only clients have the CTA."""
     html = (
         "<html><body><h1>Hello</h1>"
-        "<a href='https://app.hireex.ai/onboarding'>Open the dashboard</a>"
+        "<a href='https://app.example.com/onboarding'>Open the dashboard</a>"
         "</body></html>"
     )
     out = html_to_text(html)
-    assert "https://app.hireex.ai/onboarding" in out
+    assert "https://app.example.com/onboarding" in out
     assert "Open the dashboard" in out
 
 
@@ -134,8 +145,147 @@ def test_html_to_text_strips_style_blocks() -> None:
 
 
 # ----------------------------------------------------------------------------
+# Mail defaults — no shipped sender, Reply-To or footer address
+# ----------------------------------------------------------------------------
+
+
+def test_resend_settings_ship_no_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """From / Reply-To / support / unsubscribe addresses default to empty."""
+    for name in (
+        "RESEND_FROM",
+        "HIREEX_RESEND__FROM_ADDRESS",
+        "HIREEX_RESEND__REPLY_TO",
+        "HIREEX_RESEND__SUPPORT_ADDRESS",
+        "HIREEX_RESEND__UNSUBSCRIBE_ADDRESS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    cfg = Settings().resend
+    assert cfg.from_address == ""
+    assert cfg.reply_to == ""
+    assert cfg.support_address == ""
+    assert cfg.unsubscribe_address == ""
+
+
+def test_payload_omits_reply_to_when_unset() -> None:
+    """No Reply-To header is sent unless the caller or operator sets one."""
+    from core.admin.email_client import _build_payload
+
+    settings = Settings()
+    settings.auth.jwt_secret = "shh"
+    settings.resend.from_address = "HireEx <no-reply@example.com>"
+    settings.resend.reply_to = ""
+    payload = _build_payload(
+        settings,
+        to="alice@example.com",
+        subject="s",
+        html="<p>x</p>",
+        text_body="x",
+        reply_to=None,
+    )
+    assert "reply_to" not in payload
+    settings.resend.reply_to = "help@example.com"
+    payload = _build_payload(
+        settings,
+        to="alice@example.com",
+        subject="s",
+        html="<p>x</p>",
+        text_body="x",
+        reply_to=None,
+    )
+    assert payload["reply_to"] == "help@example.com"
+
+
+def test_branded_footer_support_line_is_optional() -> None:
+    """The "Questions?" footer line appears only with a support address."""
+    from core.admin.email_client import render_branded_email
+
+    bare = render_branded_email(
+        eyebrow="e",
+        headline="h",
+        body="b",
+        support_address="",
+    )
+    assert "Questions?" not in bare
+    assert "mailto:" not in bare
+    with_support = render_branded_email(
+        eyebrow="e",
+        headline="h",
+        body="b",
+        support_address="help@example.com",
+    )
+    assert 'href="mailto:help@example.com"' in with_support
+
+
+async def test_post_resend_refuses_without_sender() -> None:
+    """An unset ``RESEND_FROM`` blocks the send instead of guessing a sender."""
+    from core.admin.email_client import post_resend
+
+    settings = Settings()
+    settings.resend.api_key = "test-key"
+    settings.resend.from_address = ""
+    result = await post_resend(
+        settings,
+        to="alice@example.com",
+        subject="s",
+        html="<p>x</p>",
+        text_body="x",
+    )
+    assert result.ok is False
+    assert result.retryable is False
+    assert result.error == "from_address_missing"
+
+
+@pytest.mark.parametrize(
+    ("api_key", "from_address", "expected_error"),
+    [
+        ("", "noreply@example.com", "api_key_missing"),
+        ("test-key", "", "from_address_missing"),
+    ],
+)
+async def test_post_resend_skip_logs_do_not_carry_raw_recipient(
+    caplog: pytest.LogCaptureFixture,
+    api_key: str,
+    from_address: str,
+    expected_error: str,
+) -> None:
+    """A skipped send logs the recipient domain and hash, never the address."""
+    from core.admin.email_client import post_resend
+    from core.llm.safe_log import hash_email
+
+    recipient = "first.last@example.com"
+    settings = Settings()
+    settings.resend.api_key = api_key
+    settings.resend.from_address = from_address
+    with caplog.at_level("DEBUG", logger="core.admin.email_client"):
+        result = await post_resend(
+            settings,
+            to=recipient,
+            subject="s",
+            html="<p>x</p>",
+            text_body="x",
+        )
+    assert result.error == expected_error
+    records = [r for r in caplog.records if r.name == "core.admin.email_client"]
+    assert records, "expected a skip warning"
+    for record in records:
+        rendered = record.getMessage()
+        assert recipient not in rendered
+        assert "first.last" not in rendered
+        assert all(recipient not in str(arg) for arg in record.args or ())
+    rendered_all = " ".join(r.getMessage() for r in records)
+    assert "to_domain=example.com" in rendered_all
+    assert f"to_h={hash_email(recipient)}" in rendered_all
+
+
+# ----------------------------------------------------------------------------
 # email_outbox worker — retry on 5xx, drain on 200, dead-letter on 4xx
 # ----------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _resend_sender(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Outbox tests need a sender; no default ships (``RESEND_FROM``)."""
+    monkeypatch.setenv("HIREEX_RESEND__FROM_ADDRESS", "HireEx <no-reply@example.com>")
 
 
 @pytest.fixture

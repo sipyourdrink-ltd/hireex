@@ -86,8 +86,8 @@ services:
 
   # MT-02 — Supabase GoTrue magic-link auth sidecar. Talks to the existing
   # supabase-postgres ``db`` service over the compose network. SMTP wiring
-  # uses Resend (account B / hireex.ai) — credentials are loaded from .env
-  # by the operator at deploy time (see .env.example for the var names).
+  # uses the operator's own Resend account — credentials are loaded from
+  # .env at deploy time (see .env.example for the var names).
   auth:
     container_name: hireex-auth
     image: supabase/gotrue:v2.151.0
@@ -101,8 +101,8 @@ services:
       GOTRUE_API_PORT: "9999"
       GOTRUE_DB_DRIVER: postgres
       GOTRUE_DB_DATABASE_URL: postgres://${GOTRUE_DB_USER:-gotrue}:${GOTRUE_DB_PASSWORD:-gotrue}@db:5432/${POSTGRES_DB:-hireex}?search_path=auth&sslmode=disable
-      GOTRUE_SITE_URL: ${HIREEX_PUBLIC_ORIGIN:-https://app.hireex.ai}
-      GOTRUE_URI_ALLOW_LIST: ${HIREEX_PUBLIC_ORIGIN:-https://app.hireex.ai},http://localhost:3000
+      GOTRUE_SITE_URL: ${HIREEX_PUBLIC_ORIGIN:-http://localhost:3000}
+      GOTRUE_URI_ALLOW_LIST: ${HIREEX_PUBLIC_ORIGIN:-http://localhost:3000},http://localhost:3000
       GOTRUE_DISABLE_SIGNUP: "false"
       GOTRUE_JWT_SECRET: ${GOTRUE_JWT_SECRET:-change-me-32+-bytes-of-base64}
       # MT-933: bump the GoTrue access-token TTL from 1h → 24h. This stack
@@ -119,14 +119,14 @@ services:
       GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
       GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
       GOTRUE_MAILER_AUTOCONFIRM: "false"
-      # SMTP — Resend account B / hireex.ai domain. Defaults are sane so
-      # the file remains parseable without env loading; the operator
-      # populates RESEND_SMTP_*_HIREEX in .env at deploy time.
+      # SMTP — the operator's own Resend account and verified sender
+      # domain. Defaults keep the file parseable without env loading;
+      # populate RESEND_SMTP_*_HIREEX in .env (no mail without them).
       GOTRUE_SMTP_HOST: ${RESEND_SMTP_HOST_HIREEX:-smtp.resend.com}
       GOTRUE_SMTP_PORT: ${RESEND_SMTP_PORT_HIREEX:-587}
       GOTRUE_SMTP_USER: ${RESEND_SMTP_USER_HIREEX:-resend}
       GOTRUE_SMTP_PASS: ${RESEND_SMTP_PASS_HIREEX:-}
-      GOTRUE_SMTP_ADMIN_EMAIL: ${RESEND_SMTP_FROM_HIREEX:-no-reply@hireex.ai}
+      GOTRUE_SMTP_ADMIN_EMAIL: ${RESEND_SMTP_FROM_HIREEX:-}
       GOTRUE_MAILER_URLPATHS_CONFIRMATION: /auth/callback
       GOTRUE_MAILER_URLPATHS_RECOVERY: /auth/callback
       GOTRUE_MAILER_URLPATHS_EMAIL_CHANGE: /auth/callback
@@ -167,7 +167,7 @@ services:
       HIREEX_AUTH__COOKIE_NAME: ${HIREEX_AUTH__COOKIE_NAME:-hireex-session}
       HIREEX_AUTH__COOKIE_DOMAIN: ${HIREEX_AUTH__COOKIE_DOMAIN:-}
       HIREEX_AUTH__COOKIE_SECURE: ${HIREEX_AUTH__COOKIE_SECURE:-true}
-      HIREEX_WEB__PUBLIC_ORIGIN: ${HIREEX_PUBLIC_ORIGIN:-https://app.hireex.ai}
+      HIREEX_WEB__PUBLIC_ORIGIN: ${HIREEX_PUBLIC_ORIGIN:-http://localhost:3000}
     depends_on:
       db:
         condition: service_healthy

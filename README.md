@@ -1,169 +1,75 @@
-<div align="center">
+# HireEx
 
-<a href="https://hireex.ai">
-  <img alt="hireex" src="docs/assets/hero.svg" width="640">
-</a>
+<!-- Project stance: placeholder, to be finalised before publication. -->
+Archived project, published as is. No hosted service, no support, no roadmap.
 
-### Wake up to a *briefing* your agents wrote while you slept.
+HireEx is a self-hosted job-search assistant. It collects postings from public job-board APIs, filters and de-duplicates them, scores each one against a candidate profile with a language model, and shows the results in a web dashboard.
 
-<sub>HireEx is a personal multi-agent AI workspace. A research agent reads, an analyst agent scores, a writer agent drafts, a reviewer agent pushes back — together they hand you a short, calm dashboard each morning. Career intelligence is our first vertical: a daily *briefing* of professional opportunities tailored to your CV, with citations on every line.<br>It runs on your laptop. It's free. You don't have to be a developer to get the point.</sub>
+Sip Your Drink is the studio name of Alex Chernysh. It is not a registered company.
 
-<br>
+## What it does
 
-[![free (your key)](https://img.shields.io/badge/free-%28your%20key%29-5C6B3A?style=flat-square)](#privacy)
-[![runs on your laptop](https://img.shields.io/badge/runs%20on%20your%20laptop-C65A3A?style=flat-square)](#privacy)
-[![personal use only](https://img.shields.io/badge/personal%20use%20only-6B6458?style=flat-square)](LICENSE)
+| Step | Stage | Description |
+|:--|:--|:--|
+| 1 | Ingest | Pulls postings from the Greenhouse, Lever, Ashby and Workable public job-board APIs for the company slugs you configure, the Remote OK public JSON feed (each job links back to Remote OK, as its terms ask) and the We Work Remotely RSS feeds. |
+| 2 | Stoplist | Drops companies and titles you have excluded. |
+| 3 | Pre-filter | A small model rejects obvious mismatches. |
+| 4 | Dedup | Local embedding similarity (no external call) collapses near-duplicate postings. |
+| 5 | Score | A stronger model scores the remaining postings against your profile and explains the score. |
+| 6 | Triage | Review, archive and track postings in the dashboard. |
+| 7 | Agent *(optional)* | A background scheduler watches a few public signal channels (funding news RSS, Hacker News "Who is hiring" via the public Algolia API, and Tavily search when you supply a Tavily key) and proposes companies to add. |
 
-**Try the demo: [https://hireex.ai](https://hireex.ai)**
+## Requirements
 
-**[Docs](https://hireex.ai/docs) · [Install](#install) · [Pipeline](#pipeline) · [Privacy](docs/privacy-and-data.md)**
+- Docker with Compose, or Python 3.11+ with [uv](https://docs.astral.sh/uv/) and Node 20+ with pnpm.
+- An API key for a language-model provider (OpenRouter by default). Every user brings their own key and enters it in settings; a language-model call made for a user runs only on that user's key and fails with a request to add one when it is missing. The operator's `OPENROUTER_API_KEY` is used only by background jobs that run without a user, such as the free-model pool refresh.
 
-
-<br>
-<img alt="hireex dashboard" src="docs/assets/dashboard.png" width="880">
-
-</div>
-
----
-
-## Why a team of agents — autonomous discovery
-
-Most career tools just read the big sources and call it a day. HireEx's agent team also goes hunting for companies those sources haven't caught up with yet. Think Y Combinator batches the day they're announced, startups that raised money this morning and haven't updated their careers page, engineers posting "we're hiring" on Hacker News. The research agent watches a handful of corners like that in the background, the analyst agent scores what it finds, and everything lands in the same private dashboard — citations on every line.
-
-<div align="center">
-<img alt="Discovery agent live DAG" src="docs/assets/agent.png" width="920">
-</div>
-
-It's off by default. Flip it on in settings when you want it.
-
----
-
-## Install
-
-One command. You need Docker on your machine. That's it — no Python, no Node, no "install this, then that".
+## Quick start
 
 ```bash
-curl -fsSL https://hireex.ai/scripts/quickstart.sh | bash
-```
-
-Open `http://localhost:3000/settings`, paste an OpenRouter key (free tier works), click save. That's the whole setup. Next time it fetches jobs, it'll start sorting them for you.
-
-**Deep-dive — ports and data**
-
-Ports `3000`, `5432`, `6379`, `8000` need to be free. Watch API logs with `docker compose -f hireex/compose.public.yml logs -f api`. Your data lives in named Docker volumes: `down` preserves it, `down -v` wipes it.
-
----
-
-## Pipeline
-
-Here's what happens when HireEx wakes up. Six steps (or seven, if you turn on the background hunter). You don't have to know any of this to use it — but if you're curious, here's the tour.
-
-| # | In plain English | Technical name | What actually happens |
-|:--|:-----------------|:---------------|:----------------------|
-| 1 | **Fetch** | Ingest | The research agent pulls fresh postings from thirteen cited sources in parallel: LinkedIn, Indeed, Glassdoor, Google Jobs, ZipRecruiter, Bayt, Naukri, Greenhouse, Lever, Ashby, Workable, RemoteOK, WeWorkRemotely. |
-| 2 | **Quick toss** | Stoplist | Kills off anything from companies or titles you've said "never" to. Editable from the dashboard — and retroactive, so past postings disappear too. |
-| 3 | **First read-through** | Pre-filter | A cheap AI model does a fast read-through of each posting and drops obvious no's. Five tiers, hard rules; when in doubt it rejects. |
-| 4 | **Remove duplicates** | Dedup | Notices when two postings are basically the same job (different boards, copy-pasted listing) and only shows you one. Runs locally — no calls to the cloud. |
-| 5 | **Real score** | Score | A stronger AI model reads the survivors against your profile and scores each one: role fit, stack match, salary, growth, risks. It explains its reasoning, and even hints what to tailor in your application. |
-| 6 | **Your turn** | Triage | The dashboard. You glance, keyboard-shortcut your way through, and archive the chaff. Five minutes instead of two hours. |
-| 7 | **Background hunter** *(optional)* | Agent | Watches seven places where fresh hiring signals pop up — YC batches, funding news, Hacker News "Who's Hiring", conference speaker lists, active GitHub folks, LinkedIn employee updates, hiring tweets — and adds new companies on the fly. The reviewer agent pushes back on weak claims before display. Off by default. Turn it on in `config/settings.toml` under `[agent]`, then open `/agent` in the dashboard. |
-
----
-
-## Triage
-
-Open the dashboard, and this is what you get to work with. All of it is optional — you can just click around with a mouse if keyboards aren't your thing.
-
-| | |
-|:---|:---|
-| Hover a score | See why: tier, five axes, reasoning, what to tweak in your application. |
-| Drawer auto-advances | One keystroke acts on a job and jumps to the next. Keys: `a / s / n / i / o / r / e / b`. |
-| Bulk actions | Select a bunch, act on all of them, undo if you change your mind. |
-| Filters | Score slider, date range, search any column. |
-| Company blacklist | One click and every past posting from that company disappears too. |
-| Power keys | `⌘K` for a command palette, `?` for help, `j / k` to navigate, `g <letter>` to jump around. |
-| Run modes | One shot or let it run forever. The pipeline is off until you click Start — nothing happens behind your back. |
-
----
-
-## Configuration
-
-A few files hold your preferences — what you want, what you don't, your salary floor, companies you'd never work for. They're all on your disk, nothing gets sent anywhere you haven't asked. Most of them are editable live from the **Settings** page — you don't have to open a text editor.
-
-**Deep-dive — file layout**
-
-All the real files are gitignored; `.example` templates ship with the repo.
-
-| File | What it holds |
-|:---|:---|
-| `.env` | API keys, LinkedIn credentials, database URLs. |
-| `config/candidate_profile.toml` | Your positioning, skill tiers, dealbreakers, salary floor, experience. |
-| `config/settings.toml` | Blacklists, fuzz threshold, pre-filter config, `[agent.*]` blocks. |
-| `config/search_queries.toml` | Search terms and locations. |
-| `config/ats_companies.toml` | Company slugs for direct ATS integrations. Empty by default. |
-| `prompts/score_job.md`, `prompts/filter_job.md` | The AI instructions for the pre-filter and the real scorer. |
-
-Field-by-field reference at [docs/configuration.md](docs/configuration.md).
-
----
-
-## Stack
-
-What's under the hood, for people who want to know.
-
-| Layer | Tech |
-|:---|:---|
-| LLM | OpenRouter by default — plug in local Ollama or your own backend if you prefer. Redis cache on responses. |
-| Embeddings | `BAAI/bge-small-en-v1.5`, 384-dim via `fastembed` (local ONNX, no API key, no outbound calls). |
-| API | FastAPI, Pydantic v2, Prefect 3 for ingest and score flows. |
-| Dashboard | Next.js 16, React 19, Tailwind 4, TanStack Query + Table, shadcn/ui. |
-| Storage | Postgres + `pgvector` HNSW, Redis. |
-| Background hunter | Deterministic scheduler, seven signal adapters, three bounded LLM probes, HMAC audit chain. |
-
----
-
-## Build from source
-
-If you'd rather clone and hack on it directly:
-
-```bash
-# Repository is private. Reach out to support@hireex.ai for access.
-cd hireex
 cp .env.example .env
 cp config/candidate_profile.example.toml config/candidate_profile.toml
 cp config/search_queries.example.toml     config/search_queries.toml
 cp prompts/score_job.example.md           prompts/score_job.md
 cp prompts/filter_job.example.md          prompts/filter_job.md
-make all                                  # or: docker compose up --build
+docker compose up --build
 ```
 
-`make dev` for data services only, `make back` / `make front` for local dev servers, `make stop` to bring it down. Developer extras: `pip install -e '.[dev,docs]'`.
+Edit `.env` and the copied files before the first run. Field reference: [docs/configuration.md](docs/configuration.md).
 
----
+## Configuration files
+
+| File | Contents |
+|:---|:---|
+| `.env` | Model-provider key, database and Redis URLs, optional mail and billing settings. |
+| `config/candidate_profile.toml` | Skills, preferences, deal-breakers and salary floor used by the scorer. |
+| `config/settings.toml` | Stoplists, thresholds, pre-filter and agent settings. |
+| `config/search_queries.toml` | Search terms and locations. |
+| `config/ats_companies.toml` | Company slugs for the job-board APIs. Empty by default. |
+| `prompts/*.md` | Prompts for the pre-filter and the scorer. |
+
+The real files are ignored by git; the repository ships `.example` templates only.
+
+## Billing
+
+Billing is an optional module and is off by default (`HIREEX_BILLING__PROVIDER=none`). With it off, every user runs on their own model-provider key and nothing is charged.
+
+If you enable the Lemon Squeezy module, you, the operator, are the merchant: you supply your own store, products, API key and webhook secret. The module ships with no store, product or price of its own, and the author of this code receives nothing from any deployment.
+
+## Stack
+
+| Layer | Technology |
+|:---|:---|
+| API | FastAPI, Pydantic v2, Prefect 3 flows |
+| Dashboard | Next.js, React, Tailwind CSS, TanStack Query and Table, shadcn/ui |
+| Storage | PostgreSQL with pgvector, Redis |
+| Embeddings | `BAAI/bge-small-en-v1.5` via `fastembed` (local ONNX) |
+| Models | OpenRouter by default; other OpenAI-compatible backends are configurable |
 
 ## Privacy
 
-Short version: your stuff stays on your laptop. There's no account, no tracking, no signup. Nobody is watching over your shoulder. The one exception is the AI provider you pick — they see the job descriptions and your profile because that's how the scoring works. You can swap them out for a local model if that bothers you.
+Postings, profiles and scores stay in your own database. The configured model provider receives the job descriptions and the profile text it scores. Details: [docs/privacy-and-data.md](docs/privacy-and-data.md).
 
-Details in [docs/privacy-and-data.md](docs/privacy-and-data.md).
+## Licence
 
----
-
-## Related projects
-
-
----
-
-## License
-
-Free for personal use, source is open — [LICENSE](LICENSE).
-
-You can read it, run it for your own briefing, change it, and host it for others for free, as long as everyone brings their own API keys. You can't sell it, run it as a paid service, proxy your keys to people, bundle it into something you charge for, or remove the credit.
-
-Want to license it commercially? Email me: [support@hireex.ai](mailto:support@hireex.ai).
-
-<sub>© 2026 HireEx.</sub>
-
----
-
-<sub>HireEx · [hireex.ai](https://hireex.ai)</sub>
+The LICENSE and NOTICE files are pending.

@@ -47,7 +47,7 @@ def _patch_legacy_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     """Wire LS env so the legacy ``verify_webhook`` runs offline."""
     monkeypatch.setenv("LEMONSQUEEZY_API_KEY", "test-api-key")
     monkeypatch.setenv("LEMONSQUEEZY_WEBHOOK_SECRET", _SECRET)
-    monkeypatch.setenv("LEMONSQUEEZY_STORE_ID", "355869")
+    monkeypatch.setenv("LEMONSQUEEZY_STORE_ID", "test-store-1")
     _clear_user_caches()
     yield
     _clear_user_caches()
@@ -64,7 +64,7 @@ def _adapter() -> LemonSqueezyAdapter:
         config={
             "api_key": "test-api-key",
             "webhook_secret": _SECRET,
-            "store_id": "355869",
+            "store_id": "test-store-1",
             "catalog": {
                 "plan_plus": "1001",
                 "plan_pro": "1002",

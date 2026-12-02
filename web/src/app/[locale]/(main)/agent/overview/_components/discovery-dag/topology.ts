@@ -31,15 +31,6 @@ const ROW_STEP = 86;
 const NODE_SPECS: readonly DagNodeSpec[] = [
   // --- Signal Channels ---
   {
-    id: "ch:yc_batch",
-    kind: "channel",
-    column: "channels",
-    label: "Y Combinator batch",
-    sublabel: "Latest YC-backed startups",
-    tone: "next",
-    deepLink: "/agent/signals?channel=yc_batch",
-  },
-  {
     id: "ch:funding_rss",
     kind: "channel",
     column: "channels",
@@ -57,49 +48,13 @@ const NODE_SPECS: readonly DagNodeSpec[] = [
     tone: "next",
     deepLink: "/agent/signals?channel=hn_who_hiring",
   },
-  {
-    id: "ch:conf_speaker",
-    kind: "channel",
-    column: "channels",
-    label: "Conference speakers",
-    sublabel: "AI/tech conf line-ups",
-    tone: "next",
-    deepLink: "/agent/signals?channel=conf_speaker",
-  },
-  {
-    id: "ch:x_post",
-    kind: "channel",
-    column: "channels",
-    label: "X / Twitter posts",
-    sublabel: "Job-hiring tweets",
-    tone: "next",
-    deepLink: "/agent/signals?channel=x_post",
-  },
-  {
-    id: "ch:github_contrib",
-    kind: "channel",
-    column: "channels",
-    label: "GitHub contributors",
-    sublabel: "Active open-source",
-    tone: "next",
-    deepLink: "/agent/signals?channel=github_contrib",
-  },
-  {
-    id: "ch:employee_update",
-    kind: "channel",
-    column: "channels",
-    label: "Employee job updates",
-    sublabel: "LinkedIn / handles",
-    tone: "next",
-    deepLink: "/agent/signals?channel=employee_update",
-  },
   // --- Seed Queries ---
   {
     id: "bk:seed_queries",
     kind: "bucket",
     column: "queries",
     label: "Search queries",
-    sublabel: "LinkedIn / ATS searches",
+    sublabel: "Web search / ATS queries",
     tone: "ink",
     deepLink: "/agent/queries",
   },
@@ -210,20 +165,15 @@ const EDGE_SPECS: readonly DagEdgeSpec[] = [
   // channels → companies
   ...(
     [
-      "ch:yc_batch",
       "ch:funding_rss",
       "ch:hn",
-      "ch:conf_speaker",
-      "ch:x_post",
-      "ch:github_contrib",
-      "ch:employee_update",
     ] as const
   ).map((id) => ({
     id: `${id}->bk:companies_tracked`,
     source: id,
     target: "bk:companies_tracked" as DagNodeId,
   })),
-  // queries → extraction (LinkedIn / ATS primarily)
+  // queries → extraction (web search / ATS primarily)
   {
     id: "bk:seed_queries->bk:path_a_ats",
     source: "bk:seed_queries",
@@ -343,14 +293,9 @@ export function nodeById(id: DagNodeId): DagNodeSpec | undefined {
  *  matching channel node. The SSE stream uses the audit `signal_consumed`
  *  convention of lowercase_with_underscores. */
 export const CHANNEL_SLUG_TO_NODE: Readonly<Record<string, DagNodeId>> = {
-  yc_batch: "ch:yc_batch",
   funding_rss: "ch:funding_rss",
   hn: "ch:hn",
   hn_who_hiring: "ch:hn",
-  conf_speaker: "ch:conf_speaker",
-  x_post: "ch:x_post",
-  github_contrib: "ch:github_contrib",
-  employee_update: "ch:employee_update",
 };
 
 export { COLUMN_X, EDGE_SPECS, NODE_SPECS, ROW_STEP };

@@ -59,7 +59,7 @@ class _NullSession:
 def _admin_user() -> User:
     return User(
         id=uuid4(),
-        email="admin@hireex.ai",
+        email="admin@example.com",
         is_admin=True,
         is_ultra_admin=True,
         plan="free",
@@ -84,7 +84,7 @@ def _build_app(user: User) -> FastAPI:
 
     def _settings() -> Settings:
         s = Settings()
-        s.admin.ultra_admins = ["admin@hireex.ai"]
+        s.admin.ultra_admins = ["admin@example.com"]
         s.auth.gotrue_url = "http://gotrue.test"
         s.auth.gotrue_anon_key = "anon-test"
         s.resend.api_key = ""
@@ -170,7 +170,7 @@ def _build_app_with_session(user: User, session: Any) -> FastAPI:
 
     def _settings() -> Settings:
         s = Settings()
-        s.admin.ultra_admins = ["admin@hireex.ai"]
+        s.admin.ultra_admins = ["admin@example.com"]
         s.auth.gotrue_url = "http://gotrue.test"
         s.auth.gotrue_anon_key = "anon-test"
         s.resend.api_key = ""

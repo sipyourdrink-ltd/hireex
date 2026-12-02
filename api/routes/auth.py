@@ -361,8 +361,8 @@ def _resolve_cookie_secure(request: Request, cfg: Any) -> bool:
     browser silently drops, the next request has no session, and the
     user lands in an infinite ``/login`` redirect loop. We auto-flip OFF
     only when *both* signals say "this is dev": the request URL scheme
-    is ``http`` AND no cookie domain is configured. Production sets a
-    domain (``.hireex.ai``) so the flip never fires there.
+    is ``http`` AND no cookie domain is configured. A deployment that
+    sets a cookie domain (e.g. ``.example.com``) never hits the flip.
     """
     if not cfg.cookie_secure:
         return False

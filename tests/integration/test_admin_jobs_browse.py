@@ -118,7 +118,7 @@ class _JobsFakeSession:
 def _admin_user() -> User:
     return User(
         id=uuid4(),
-        email="admin@hireex.ai",
+        email="admin@example.com",
         is_admin=True,
         is_ultra_admin=True,
         plan="free",
@@ -133,7 +133,7 @@ def _build_app(session: _JobsFakeSession, user: User) -> FastAPI:
         s = Settings()
         s.auth.gotrue_url = "http://gotrue.test"
         s.auth.gotrue_anon_key = "anon-test"
-        s.admin.ultra_admins = ["admin@hireex.ai"]
+        s.admin.ultra_admins = ["admin@example.com"]
         s.resend.api_key = ""
         return s
 
@@ -152,7 +152,7 @@ def _job_row(jid: int, **overrides: Any) -> dict[str, Any]:
     base = {
         "id": jid,
         "uuid": str(uuid4()),
-        "source": "linkedin",
+        "source": "lever",
         "external_id": f"ext-{jid}",
         "role_title": f"Role {jid}",
         "company_title": f"Co {jid}",
@@ -232,7 +232,7 @@ def test_admin_jobs_browse_threads_filters_into_sql() -> None:
     with TestClient(app) as client:
         r = client.get(
             "/admin/jobs/browse"
-            "?source=linkedin,greenhouse"
+            "?source=lever,greenhouse"
             "&work_type=REMOTE,Hybrid"
             "&min_score=70"
             "&max_score=95"
@@ -240,7 +240,7 @@ def test_admin_jobs_browse_threads_filters_into_sql() -> None:
         )
     assert r.status_code == 200, r.text
     main_call = next(c for c in session.calls if "FROM job_listings jl" in c["sql"])
-    assert main_call["params"]["sources"] == ["linkedin", "greenhouse"]
+    assert main_call["params"]["sources"] == ["lever", "greenhouse"]
     assert main_call["params"]["work_types"] == ["remote", "hybrid"]
     assert main_call["params"]["min_score"] == 70.0
     assert main_call["params"]["max_score"] == 95.0
@@ -353,7 +353,7 @@ def test_admin_jobs_browse_blocks_non_admin() -> None:
 
     def _settings_override() -> Settings:
         s = Settings()
-        s.admin.ultra_admins = ["admin@hireex.ai"]
+        s.admin.ultra_admins = ["admin@example.com"]
         return s
 
     async def _db_override() -> AsyncIterator[Any]:

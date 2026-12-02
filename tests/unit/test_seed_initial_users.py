@@ -245,8 +245,8 @@ def test_seed_inserts_three_users_post_mt19(
 
     seeded = post_mt19_conn.seeded_users
     assert seeded == {
-        "admin@hireex.ai",
-        "user@hireex.ai",
+        "admin@example.com",
+        "user@example.com",
     }
 
     invite_inserts = [
@@ -266,8 +266,8 @@ def test_idempotent_second_run_yields_zero_new(
     _patch_engine(monkeypatch, post_mt19_conn)
     asyncio.run(sut._run(dry_run=False))
     assert post_mt19_conn.seeded_users == {
-        "admin@hireex.ai",
-        "user@hireex.ai",
+        "admin@example.com",
+        "user@example.com",
     }
     seeded_after_first = set(post_mt19_conn.seeded_users)
 
@@ -351,12 +351,12 @@ def test_user_payload_values(
         for sql, params in post_mt19_conn.executed
         if sql.startswith("insert into users")
     }
-    assert by_email["admin@hireex.ai"]["is_admin"] is True
-    assert by_email["admin@hireex.ai"]["is_ultra_admin"] is True
-    assert by_email["admin@hireex.ai"]["plan"] == "pro"
+    assert by_email["admin@example.com"]["is_admin"] is True
+    assert by_email["admin@example.com"]["is_ultra_admin"] is True
+    assert by_email["admin@example.com"]["plan"] == "pro"
 
-    assert by_email["admin@hireex.ai"]["is_ultra_admin"] is True
+    assert by_email["admin@example.com"]["is_ultra_admin"] is True
 
-    assert by_email["user@hireex.ai"]["is_admin"] is True
-    assert by_email["user@hireex.ai"]["is_ultra_admin"] is False
-    assert by_email["user@hireex.ai"]["plan"] == "pro"
+    assert by_email["user@example.com"]["is_admin"] is True
+    assert by_email["user@example.com"]["is_ultra_admin"] is False
+    assert by_email["user@example.com"]["plan"] == "pro"

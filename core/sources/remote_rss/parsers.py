@@ -81,7 +81,9 @@ def parse_remoteok_item(row: dict[str, Any]) -> dict[str, Any]:
 
     RemoteOK uses ``id``/``position``/``company``/``location``/``tags``/
     ``description``/``url``/``apply_url``/``date`` keys. ``description``
-    is HTML and is stripped with ``strip_html``.
+    is HTML and is stripped with ``strip_html``. ``job_posting_url``
+    prefers ``url`` (the job's own remoteok.com page) over ``apply_url``
+    so each listing links back to Remote OK, as its API terms require.
     """
     rid = row.get("id")
     url = row.get("url") or row.get("apply_url") or ""

@@ -35,10 +35,10 @@ from core.sources.ats_direct.parsers import (
 )
 from core.sources.base import SourceAdapter
 from core.sources.registry import register_source
+from core.utils.user_agent import user_agent
 
 log = logging.getLogger(__name__)
 
-_USER_AGENT = "HireEx/1.0 (+https://hireex.ai)"
 _TIMEOUT = httpx.Timeout(20.0, connect=5.0)
 _PER_SLUG_DELAY = 1.0  # Base sleep between slug fetches (seconds).
 _JITTER = 0.5  # +/- uniform jitter so we don't phase-lock on an ATS.
@@ -78,7 +78,7 @@ class _ATSBase(SourceAdapter):
         self._client = httpx.AsyncClient(
             timeout=_TIMEOUT,
             headers={
-                "User-Agent": _USER_AGENT,
+                "User-Agent": user_agent(),
                 "Accept": "application/json",
             },
         )

@@ -1,14 +1,12 @@
-"""Static checks on the MT-02 migration's admin seed (idempotency).
+"""Static checks on the MT-02 users/sessions migration.
 
-The orchestrator amendment forbids running ``alembic upgrade`` in this
-worktree (no live ``.env``), so this suite asserts the seed's *shape*
-rather than its runtime effect:
+This suite asserts the migration's *shape* rather than its runtime
+effect (no live database):
 
-* Both admin emails appear in the upgrade body.
-* Each insert uses ``ON CONFLICT (email) DO NOTHING`` (idempotent re-run).
-* The seed never generates UUIDs in the body — the column default
-  ``gen_random_uuid()`` is responsible (per the orchestrator amendment).
-* ``is_admin = TRUE`` and ``plan = 'free'`` for both rows.
+* No admin account is seeded: admins come only from the
+  ``HIREEX_ADMIN__ULTRA_ADMINS`` allow-list and normal sign-up.
+* No UUID is generated inline — the column default
+  ``gen_random_uuid()`` is responsible.
 * ``downgrade`` does not drop ``citext``.
 
 A live-DB integration test will land alongside MT-12 once the e2e
@@ -30,11 +28,6 @@ MIGRATION_PATH = (
     / "2026_04_25_0002_users_and_sessions.py"
 )
 
-ADMIN_EMAILS = (
-    "admin@hireex.ai",
-    "user@hireex.ai",
-)
-
 
 @pytest.fixture(scope="module")
 def migration_text() -> str:
@@ -50,17 +43,12 @@ def test_revision_chain_is_correct(migration_text: str) -> None:
     assert 'down_revision = "2026_04_25_0001"' in migration_text
 
 
-def test_both_admin_emails_seeded(migration_text: str) -> None:
-    for email in ADMIN_EMAILS:
-        assert email in migration_text, f"{email} missing from seed"
-
-
-def test_seed_uses_on_conflict_do_nothing(migration_text: str) -> None:
-    # Per the orchestrator amendment — ``ON CONFLICT (email) DO NOTHING``
-    # (NOT ``DO UPDATE``); idempotency without churning the row.
-    assert migration_text.count("ON CONFLICT (email) DO NOTHING") == len(
-        ADMIN_EMAILS,
-    )
+def test_no_admin_users_seeded(migration_text: str) -> None:
+    """The migration inserts no user rows and names no email address."""
+    upgrade_block = migration_text.split("def upgrade()")[1]
+    upgrade_block = upgrade_block.split("def downgrade()")[0]
+    assert "INSERT INTO users" not in upgrade_block
+    assert "@" not in upgrade_block
 
 
 def test_seed_does_not_generate_uuid_inline(migration_text: str) -> None:
@@ -76,11 +64,6 @@ def test_seed_does_not_generate_uuid_inline(migration_text: str) -> None:
         assert "gen_random_uuid" not in line, (
             "Seed must not inline gen_random_uuid(); column default owns it"
         )
-
-
-def test_seed_marks_admins_correctly(migration_text: str) -> None:
-    assert "is_admin, plan" in migration_text
-    assert "TRUE, 'free'" in migration_text
 
 
 def test_downgrade_preserves_citext(migration_text: str) -> None:

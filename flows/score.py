@@ -105,7 +105,7 @@ async def timeout_context(timeout_seconds: int):
 async def _user_is_admin(user_id: str) -> bool:
     """Return ``True`` when ``user_id`` resolves to a control-persona admin.
 
-    MT-806: ``admin@hireex.ai`` (and any other ``is_admin = TRUE`` /
+    MT-806: ``admin@example.com`` (and any other ``is_admin = TRUE`` /
     ``is_ultra_admin = TRUE`` row) is a process-control persona, not a
     tenant. Their queue must NEVER receive LLM scoring — they have no
     candidate profile we should match jobs against, and burning tokens
@@ -343,7 +343,7 @@ def _posting_age_days(job: dict) -> float | None:
     The job dict comes off ``_get_unscored_jobs_impl`` /
     ``_get_jobs_by_ids_impl`` which both project ``posting_date`` from
     ``job_listings``. Sources that don't publish a posting_date (some
-    JobSpy / RSS rows) leave the column NULL — we return ``None`` so
+    RSS rows) leave the column NULL — we return ``None`` so
     the formula stays age-blind for those rows, matching the SQL
     overlay's "bonus = 0 when NULL" rule.
 
@@ -911,7 +911,7 @@ async def score_jobs(
     admin (``is_admin = TRUE`` OR ``is_ultra_admin = TRUE``) the flow
     short-circuits with a structured log line and returns the
     ``{scored: 0, failed: 0}`` totals. Admins do not have a personal
-    shortlist; scoring jobs against ``admin@hireex.ai``'s synthetic
+    shortlist; scoring jobs against ``admin@example.com``'s synthetic
     profile would burn paid LLM calls against the master OpenRouter key
     and produce noise the operator never reads. The admin still
     triggers ingest + can manage every other user's scoring via the

@@ -3,10 +3,8 @@
 Two (or more) tenants asking ``fetch_jobs_from_source`` for the same
 ``(source, query, location, filters)`` slice within the cache TTL must
 trigger ONE upstream ``adapter.search_jobs`` call — not one per tenant.
-The same shape applies to the agent fire_query path
-(``core.agents.dispatch_fire_query._fetch_linkedin``).
 
-Both tests stub the Redis client with an in-process dict so the test
+The tests stub the Redis client with an in-process dict so the test
 runs without a live Redis. The cache module is shared (one global
 ``cache`` instance), which is why the tests reset its state between
 cases.
@@ -16,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -167,32 +165,30 @@ async def test_empty_result_not_cached(fake_redis: _InMemoryRedis) -> None:
 
 @pytest.mark.asyncio
 async def test_filters_partition_cache(fake_redis: _InMemoryRedis) -> None:
-    """Different LinkedIn filter sets do NOT share a cache row."""
+    """Different filter sets do NOT share a cache row."""
     adapter = _make_adapter(
-        "linkedin",
+        "greenhouse",
         [{"id": "j1"}],
     )
 
     await fetch_jobs_from_source(
-        "linkedin",
+        "greenhouse",
         "Senior MLE",
         "Remote",
         limit=25,
         adapter=adapter,
         time_filter="day",
-        workplace_types=[2],
     )
     await fetch_jobs_from_source(
-        "linkedin",
+        "greenhouse",
         "Senior MLE",
         "Remote",
         limit=25,
         adapter=adapter,
-        time_filter="day",
-        workplace_types=[2, 3],
+        time_filter="week",
     )
 
-    # Different ``workplace_types`` ⇒ different keys ⇒ two real fetches.
+    # Different ``time_filter`` ⇒ different keys ⇒ two real fetches.
     assert adapter.search_jobs.await_count == 2
 
 
@@ -248,60 +244,18 @@ async def test_concurrent_callers_collapse_to_one_fetch(
 def test_cache_key_is_deterministic_and_sorted() -> None:
     """Key is stable across dict-order permutations of the same filters."""
     k1 = _shared_fetch_cache_key(
-        "linkedin",
+        "greenhouse",
         "Senior MLE",
         "Remote",
         25,
-        {"tf": "day", "wt": [2], "ea": False},
+        {"tf": "day", "x": [2], "y": False},
     )
     k2 = _shared_fetch_cache_key(
-        "linkedin",
+        "greenhouse",
         "Senior MLE",
         "Remote",
         25,
-        {"ea": False, "wt": [2], "tf": "day"},
+        {"y": False, "x": [2], "tf": "day"},
     )
     assert k1 == k2
-    assert k1.startswith("ingest:fetch:linkedin:")
-
-
-@pytest.mark.asyncio
-async def test_fire_query_linkedin_dedup(
-    fake_redis: _InMemoryRedis,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """``_fetch_linkedin`` (agent path) shares fetches across tenants."""
-    from core.agents import dispatch_fire_query as dfq
-
-    # Pin locations so two callers exercise identical (query, loc) keys.
-    monkeypatch.setattr(
-        dfq,
-        "_LINKEDIN_LOCATIONS_FALLBACK",
-        ("European Union",),
-    )
-    monkeypatch.setattr(dfq, "_load_linkedin_locations", lambda: [])
-
-    search_calls = 0
-
-    async def _fake_search(**_kwargs):
-        nonlocal search_calls
-        search_calls += 1
-        return [{"id": "fl1"}]
-
-    fake_adapter = MagicMock()
-    fake_adapter.initialize = AsyncMock()
-    fake_adapter.aclose = AsyncMock()
-    fake_adapter.search_jobs = _fake_search
-
-    with patch(
-        "core.sources.linkedin.api.LinkedInAdapter",
-        return_value=fake_adapter,
-    ):
-        a = await dfq._fetch_linkedin("Senior MLE Remote")
-        b = await dfq._fetch_linkedin("Senior MLE Remote")
-
-    assert a == [{"id": "fl1"}]
-    assert b == [{"id": "fl1"}]
-    # Single upstream HTTP fetch across two agent ticks (different
-    # tenants, identical query) — the heart of MT-235.
-    assert search_calls == 1
+    assert k1.startswith("ingest:fetch:greenhouse:")

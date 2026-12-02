@@ -67,7 +67,6 @@ config/ats_companies.toml
 config/user_settings.json
 config/rejected.json
 config/keys.json
-config/linkedin_session.json
 prompts/score_job.md
 prompts/filter_job.md
 

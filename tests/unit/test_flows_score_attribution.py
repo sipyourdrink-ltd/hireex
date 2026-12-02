@@ -105,11 +105,11 @@ async def test_score_flow_threads_default_user_id_when_arg_missing(
     monkeypatch.setattr(
         score_module,
         "_default_user_id",
-        lambda: "admin@hireex.ai",
+        lambda: "admin@example.com",
     )
 
     with pytest.raises(_AbortAfterCtor):
         await score_module.score_jobs(one_pass=True)
 
-    assert captured.get("user_id") == "admin@hireex.ai"
+    assert captured.get("user_id") == "admin@example.com"
     assert captured["user_id"] is not None

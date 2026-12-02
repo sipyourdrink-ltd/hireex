@@ -42,7 +42,7 @@
     "plan_label": "תכנית",
     "email_label": "אימייל",
     "sign_out": "התנתק",
-    "support_footer": "צריך עזרה? כתוב ל-support@hireex.ai."
+    "support_footer": "צריך עזרה? כתוב ל-{email}."
   },
   "preferences": {
     "page": {

@@ -2,7 +2,7 @@
  *
  * The browser's `web/src/lib/agent/api.ts` fetch wrapper used to bolt
  * straight onto `${NEXT_PUBLIC_API_BASE}/agent/...` cross-origin
- * (api.hireex.ai). That path failed two ways at once on prod:
+ * (api.example.com). That path failed two ways at once on prod:
  *
  *   1. The fetch was issued without `credentials: "include"`, so the
  *      browser dropped the `hireex-session` cookie on the cross-
@@ -12,8 +12,8 @@
  *
  *   2. Even with `credentials: "include"`, the prod cookie ships
  *      under the `__Host-hireex-session` name, which the browser
- *      hard-locks to the EXACT host that set it (app.hireex.ai).
- *      A cross-origin call to api.hireex.ai therefore never sees the
+ *      hard-locks to the EXACT host that set it (app.example.com).
+ *      A cross-origin call to api.example.com therefore never sees the
  *      cookie regardless of the credentials flag.
  *
  * Routing the agent surface through this same-origin proxy mirrors

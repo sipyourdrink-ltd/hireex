@@ -16,19 +16,19 @@ from core.cache.redis_helper import RedisCache
 
 def test_legacy_key_for_zero_arg() -> None:
     """No `user_id` → legacy `job_hashes:<source>` key for back-compat."""
-    assert RedisCache._hashes_key("linkedin") == "job_hashes:linkedin"
+    assert RedisCache._hashes_key("greenhouse") == "job_hashes:greenhouse"
 
 
 def test_per_user_key_includes_user_id() -> None:
     """A `user_id` slots between the namespace prefix and the source."""
-    key = RedisCache._hashes_key("linkedin", user_id="alice@example.com")
-    assert key == "job_hashes:alice@example.com:linkedin"
+    key = RedisCache._hashes_key("greenhouse", user_id="alice@example.com")
+    assert key == "job_hashes:alice@example.com:greenhouse"
 
 
 def test_alice_and_bob_get_different_keys() -> None:
     """Two tenants on the same source must hash to disjoint Redis keys."""
-    a = RedisCache._hashes_key("jobspy_indeed", user_id="alice@example.com")
-    b = RedisCache._hashes_key("jobspy_indeed", user_id="bob@example.com")
+    a = RedisCache._hashes_key("remoteok", user_id="alice@example.com")
+    b = RedisCache._hashes_key("remoteok", user_id="bob@example.com")
     assert a != b
 
 
@@ -62,24 +62,24 @@ async def test_per_user_isolation_on_cache_then_lookup() -> None:
     bob_jobs = [{"title": "Senior MLE", "company": "Globex", "location": "Remote"}]
 
     await cache.cache_job_hashes(
-        "jobspy_indeed",
+        "remoteok",
         alice_jobs,
         ttl=900,
         user_id="alice@example.com",
     )
     await cache.cache_job_hashes(
-        "jobspy_indeed",
+        "remoteok",
         bob_jobs,
         ttl=900,
         user_id="bob@example.com",
     )
 
     a_set = await cache.get_existing_job_hashes(
-        "jobspy_indeed",
+        "remoteok",
         user_id="alice@example.com",
     )
     b_set = await cache.get_existing_job_hashes(
-        "jobspy_indeed",
+        "remoteok",
         user_id="bob@example.com",
     )
 

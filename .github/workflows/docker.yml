@@ -1,18 +1,10 @@
 name: Build and push image
 
-# 2026-08-15: the automatic triggers are off. HireEx stopped operating
-# on 1 August 2026 — there are no containers, no systemd units and no
-# timers left on the VPS, and deploy.yml is in operator-halt. This was
-# the last workflow that still fired on its own, and all it did was
-# spend ~5 min of Actions minutes per push building images for a
-# service nothing pulls.
-#
-# It is kept (rather than deleted) as ``workflow_dispatch`` only, so a
-# revival can rebuild images deliberately. The push trigger existed
-# because deploy.yml pins ``sha-<short>`` of the merged commit and
-# fails with ``image-not-found`` if the tag is missing (MT-942); if
-# auto-deploy is ever turned back on, this trigger has to come back
-# with it, in the same change.
+# Manual-only (``workflow_dispatch``): builds the API and web images
+# and pushes them to the GitHub Container Registry of the repository
+# owner. The web image is built with local-default public URLs; a
+# deployment that serves other origins rebuilds it with its own
+# NEXT_PUBLIC_* build args.
 on:
   workflow_dispatch:
 
@@ -110,9 +102,8 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             BUILD_SHA=${{ github.sha }}
-            NEXT_PUBLIC_API_BASE=https://api.hireex.ai
-            NEXT_PUBLIC_APP_ORIGIN=https://app.hireex.ai
+            NEXT_PUBLIC_API_BASE=http://localhost:8000
+            NEXT_PUBLIC_APP_ORIGIN=http://localhost:3000
             NEXT_PUBLIC_ENV=prod
-            NEXT_PUBLIC_TURNSTILE_SITE_KEY=0x4AAAAAADLCrm7ceacx8CWw
           cache-from: type=gha,scope=web
           cache-to: type=gha,mode=max,scope=web

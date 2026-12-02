@@ -18,8 +18,9 @@
  * affordance whenever the LS `customer_created` webhook lost a race
  * with `subscription_created`. The button now renders for every
  * non-free user, the label contains "cancel" so it is searchable,
- * and the click handler degrades to a `mailto:support@hireex.ai`
- * toast when the backend reports the LS customer is missing.
+ * and the click handler degrades to a support mailto toast (address
+ * from `NEXT_PUBLIC_SUPPORT_EMAIL`) when the backend reports the LS
+ * customer is missing.
  *
  * MT-338 (cross-ref / dedupe): UXR-6 surfaced the same Nerd Pack 404
  * defect that UXR-5 filed as MT-325. The broken link lived in
@@ -64,9 +65,12 @@ type Props = {
 /** MT-322: surfaced when /billing/portal can't find an LS customer
  *  record. The frontend swaps the toast to a clickable mailto so the
  *  user has a reachable cancel path even when the webhook lost a
- *  race. */
-const CANCEL_MAILTO =
-  "mailto:support@hireex.ai?subject=Cancel%20my%20HireEx%20subscription";
+ *  race. Empty when ``NEXT_PUBLIC_SUPPORT_EMAIL`` is unset; the toast
+ *  then omits the mailto action. */
+const SUPPORT_EMAIL = process.env.NEXT_PUBLIC_SUPPORT_EMAIL?.trim() ?? "";
+const CANCEL_MAILTO = SUPPORT_EMAIL
+  ? `mailto:${SUPPORT_EMAIL}?subject=Cancel%20my%20HireEx%20subscription`
+  : "";
 
 class NoCustomerError extends Error {
   constructor() {
@@ -154,12 +158,16 @@ export function BillingActions({ plan, hasNerdPack }: Props) {
       // reports no LS customer (webhook race / pre-checkout cancel).
       // The user always has a reachable cancel path inside the app.
       if (err instanceof NoCustomerError) {
-        toast.error("No billing account on file. Cancel by emailing support — we'll refund the current period.", {
-          action: {
-            label: "Email support",
-            onClick: () => window.location.assign(CANCEL_MAILTO),
-          },
-        });
+        if (CANCEL_MAILTO) {
+          toast.error("No billing account on file. Cancel by emailing support.", {
+            action: {
+              label: "Email support",
+              onClick: () => window.location.assign(CANCEL_MAILTO),
+            },
+          });
+        } else {
+          toast.error("No billing account on file. Contact the operator of this deployment to cancel.");
+        }
       } else if (err instanceof CheckoutError) {
         // MT-924: status-mapped i18n key. Raw upstream detail goes to
         // the console for ops; never user-visible.

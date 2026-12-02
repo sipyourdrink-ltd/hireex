@@ -76,12 +76,12 @@ async def test_archetype_classifier_falls_back_to_default_user(
 
     captured: dict[str, Any] = {}
     monkeypatch.setattr(ac, "OpenRouterBackend", _capturing_backend(captured))
-    monkeypatch.setattr(ac, "_default_user_id", lambda: "admin@hireex.ai")
+    monkeypatch.setattr(ac, "_default_user_id", lambda: "admin@example.com")
 
     with pytest.raises(_AbortAfterCtor):
         await ac.classify_archetype("python engineer")
 
-    assert captured.get("user_id") == "admin@hireex.ai"
+    assert captured.get("user_id") == "admin@example.com"
     assert captured["user_id"] is not None
 
 

@@ -34,8 +34,6 @@ _log = logging.getLogger(__name__)
 # runs. Kept lazy / optional so a provider that fails to import (e.g.
 # missing extras dep) does not break the rest of the registry.
 for _mod in (
-    "core.sources.linkedin.adapter",
-    "core.sources.jobspy.adapter",
     "core.sources.ats_direct.adapter",
     "core.sources.remote_rss.adapter",
 ):

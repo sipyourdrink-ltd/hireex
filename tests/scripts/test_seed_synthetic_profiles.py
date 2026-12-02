@@ -15,11 +15,11 @@ import pytest
 # ---------------------------------------------------------------------------
 
 _EXPECTED_EMAILS = {
-    "synthetic_senior_backend@hireex.dev",
-    "synthetic_frontend@hireex.dev",
-    "synthetic_sre@hireex.dev",
-    "synthetic_data_scientist@hireex.dev",
-    "synthetic_product_manager@hireex.dev",
+    "synthetic_senior_backend@example.com",
+    "synthetic_frontend@example.com",
+    "synthetic_sre@example.com",
+    "synthetic_data_scientist@example.com",
+    "synthetic_product_manager@example.com",
 }
 
 _EXPECTED_IDS = {

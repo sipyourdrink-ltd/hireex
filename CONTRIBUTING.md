@@ -11,8 +11,8 @@ Before opening a PR, skim these to set expectations:
 - **The [LICENSE](LICENSE)** — HireEx is non-commercial. Don't send contributions
   that assume commercial use, a managed-service flavour, or a recruiter-side
   angle. Commercial-use exceptions are handled via a separate, paid
-  [commercial licence](LICENSE) (contact
-  [support@hireex.ai](mailto:support@hireex.ai)).
+  [commercial licence](LICENSE); ask through this repository's
+  issue tracker.
 - **[docs/privacy-and-data.md](docs/privacy-and-data.md)** — describes what
   data the project touches. Changes that would add third-party telemetry
   (analytics, crash reporters, feedback widgets, etc.) will be rejected by
@@ -123,5 +123,5 @@ so we can discuss whether a bespoke arrangement is possible.
 
 ## Contact
 
-- Bugs / feature requests — [GitHub Issues](https://hireex.ai/support)
-- Commercial licensing / partnerships — [support@hireex.ai](mailto:support@hireex.ai)
+- Bugs / feature requests — this repository's GitHub issue tracker
+- Commercial licensing — open an issue in the same tracker

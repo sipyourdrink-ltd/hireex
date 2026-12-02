@@ -10,7 +10,7 @@
  *
  * The fetch wrapper inherits the same posture as ``web/src/lib/api.ts``:
  * cookie-bearing (``credentials: include``) so the ``hireex-session``
- * cookie reaches ``api.hireex.ai`` across the same-site subdomain split.
+ * cookie reaches ``api.example.com`` across the same-site subdomain split.
  *
  * MVP only — no batch dismiss, no read-vs-dismiss split, no severity
  * filter. Future hooks (``mark-read``, kind filter, preferences) plug

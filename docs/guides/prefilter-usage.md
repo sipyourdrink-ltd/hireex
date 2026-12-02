@@ -8,10 +8,10 @@ The LLM prefilter automatically identifies irrelevant job postings and routes th
 
 ```bash
 # Enable prefiltering during job ingestion
-python -m flows.ingest "Python Developer" "Remote" linkedin 50 --prefilter --prefilter-threshold 0.45
+python -m flows.ingest "Python Developer" "Remote" greenhouse 50 --prefilter --prefilter-threshold 0.45
 
 # Use custom threshold (0.0 = filter everything, 1.0 = filter nothing)
-python -m flows.ingest "Data Engineer" "San Francisco" linkedin 25 --prefilter --prefilter-threshold 0.6
+python -m flows.ingest "Data Engineer" "San Francisco" lever 25 --prefilter --prefilter-threshold 0.6
 ```
 
 **What happens:**

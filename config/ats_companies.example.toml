@@ -13,8 +13,7 @@
 
 [greenhouse]
 slugs = [
-    # Applied-AI / frontier labs (verified alive as of 2026-04-23).
-    "smartcatplatforminc",  # Smartcat — AI translation platform (Sr. AI First Developer, AI Translation NLP, FDE, …).
+    # "example-company",  # add the board slugs of companies you track
 ]
 
 [lever]

@@ -115,12 +115,13 @@ def test_audit_chain_empty_is_valid() -> None:
     assert bad_idx is None
 
 
-def test_hmac_secret_from_env_dev_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Unset env yields the dev-default secret with a warning."""
+def test_hmac_secret_from_env_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unset env raises: there is no built-in default secret."""
+    from core.agents.audit import AuditSecretMissingError
+
     monkeypatch.delenv("AGENT_AUDIT_HMAC_SECRET", raising=False)
-    secret = hmac_secret_from_env()
-    assert isinstance(secret, bytes)
-    assert len(secret) > 0
+    with pytest.raises(AuditSecretMissingError, match="AGENT_AUDIT_HMAC_SECRET"):
+        hmac_secret_from_env()
 
 
 def test_hmac_secret_from_env_reads_env(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,10 +1,10 @@
 /* Magic-link callback proxy (MT-05 §3, MT-66 anti-prefetch, MT-371 URL flow).
  *
  * Full prod URL flow (verified against GoTrue v2.188.1 source +
- * homepage repo's live Caddyfile, 2026-04-26):
+ * the reverse-proxy config of the original deployment, 2026-04-26):
  *
  *   1. User taps the button in the magic-link email.
- *      URL = ``https://app.hireex.ai/auth/callback?token=<hash>
+ *      URL = ``https://app.example.com/auth/callback?token=<hash>
  *            &type=magiclink&redirect_to=<safe-next>``
  *      The branded HTML template at
  *      ``web/public/email-templates/magic_link.html`` constructs this URL
@@ -13,16 +13,15 @@
  *      ``{{ .ConfirmationURL }}`` because ``MagicLinkMail()`` in v2.188.1
  *      reads ``URLPaths.Recovery`` (NOT ``URLPaths.MagicLink``) and would
  *      otherwise root the link at ``API_EXTERNAL_URL``
- *      (``api.hireex.ai/auth``) — wrong origin for our proxy chain.
+ *      (``api.example.com/auth``) — wrong origin for our proxy chain.
  *
- *   2. Caddy on ``app.hireex.ai`` reverse_proxies → ``web:3000``
- *      (Next.js 16 standalone). ``api.hireex.ai`` is NOT involved at
- *      this hop. The homepage repo's live Caddyfile routes ALL
- *      ``/auth/*`` on api.hireex.ai → ``api:8000`` (FastAPI), NOT to
+ *   2. Caddy on ``app.example.com`` reverse_proxies → ``web:3000``
+ *      (Next.js 16 standalone). ``api.example.com`` is NOT involved at
+ *      this hop. The reverse proxy routes ALL
+ *      ``/auth/*`` on api.example.com → ``api:8000`` (FastAPI), NOT to
  *      GoTrue — earlier ``handle_path /auth/* → auth:9999`` was found
  *      to 404 ``/auth/login`` and was reverted. ``deploy/vps/Caddyfile.fragment``
- *      mirrors the live (single-block) shape; the homepage repo is the
- *      authoritative source.
+ *      mirrors that (single-block) shape and is the reference.
  *
  *   3. Next.js ``web/middleware.ts`` allowlist short-circuits
  *      ``/auth/callback`` past the auth gate AND past
@@ -36,24 +35,24 @@
  *      docker network). FastAPI returns the Continue-button HTML +
  *      stamps the ``__hx_state`` cookie scoped to ``/auth/callback``.
  *      We mirror status, headers, body and ``Set-Cookie`` 1:1 so the
- *      browser sees the cookie attached to ``app.hireex.ai`` (NOT
- *      ``api.hireex.ai``).
+ *      browser sees the cookie attached to ``app.example.com`` (NOT
+ *      ``api.example.com``).
  *
  *   5. Browser renders the page. The form action is the relative path
  *      ``/auth/callback?token=...`` so on Continue tap the POST
- *      resolves to ``https://app.hireex.ai/auth/callback?...`` —
+ *      resolves to ``https://app.example.com/auth/callback?...`` —
  *      same origin, ``__hx_state`` cookie is sent.
  *
  *   6. Next.js ``POST /auth/callback`` proxies to FastAPI POST. FastAPI
  *      double-submit-checks ``state`` form field vs. ``__hx_state``
  *      cookie, calls GoTrue ``/verify``, on success sets
  *      ``hireex-session`` (or ``__Host-hireex-session``) cookie with
- *      ``Domain=.hireex.ai`` (where applicable) and 303s to
+ *      ``Domain=.example.com`` (where applicable) and 303s to
  *      ``${HIREEX_PUBLIC_ORIGIN}/onboarding``. We mirror the
  *      ``Set-Cookie`` + redirect target back to the browser.
  *
- *   7. Browser follows the 303 to ``https://app.hireex.ai/onboarding``.
- *      ``Domain=.hireex.ai`` makes the session cookie visible
+ *   7. Browser follows the 303 to ``https://app.example.com/onboarding``.
+ *      ``Domain=.example.com`` makes the session cookie visible
  *      immediately on this navigation; ``web/middleware.ts`` reads it,
  *      verifies the JWT on the edge (HS256) and lets the request
  *      through.
@@ -78,8 +77,8 @@ export const dynamic = "force-dynamic";
 const IS_PROD = process.env.NODE_ENV === "production";
 
 // MT-509-fix: NEXT_PUBLIC_API_BASE MUST be baked at build time when
-// NODE_ENV=production. The Dockerfile + docker.yml workflow inline
-// ``https://api.hireex.ai`` into the bundle; if the bake is skipped
+// NODE_ENV=production. The Dockerfile build arg inlines the operator's
+// API origin (e.g. ``https://api.example.com``) into the bundle; if the bake is skipped
 // (forgotten ``--build-arg``, or a broken cache layer) the proxy
 // silently falls back to localhost and 100 % of magic-link logins
 // dead-end on the operator's laptop. Fail loud at module-load instead.
@@ -101,7 +100,7 @@ const SAFE_NEXT = /^\/[^/\\]/;
 /**
  * MT-504: extract a safe path from either a relative path
  * (``/account/billing``) or an absolute URL whose origin matches
- * ``NEXT_PUBLIC_APP_ORIGIN`` (``https://app.hireex.ai/account/billing``).
+ * ``NEXT_PUBLIC_APP_ORIGIN`` (``https://app.example.com/account/billing``).
  *
  * FastAPI's ``RedirectResponse(url=f"{public_origin}{target_path}")``
  * stamps the absolute URL into the Location header, so a strict
@@ -333,7 +332,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   // Honour FastAPI's redirect target if it set one; otherwise use the
   // safe ``next`` from the original query. MT-504: FastAPI emits
-  // ABSOLUTE URLs (``https://app.hireex.ai/onboarding``) for the
+  // ABSOLUTE URLs (``https://app.example.com/onboarding``) for the
   // ``Location`` header, so a strict ``SAFE_NEXT`` test on the raw
   // value would reject every legitimate redirect — extract the path
   // when the origin matches the deploy, otherwise fall back to the

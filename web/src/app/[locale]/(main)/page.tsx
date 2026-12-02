@@ -2,7 +2,7 @@
  *
  * Replaces the legacy MT-32 root redirect (`/` → `/triage`). The redirect
  * was a placeholder for bookmarks/Cloudflare healthchecks; it now serves
- * a real page so app.hireex.ai/ delivers the same "wow-fishka" the
+ * a real page so app.example.com/ delivers the same "wow-fishka" the
  * landing has, plus a one-tap CTA back into the operator surface
  * (`/triage`). Health probes still get a 200 OK.
  *

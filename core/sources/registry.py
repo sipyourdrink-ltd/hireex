@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import inspect
 import logging
-import os
 from uuid import UUID
 
 from core.settings_store import load_user_settings
@@ -65,19 +64,12 @@ def all_sources() -> dict[str, type[SourceAdapter]]:
     return dict(_REGISTRY)
 
 
-# Sources that default to ON when their key is absent from
-# user_settings.json. MT-540: LinkedIn was previously grandfathered ON,
-# but a fresh tenant without creds crashed every ingest cycle on
-# ``adapter.initialize()``. The default set is now empty by design;
-# operators that still want LinkedIn-on-install can opt in with
-# ``HIREEX_LINKEDIN_GRANDFATHERED=true`` (one knob, no special-case
-# code paths). All other sources stay default-OFF — symmetric posture.
-_DEFAULT_ON: frozenset[str] = (
-    frozenset({"linkedin"})
-    if os.environ.get("HIREEX_LINKEDIN_GRANDFATHERED", "").lower()
-    in {"1", "true", "yes", "on"}
-    else frozenset()
-)
+# Sources that default to ON when their key is absent from the user's
+# ``source_enabled`` mapping. Empty by design: every source is
+# default-OFF until the tenant (or ``core.settings_store._DEFAULTS``)
+# turns it on, so a fresh install never calls an upstream it did not
+# opt into.
+_DEFAULT_ON: frozenset[str] = frozenset()
 
 
 def get_enabled_names(user_id: UUID | str | None = None) -> list[str]:
@@ -102,8 +94,8 @@ def get_enabled_adapters(
 ) -> list[SourceAdapter]:
     """Instantiate enabled adapters in registration order.
 
-    Adapters that accept ``user_id`` (e.g. LinkedIn, MT-115) receive it;
-    legacy zero-arg constructors are unaffected.
+    Adapters that accept ``user_id`` (MT-115) receive it; zero-arg
+    constructors are unaffected.
     """
     out: list[SourceAdapter] = []
     for name in get_enabled_names(user_id=user_id):

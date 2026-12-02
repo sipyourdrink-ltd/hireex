@@ -43,10 +43,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Inbound human-reply alias (Cloudflare Email Routing -> admin@). Kept on
-# every send so a recipient hitting "Reply" lands on a monitored inbox.
-_REPLY_TO_FALLBACK = "hello@hireex.ai"
-
 # MT-902: GoTrue retry budget for the admin-side magic-link send. Mirrors
 # ``api.routes.auth._GOTRUE_RETRY_BACKOFF_S`` (MT-370) — 1s+4s+16s = 21s
 # of sleep over three attempts, well inside the route's 60s ceiling. 4xx
@@ -81,6 +77,8 @@ _ADMIN_GOTRUE_SAFE_LOCALES: frozenset[str] = frozenset({"en", "he", "ru"})
 #   {headline}   — serif title (HTML-safe; may contain ``<em>...</em>``
 #                  for the italic terracotta accent)
 #   {paragraphs} — pre-rendered ``<p>...</p>`` blocks (one per line break)
+#   {footer}     — copyright line, prefixed with a "Questions?" mailto
+#                  link only when ``settings.resend.support_address`` is set
 _BRANDED_SHELL = """\
 <!DOCTYPE html>
 <html lang="en" dir="ltr">
@@ -132,7 +130,7 @@ _BRANDED_SHELL = """\
             <tr>
               <td style="padding:24px 32px 32px;border-top:1px solid #E3D6BF;">
                 <p style="font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;font-size:11px;letter-spacing:0.14em;text-transform:uppercase;color:#8B7E70;margin:0 0 8px;">hireex &middot; while you sleep</p>
-                <p style="font-size:12px;line-height:1.6;color:#8B7E70;margin:0;">Questions? <a href="mailto:support@hireex.ai" style="color:#5A4F45;text-decoration:underline;">support@hireex.ai</a> &copy; 2026 HireEx.</p>
+                <p style="font-size:12px;line-height:1.6;color:#8B7E70;margin:0;">{footer}</p>
               </td>
             </tr>
           </tbody>
@@ -151,6 +149,7 @@ def render_branded_email(
     headline: str,
     body: str,
     accent_word: str | None = None,
+    support_address: str | None = None,
 ) -> str:
     """Wrap a plain-text ``body`` in the magic-link visual shell.
 
@@ -173,6 +172,9 @@ def render_branded_email(
             ``drink`` accent in the magic-link template). Case-sensitive
             literal match against the post-escape headline; the first
             occurrence is replaced.
+        support_address: optional support mailbox for the footer.
+            ``None`` reads ``settings.resend.support_address`` from the
+            environment; an empty value omits the "Questions?" line.
 
     Returns:
         Full-document HTML safe for direct ``html=`` enqueue. The text
@@ -198,10 +200,24 @@ def render_branded_email(
         for p in body.split("\n\n")
         if p.strip()
     )
+    if support_address is None:
+        from core.config import ResendSettings
+
+        support_address = ResendSettings().support_address
+    footer = "&copy; HireEx."
+    support = (support_address or "").strip()
+    if support:
+        support_html = _html.escape(support, quote=True)
+        footer = (
+            f'Questions? <a href="mailto:{support_html}" '
+            'style="color:#5A4F45;text-decoration:underline;">'
+            f"{support_html}</a> {footer}"
+        )
     return _BRANDED_SHELL.format(
         eyebrow=_html.escape(eyebrow),
         headline=headline_html,
         paragraphs=paragraphs_html,
+        footer=footer,
     )
 
 
@@ -323,24 +339,30 @@ def list_unsubscribe_headers(
     Args:
         email: recipient address - embedded in the signed token so the
             handler can flip the right ``email_suppressions`` row.
-        settings: provides ``settings.auth.jwt_secret`` (HMAC key) and
-            ``settings.web.public_origin`` (the mailto+URL pair).
+        settings: provides ``settings.auth.jwt_secret`` (HMAC key),
+            ``settings.web.public_origin`` (the one-click URL) and the
+            optional ``settings.resend.unsubscribe_address`` (the
+            ``mailto:`` form, advertised only when configured).
 
     Returns:
-        A two-key dict ready to drop into the Resend ``headers`` field.
-        Gmail / Yahoo bulk-sender requirements (Feb 2024) demand BOTH
-        the URL form (single-tap unsubscribe in the inbox UI) and the
-        ``mailto:`` form (legacy clients), plus the ``-Post`` header so
-        the URL is treated as one-click rather than a "view the page"
-        confirmation flow.
+        A two-key dict ready to drop into the Resend ``headers`` field:
+        the URL form (single-tap unsubscribe in the inbox UI), the
+        ``mailto:`` form when an unsubscribe mailbox is configured, and
+        the ``-Post`` header so the URL is treated as one-click rather
+        than a "view the page" confirmation flow.
     """
     secret = settings.auth.jwt_secret
     token = sign_unsubscribe_token(email, secret)
     origin = settings.web.public_origin.rstrip("/")
     url = f"{origin}/api/unsubscribe?t={token}"
-    mailto = f"mailto:unsubscribe@hireex.ai?subject=unsubscribe%20{email}"
+    targets = [f"<{url}>"]
+    unsubscribe_address = (settings.resend.unsubscribe_address or "").strip()
+    if unsubscribe_address:
+        targets.append(
+            f"<mailto:{unsubscribe_address}?subject=unsubscribe%20{email}>",
+        )
     return {
-        "List-Unsubscribe": f"<{url}>, <{mailto}>",
+        "List-Unsubscribe": ", ".join(targets),
         "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
     }
 
@@ -395,17 +417,36 @@ def _build_payload(
     text_body: str,
     reply_to: str | None,
 ) -> dict[str, object]:
-    """Assemble the Resend ``/emails`` JSON body (MT-160 + MT-168)."""
+    """Assemble the Resend ``/emails`` JSON body (MT-160 + MT-168).
+
+    ``reply_to`` is included only when the caller or
+    ``settings.resend.reply_to`` supplies one.
+    """
     cfg = settings.resend
-    return {
+    payload: dict[str, object] = {
         "from": cfg.from_address,
         "to": [to],
         "subject": subject,
         "text": text_body,
         "html": html,
-        "reply_to": reply_to or cfg.reply_to or _REPLY_TO_FALLBACK,
         "headers": list_unsubscribe_headers(to, settings),
     }
+    effective_reply_to = (reply_to or cfg.reply_to or "").strip()
+    if effective_reply_to:
+        payload["reply_to"] = effective_reply_to
+    return payload
+
+
+def _recipient_log_ref(address: str) -> str:
+    """Return a log-safe reference to a recipient address.
+
+    Only the domain and a short SHA-256 prefix (see
+    :func:`core.llm.safe_log.hash_email`) are logged, never the raw
+    address. The operator can recompute the hash from ``users.email``
+    to correlate a log line with a user.
+    """
+    _, sep, domain = (address or "").strip().lower().rpartition("@")
+    return f"to_domain={domain if sep and domain else '-'} to_h={hash_email(address)}"
 
 
 async def post_resend(
@@ -429,8 +470,8 @@ async def post_resend(
     cfg = settings.resend
     if not cfg.api_key:
         logger.warning(
-            "resend.api_key_missing - skipping mail to=%s subject=%s",
-            to,
+            "resend.api_key_missing - skipping mail %s subject=%s",
+            _recipient_log_ref(to),
             subject,
         )
         return SendResult(
@@ -438,6 +479,21 @@ async def post_resend(
             status_code=0,
             retryable=False,
             error="api_key_missing",
+        )
+    if not (cfg.from_address or "").strip():
+        # No sender identity configured (``RESEND_FROM``): refuse to
+        # send rather than fall back to an address on someone else's
+        # domain.
+        logger.warning(
+            "resend.from_address_missing - skipping mail %s subject=%s",
+            _recipient_log_ref(to),
+            subject,
+        )
+        return SendResult(
+            ok=False,
+            status_code=0,
+            retryable=False,
+            error="from_address_missing",
         )
     payload = _build_payload(
         settings,
@@ -1195,8 +1251,8 @@ class ResendHealth:
 def _extract_from_domain(from_address: str) -> str | None:
     """Pull the bare domain out of a Resend ``From:`` value.
 
-    Accepts both ``"HireEx <no-reply@hireex.ai>"`` and the bare
-    ``"no-reply@hireex.ai"`` shapes. Returns ``None`` when the value
+    Accepts both ``"HireEx <no-reply@example.com>"`` and the bare
+    ``"no-reply@example.com"`` shapes. Returns ``None`` when the value
     is unparseable so the caller can surface a probe-failed banner
     instead of crashing boot.
     """

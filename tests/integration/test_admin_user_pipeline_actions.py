@@ -164,7 +164,7 @@ class _PipelineSession:
 def _ultra_admin() -> User:
     return User(
         id=uuid4(),
-        email="admin@hireex.ai",
+        email="admin@example.com",
         is_admin=True,
         is_ultra_admin=True,
         plan="free",

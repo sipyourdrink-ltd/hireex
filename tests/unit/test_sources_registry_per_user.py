@@ -28,28 +28,40 @@ def _stub_settings(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict]:
     return store
 
 
-def test_user_disable_glassdoor_excludes_it(_stub_settings: dict) -> None:
-    """Tenant who flipped ``jobspy_glassdoor=false`` must NOT see it."""
+def test_user_disable_workable_excludes_it(_stub_settings: dict) -> None:
+    """Tenant who flipped ``workable=false`` must NOT see it."""
     uid = uuid4()
     _stub_settings[str(uid)] = {
         "source_enabled": {
-            "linkedin": True,
-            "jobspy_glassdoor": False,
-            "jobspy_indeed": True,
+            "greenhouse": True,
+            "workable": False,
+            "lever": True,
         },
     }
     enabled = registry.get_enabled_names(user_id=uid)
-    assert "jobspy_glassdoor" not in enabled
+    assert "workable" not in enabled
+    assert "greenhouse" in enabled
+
+
+def test_stale_toggle_for_removed_source_is_ignored(_stub_settings: dict) -> None:
+    """A persisted toggle for a source that is no longer registered is a no-op."""
+    uid = uuid4()
+    _stub_settings[str(uid)] = {
+        "source_enabled": {"linkedin": True, "greenhouse": True},
+    }
+    enabled = registry.get_enabled_names(user_id=uid)
+    assert "linkedin" not in enabled
+    assert "greenhouse" in enabled
 
 
 def test_user_a_settings_do_not_leak_to_user_b(_stub_settings: dict) -> None:
     """Alice's toggle for Lever does not appear in Bob's enabled set."""
     a, b = uuid4(), uuid4()
     _stub_settings[str(a)] = {
-        "source_enabled": {"linkedin": True, "lever": True, "ashby": False},
+        "source_enabled": {"greenhouse": True, "lever": True, "ashby": False},
     }
     _stub_settings[str(b)] = {
-        "source_enabled": {"linkedin": True, "lever": False, "ashby": True},
+        "source_enabled": {"greenhouse": True, "lever": False, "ashby": True},
     }
     a_enabled = registry.get_enabled_names(user_id=a)
     b_enabled = registry.get_enabled_names(user_id=b)
@@ -63,13 +75,12 @@ def test_describe_sources_reflects_per_user_state(_stub_settings: dict) -> None:
     """``describe_sources`` is what the /sources UI reads."""
     uid = uuid4()
     _stub_settings[str(uid)] = {
-        "source_enabled": {"linkedin": False, "remoteok": True},
+        "source_enabled": {"greenhouse": False, "remoteok": True},
     }
     rows = {row["name"]: row for row in registry.describe_sources(user_id=uid)}
-    if "linkedin" in rows:
-        assert rows["linkedin"]["enabled"] is False
-    if "remoteok" in rows:
-        assert rows["remoteok"]["enabled"] is True
+    assert rows["greenhouse"]["enabled"] is False
+    assert rows["remoteok"]["enabled"] is True
+    assert rows["remoteok"]["label"] == "Remote OK"
 
 
 def test_zero_arg_falls_back_to_defaults(_stub_settings: dict) -> None:

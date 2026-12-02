@@ -49,7 +49,7 @@ def _admin_user() -> MagicMock:
     u.id = uuid.UUID("8b23d90e-3e15-48fa-997c-fa23f5778934")
     u.is_admin = True
     u.is_ultra_admin = True
-    u.email = "ops@hireex.ai"
+    u.email = "ops@example.com"
     return u
 
 
@@ -128,7 +128,7 @@ async def test_state_returns_healthy_when_no_channel_quarantined() -> None:
         channels=[
             {
                 "id": 1,
-                "kind": "linkedin",
+                "kind": "funding_rss",
                 "status": "active",
                 "last_status": "ok",
                 "last_error": None,
@@ -191,7 +191,7 @@ async def test_state_flags_quarantined_channels() -> None:
         channels=[
             {
                 "id": 1,
-                "kind": "linkedin",
+                "kind": "funding_rss",
                 "status": "active",
                 "last_status": "ok",
                 "last_error": None,

@@ -235,6 +235,7 @@ async def get_wallet(
     "/topup",
     responses={
         400: {"description": "Selected top-up amount unavailable upstream."},
+        404: {"description": "Billing is disabled on this deployment."},
     },
 )
 async def post_topup(
@@ -244,8 +245,13 @@ async def post_topup(
     """Create a Lemon Squeezy checkout session for the requested amount.
 
     The LS webhook ``order_created`` handler credits the wallet via
-    :func:`core.billing.wallet.topup` once the customer pays.
+    :func:`core.billing.wallet.topup` once the customer pays. Answers
+    404 "billing disabled" unless ``HIREEX_BILLING__PROVIDER=lemonsqueezy``.
     """
+    from core.billing.provider import BILLING_DISABLED_DETAIL, lemonsqueezy_enabled
+
+    if not lemonsqueezy_enabled():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, BILLING_DISABLED_DETAIL)
     token = f"topup_{payload.amount_usd}"
     try:
         url = await ls.create_checkout_session(current_user, token)

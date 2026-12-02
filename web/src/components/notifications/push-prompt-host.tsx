@@ -12,9 +12,7 @@
  *   [Get fresh-role pings]   [Not now]
  *
  * Tap "Get fresh-role pings" → fires `Notification.requestPermission()`
- * once, records the user's decision, and (on grant) reports a `track`
- * event so we can measure opt-in rate without standing up a server-
- * side telemetry round-trip first.
+ * once and records the user's decision locally.
  *
  * Rules of engagement:
  *   - Renders inside the `(main)` layout so we never toast on
@@ -29,7 +27,6 @@ import { useTranslations } from "next-intl";
 import { useCallback, useRef } from "react";
 import { toast } from "sonner";
 
-import { track } from "@/lib/analytics";
 import {
   recordPromptDismissed,
   recordPromptResult,
@@ -54,21 +51,7 @@ export function PushPromptHost(): null {
       const result = await Notification.requestPermission();
       recordPromptResult(result);
       if (result === "granted") {
-        track({
-          name: "push_permission",
-          props: { source: "post_install_toast", outcome: "granted" },
-        });
         toast.success(t("granted_toast"));
-      } else if (result === "denied") {
-        track({
-          name: "push_permission",
-          props: { source: "post_install_toast", outcome: "denied" },
-        });
-      } else {
-        track({
-          name: "push_permission",
-          props: { source: "post_install_toast", outcome: "default" },
-        });
       }
     } catch {
       recordPromptDismissed();
@@ -77,10 +60,6 @@ export function PushPromptHost(): null {
 
   const handleDismiss = useCallback(() => {
     recordPromptDismissed();
-    track({
-      name: "push_permission",
-      props: { source: "post_install_toast", outcome: "dismissed" },
-    });
   }, []);
 
   usePwaPushPrompt({
@@ -99,10 +78,6 @@ export function PushPromptHost(): null {
           label: t("cta_dismiss"),
           onClick: handleDismiss,
         },
-      });
-      track({
-        name: "push_permission",
-        props: { source: "post_install_toast", outcome: "shown" },
       });
     },
   });

@@ -93,6 +93,11 @@ def mock_llm(monkeypatch: pytest.MonkeyPatch) -> None:
     """Patch the backend so no HTTP call fires."""
     # Avoid the real OpenRouterBackend constructor that requires an API key.
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-unused")
+    # Calls made for a user need that user's own key (no operator fallback).
+    monkeypatch.setattr(
+        "core.llm.backends.openrouter.load_user_settings",
+        lambda *_a, **_kw: {"openrouter_api_key": "sk-user-test-unused"},
+    )
 
     async def _aclose(self: object) -> None:
         return None
@@ -209,6 +214,11 @@ async def test_auto_profile_surfaces_chain_exhaustion(
     button shows the legacy "model hiccup" copy).
     """
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-unused")
+    # Calls made for a user need that user's own key (no operator fallback).
+    monkeypatch.setattr(
+        "core.llm.backends.openrouter.load_user_settings",
+        lambda *_a, **_kw: {"openrouter_api_key": "sk-user-test-unused"},
+    )
 
     async def _bad_chain(
         self: object,
@@ -260,6 +270,11 @@ async def test_auto_profile_rejects_invalid_schema_with_kind(
     output. Use the kind to drive a "model hiccup, retry" copy instead.
     """
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-unused")
+    # Calls made for a user need that user's own key (no operator fallback).
+    monkeypatch.setattr(
+        "core.llm.backends.openrouter.load_user_settings",
+        lambda *_a, **_kw: {"openrouter_api_key": "sk-user-test-unused"},
+    )
 
     async def _bad_schema(
         self: object,

@@ -11,10 +11,9 @@ Two thin handlers calling the Lemon Squeezy provider client:
 * ``POST /billing/portal`` — body ``{}`` → ``{"url": "..."}``.
   Auth required. 409s if the user has no ``billing_customer_id`` yet
   (the UI hides the button in that case but the server enforces).
-* ``GET  /billing/referral`` — MT-927: this user's referral status —
-  invite slug + qualified count + 3-of-N progress.
-* ``POST /billing/referral/redeem`` — MT-927: invitee-side redemption
-  for a ``/invite/<code>`` slug; idempotent.
+
+Both routes answer 404 "billing disabled" unless
+``HIREEX_BILLING__PROVIDER=lemonsqueezy`` (the default is ``none``).
 
 Routes are deliberately thin — there is no SQL here beyond the
 ``current_user`` upsert ``get_current_user`` already does. All LS
@@ -24,26 +23,33 @@ glue lives in ``core/billing/lemonsqueezy.py``.
 from __future__ import annotations
 
 import logging
-from typing import Annotated, Literal
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 import httpx
 from pydantic import BaseModel, Field
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.dependencies import get_db
 from api.deps.auth import CurrentUser
 from core.billing import lemonsqueezy as ls
-from core.growth import referrals as growth_referrals
-from core.growth.quarterly_pro_offer import (
-    QuarterlyOffer,
-    get_active_offer,
-    is_user_eligible,
-)
+from core.billing.provider import BILLING_DISABLED_DETAIL, lemonsqueezy_enabled
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/billing", tags=["billing"])
+
+def require_lemonsqueezy_billing() -> None:
+    """404 every billing route unless the Lemon Squeezy provider is on."""
+    if not lemonsqueezy_enabled():
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            BILLING_DISABLED_DETAIL,
+        )
+
+
+router = APIRouter(
+    prefix="/billing",
+    tags=["billing"],
+    dependencies=[Depends(require_lemonsqueezy_billing)],
+)
 
 
 # Closed enum on the Pydantic side: anything outside the accepted
@@ -220,96 +226,3 @@ async def portal(
             "Lemon Squeezy unreachable — try again.",
         ) from exc
     return PortalOut(url=url)
-
-
-# ---------------------------------------------------------------------
-# MT-927: referral program — issue + redeem invite codes.
-# ---------------------------------------------------------------------
-class ReferralStatusOut(BaseModel):
-    """Response shape for ``GET /billing/referral``."""
-
-    invite_code: str
-    qualified_count: int
-    threshold: int
-    invitee_wallet_cents: int
-
-
-@router.get("/referral", response_model=ReferralStatusOut)
-async def referral_status(
-    session: Annotated[AsyncSession, Depends(get_db)],
-    current_user: CurrentUser,
-) -> ReferralStatusOut:
-    """Return the user's invite slug + 3-of-N progress."""
-    code = await growth_referrals.get_or_issue_code(session, current_user.id)
-    count = await growth_referrals.count_qualified(session, current_user.id)
-    await session.commit()
-    return ReferralStatusOut(
-        invite_code=code,
-        qualified_count=count,
-        threshold=growth_referrals.QUALIFY_THRESHOLD,
-        invitee_wallet_cents=growth_referrals.INVITEE_WALLET_CENTS,
-    )
-
-
-class ReferralRedeemIn(BaseModel):
-    """Body shape for ``POST /billing/referral/redeem``."""
-
-    invite_code: str = Field(min_length=4, max_length=32)
-
-
-class ReferralRedeemOut(BaseModel):
-    """Response shape for ``POST /billing/referral/redeem``."""
-
-    recorded: bool
-
-
-@router.post("/referral/redeem", response_model=ReferralRedeemOut)
-async def referral_redeem(
-    payload: ReferralRedeemIn,
-    session: Annotated[AsyncSession, Depends(get_db)],
-    current_user: CurrentUser,
-) -> ReferralRedeemOut:
-    """Record an invitee → inviter pairing (idempotent).
-
-    Returns ``recorded=True`` when a fresh row landed; ``False`` when
-    the slug is unknown, the code matches the caller's own slug
-    (self-referral), or a row already exists for this invitee.
-    """
-    landed = await growth_referrals.record_referral(
-        session,
-        invite_code=payload.invite_code,
-        invitee_id=current_user.id,
-    )
-    await session.commit()
-    return ReferralRedeemOut(recorded=landed)
-
-
-# ---------------------------------------------------------------------
-# MT-929: quarterly Pro offer surface — eligibility + banner copy.
-# ---------------------------------------------------------------------
-class QuarterlyOfferOut(BaseModel):
-    """Response shape for ``GET /billing/quarterly-offer``."""
-
-    is_eligible: bool
-    discount_pct: int
-    banner_copy: str | None
-
-
-@router.get("/quarterly-offer", response_model=QuarterlyOfferOut)
-async def quarterly_offer(
-    session: Annotated[AsyncSession, Depends(get_db)],
-    current_user: CurrentUser,
-) -> QuarterlyOfferOut:
-    """Return whether ``current_user`` should see the quarterly Pro toggle.
-
-    The /pricing page polls this endpoint to decide whether to render
-    the "Pay quarterly, save 25%" banner. ``is_eligible=False`` ⇒ the
-    monthly Pro card renders without the cycle toggle.
-    """
-    offer: QuarterlyOffer | None = await get_active_offer(session)
-    eligible = await is_user_eligible(session, current_user.id)
-    return QuarterlyOfferOut(
-        is_eligible=eligible and offer is not None,
-        discount_pct=offer.discount_pct if offer else 0,
-        banner_copy=offer.banner_copy if offer else None,
-    )

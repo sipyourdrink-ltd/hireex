@@ -47,8 +47,6 @@ class TestConfigCentralization:
         # These should come from .env
         assert settings.llm.api_key is not None
         assert settings.database.url.startswith("postgresql+asyncpg://")
-        assert settings.ingestion.linkedin_username is not None
-        assert settings.ingestion.linkedin_password is not None
 
     def test_concurrent_requests_configuration(self) -> None:
         """Test that concurrent_requests is properly configured."""
@@ -254,8 +252,8 @@ class TestConfigIntegration:
 
         # Test that ingestion settings are available
         assert hasattr(settings.ingestion, "batch_size")
-        assert hasattr(settings.ingestion, "linkedin_username")
-        assert hasattr(settings.ingestion, "linkedin_password")
+        assert not hasattr(settings.ingestion, "linkedin_username")
+        assert not hasattr(settings.ingestion, "linkedin_password")
 
     def test_no_duplicate_configuration_sources(self) -> None:
         """Test that there are no conflicting configuration sources."""

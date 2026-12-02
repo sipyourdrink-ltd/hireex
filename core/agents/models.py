@@ -80,7 +80,12 @@ class QueryIntent(StrEnum):
 
 
 class QueryChannel(StrEnum):
-    """Channel that an ``agent_queries`` row is fired against."""
+    """Channel that an ``agent_queries`` row is fired against.
+
+    Mirrors the ``ck_agent_queries_channel`` CHECK constraint, which
+    still admits historical channel values so existing rows load. Only
+    ``google`` / ``duckduckgo`` (the web-search tool) are fired today.
+    """
 
     GOOGLE = "google"
     LINKEDIN = "linkedin"

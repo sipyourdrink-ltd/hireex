@@ -44,7 +44,7 @@ def _settings(*, api_key: str = "re_xxx", smtp_account_id: str = "") -> Settings
     s = Settings()
     s.resend.api_key = api_key
     s.resend.api_base = "https://api.resend.test"
-    s.resend.from_address = "HireEx <no-reply@hireex.ai>"
+    s.resend.from_address = "HireEx <no-reply@example.com>"
     s.resend.smtp_account_id = smtp_account_id
     return s
 
@@ -56,12 +56,12 @@ def _settings(*, api_key: str = "re_xxx", smtp_account_id: str = "") -> Settings
 
 def test_extract_domain_handles_display_name() -> None:
     """``"Brand <user@host>"`` → ``"host"``."""
-    assert _extract_from_domain("HireEx <no-reply@hireex.ai>") == "hireex.ai"
+    assert _extract_from_domain("HireEx <no-reply@example.com>") == "example.com"
 
 
 def test_extract_domain_handles_bare_email() -> None:
     """``"user@host"`` → ``"host"``."""
-    assert _extract_from_domain("no-reply@hireex.ai") == "hireex.ai"
+    assert _extract_from_domain("no-reply@example.com") == "example.com"
 
 
 def test_extract_domain_returns_none_on_unparseable() -> None:
@@ -95,7 +95,7 @@ async def test_probe_ok_with_verified_domain() -> None:
                 200,
                 json={
                     "data": [
-                        {"name": "hireex.ai", "status": "verified"},
+                        {"name": "example.com", "status": "verified"},
                         {"name": "other.example", "status": "verified"},
                     ],
                 },
@@ -110,7 +110,7 @@ async def test_probe_ok_with_verified_domain() -> None:
         health = await verify_resend_account(s)
     assert health.ok is True
     assert health.reason == "ok"
-    assert health.from_domain == "hireex.ai"
+    assert health.from_domain == "example.com"
     assert health.domain_verified is True
     assert health.account_id == "re_key_aaa"
 
@@ -128,7 +128,7 @@ async def test_probe_domain_not_verified_surfaces_actionable_copy() -> None:
         mock.get("https://api.resend.test/domains").mock(
             return_value=httpx.Response(
                 200,
-                json={"data": [{"name": "hireex.ai", "status": "pending"}]},
+                json={"data": [{"name": "example.com", "status": "pending"}]},
             ),
         )
         mock.get("https://api.resend.test/api-keys").mock(
@@ -138,7 +138,7 @@ async def test_probe_domain_not_verified_surfaces_actionable_copy() -> None:
     assert health.ok is False
     assert health.reason == "domain_not_verified"
     assert "RESEND_API_KEY" in health.details
-    assert health.from_domain == "hireex.ai"
+    assert health.from_domain == "example.com"
 
 
 @pytest.mark.asyncio
@@ -149,7 +149,7 @@ async def test_probe_account_mismatch_when_smtp_pin_set() -> None:
         mock.get("https://api.resend.test/domains").mock(
             return_value=httpx.Response(
                 200,
-                json={"data": [{"name": "hireex.ai", "status": "verified"}]},
+                json={"data": [{"name": "example.com", "status": "verified"}]},
             ),
         )
         mock.get("https://api.resend.test/api-keys").mock(
@@ -216,7 +216,7 @@ async def test_probe_tolerates_bare_list_domains_payload() -> None:
         mock.get("https://api.resend.test/domains").mock(
             return_value=httpx.Response(
                 200,
-                json=[{"name": "hireex.ai", "status": "verified"}],
+                json=[{"name": "example.com", "status": "verified"}],
             ),
         )
         mock.get("https://api.resend.test/api-keys").mock(

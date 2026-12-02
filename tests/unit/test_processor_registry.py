@@ -25,6 +25,10 @@ from core.billing.processors.registry import (
     get_by_slug,
 )
 
+
+# No adapter is built while HIREEX_BILLING__PROVIDER=none (the default).
+pytestmark = pytest.mark.usefixtures("billing_manual")
+
 # ---------------------------------------------------------------------------
 # In-memory fake AsyncSession: the registry only needs ``execute`` returning
 # a result with ``fetchone()`` yielding ``(slug, config_jsonb_dict_or_str)``.

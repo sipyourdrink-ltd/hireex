@@ -1,6 +1,6 @@
 // Auth-bearing fetches must propagate the `hireex-session` HttpOnly cookie
-// to the API across same-site subdomains in prod (`app.hireex.ai` →
-// `api.hireex.ai`). Setting it locally is harmless since `localhost:3000`
+// to the API across same-site subdomains in prod (`app.example.com` →
+// `api.example.com`). Setting it locally is harmless since `localhost:3000`
 // and `localhost:8000` are same-site for cookie purposes when the backend
 // emits a host-only cookie. Centralised here so every call-site below
 // (and the resume / archetype multipart fetches) inherits the same
@@ -190,8 +190,6 @@ export type Settings = {
   base_url: string;
   prefilter_model?: string | null;
   openrouter_api_key?: string | null;
-  linkedin_username?: string | null;
-  linkedin_password?: string | null;
   // Optional Tavily key — enables web-search / extract / crawl / map
   // enrichment in the discovery agent. Absent = agent still works.
   tavily_api_key?: string | null;
@@ -798,7 +796,7 @@ export type CandidateProfile = {
       neutral?: string;
       penalized?: string;
       dealbreaker?: string;
-      israel_policy?: string;
+      region_policy?: string;
       [k: string]: unknown;
     };
     salary?: {

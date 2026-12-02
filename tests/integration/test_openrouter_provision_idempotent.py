@@ -87,7 +87,7 @@ async def _seed_user(
     session: AsyncSession,
     *,
     uid: str,
-    email: str = "alex@example.com",
+    email: str = "user1@example.com",
     key_hash: str | None = None,
     key_id: str | None = None,
 ) -> SimpleNamespace:

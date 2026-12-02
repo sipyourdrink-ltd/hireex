@@ -37,9 +37,8 @@ STOP_GRACE_SECS = 5.0
 DEFAULT_ARGS: dict[ProcName, list[str]] = {
     # No ``--source`` → ``ingest_command`` iterates every provider
     # enabled in /settings and runs them concurrently via
-    # ``asyncio.gather``. Was hardcoded to ``["--source","linkedin"]``
-    # which made the settings toggles decorative — the registry was
-    # populated but the ingest proc only ever hit one adapter.
+    # ``asyncio.gather``, so the settings toggles decide which
+    # adapters run.
     "ingest": ["--limit", "30"],
     # MT-803: ``--one-pass`` drains exactly one batch then exits, so
     # the supervisor's 5-min cadence (api/supervisor._DEFAULT_INTERVALS)
@@ -146,7 +145,7 @@ class ProcManager:
             #      before editing, but this at least stops signal bleed-
             #      through killing the children on every reload.
             #   2. ``stop()`` can SIGTERM the whole group (ingest spawns
-            #      requests / asyncio / jobspy children) via os.killpg, so
+            #      requests / asyncio children) via os.killpg, so
             #      grand-children no longer outlive the parent.
             popen = subprocess.Popen(  # noqa: S603 — argv is explicit, shell=False
                 argv,
@@ -191,9 +190,9 @@ class ProcManager:
         """SIGTERM the whole process group, then SIGKILL after grace.
 
         ``start_new_session=True`` at spawn time put the child in its own
-        pgid; kill the group so grand-children (jobspy sub-procs, shelled
-        LinkedIn CLI helpers, prefect runners) die with the parent rather
-        than outliving it as orphans.
+        pgid; kill the group so grand-children (sub-processes, shelled
+        CLI helpers) die with the parent rather than outliving it as
+        orphans.
         """
         slot = self._get(name)
         popen = slot.popen
@@ -246,7 +245,7 @@ class ProcManager:
             if popen is None or popen.poll() is not None:
                 raise RuntimeError(f"{name} is not running")
             # Signal the whole process group so grand-children (asyncio
-            # workers, jobspy helpers) freeze/resume in lockstep with the
+            # workers, helper sub-processes) freeze/resume in lockstep with the
             # parent. Only target the group when the child leads its own
             # session (pgid == pid); otherwise signalling the group would
             # hit the API server itself.

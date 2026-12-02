@@ -42,10 +42,10 @@ def test_resolve_cookie_name_drops_prefix_when_domain_set() -> None:
     """Legacy ``cookie_domain`` deploys keep the bare name unconditionally.
 
     The ``__Host-`` prefix forbids a Domain attribute; with one set the
-    browser would refuse the cookie. The legacy ``.hireex.ai`` deploy
+    browser would refuse the cookie. The legacy ``.example.com`` deploy
     therefore keeps ``hireex-session`` regardless of the Secure flag.
     """
-    cfg = _settings(cookie_secure=True, cookie_domain=".hireex.ai")
+    cfg = _settings(cookie_secure=True, cookie_domain=".example.com")
     assert cfg.resolve_cookie_name(secure=True) == "hireex-session"
     assert cfg.resolve_cookie_name(secure=False) == "hireex-session"
 
@@ -90,10 +90,10 @@ def test_cookie_attrs_prod_host_only_yields_host_prefix() -> None:
 
 def test_cookie_attrs_prod_domain_scoped_drops_prefix() -> None:
     """PROD HTTPS with cookie_domain → bare name + Domain attr set."""
-    cfg = _settings(cookie_secure=True, cookie_domain=".hireex.ai")
+    cfg = _settings(cookie_secure=True, cookie_domain=".example.com")
     attrs = cfg.cookie_attrs(secure=True)
     assert attrs["key"] == "hireex-session"
-    assert attrs["domain"] == ".hireex.ai"
+    assert attrs["domain"] == ".example.com"
     assert attrs["secure"] is True
     assert attrs["samesite"] == "lax"
 
@@ -113,7 +113,7 @@ def test_cookie_attrs_refuses_host_prefix_with_domain() -> None:
     """``__Host-`` + Domain is mutually exclusive — must raise."""
     import pytest
 
-    cfg = _settings(cookie_secure=True, cookie_domain=".hireex.ai")
+    cfg = _settings(cookie_secure=True, cookie_domain=".example.com")
     # Operator forced the prefix manually — incoherent with Domain.
     cfg.cookie_name = "__Host-hireex-session"
     with pytest.raises(ValueError, match="__Host-"):
@@ -165,7 +165,7 @@ def test_validate_runtime_passes_on_default_config() -> None:
 
 def test_validate_runtime_passes_on_domain_config() -> None:
     """Domain-scoped prod config also boots cleanly."""
-    cfg = _settings(cookie_secure=True, cookie_domain=".hireex.ai")
+    cfg = _settings(cookie_secure=True, cookie_domain=".example.com")
     cfg.validate_runtime()  # no raise
 
 
@@ -173,7 +173,7 @@ def test_validate_runtime_bails_on_misconfig() -> None:
     """A nonsensical combo trips startup — better than silent cookie drop."""
     import pytest
 
-    cfg = _settings(cookie_secure=True, cookie_domain=".hireex.ai")
+    cfg = _settings(cookie_secure=True, cookie_domain=".example.com")
     cfg.cookie_name = "__Host-hireex-session"  # forbidden with Domain
     with pytest.raises(ValueError):
         cfg.validate_runtime()

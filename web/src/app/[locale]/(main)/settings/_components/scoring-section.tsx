@@ -290,8 +290,8 @@ export function ScoringSection({
         </CardHeader>
         <CardContent className="grid gap-3">
           <p className="text-xs text-muted-foreground">
-            Controls which LinkedIn / JobSpy queries the ingest flow
-            runs each cycle. Saved to <code>config/search_queries.toml</code>.
+            Controls which queries the ingest flow runs against the
+            enabled sources each cycle. Saved to <code>config/search_queries.toml</code>.
           </p>
           <textarea
             value={searchDraft}

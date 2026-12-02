@@ -1,7 +1,7 @@
 """MT-803 — score flow must hand SQL helpers the resolved UUID, not raw email.
 
 Pre-fix the supervisor-driven score flow stored ``user`` as the admin
-email (``admin@hireex.ai``) and forwarded it straight into
+email (``admin@example.com``) and forwarded it straight into
 ``get_unscored_jobs(user, ...)`` and ``save_scores_batch(..., user_id=user)``.
 Both helpers bind the value into ``CAST(:user_id AS uuid)`` /
 ``CAST(:uid AS uuid)``; Postgres responded with
@@ -24,7 +24,7 @@ import pytest
 
 from flows import score as score_module
 
-_USER_EMAIL = "admin@hireex.ai"
+_USER_EMAIL = "admin@example.com"
 _USER_UUID = UUID("11111111-2222-3333-4444-555555555555")
 
 

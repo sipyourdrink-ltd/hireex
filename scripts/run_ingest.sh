@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# HireEx ingest — scrape jobs from LinkedIn / JobSpy into the DB.
+# HireEx ingest — pull jobs from the enabled official sources (ATS
+# board APIs, Remote OK, We Work Remotely) into the DB.
 #
-# Run in a terminal: `./scripts/run_ingest.sh [--limit 30] [--source linkedin]`
+# Run in a terminal: `./scripts/run_ingest.sh [--limit 30] [--source greenhouse]`
 # Streams logs to stdout. Ctrl+C to stop.
 #
 # Prereqs:
 #   - Backend stack up (run_back.sh — at least Postgres container).
-#   - HIREEX_INGESTION__LINKEDIN_USERNAME / PASSWORD in .env.
-#   - First-time interactive login may prompt for Playwright Chromium:
-#       uv run playwright install chromium
+#   - Optional: HIREEX_HTTP__CONTACT in .env to add a contact to the
+#     outbound User-Agent.
 
 set -euo pipefail
 

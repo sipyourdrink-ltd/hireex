@@ -2,7 +2,7 @@
 
 Prefect flow that orchestrates the research agent's reads against
 cited third-party sources (Greenhouse, Lever, Ashby, Workable,
-LinkedIn, Indeed, Glassdoor, RemoteOK, We Work Remotely, etc.) and
+Remote OK, We Work Remotely) and
 lands canonical opportunity records in the per-tenant table. Records
 become entries in the customer's daily Briefing per the artefact set
 in brand-reframe-master.md §5; the third-party hyperlinks are
@@ -20,7 +20,6 @@ import json
 import logging
 import os
 import pathlib
-import random
 import sys
 import time
 from typing import Any
@@ -119,70 +118,6 @@ def get_run_logger() -> logging.Logger:
     return logging.getLogger("hireex.flow.ingest")
 
 
-# Country/region → LinkedIn `geoUrn` numeric code. Consumed by
-# `fetch_jobs_from_source` so the hard geo filter wins over the text
-# `locationFallback` (which LinkedIn re-resolves via exit IP — this
-# can pin results to the session's home country without an explicit
-# geoUrn). Handles cross-referenced to LinkedIn geo resolver; same
-# values as
-# `config/search_queries.toml::[search.linkedin.locations].include_geo_ids`.
-LOCATION_TO_GEO_ID: dict[str, int] = {
-    "Remote": 92000000,  # World
-    "Worldwide": 92000000,
-    "Global": 92000000,
-    "European Union": 90009551,
-    "EU": 90009551,
-    "Europe, Middle East and Africa": 91000000,
-    "EMEA": 91000000,
-    "United Kingdom": 101165590,
-    "UK": 101165590,
-    "Germany": 101282230,
-    "Netherlands": 102890719,
-    "France": 105015875,
-    "Spain": 105646813,
-    "Israel": 101620260,
-    "IL": 101620260,
-    "Tel Aviv": 101620260,
-    # Wider remote-friendly hub set (feat/tune-remote round 2)
-    "United States": 103644278,
-    "USA": 103644278,
-    "US": 103644278,
-    "Canada": 101174742,
-    "Australia": 101452733,
-    "Ireland": 104738515,
-    "Switzerland": 106693272,
-    "Sweden": 105117694,
-    "Denmark": 104514075,
-    "Norway": 103819153,
-    "Finland": 100456013,
-    "Singapore": 102454443,
-    "Portugal": 100364837,
-    "Austria": 103883259,
-    "Belgium": 100565514,
-    "New Zealand": 105490917,
-    "Japan": 101355337,
-    # Extra high-pay remote-friendly hubs (feat/tune-remote round 3,
-    # 2026-04-22 websearch pass).
-    "Iceland": 105238872,
-    "Luxembourg": 104042105,
-    "United Arab Emirates": 104305776,
-    "UAE": 104305776,
-    "Dubai": 104305776,
-    "Poland": 105072130,
-    "Czech Republic": 104508036,
-    "Czechia": 104508036,
-    "Romania": 106670623,
-    "Estonia": 102974008,
-}
-
-
-def _geo_id_for(location: str | None) -> int | None:
-    """Return the numeric Voyager geoUrn for a location string, or None."""
-    if not location:
-        return None
-    return LOCATION_TO_GEO_ID.get(location.strip())
-
-
 def dump_payload_to_file(data: dict[str, Any], prefix: str = "payload") -> str | None:
     """
     Dumps a payload to a JSON file for debugging purposes
@@ -231,13 +166,6 @@ async def fetch_jobs_from_source(
     batch_delay: tuple = (3, 8),  # Delay between batches (min, max) in seconds
     *,
     time_filter: str | None = None,
-    # T-320 native LinkedIn filter params (forwarded to the adapter)
-    listed_at_hours: int | None = None,
-    experience_levels: list[int] | None = None,
-    workplace_types: list[int] | None = None,
-    easy_apply: bool = False,
-    under_10_applicants: bool = False,
-    geo_id: int | None = None,
 ) -> list[dict]:
     """
     Fetch jobs from a specific source.
@@ -249,7 +177,8 @@ async def fetch_jobs_from_source(
         limit: Maximum number of results
         credentials: Source-specific credentials
         batch_size: Number of jobs to fetch in each batch
-        batch_delay: Tuple of (min, max) seconds to wait between batches
+        batch_delay: Unused; kept for call-site compatibility.
+        time_filter: Recorded in the shared-fetch cache key and logs.
 
     Returns:
         List of raw job data dictionaries
@@ -263,106 +192,47 @@ async def fetch_jobs_from_source(
             f"fetch_jobs_from_source requires a pre-initialized adapter for source={source_name!r}",
         )
 
-    # Forward provider-specific filter kwargs only when the adapter advertises
-    # support for them (currently: LinkedIn). Keeping this as an allow-list
-    # avoids surprising simpler providers with unknown kwargs. ``offset``
-    # is grouped here because the non-LinkedIn adapters (JobSpy, ATS-direct,
-    # RSS) do not paginate — they return up to ``limit`` rows in one call
-    # and re-fetching with a larger limit is cheaper than threading an
-    # offset through every provider.
-    extra_kwargs: dict[str, Any] = {}
-    if adapter.source_name == "linkedin":
-        extra_kwargs.update(
-            time_filter=time_filter,
-            listed_at_hours=listed_at_hours,
-            experience_levels=experience_levels,
-            workplace_types=workplace_types,
-            geo_id=geo_id,
-            easy_apply=easy_apply,
-            under_10_applicants=under_10_applicants,
-        )
-
     async def _compute_batches() -> list[dict]:
-        """Run the actual upstream HTTP fan-out, paginating if supported."""
-        collected: list[dict] = []
-        remaining = limit
-        while remaining > 0:
-            current_batch = min(batch_size, remaining)
-            logger.info(
-                f"Fetching batch of {current_batch} jobs ({len(collected)}/{limit} total)",
+        """Run the upstream fetch once.
+
+        Every registered adapter returns up to ``limit`` rows in a single
+        ``search_jobs`` call (no pagination), so one call per slice is
+        enough; ``batch_size`` only caps the request size.
+        """
+        current_batch = min(batch_size, limit) if batch_size > 0 else limit
+        batch = await adapter.search_jobs(
+            query=query,
+            location=location,
+            limit=current_batch,
+        )
+        # Ensure we do not exceed the requested limit even if API returns extra.
+        if len(batch) > current_batch:
+            logger.debug(
+                "API returned %s items, trimming to %s to respect limit",
+                len(batch),
+                current_batch,
             )
-
-            search_kwargs: dict[str, Any] = {
-                "query": query,
-                "location": location,
-                "limit": current_batch,
-                **extra_kwargs,
-            }
-            # LinkedIn paginates via ``offset``; other adapters don't accept
-            # it and would raise TypeError.
-            if adapter.source_name == "linkedin":
-                search_kwargs["offset"] = len(collected)
-
-            batch = await adapter.search_jobs(**search_kwargs)
-
-            # For non-paginating adapters, one call returns everything up to
-            # ``limit``; repeating the loop would just re-fetch identical
-            # rows. Break after the first batch for those.
-            _paginates = adapter.source_name == "linkedin"
-
-            # Ensure we do not exceed the requested limit even if API returns extra.
-            if len(batch) > current_batch:
-                logger.debug(
-                    "API returned %s items, trimming to %s to respect limit",
-                    len(batch),
-                    current_batch,
-                )
-                batch = batch[:current_batch]
-
-            if not batch:
-                logger.warning("No jobs returned in batch, stopping")
-                break
-
-            # Skip debug logging in production for performance.
-            if (
-                len(collected) == 0
-                and os.environ.get("HIREEX_DEBUG_LOGGING", "").lower() == "true"
-            ):
-                dump_filepath = dump_payload_to_file(
-                    batch[:3],
-                    f"{source_name}_search_sample",
-                )
-                logger.debug(f"Sample of search results saved to {dump_filepath}")
-
-            collected.extend(batch)
-            remaining -= len(batch)
-
-            if not _paginates:
-                # Adapter returned everything it will; a second call would
-                # just re-fetch the same rows.
-                break
-
-            if remaining > 0:
-                delay = random.uniform(batch_delay[0], batch_delay[1])
-                logger.info(f"Waiting {delay:.2f}s before next batch")
-                await asyncio.sleep(delay)
-        return collected
+            batch = batch[:current_batch]
+        if not batch:
+            logger.warning("No jobs returned for this query")
+            return []
+        if os.environ.get("HIREEX_DEBUG_LOGGING", "").lower() == "true":
+            dump_filepath = dump_payload_to_file(
+                batch[:3],
+                f"{source_name}_search_sample",
+            )
+            logger.debug(f"Sample of search results saved to {dump_filepath}")
+        return list(batch)
 
     # MT-235: shared-fetch single-flight. Two tenants asking for the same
     # ``(source, query, location, filters, limit)`` slice within
     # ``_shared_fetch_ttl_seconds`` collide on one Redis key — the second
     # caller waits for the leader's write and returns the cached rows
-    # without paying the upstream HTTP cost (LinkedIn rate-limit budget,
+    # without paying the upstream HTTP cost (per-host politeness budget,
     # Tavily $/call). Cache_predicate=bool skips the write on empty
     # results so a transient empty fetch does not poison the next tick.
     cache_filters: dict[str, Any] = {
         "tf": time_filter,
-        "lh": listed_at_hours,
-        "el": list(experience_levels) if experience_levels else None,
-        "wt": list(workplace_types) if workplace_types else None,
-        "ea": bool(easy_apply),
-        "ua": bool(under_10_applicants),
-        "g": geo_id,
         # ``credentials`` deliberately not included — keys differ per
         # tenant but the upstream content does not, so collapsing them
         # is the whole point.
@@ -415,52 +285,19 @@ async def fetch_job_details(
 
     job_details = await adapter.get_job_details(job_id)
 
-    # Debug-only summary logging. Field shapes are LinkedIn-flavoured but
-    # harmless when absent on other providers.
-    title = job_details.get("title", "N/A")
-    company = (
-        job_details.get("companyDetails", {})
-        .get(
-            "com.linkedin.voyager.deco.jobs.web.shared.WebCompactJobPostingCompany",
-            {},
-        )
-        .get("companyResolutionResult", {})
-        .get("name", "N/A")
+    # Debug-only summary logging over the canonical adapter keys.
+    title = job_details.get("role_title") or job_details.get("title") or "N/A"
+    company = job_details.get("company_title") or job_details.get("company") or "N/A"
+    description = job_details.get("role_description") or job_details.get(
+        "description",
+        "",
     )
-    description = (
-        job_details.get("description", {}).get("text", "")
-        if isinstance(job_details.get("description"), dict)
-        else job_details.get("description", "")
-    )
-    description_length = len(description) if description else 0
+    description_length = len(description) if isinstance(description, str) else 0
 
     logger.info(
         f"Job details fetched for {job_id}: Title='{title}', Company='{company}'"
     )
     logger.info(f"Description length: {description_length} chars")
-
-    important_fields = [
-        "title",
-        "formattedLocation",
-        "listedAt",
-        "expireAt",
-        "workplaceTypesResolutionResults",
-        "jobState",
-        "applies",
-        "entityUrn",
-        "applyMethod",
-    ]
-
-    logger.debug("Key fields from job details:")
-    for field in important_fields:
-        if field in job_details:
-            value = job_details[field]
-            if isinstance(value, dict):
-                logger.debug(f"  {field}: <dict with {len(value)} keys>")
-            elif isinstance(value, list):
-                logger.debug(f"  {field}: <list with {len(value)} items>")
-            else:
-                logger.debug(f"  {field}: {value}")
 
     if os.environ.get("HIREEX_DEBUG_LOGGING", "").lower() == "true":
         dump_filepath = dump_payload_to_file(
@@ -490,7 +327,7 @@ async def parse_job_listing(
         Parsed :class:`JobListing` instance.
     """
     run_logger = get_run_logger()
-    job_id = raw_data.get("entityUrn", "").split(":")[-1]
+    job_id = raw_data.get("external_id", "")
     run_logger.info(f"Parsing job listing for {job_id} from {source_name}")
 
     if adapter is None:
@@ -872,7 +709,7 @@ async def bulk_save_job_listings(
             f"⚠️  ALL {len(job_listings)} jobs are duplicates - no new jobs to save!"
         )
         run_logger.warning(
-            "⚠️  This suggests LinkedIn is returning the same jobs repeatedly"
+            "⚠️  This suggests the source is returning the same jobs repeatedly"
         )
 
     if not new_jobs:
@@ -1194,7 +1031,7 @@ async def process_job_batch(
 
     Args:
         raw_jobs: List of raw job dictionaries from the search source.
-        source_name: The name of the source (e.g., 'linkedin').
+        source_name: The name of the source (e.g., 'greenhouse').
         credentials: Credentials for the source API.
         fetch_details: Flag to control whether to fetch detailed job info.
         concurrency: The maximum number of concurrent detail fetch operations.
@@ -1249,7 +1086,7 @@ async def process_job_batch(
     async def process_single_job(raw_job: dict, idx: int):
         """Helper to process one job, protected by the semaphore."""
         nonlocal failed_jobs_count, failed_by_type, prefilter_error_count
-        job_id = raw_job.get("entityUrn", "").split(":")[-1]
+        job_id = raw_job.get("external_id", "")
         run_logger.info(f"Processing job {idx + 1}/{len(raw_jobs)}: {job_id}")
 
         try:
@@ -1374,8 +1211,8 @@ async def process_job_batch(
 
         except Exception as e:
             failed_jobs_count += 1
-            # Empty / ultra-short JDs are LinkedIn telling us the detail
-            # page is blank for that id (country-locked, removed, private).
+            # Empty / ultra-short JDs mean the source returned a blank
+            # description for that id (removed, private, placeholder).
             # Nothing we can do downstream; demote to DEBUG so real
             # pipeline faults stay readable in the warning stream.
             msg = str(e)
@@ -1455,21 +1292,13 @@ async def process_job_batch(
 async def ingest_jobs(
     query: str,
     location: str | None = None,
-    source: str = "linkedin",
+    source: str | None = None,
     limit: int = 25,  # Increased default limit for larger batches
     fetch_details: bool = True,
     prefilter_enabled: bool | None = None,  # Override config setting
     prefilter_threshold: float | None = None,  # Override config threshold
     *,
     time_filter: str | None = None,  # Supported filters: day, week, month, all, early
-    # T-320 native LinkedIn filter params. ``None`` means: inherit from
-    # ``config/search_queries.toml::[search.linkedin.defaults]``. Bool
-    # values follow the same precedence.
-    listed_at_hours: int | None = None,
-    experience_levels: list[int] | None = None,
-    workplace_types: list[int] | None = None,
-    easy_apply: bool | None = None,
-    under_10_applicants: bool | None = None,
     search_query: str | None = None,  # T-311 provenance: overrides `query`
     search_location: str | None = None,  # T-311 provenance: overrides `location`
     # Threaded by MT-03 caller-sweep (per-user TOML loading) and MT-04
@@ -1488,7 +1317,8 @@ async def ingest_jobs(
     Args:
         query: Search query.
         location: Location filter.
-        source: Source name (e.g., 'linkedin').
+        source: Registered source name (e.g., 'greenhouse', 'remoteok').
+            Required; there is no default provider.
         limit: Maximum number of results to fetch.
         fetch_details: Whether to fetch detailed job information.
         prefilter_enabled: Override config setting for prefiltering.
@@ -1506,76 +1336,11 @@ async def ingest_jobs(
         f"Starting job ingestion flow for query: '{query}', location: '{location}', source: {source}, limit: {limit}"
     )
 
+    if not source:
+        raise ValueError("ingest_jobs requires an explicit source name")
+
     user = user_id or _default_user_id()
     settings = get_settings_for_user(user)
-
-    # T-320: pull LinkedIn native filter defaults from search_queries.toml.
-    # Overrides from kwargs (non-``None``) win; otherwise fall back to the
-    # TOML ``[search.linkedin.defaults]`` block.
-    # feat/tune-remote: when `[search.linkedin.locations].remote_mode`
-    # is `"remote_only"`, narrow ``workplace_types`` to ``[2]`` (remote
-    # only, no hybrid). ``"remote_first"`` keeps the defaults list as-is.
-    if source in {"linkedin"}:
-        try:
-            from core.config import (  # local import, avoids cycle
-                get_search_queries_for_user,
-            )
-
-            _sq = get_search_queries_for_user(user)
-            _defaults = _sq.search.linkedin.defaults
-            _locations = _sq.search.linkedin.locations
-            if listed_at_hours is None:
-                listed_at_hours = _defaults.listed_at_hours
-            if experience_levels is None:
-                experience_levels = list(_defaults.experience_levels)
-            if workplace_types is None:
-                workplace_types = list(_defaults.workplace_types)
-                if _locations.remote_mode == "remote_only":
-                    # Narrow to LinkedIn f_WT=2 (remote only). Explicit
-                    # caller overrides still win — this only fires when
-                    # the caller left ``workplace_types=None``.
-                    workplace_types = [2]
-                    logger.info(
-                        "remote_mode=remote_only -> workplace_types narrowed to [2]",
-                    )
-                # Per-location override: keep hybrid in play for regions
-                # listed in `hybrid_allowed_locations`. Useful when a
-                # desk-adjacent top-tier role clears a comp floor that
-                # the scoring prompt enforces downstream.
-                allow_hybrid = getattr(_locations, "hybrid_allowed_locations", [])
-                if location and location in allow_hybrid and 3 not in workplace_types:
-                    workplace_types = sorted({*workplace_types, 3})
-                    logger.info(
-                        "hybrid_allowed_locations includes '%s' -> workplace_types=%s",
-                        location,
-                        workplace_types,
-                    )
-            if easy_apply is None:
-                easy_apply = bool(_defaults.easy_apply)
-            if under_10_applicants is None:
-                under_10_applicants = bool(_defaults.under_10_applicants)
-            logger.info(
-                "T-320 LinkedIn filters: listed_at_hours=%s, experience_levels=%s, "
-                "workplace_types=%s, easy_apply=%s, under_10_applicants=%s, "
-                "location='%s', remote_mode=%s",
-                listed_at_hours,
-                experience_levels,
-                workplace_types,
-                easy_apply,
-                under_10_applicants,
-                location,
-                _locations.remote_mode,
-            )
-        except Exception as exc:  # pragma: no cover - defensive fallback
-            logger.warning(
-                "Failed to load LinkedIn search defaults, proceeding without: %s", exc
-            )
-
-    # Normalize None booleans to False once defaults have been applied.
-    easy_apply = bool(easy_apply) if easy_apply is not None else False
-    under_10_applicants = (
-        bool(under_10_applicants) if under_10_applicants is not None else False
-    )
 
     # Initialize statistics
     stats = {
@@ -1639,9 +1404,9 @@ async def ingest_jobs(
     if source not in get_enabled_names(user_id=user):
         logger.info(f"source '{source}' is disabled in settings — skipping")
         return {"saved": 0, "filtered": 0, "failed": 0}
-    # MT-115: hand the resolved ``user`` to adapters that opt into per-user
-    # credentials (e.g. LinkedIn). Adapters predating MT-115 keep zero-arg
-    # construction so we don't break ATS / RSS / JobSpy paths.
+    # MT-115: hand the resolved ``user`` to adapters that accept a
+    # ``user_id`` kwarg; zero-arg adapters (ATS / RSS) are constructed
+    # as-is.
     _adapter_cls = all_sources()[source]
     try:
         _adapter_accepts_user = (
@@ -1692,17 +1457,6 @@ async def ingest_jobs(
     fetch_batch_size = getattr(settings.ingestion, "fetch_batch_size", 25)
     process_concurrency = getattr(settings.ingestion, "process_concurrency", 16)
 
-    # Resolve the text-location to a numeric Voyager geoUrn. Only LinkedIn
-    # consumes this today; other providers ignore the kwarg harmlessly.
-    geo_id = _geo_id_for(location) if adapter.source_name == "linkedin" else None
-    if adapter.source_name == "linkedin" and location and geo_id is None:
-        logger.warning(
-            "No geoUrn mapping for location=%r; falling back to text hint "
-            "(LinkedIn may bias by session IP). Add it to LOCATION_TO_GEO_ID "
-            "in flows/ingest.py if this query should be geo-hard.",
-            location,
-        )
-
     # 1. Fetch raw job listings from the source with adapter reuse
     raw_jobs = await fetch_jobs_from_source(
         source_name=source,
@@ -1713,12 +1467,6 @@ async def ingest_jobs(
         credentials=credentials,
         batch_size=fetch_batch_size,
         time_filter=time_filter,
-        listed_at_hours=listed_at_hours,
-        experience_levels=experience_levels,
-        workplace_types=workplace_types,
-        easy_apply=easy_apply,
-        under_10_applicants=under_10_applicants,
-        geo_id=geo_id,
     )
     stats["total_fetched"] = len(raw_jobs)
     logger.info(f"Fetched {stats['total_fetched']} raw jobs from {source}")
@@ -1807,7 +1555,7 @@ async def ingest_jobs(
     # DIAGNOSTIC: Sample some job IDs to check
     sample_jobs = raw_jobs[:5] if raw_jobs else []
     for i, job in enumerate(sample_jobs):
-        job_id = job.get("entityUrn", "").split(":")[-1]
+        job_id = job.get("external_id", "")
         in_db = job_id in existing_ids_in_db
         is_content_dup = (
             cached_hashes and cache.is_job_duplicate(job, cached_hashes)
@@ -1826,10 +1574,8 @@ async def ingest_jobs(
     batch_ids = set()  # Track IDs in current batch separately
 
     for job in raw_jobs:
-        # LinkedIn rows carry ``entityUrn``; non-LinkedIn adapters emit
-        # the already-canonicalised ``external_id``. Fall through to the
-        # entityUrn path for legacy LinkedIn raw payloads.
-        job_id = job.get("external_id") or job.get("entityUrn", "").split(":")[-1] or ""
+        # Every adapter emits the already-canonicalised ``external_id``.
+        job_id = job.get("external_id") or ""
 
         # Skip if job ID already exists in DB
         if job_id and job_id in existing_ids_in_db:
@@ -1844,7 +1590,7 @@ async def ingest_jobs(
             continue
 
         # In-batch dedup: guard against the empty-string collapse that
-        # used to silently truncate non-LinkedIn batches to 1 row.
+        # used to silently truncate id-less batches to 1 row.
         if job_id and job_id in batch_ids:
             skipped_duplicates += 1
             continue
@@ -1908,27 +1654,14 @@ async def ingest_jobs(
     dropped_fuzz = 0
     dropped_user_reject = 0
     for raw_job in new_raw_jobs:
-        # LinkedIn raw rows carry ``title`` / ``companyName``;
-        # JobSpy / ATS / RSS adapters emit ``role_title`` /
-        # ``company_title`` directly. Without this fallback the fuzz
-        # filter saw title="" for every non-LinkedIn row and dropped
-        # 100% of them as off-topic.
-        title = (raw_job.get("title") or raw_job.get("role_title") or "").strip()
-        company = (
-            raw_job.get("companyName")
-            or raw_job.get("company")
-            or raw_job.get("company_title")
-            or ""
-        )
+        # ATS / RSS adapters emit ``role_title`` / ``company_title``;
+        # ``title`` / ``company`` are accepted as generic fallbacks.
+        title = (raw_job.get("role_title") or raw_job.get("title") or "").strip()
+        company = raw_job.get("company_title") or raw_job.get("company") or ""
         # Per-user rejection list: dedup_hash of (title|company|location).
         # Previously `rejected_ids` was loaded but never consulted — making
         # `config/rejected.json` write-only. This closes the loop.
-        raw_loc = (
-            raw_job.get("formattedLocation")
-            or raw_job.get("location")
-            or raw_job.get("role_location")
-            or ""
-        )
+        raw_loc = raw_job.get("role_location") or raw_job.get("location") or ""
         dh = generate_job_id(title, company, raw_loc)
         if stoplists.is_in_reject_list(dh):
             dropped_user_reject += 1
@@ -2027,34 +1760,16 @@ async def ingest_jobs(
     duplicate_external_ids: list[str] = []
     duplicate_hashes: dict[str, str] = {}
     for job in raw_jobs:
-        # Source-agnostic id lookup: non-LinkedIn adapters emit
-        # ``external_id`` directly; LinkedIn raw payloads carry the
-        # encoded ``entityUrn``.
-        eid = job.get("external_id") or job.get("entityUrn", "").split(":")[-1] or ""
+        eid = job.get("external_id") or ""
         if not eid:
             continue
         if eid in existing_ids_in_db:
             duplicate_external_ids.append(eid)
-            # Try flat canonical keys first (all non-LinkedIn adapters),
-            # then fall back to LinkedIn's nested company-resolution path.
-            company = (
-                job.get("company_title")
-                or job.get("companyName")
-                or job.get("company")
-                or (
-                    job.get("companyDetails", {})
-                    .get(
-                        "com.linkedin.voyager.deco.jobs.web.shared.WebCompactJobPostingCompany",
-                        {},
-                    )
-                    .get("companyResolutionResult", {})
-                    .get("name")
-                )
-            )
+            company = job.get("company_title") or job.get("company")
             duplicate_hashes[eid] = generate_job_id(
                 job.get("role_title") or job.get("title"),
                 company,
-                job.get("role_location") or job.get("formattedLocation"),
+                job.get("role_location") or job.get("location"),
             )
     if duplicate_external_ids:
         try:
@@ -2199,7 +1914,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Ingest jobs from various sources")
     parser.add_argument("query", help="Search query")
     parser.add_argument("location", nargs="?", help="Location filter")
-    parser.add_argument("source", nargs="?", default="linkedin", help="Source name")
+    parser.add_argument(
+        "source",
+        nargs="?",
+        default=None,
+        help="Registered source name (required, e.g. greenhouse)",
+    )
     parser.add_argument(
         "limit", nargs="?", type=int, default=25, help="Maximum results"
     )

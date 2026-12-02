@@ -42,7 +42,7 @@
     "plan_label": "Тариф",
     "email_label": "Email",
     "sign_out": "Выйти",
-    "support_footer": "Нужна помощь? Напиши на support@hireex.ai."
+    "support_footer": "Нужна помощь? Напиши на {email}."
   },
   "preferences": {
     "page": {

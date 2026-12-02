@@ -6,7 +6,7 @@ Scans every ``deploy/vps/gotrue/templates/<locale>/*.html`` and asserts:
 - HE templates also carry ``dir="rtl"`` on the root element.
 - The body copy is non-English by script (HE: Hebrew range, RU: Cyrillic).
 - Magic-link templates preserve the MT-371 ``/auth/callback`` bypass URL so
-  the link points at the canonical web origin, not ``api.hireex.ai/auth``.
+  the link points at the canonical web origin, not ``api.example.com/auth``.
 """
 
 from __future__ import annotations
@@ -101,7 +101,7 @@ def test_magic_link_preserves_mt371_callback(locale: str) -> None:
     """MT-371: HREF must use ``{{ .SiteURL }}/auth/callback?token=..``.
 
     Defaulting to ``{{ .ConfirmationURL }}`` makes GoTrue route the link at
-    ``api.hireex.ai/auth/v1/verify``; the magic-link UX breaks because the
+    ``api.example.com/auth/v1/verify``; the magic-link UX breaks because the
     cookie is set on the wrong origin.
     """
     path = TEMPLATE_ROOT / locale / "magic_link.html"

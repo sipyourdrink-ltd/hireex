@@ -44,6 +44,7 @@ from core.billing.processors.registry import (
     PaymentProcessorNotFound,
     get_by_slug,
 )
+from core.billing.provider import billing_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -77,8 +78,15 @@ async def webhook(
     Returns:
         200 with empty body on a successful dispatch, 204 when the
         adapter chose to ignore the event type, 401 on signature
-        failure, 404 on unknown processor.
+        failure, 404 on unknown processor or when billing is disabled
+        (``HIREEX_BILLING__PROVIDER=none``).
     """
+    if not billing_enabled():
+        # Billing off: reject before touching the DB or the body.
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            "billing_disabled",
+        )
     try:
         adapter = await get_by_slug(session, processor_slug)
     except PaymentProcessorNotFound as exc:

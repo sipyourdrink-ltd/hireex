@@ -13,13 +13,8 @@ import type { SignalDTO } from "@/lib/agent/types";
 
 const CHANNEL_OPTIONS = [
   { value: "", label: "All" },
-  { value: "google", label: "google" },
-  { value: "linkedin", label: "linkedin" },
-  { value: "duckduckgo", label: "duckduckgo" },
-  { value: "hn", label: "hn" },
-  { value: "twitter", label: "twitter" },
-  { value: "greenhouse", label: "greenhouse" },
-  { value: "lever", label: "lever" },
+  { value: "funding_rss", label: "funding_rss" },
+  { value: "hn_who_hiring", label: "hn_who_hiring" },
 ] as const;
 
 function isoFromDateInput(value: string): string | null {

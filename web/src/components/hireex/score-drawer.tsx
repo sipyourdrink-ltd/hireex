@@ -70,7 +70,6 @@ import {
 import { TierRing, tierForScore, type TierKey } from "./tier-ring";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useEntitlement } from "@/lib/entitlements";
-import { track } from "@/lib/analytics";
 import { NerdPackChip } from "@/components/upsell/nerd-pack-chip";
 
 /** MT-318 — Optional structured CV ↔ JD evidence emitted by the
@@ -726,22 +725,12 @@ function ActionBar({
   onApplyOnSite?: (rowId: string) => void;
 }): React.ReactElement {
   const overflow = dealbreaker ? REJECTED_OVERFLOW : OVERFLOW_ACTIONS;
-  const score = Math.round(row.score);
-  const tier = tierForScore(score);
 
   const handleApplyOnSite = () => {
-    track({
-      name: "apply_click",
-      props: { source: "drawer", jobId: Number(row.id), score, tier },
-    });
     onApplyOnSite?.(row.id);
   };
 
   const handleMarkApplied = () => {
-    track({
-      name: "apply_click",
-      props: { source: "drawer", jobId: Number(row.id), score, tier },
-    });
     onAction("applied", row.id);
   };
 
