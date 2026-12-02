@@ -21,22 +21,12 @@ import argparse
 import asyncio
 import logging
 import sys
-from typing import Any
 
-# excluded-pending-rewrite: the maintenance scheduler (job specs and the
-# advisory-lock wrapper) is removed. These stubs keep the module
-# importable; the CLI fails until a rewrite provides them again.
-JobSpec = Any
-
-
-def _job_specs() -> tuple[Any, ...]:
-    """Stub for the removed scheduler job list (excluded-pending-rewrite)."""
-    raise NotImplementedError("excluded-pending-rewrite: maintenance scheduler removed")
-
-
-async def with_advisory_lock(*_args: Any, **_kwargs: Any) -> Any:
-    """Stub for the removed advisory-lock wrapper (excluded-pending-rewrite)."""
-    raise NotImplementedError("excluded-pending-rewrite: maintenance scheduler removed")
+from core.maintenance.scheduler import (
+    JobSpec,
+    job_specs as _job_specs,
+    with_advisory_lock,
+)
 
 
 log = logging.getLogger("core.maintenance.run")

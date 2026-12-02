@@ -36,10 +36,8 @@ Two endpoints power the user-visible pipeline-health pill on ``/today``:
   Plus 5/day, Pro unlimited. Over-cap returns 429 with
   ``Retry-After`` set to seconds-until-UTC-midnight.
 
-excluded-pending-rewrite: the job runner that executed the
-``agent.run_user_tick`` job is removed, so the route answers 503
-before it touches the daily quota until a rewrite restores an
-enqueue path.
+When ``_DISPATCH_AVAILABLE`` is False the route answers 503 before
+it touches the daily quota.
 """
 
 from __future__ import annotations
@@ -59,26 +57,23 @@ from api.dependencies import DBDep
 from api.deps.auth import forbid_llm_during_impersonation, get_current_user
 from core.cache.redis_helper import cache as _redis_cache
 from core.db.models import User
+from core.discovery.dispatch import (
+    DispatchError,
+    dispatch as _default_dispatch,
+    dispatch_async,
+)
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/triage", tags=["triage"])
 
+# Public symbol kept for compatibility with monkeypatch-based tests.
+dispatch = _default_dispatch
 
-# excluded-pending-rewrite: the run dispatcher is removed. These stubs
-# keep the refresh handler importable; while ``_DISPATCH_AVAILABLE`` is
-# False every refresh answers 503 before the quota is consumed, until a
-# rewrite provides a new enqueue path.
-_DISPATCH_AVAILABLE: bool = False
-
-
-class DispatchError(NotImplementedError):
-    """Raised by the stub dispatcher below."""
-
-
-def dispatch(*_args: Any, **_kwargs: Any) -> str:
-    """Stub for the removed run dispatcher (excluded-pending-rewrite)."""
-    raise DispatchError("excluded-pending-rewrite: run dispatcher removed")
+# Kill switch kept from the stub era: while False, every refresh answers
+# 503 before the daily quota is consumed. The discovery dispatcher above
+# provides the enqueue path, so it is on by default.
+_DISPATCH_AVAILABLE: bool = True
 
 
 # Health-rule thresholds (frozen by ticket §Acceptance §1).
@@ -410,9 +405,9 @@ async def refresh(
     returns 429 with ``Retry-After`` (seconds until UTC midnight)
     so the pill can show a "try again tomorrow" hint.
 
-    excluded-pending-rewrite: while no dispatcher is available the
-    route returns 503 before the quota check, so a refresh that
-    cannot run does not spend the caller's daily budget.
+    While ``_DISPATCH_AVAILABLE`` is False the route returns 503
+    before the quota check, so a refresh that cannot run does not
+    spend the caller's daily budget.
     """
     if not _DISPATCH_AVAILABLE:
         logger.error(
@@ -444,12 +439,19 @@ async def refresh(
         )
 
     try:
-        run_id = await asyncio.to_thread(
-            dispatch,
-            _REFRESH_JOB_NAME,
-            user.id,
-            None,
-        )
+        if dispatch is _default_dispatch:
+            run_id = await dispatch_async(
+                _REFRESH_JOB_NAME,
+                user.id,
+                None,
+            )
+        else:
+            run_id = await asyncio.to_thread(
+                dispatch,
+                _REFRESH_JOB_NAME,
+                user.id,
+                None,
+            )
     except DispatchError as exc:
         logger.exception(
             "triage.refresh_enqueue_failed user=%s",
