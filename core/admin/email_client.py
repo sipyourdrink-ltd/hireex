@@ -60,8 +60,7 @@ _ADMIN_GOTRUE_DEFAULT_COOLDOWN_S: int = 60
 # in ``api.routes.auth`` — the GoTrue ``x-hireex-locale`` header is
 # ASCII-only (httpx encodes header values as ASCII), so a locale we have
 # not whitelisted falls back to the documented default. New locales
-# require a paired ``web/messages/<locale>/`` + ``web/email-templates/``
-# entry.
+# require a paired ``core/i18n/catalogs/<locale>/email.json`` entry.
 _ADMIN_GOTRUE_SAFE_LOCALES: frozenset[str] = frozenset({"en", "he", "ru"})
 
 
