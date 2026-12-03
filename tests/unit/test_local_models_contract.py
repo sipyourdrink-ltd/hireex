@@ -7,6 +7,7 @@ Offline: the settings store is an in-memory dict and Ollama is an
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable, Iterator
+import json
 from typing import Any
 from uuid import uuid4
 
@@ -54,8 +55,11 @@ def ollama(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[str]]:
                 return httpx.Response(200, json=MODELS_BODY)
             if chat_status != 200:
                 return httpx.Response(chat_status, json={"error": "model not found"})
+            # Ollama's native chat answer (local calls use /api/chat).
+            assert request.url.path == "/api/chat"
+            assert json.loads(request.content)["options"]["num_ctx"] == 8192
             return httpx.Response(
-                200, json={"choices": [{"message": {"content": "OK"}}]}
+                200, json={"message": {"role": "assistant", "content": "OK"}}
             )
 
         monkeypatch.setattr(
@@ -189,7 +193,7 @@ async def test_test_ok_with_saved_values(
         "message": "llama3.2 answered.",
         "models": ["llama3.2:latest", "qwen2.5:7b"],
     }
-    assert seen == [f"GET {BASE}/v1/models", f"POST {BASE}/v1/chat/completions"]
+    assert seen == [f"GET {BASE}/v1/models", f"POST {BASE}/api/chat"]
 
 
 @pytest.mark.asyncio

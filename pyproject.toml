@@ -98,7 +98,13 @@ dependencies = [
     # falls through to the next tier — saves ~5-15 s/call when tier 1
     # returns a near-valid body wrapped in extra noise.
     "json-repair>=0.30",
+    # Local setup server for coding agents (core/agent_setup). The official
+    # MCP Python SDK, MIT licence; its new dependencies are MIT or BSD-3.
+    "mcp>=2.3,<3",
 ]
+
+[project.scripts]
+hireex-mcp = "core.agent_setup.server:main"
 
 [project.urls]
 Repository = "https://github.com/sipyourdrink-ltd/hireex-oss"

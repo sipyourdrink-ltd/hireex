@@ -125,6 +125,8 @@ _LOCAL_ROW = {
 def _recording_client(seen: list[str]) -> httpx.AsyncClient:
     def _handler(request: httpx.Request) -> httpx.Response:
         seen.append(str(request.url))
+        if request.url.path == "/api/chat":  # Ollama's native chat (local calls)
+            return httpx.Response(200, json={"message": {"role": "assistant", "content": "OK"}})
         return httpx.Response(200, json={"choices": [{"message": {"content": "OK"}}]})
 
     return httpx.AsyncClient(transport=httpx.MockTransport(_handler))

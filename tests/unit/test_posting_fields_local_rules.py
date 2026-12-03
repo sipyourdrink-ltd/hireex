@@ -35,17 +35,15 @@ OPERATOR = "http://localhost:11434"
 REQUEST = ModelCallRequest(
     model="m", system_prompt="Extract.", posting_text="A posting."
 )
+# Ollama's native chat answer (local calls use /api/chat with num_ctx).
+CHAT = "/api/chat"
 ANSWER = {
-    "choices": [
-        {
-            "message": {
-                "content": json.dumps(
-                    {"fields": {"role_title": "Engineer"}, "evidence": {}}
-                )
-            }
-        }
-    ],
-    "usage": {"total_tokens": 3},
+    "message": {
+        "role": "assistant",
+        "content": json.dumps({"fields": {"role_title": "Engineer"}, "evidence": {}}),
+    },
+    "prompt_eval_count": 2,
+    "eval_count": 1,
 }
 
 
@@ -117,11 +115,12 @@ async def test_multi_user_call_goes_to_the_operator_address(
         mode="local", base_url="http://10.1.2.3:6379", model="m"
     )
     with respx.mock(assert_all_mocked=True) as router:
-        ok = router.post(f"{OPERATOR}/v1/chat/completions").mock(
+        ok = router.post(f"{OPERATOR}{CHAT}").mock(
             return_value=httpx.Response(200, json=ANSWER)
         )
         response = await invoke_user_model(forged, REQUEST)
     assert ok.call_count == 1
+    assert json.loads(ok.calls[0].request.content)["options"]["num_ctx"] == 8192
     assert response.fields == {"role_title": "Engineer"}
 
 
@@ -220,7 +219,7 @@ async def test_redirects_are_not_followed(monkeypatch: pytest.MonkeyPatch) -> No
     _mode(monkeypatch, single_user=False)
     selection = adapt_stored_llm_settings({"backend": "ollama", "llm_local_model": "m"})
     with respx.mock(assert_all_mocked=True, assert_all_called=False) as router:
-        router.post(f"{OPERATOR}/v1/chat/completions").mock(
+        router.post(f"{OPERATOR}{CHAT}").mock(
             return_value=httpx.Response(
                 307, headers={"location": "http://169.254.169.254/x"}
             )

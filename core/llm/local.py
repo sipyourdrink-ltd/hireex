@@ -59,6 +59,10 @@ BACKEND_FOR_MODE: Final[dict[str, str]] = {
 
 DEFAULT_LOCAL_BASE_URL: Final = "http://localhost:11434"
 LOCAL_BASE_URL_ENV: Final = "HIREEX_LOCAL_LLM_BASE_URL"
+LOCAL_NUM_CTX_ENV: Final = "HIREEX_LOCAL_LLM_NUM_CTX"
+DEFAULT_LOCAL_NUM_CTX: Final = 8192
+NUM_CTX_MIN: Final = 2048
+NUM_CTX_MAX: Final = 131072
 
 # Short budget: a local server answers fast or is not running.
 PROBE_TIMEOUT: Final = httpx.Timeout(5.0, connect=2.0)
@@ -101,6 +105,89 @@ def normalize_base_url(raw: str | None) -> str:
         path = path[: -len("/v1")]
     netloc = parts.netloc
     return f"{parts.scheme}://{netloc}{path}"
+
+
+def local_num_ctx() -> int:
+    """Context window (tokens) sent with every local model call.
+
+    ``HIREEX_LOCAL_LLM_NUM_CTX`` (default 8192), kept within 2048-131072.
+    Ollama's own default (2048 or 4096 tokens, by version) is shorter than a
+    scoring prompt; its OpenAI-compatible endpoint cannot change it per
+    request, so local calls use the native ``/api/chat`` with
+    ``options.num_ctx``.
+    """
+    raw = (os.environ.get(LOCAL_NUM_CTX_ENV) or "").strip()
+    try:
+        value = int(raw) if raw else DEFAULT_LOCAL_NUM_CTX
+    except ValueError:
+        value = DEFAULT_LOCAL_NUM_CTX
+    return max(NUM_CTX_MIN, min(NUM_CTX_MAX, value))
+
+
+def ollama_chat_url(base_url: str) -> str:
+    """Ollama's native chat endpoint for ``base_url``."""
+    return normalize_base_url(base_url) + "/api/chat"
+
+
+def ollama_chat_body(
+    model: str,
+    messages: list[dict[str, Any]],
+    *,
+    json_mode: bool = False,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+) -> dict[str, Any]:
+    """Request body for ``/api/chat``: no streaming, ``num_ctx`` always set."""
+    options: dict[str, Any] = {"num_ctx": local_num_ctx()}
+    if temperature is not None:
+        options["temperature"] = temperature
+    if max_tokens is not None:
+        options["num_predict"] = max_tokens
+    body: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "stream": False,
+        "options": options,
+    }
+    if json_mode:
+        body["format"] = "json"
+    return body
+
+
+def openai_shape(body: Any) -> Any:
+    """Turn an ``/api/chat`` answer into the chat-completions shape callers parse.
+
+    ``message.content`` becomes ``choices[0].message.content``, the token
+    counts become ``usage``, and an ``error`` string becomes an ``error``
+    object.
+    """
+    if not isinstance(body, dict):
+        return body
+    if body.get("error") is not None:
+        return {"error": {"message": str(body["error"])}}
+    message = body.get("message")
+    if not isinstance(message, dict):
+        return {"model": body.get("model"), "choices": []}
+    prompt_tokens = int(body.get("prompt_eval_count") or 0)
+    completion_tokens = int(body.get("eval_count") or 0)
+    return {
+        "model": body.get("model"),
+        "choices": [
+            {
+                "index": 0,
+                "message": {
+                    "role": message.get("role") or "assistant",
+                    "content": message.get("content") or "",
+                },
+                "finish_reason": body.get("done_reason"),
+            }
+        ],
+        "usage": {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+        },
+    }
 
 
 def openai_base(raw: str | None) -> str:
@@ -255,17 +342,16 @@ async def check_local_model(
     """
     refuse_llm_during_impersonation()
     try:
-        url = await ensure_safe_target(base_url) + "/v1/chat/completions"
+        url = ollama_chat_url(await ensure_safe_target(base_url))
     except LocalModelError as exc:
         return False, str(exc)
     if not (model or "").strip():
         return False, "Choose a model first."
-    payload = {
-        "model": model.strip(),
-        "messages": [{"role": "user", "content": "Reply with the single word OK."}],
-        "max_tokens": 8,
-        "stream": False,
-    }
+    payload = ollama_chat_body(
+        model.strip(),
+        [{"role": "user", "content": "Reply with the single word OK."}],
+        max_tokens=8,
+    )
     owned = client is None
     http = client or _client(TEST_TIMEOUT)
     try:
@@ -283,7 +369,7 @@ async def check_local_model(
     if resp.status_code != 200:
         return False, f"{model} failed: HTTP {resp.status_code}."
     try:
-        choices = resp.json().get("choices") or []
+        choices = openai_shape(resp.json()).get("choices") or []
     except (ValueError, AttributeError):
         choices = []
     if not choices:
@@ -295,7 +381,9 @@ __all__ = [
     "BACKEND_FOR_MODE",
     "BLOCKED_NETWORKS",
     "DEFAULT_LOCAL_BASE_URL",
+    "DEFAULT_LOCAL_NUM_CTX",
     "LOCAL_BASE_URL_ENV",
+    "LOCAL_NUM_CTX_ENV",
     "MODE_LOCAL",
     "MODE_NONE",
     "MODE_OWN_KEY",
@@ -310,7 +398,11 @@ __all__ = [
     "is_blocked_address",
     "list_local_models",
     "llm_mode",
+    "local_num_ctx",
     "normalize_base_url",
+    "ollama_chat_body",
+    "ollama_chat_url",
     "openai_base",
+    "openai_shape",
     "users_set_base_url",
 ]

@@ -94,6 +94,15 @@ host (this needs `--add-host=host.docker.internal:host-gateway`, or the
 `extra_hosts` entry in `compose.lite.yml`). Ollama must listen on an address
 the container can reach (for example `OLLAMA_HOST=0.0.0.0`).
 
+Local model calls use Ollama's native chat endpoint (`<base_url>/api/chat`)
+and send a context window with every request (`options.num_ctx`, 8192 tokens;
+set `HIREEX_LOCAL_LLM_NUM_CTX` to change it, 2048 to 131072). A scoring
+prompt is longer than Ollama's default window (2048 tokens on the version
+tested), and Ollama's OpenAI-compatible endpoint cannot change the window per
+request, so any model you pick in settings works without extra setup. The
+model list still comes from `<base_url>/v1/models`. The tested models are
+listed in [model tiers](model-tiers.md).
+
 API (paths relative to `/api` in lite mode, see above):
 
 ```

@@ -4,7 +4,10 @@ Direct ``httpx`` client against an OpenAI-compatible
 ``/chat/completions`` endpoint: OpenRouter on the user's own key, or the
 user's own Ollama server when their LLM mode is ``local`` (see
 :mod:`core.llm.local`). In local mode every call — every tier, every
-override — goes to the local server with no key. One retry layer (tenacity); provider
+override — goes to the local server with no key, on Ollama's native
+``/api/chat`` with ``options.num_ctx`` set (the OpenAI-compatible endpoint
+cannot set the context window; :func:`core.llm.local.local_num_ctx`); the
+answer is mapped back to the chat-completions shape. One retry layer (tenacity); provider
 fallback is handled by OpenRouter itself. Model-level fallback
 (default -> secondary) kicks in on 5xx, transport errors, or pydantic
 validation failures.
@@ -48,6 +51,9 @@ from core.llm.local import (
     effective_base_url,
     ensure_safe_target,
     llm_mode,
+    ollama_chat_body,
+    ollama_chat_url,
+    openai_shape,
 )
 from core.settings_store import load_user_settings
 
@@ -79,6 +85,7 @@ _last_call_meta_var: contextvars.ContextVar[_LastCallMeta] = contextvars.Context
     "openrouter_last_call_meta",
     default=(None, None, None),
 )
+
 
 class OpenRouterPayloadError(Exception):
     """HTTP-200 but the body is malformed or carries an ``error`` field.
@@ -536,6 +543,38 @@ class OpenRouterBackend:
             raise UserApiKeyMissingError(self._user_id)
         return next_bearer
 
+    def _chat_request(
+        self,
+        model: str,
+        prompt: str,
+        *,
+        json_mode: bool,
+        temperature: float,
+        max_tokens: int | None = None,
+    ) -> tuple[str, dict[str, Any]]:
+        """URL and body of one chat call.
+
+        Local mode: Ollama's native ``/api/chat`` with ``options.num_ctx``
+        (and ``format: json`` for structured answers). Otherwise the
+        OpenAI-compatible ``/chat/completions`` body, unchanged.
+        """
+        messages = [{"role": "user", "content": prompt}]
+        if self._local:
+            return ollama_chat_url(self._local_root), ollama_chat_body(
+                model,
+                messages,
+                json_mode=json_mode,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+        body: dict[str, Any] = {"model": model, "messages": messages}
+        if json_mode:
+            body["response_format"] = {"type": "json_object"}
+        body["temperature"] = temperature
+        if max_tokens is not None:
+            body["max_tokens"] = max_tokens
+        return f"{self._base}/chat/completions", body
+
     async def _auth_header(self) -> dict[str, str]:
         """Return the per-call ``Authorization`` header dict.
 
@@ -716,18 +755,20 @@ class OpenRouterBackend:
                 # MT-898: refresh-on-call so a revoked / rotated BYOK key
                 # propagates within ``_BYOK_BEARER_TTL_S`` instead of the
                 # flow lifetime.
+                url, payload = self._chat_request(
+                    model,
+                    prompt,
+                    json_mode=False,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                )
                 r = await self._client.post(
-                    f"{self._base}/chat/completions",
+                    url,
                     headers=await self._auth_header(),
-                    json={
-                        "model": model,
-                        "messages": [{"role": "user", "content": prompt}],
-                        "temperature": temperature,
-                        "max_tokens": max_tokens,
-                    },
+                    json=payload,
                 )
                 r.raise_for_status()
-                body = r.json()
+                body = openai_shape(r.json()) if self._local else r.json()
                 if isinstance(body, dict) and body.get("error") is not None:
                     err = body["error"]
                     msg = (
@@ -877,18 +918,16 @@ class OpenRouterBackend:
                 # MT-898: refresh-on-call so a revoked / rotated BYOK key
                 # propagates within ``_BYOK_BEARER_TTL_S`` instead of the
                 # flow lifetime.
+                url, payload = self._chat_request(
+                    model, prompt, json_mode=True, temperature=0.1
+                )
                 r = await self._client.post(
-                    f"{self._base}/chat/completions",
+                    url,
                     headers=await self._auth_header(),
-                    json={
-                        "model": model,
-                        "messages": [{"role": "user", "content": prompt}],
-                        "response_format": {"type": "json_object"},
-                        "temperature": 0.1,
-                    },
+                    json=payload,
                 )
                 r.raise_for_status()
-                body = r.json()
+                body = openai_shape(r.json()) if self._local else r.json()
                 # OpenRouter sometimes returns HTTP 200 carrying an
                 # ``error`` object (rate-limit, upstream provider outage,
                 # empty completion) instead of the expected

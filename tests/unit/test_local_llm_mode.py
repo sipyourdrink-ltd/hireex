@@ -35,6 +35,17 @@ def _chat_ok(content: str) -> dict[str, Any]:
     }
 
 
+def _ollama_ok(content: str) -> dict[str, Any]:
+    """Ollama's native ``/api/chat`` answer."""
+    return {
+        "model": "llama3.2",
+        "message": {"role": "assistant", "content": content},
+        "done": True,
+        "prompt_eval_count": 1,
+        "eval_count": 1,
+    }
+
+
 class _Recorder:
     """MockTransport handler that records every request."""
 
@@ -44,6 +55,8 @@ class _Recorder:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
+        if request.url.path == "/api/chat":
+            return httpx.Response(200, json=_ollama_ok(self.content))
         return httpx.Response(200, json=_chat_ok(self.content))
 
 
@@ -111,8 +124,11 @@ async def test_local_mode_calls_only_the_local_server(
 
     assert rec.requests, "no request was made"
     for req in rec.requests:
-        assert str(req.url) == "http://localhost:11434/v1/chat/completions"
-        assert json.loads(req.content)["model"] == "llama3.2"
+        assert str(req.url) == "http://localhost:11434/api/chat"
+        body = json.loads(req.content)
+        assert body["model"] == "llama3.2"
+        assert body["options"]["num_ctx"] == 8192
+        assert body["stream"] is False
         assert "authorization" not in {k.lower() for k in req.headers}
     await backend.aclose()
 
@@ -243,8 +259,11 @@ async def test_list_local_models_does_not_follow_redirects() -> None:
 @pytest.mark.asyncio
 async def test_check_local_model_ok_and_failure() -> None:
     def ok(request: httpx.Request) -> httpx.Response:
-        assert json.loads(request.content)["model"] == "llama3.2"
-        return httpx.Response(200, json=_chat_ok("OK"))
+        assert request.url.path == "/api/chat"
+        body = json.loads(request.content)
+        assert body["model"] == "llama3.2"
+        assert body["options"] == {"num_ctx": 8192, "num_predict": 8}
+        return httpx.Response(200, json=_ollama_ok("OK"))
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(ok)) as client:
         assert await local.check_local_model(

@@ -619,12 +619,13 @@ async def test_lite_discovery_and_score_cycle_uses_only_the_local_model(
             route.mock(return_value=httpx.Response(599))
         boards = _board_routes(router)
         content = json.dumps(_JOB_SCORE)
-        ollama = router.post(f"{_OLLAMA}/v1/chat/completions").mock(
+        ollama = router.post(f"{_OLLAMA}/api/chat").mock(
             return_value=httpx.Response(
                 200,
                 json={
-                    "choices": [{"message": {"role": "assistant", "content": content}}],
-                    "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                    "message": {"role": "assistant", "content": content},
+                    "prompt_eval_count": 1,
+                    "eval_count": 1,
                 },
             )
         )
@@ -668,5 +669,7 @@ async def test_lite_discovery_and_score_cycle_uses_only_the_local_model(
     assert not hosts & (provider_hosts - {"host.docker.internal", "localhost"})
     for call in ollama.calls:
         assert "authorization" not in {k.lower() for k in call.request.headers}
+        # Every scoring call carries the context window.
+        assert json.loads(call.request.content)["options"]["num_ctx"] == 8192
     assert [route.call_count for route in boards] == [1, 1, 1, 1]
     assert no_outbound_sockets == []

@@ -33,6 +33,9 @@ from core.llm.local import (
     default_local_base_url,
     effective_base_url,
     ensure_safe_target,
+    ollama_chat_body,
+    ollama_chat_url,
+    openai_shape,
     users_set_base_url,
 )
 from core.settings_store import load_user_settings
@@ -326,17 +329,23 @@ async def invoke_user_model(
     if selection.mode == "own_key" and selection.api_key:
         headers["Authorization"] = f"Bearer {selection.api_key}"
 
-    endpoint = f"{safe_base}/v1/chat/completions" if local else f"{safe_base}/chat/completions"
-
-    payload = {
-        "model": request.model,
-        "temperature": 0,
-        "response_format": {"type": "json_object"},
-        "messages": [
-            {"role": "system", "content": request.system_prompt},
-            {"role": "user", "content": request.posting_text},
-        ],
-    }
+    messages = [
+        {"role": "system", "content": request.system_prompt},
+        {"role": "user", "content": request.posting_text},
+    ]
+    if local:
+        # Ollama's native endpoint: the only one that takes a per-request
+        # context window (``options.num_ctx``, see core.llm.local).
+        endpoint = ollama_chat_url(safe_base)
+        payload = ollama_chat_body(request.model, messages, json_mode=True, temperature=0)
+    else:
+        endpoint = f"{safe_base}/chat/completions"
+        payload = {
+            "model": request.model,
+            "temperature": 0,
+            "response_format": {"type": "json_object"},
+            "messages": messages,
+        }
 
     # No redirects; a local server is reached directly (no proxy from the
     # environment), with a short connect timeout.
@@ -347,7 +356,7 @@ async def invoke_user_model(
     ) as client:
         resp = await client.post(endpoint, headers=headers, json=payload)
         resp.raise_for_status()
-        data = resp.json()
+        data = openai_shape(resp.json()) if local else resp.json()
 
     content = (
         data.get("choices", [{}])[0]
