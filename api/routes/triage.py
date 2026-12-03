@@ -54,13 +54,23 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.dependencies import DBDep
-from api.deps.auth import forbid_llm_during_impersonation, get_current_user
+from api.deps import auth as _auth_deps
+from api.deps.auth import get_current_user
+from api.routes.posting_fields import (
+    forbid_llm_during_impersonation as _fallback_forbid_llm,
+)
 from core.cache.redis_helper import cache as _redis_cache
 from core.db.models import User
 from core.discovery.dispatch import (
-    DispatchError,
+    DiscoveryQueueError,
     dispatch as _default_dispatch,
     dispatch_async,
+)
+
+forbid_llm_during_impersonation = getattr(
+    _auth_deps,
+    "forbid_llm_during_impersonation",
+    _fallback_forbid_llm,
 )
 
 logger = logging.getLogger(__name__)
@@ -457,7 +467,7 @@ async def refresh(
                 user.id,
                 None,
             )
-    except DispatchError as exc:
+    except DiscoveryQueueError as exc:
         logger.exception(
             "triage.refresh_enqueue_failed user=%s",
             user.id,

@@ -32,7 +32,7 @@ from api.deps.auth import get_current_user
 from api.main import app
 from core.db.models import User
 from core.db.rls import set_session_user
-from core.discovery.dispatch import DispatchError, dispatch_async
+from core.discovery.dispatch import DiscoveryQueueError, dispatch_async
 from tests._db_guard import resolve_test_dsn
 from tests.integration.test_alembic_baseline import _admin_execute, _alembic
 
@@ -127,7 +127,7 @@ async def test_tables_force_rls_for_the_probe_role(
     )
     assert rows == [(True,)]
     async with _role_sessions(forced_rls_env["role_url"]) as maker, maker() as session:
-        with pytest.raises(DispatchError, match="row-level security"):
+        with pytest.raises(DiscoveryQueueError, match="row-level security"):
             await dispatch_async(
                 "agent_tick",
                 forced_rls_env["user_id"],
