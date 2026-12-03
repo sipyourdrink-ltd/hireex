@@ -398,6 +398,7 @@ async def _consume_refresh_quota(
 )
 async def refresh(
     user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, DBDep],
 ) -> RefreshAccepted:
     """Enqueue an immediate per-user ingest tick (rate-limited).
 
@@ -440,10 +441,14 @@ async def refresh(
 
     try:
         if dispatch is _default_dispatch:
+            # The request session carries the caller's RLS context
+            # (stamped by ``get_current_user``); the discovery tables
+            # force RLS, so the attempt is written through it.
             run_id = await dispatch_async(
                 _REFRESH_JOB_NAME,
                 user.id,
                 None,
+                session=session,
             )
         else:
             run_id = await asyncio.to_thread(

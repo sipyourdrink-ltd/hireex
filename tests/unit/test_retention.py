@@ -59,7 +59,7 @@ async def session() -> AsyncIterator[AsyncSession]:
             ),
         )
         # MT-622: prod schema uses ``received_at`` (per migration
-        # ``2026_04_25_0008_billing_substrate``). Test fixture must
+        # ``2026_12_02_0001_baseline``). Test fixture must
         # mirror that column name so a regression in retention.py
         # (e.g. typo'ing it back to ``created_at``) is caught here.
         await conn.execute(

@@ -4,9 +4,9 @@ Covers:
 
 * :func:`is_ultra_admin_email` — case + whitespace insensitive,
   empty-email tolerance.
-* The ``pending_invitations`` partial-unique constraint signature is
-  asserted against the migration body (full DB integration is gated
-  on testcontainers — covered by the migration smoke test).
+* The ``pending_invitations`` partial-unique index and the admin-console
+  columns and seed are asserted against the baseline migration body
+  (``tests/integration/test_alembic_baseline.py`` runs it on a database).
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ def test_ultra_admin_matcher_is_case_insensitive(
 
 
 # ----------------------------------------------------------------------------
-# Pending-invitations partial-unique constraint (migration shape test)
+# Pending-invitations partial-unique constraint (baseline migration shape)
 # ----------------------------------------------------------------------------
 
 
@@ -57,7 +57,7 @@ _MIGRATION_PATH = (
     / "db"
     / "migrations"
     / "versions"
-    / "2026_04_25_0011_admin_console_pending_invites.py"
+    / "2026_12_02_0001_baseline.py"
 )
 
 
@@ -67,58 +67,37 @@ def migration_text() -> str:
 
 
 def test_partial_unique_blocks_two_pending_rows(migration_text: str) -> None:
-    """The migration declares the partial-unique index that blocks dupes."""
-    assert "uq_pending_invitations_email_open" in migration_text
-    assert "WHERE status = 'pending'" in migration_text
-    # And the table itself exists with the right primary key.
-    assert "CREATE TABLE IF NOT EXISTS pending_invitations" in migration_text
-
-
-def test_migration_revision_chain_is_correct(migration_text: str) -> None:
-    """Pre-genesis chain — 0011 follows 0010 (MT-16)."""
-    assert 'revision = "2026_04_25_0011"' in migration_text
-    assert 'down_revision = "2026_04_25_0010"' in migration_text
+    """The baseline declares the partial-unique index that blocks dupes."""
+    assert "CREATE TABLE public.pending_invitations (" in migration_text
+    assert (
+        "CREATE UNIQUE INDEX uq_pending_invitations_email_open "
+        "ON public.pending_invitations USING btree (email) "
+        "WHERE (status = 'pending'::text);"
+    ) in migration_text
 
 
 def test_migration_seeds_no_admin_users(migration_text: str) -> None:
     """No admin account is seeded: admins come only from the env allow-list."""
+    assert "INSERT INTO public.users" not in migration_text
     assert "INSERT INTO users" not in migration_text
-    assert (
-        "@"
-        not in migration_text.split("def upgrade()")[1].split(
-            "def downgrade()",
-        )[0]
-    )
-
-
-def test_migration_no_destructive_ops_in_upgrade(migration_text: str) -> None:
-    """No drop_/delete in upgrade — corpus is sacred."""
-    upgrade_block = migration_text.split("def upgrade()")[1].split(
-        "def downgrade()",
-        maxsplit=1,
+    seeds = migration_text.split("_SEED_ROWS")[1].split(
+        "def _grant_statements", maxsplit=1
     )[0]
-    forbidden = (
-        "op.drop_table",
-        "op.drop_column",
-        "op.drop_index",
-        "DELETE FROM job_listings",
-        "DELETE FROM users",
-        "TRUNCATE",
-    )
-    for needle in forbidden:
-        assert needle not in upgrade_block, (
-            f"Forbidden destructive op in upgrade(): {needle!r}"
-        )
+    assert "@" not in seeds
 
 
 def test_migration_adds_is_ultra_admin_and_deleted_at(migration_text: str) -> None:
-    """The two new ``users`` columns ship with the migration."""
-    assert 'sa.Column(\n            "is_ultra_admin"' in migration_text
-    assert 'sa.Column(\n            "deleted_at"' in migration_text
+    """The admin-console users columns ship with the baseline."""
+    users = migration_text.split("CREATE TABLE public.users (")[1].split(
+        ");", maxsplit=1
+    )[0]
+    assert "is_ultra_admin boolean DEFAULT false NOT NULL" in users
+    assert "deleted_at timestamp with time zone" in users
 
 
 def test_migration_seeds_app_settings_mode_preflight(migration_text: str) -> None:
     """The mode key ships seeded to ``"preflight"`` so a fresh DB is gated."""
-    assert "INSERT INTO app_settings" in migration_text
-    assert "'mode'" in migration_text
-    assert '"preflight"' in migration_text
+    assert (
+        "INSERT INTO public.app_settings (key, value) "
+        """VALUES ('mode', '"preflight"'::jsonb);"""
+    ) in migration_text

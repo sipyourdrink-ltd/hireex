@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.db.engine import get_session
+from core.db.rls import clear_session_user, set_session_user
 from core.discovery.models import TriggerKind
 from core.discovery.service import enqueue_attempt
 
@@ -38,13 +39,23 @@ async def dispatch_async(
             return str(attempt.id)
 
         async with get_session() as db_session:
-            attempt, _created = await enqueue_attempt(
-                db_session,
-                uid,
-                trigger_kind=TriggerKind.TRIAGE_REFRESH,
-            )
-            await db_session.commit()
-            return str(attempt.id)
+            # A fresh runtime session has no RLS context; the discovery
+            # tables force RLS, so stamp the caller before writing and
+            # clear it before the connection returns to the pool.
+            stamp_rls = db_session.get_bind().dialect.name == "postgresql"
+            if stamp_rls:
+                await set_session_user(db_session, uid)
+            try:
+                attempt, _created = await enqueue_attempt(
+                    db_session,
+                    uid,
+                    trigger_kind=TriggerKind.TRIAGE_REFRESH,
+                )
+                await db_session.commit()
+                return str(attempt.id)
+            finally:
+                if stamp_rls:
+                    await clear_session_user(db_session)
     except Exception as exc:
         raise DispatchError(f"Failed to enqueue discovery attempt: {exc}") from exc
 

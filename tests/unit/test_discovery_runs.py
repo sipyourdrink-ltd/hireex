@@ -888,7 +888,7 @@ def test_alembic_migration_chains_from_newest_head() -> None:
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     assert mod.revision == "2026_12_03_0001"
-    assert mod.down_revision == "2026_05_02_0002"
+    assert mod.down_revision == "baseline_0001"
     src = mig_path.read_text(encoding="utf-8")
     assert "idx_discovery_attempts_user_queued" in src
     assert "idx_discovery_attempts_user_phase_queued" in src

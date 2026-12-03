@@ -206,46 +206,16 @@ async def _drop_disposable_db(admin_url: str, db_name: str) -> None:
         await conn.close()
 
 
-async def _install_schema(async_url: str) -> None:
-    """Materialise every ORM-declared table + the pgvector extension.
+def _upgrade_alembic_head(sync_url: str) -> None:
+    """Build the disposable DB's schema with ``alembic upgrade head``.
 
-    The alembic chain is incremental on top of an already-existing
-    ``job_listings`` / ``agent_*`` schema (ticket 210+). For the
-    disposable DB we stand the schema up via
-    :meth:`SQLModel.metadata.create_all`, enable ``pgvector`` (one
-    migration adds an ``embedding VECTOR(384)`` column), then stamp
-    alembic's ``head`` so any subsequent ``alembic upgrade`` becomes a
-    no-op.
-    """
-    from sqlmodel import SQLModel
-
-    # ORM table registration: importing the modules populates
-    # ``SQLModel.metadata`` via the ``table=True`` class decorator.
-    import core.agents.models as _agent_models
-    import core.db.models as _db_models
-
-    # Touch the aliases so ruff/F401 does not strip the side-effect imports.
-    _ = (_agent_models, _db_models)
-
-    engine = create_async_engine(async_url)
-    try:
-        async with engine.begin() as conn:
-            await conn.execute(
-                text("CREATE EXTENSION IF NOT EXISTS vector"),
-            )
-            await conn.run_sync(SQLModel.metadata.create_all)
-    finally:
-        await engine.dispose()
-
-
-def _stamp_alembic_head(sync_url: str) -> None:
-    """Mark the disposable DB as being at alembic ``head``.
+    The migration history is a single baseline that creates the whole
+    schema on an empty database, so the suite runs against the same
+    tables, triggers and policies as a deployment.
 
     Spawns alembic in a subprocess with ``HIREEX_DATABASE__URL`` set to
     the disposable DSN so the pydantic ``get_settings()`` cache in the
-    parent process is never touched. Uses ``stamp`` (not ``upgrade``)
-    because :func:`_install_schema` has already created every table
-    the chain would otherwise produce.
+    parent process is never touched.
     """
     env = os.environ.copy()
     async_url = sync_url
@@ -256,10 +226,12 @@ def _stamp_alembic_head(sync_url: str) -> None:
             1,
         )
     env["HIREEX_DATABASE__URL"] = async_url
+    # env.py prefers the maintenance DSN when one is configured.
+    env.pop("HIREEX_DATABASE__MAINTENANCE_URL", None)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     repo_root = Path(__file__).resolve().parents[2]
     result = subprocess.run(
-        [sys.executable, "-m", "alembic", "stamp", "head"],
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
         cwd=str(repo_root),
         env=env,
         capture_output=True,
@@ -268,7 +240,7 @@ def _stamp_alembic_head(sync_url: str) -> None:
     )
     if result.returncode != 0:
         raise RuntimeError(
-            "alembic stamp head failed for disposable DB "
+            "alembic upgrade head failed for disposable DB "
             f"{sync_url!r}:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}",
         )
 
@@ -296,8 +268,7 @@ def e2e_db_url() -> Iterator[str]:
 
     asyncio.run(_create_disposable_db(admin_url, db_name))
     try:
-        asyncio.run(_install_schema(async_url))
-        _stamp_alembic_head(sync_url)
+        _upgrade_alembic_head(sync_url)
         # Publish for the test engine + any child process that reads
         # ``HIREEX_DATABASE__URL`` (e.g. the api route import chain).
         os.environ[_E2E_URL_ENV] = async_url
