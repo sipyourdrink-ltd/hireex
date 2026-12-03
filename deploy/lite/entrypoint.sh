@@ -4,8 +4,9 @@
 # Lite mode (HIREEX_DATABASE__URL unset): start PostgreSQL (+ pgvector) and,
 # unless REDIS_URL is set, Redis inside the container, both on 127.0.0.1
 # only; keep all state under $HIREEX_DATA_DIR (a named volume); run the
-# migrations; serve the API for one local user with no login. With
-# HIREEX_DATABASE__URL set, no embedded service starts.
+# migrations; serve the API under /api and the bundled web export at / for
+# one local user with no login. With HIREEX_DATABASE__URL set, no embedded
+# service starts and the API keeps its routes at the root.
 #
 # Secrets are generated on first start and stored in the data volume
 # ($HIREEX_DATA_DIR/secrets, mode 600); none ships with the image.
@@ -127,13 +128,23 @@ trap 'stop_redis; stop_postgres' EXIT
     exit 1
 }
 
-as_app uvicorn api.main:app --host 0.0.0.0 --port "$PORT" &
+# Lite mode serves one process on one port: the API under /api and the web
+# export (if the image carries one) at / (api/single.py). With external
+# services the API keeps its routes at the root (api/main.py).
+if [ "${HIREEX_LITE:-0}" = 1 ]; then
+    APP_MODULE=api.single:app
+    READY_PATH=/api/healthz
+else
+    APP_MODULE=api.main:app
+    READY_PATH=/healthz
+fi
+as_app uvicorn "$APP_MODULE" --host 0.0.0.0 --port "$PORT" &
 APP_PID=$!
 STOPPING=0
 trap 'STOPPING=1; kill -TERM "$APP_PID" 2>/dev/null || true' TERM INT
 
 for _ in $(seq 1 120); do
-    if python -c "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:$PORT/healthz', timeout=2).status == 200 else 1)" 2>/dev/null; then
+    if python -c "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:$PORT$READY_PATH', timeout=2).status == 200 else 1)" 2>/dev/null; then
         echo "Open http://localhost:$PORT"
         break
     fi

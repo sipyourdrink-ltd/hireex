@@ -1,5 +1,6 @@
-# HireEx — one image: the API with in-process discovery, plus an embedded
-# PostgreSQL (with pgvector) and Redis for lite mode.
+# HireEx — one image: the API with in-process discovery and the static web
+# UI on one port, plus an embedded PostgreSQL (with pgvector) and Redis for
+# lite mode.
 #
 #   docker build -t hireex .
 #   docker run -d --name hireex -p 127.0.0.1:8080:8080 \
@@ -7,8 +8,9 @@
 #
 # Lite mode (no HIREEX_DATABASE__URL): the entrypoint starts PostgreSQL and
 # Redis inside the container on 127.0.0.1, keeps all state in /data, runs the
-# migrations and serves the API for one local user. With HIREEX_DATABASE__URL
-# (and REDIS_URL) set, the same image runs against external services instead.
+# migrations and serves, for one local user, the web UI at "/" and the API
+# under "/api". With HIREEX_DATABASE__URL (and REDIS_URL) set, the same image
+# runs against external services instead, with the API routes at the root.
 # See docs/lite-mode.md.
 #
 # Nothing in this image carries a key, a default secret or a telemetry
@@ -17,23 +19,43 @@
 # the data volume.
 
 # ---------------------------------------------------------------------------
-# Reserved stage: web UI build.
+# Web UI: a static export served by the same process as the API.
 #
-# web/ builds offline after the package install (checked: the build step
-# below with --network=none succeeds). It stays disabled: next.config sets
-# output "standalone" (a Node server, not a static export), and several page
-# paths (/sources, /profile, /status, /notifications) are also API routes on
-# the same origin. Serving it needs a decision on how the UI reaches the API
-# (prefix or proxy) and Node in the runtime image. The API serves
-# /app/web-dist at "/" when it contains an index.html (api/routes/setup.py).
+# The web app builds as a static export when NEXT_OUTPUT=export is set at
+# build time; the output (web/out) is copied to /app/web-dist. In lite mode
+# the one process serves it at "/" and the API under "/api" (api/single.py),
+# so the image needs no Node at run time.
 #
-#   FROM node:22-bookworm AS web
-#   WORKDIR /web
-#   COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
-#   RUN corepack enable && pnpm install --frozen-lockfile
-#   COPY web/ ./
-#   RUN --network=none pnpm build
+#   docker build -t hireex .                      # with the web UI (default)
+#   docker build --build-arg WITH_WEB=0 -t hireex .   # API only, no Node stage
+#
+# With WITH_WEB=1 the build fails with a clear message when the web build
+# does not produce web/out/index.html (for example while the web app has no
+# static-export switch yet); WITH_WEB=0 skips the web stage entirely and "/"
+# answers a JSON pointer to /api/setup/status. The web build runs with no
+# network after the package install and with Next.js telemetry off.
 # ---------------------------------------------------------------------------
+ARG WITH_WEB=1
+
+FROM node:22-bookworm AS web-1
+ENV NEXT_TELEMETRY_DISABLED=1 \
+    COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+WORKDIR /web
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN corepack enable && pnpm install --frozen-lockfile
+COPY web/ ./
+RUN --network=none NEXT_OUTPUT=export pnpm build \
+ && if [ ! -f out/index.html ]; then \
+        echo "The web build did not produce web/out/index.html. The web app must build as a static export when NEXT_OUTPUT=export is set. Build with --build-arg WITH_WEB=0 for an image without the web UI." >&2; \
+        exit 1; \
+    fi \
+ && mv out /web-dist
+
+# WITH_WEB=0: an empty directory, from the runtime base image (no extra pull).
+FROM python:3.12-slim-trixie AS web-0
+RUN mkdir /web-dist
+
+FROM web-${WITH_WEB} AS web
 
 FROM python:3.12-slim-trixie AS runtime
 
@@ -80,8 +102,9 @@ RUN set -eu; \
         exit 1; \
     fi
 
-# Reserved: copy the web UI build once the "web" stage above exists.
-# COPY --from=web /web/out /app/web-dist
+# The web export (empty with WITH_WEB=0). Static files only: served by the
+# API process, read-only for the app user.
+COPY --from=web /web-dist/ /app/web-dist/
 
 # Defaults that make `docker run` work with no env editing. The local model
 # server is the host's Ollama (needs --add-host=host.docker.internal:host-gateway

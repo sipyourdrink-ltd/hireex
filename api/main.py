@@ -387,8 +387,16 @@ def _register_auth_error_handlers(app: FastAPI) -> None:
     )
 
 
-def create_app() -> FastAPI:
-    """Construct the FastAPI app with CORS + auth-gated routers."""
+def create_app(*, api_mounted: bool = False) -> FastAPI:
+    """Construct the FastAPI app with CORS + auth-gated routers.
+
+    ``api_mounted=False`` (default) is the root layout: every route at the
+    root, ``/api/local-models/*`` included. ``api_mounted=True`` builds the
+    API for the single image (:mod:`api.single`), which mounts it under
+    ``/api``: routes that carry their own ``/api`` prefix in the root layout
+    are included without it so they resolve once (``/api/local-models/*``,
+    never ``/api/api/...``), and ``/`` is left to the mounting app.
+    """
     app = FastAPI(
         title="HireEx API",
         version="2026.04.21",
@@ -415,7 +423,12 @@ def create_app() -> FastAPI:
     # log lines emitted inside the route inherit ``auth_trace_id``
     # without the auth-flow code knowing about the middleware.
     app.add_middleware(AuthTraceMiddleware)
-    app.add_middleware(RateLimiterMiddleware, per_minute=600)
+    app.add_middleware(
+        RateLimiterMiddleware,
+        per_minute=600,
+        # Middleware sees the full path, mount prefix included.
+        exempt_prefixes=("/api/procs/",) if api_mounted else ("/procs/",),
+    )
     # MT-192: trace-id middleware sits between rate-limiter (innermost)
     # and CORS (outermost) — every log line emitted by the rate-limiter
     # or the route handlers picks up the contextvar, while CORS preflight
@@ -478,7 +491,10 @@ def create_app() -> FastAPI:
     # MT-631: Resend delivery-event webhook — public, Svix-HMAC authenticated.
     # Must be mounted BEFORE any middleware that consumes the raw body so
     # signature verification operates on the exact bytes Resend sent.
-    app.include_router(webhooks_resend.router)
+    # Not in the single image: it serves one loopback-only user, which an
+    # email provider's webhook cannot reach.
+    if not api_mounted:
+        app.include_router(webhooks_resend.router)
 
     # Authenticated routers — every formerly-public surface now requires
     # a valid ``hireex-session`` cookie or ``Authorization: Bearer …``
@@ -488,6 +504,13 @@ def create_app() -> FastAPI:
     app.include_router(jobs.router, dependencies=auth_dep)
     app.include_router(settings.router, dependencies=auth_dep)
     app.include_router(settings_llm.router, dependencies=auth_dep)
+    # ``/api/local-models/*`` in both layouts: the single image's mount
+    # supplies the "/api" prefix itself.
+    app.include_router(
+        settings_llm.local_models_router,
+        prefix="" if api_mounted else "/api",
+        dependencies=auth_dep,
+    )
     app.include_router(setup.router, dependencies=auth_dep)
     app.include_router(prompts.router, dependencies=auth_dep)
     app.include_router(rescore.router, dependencies=auth_dep)
@@ -521,8 +544,10 @@ def create_app() -> FastAPI:
         dependencies=[Depends(require_admin)],
     )
     # ``/``: the bundled web build when present, else a pointer to
-    # ``/setup/status``. Last, so every API path keeps priority.
-    setup.mount_root(app)
+    # ``/setup/status``. Last, so every API path keeps priority. Under the
+    # single image's mount, ``/`` belongs to the mounting app.
+    if not api_mounted:
+        setup.mount_root(app)
     return app
 
 

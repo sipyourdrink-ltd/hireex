@@ -7,13 +7,14 @@
 #   1. one `docker run` starts the image (the documented command);
 #   2. the log prints exactly one line "Open http://localhost:<port>";
 #   3. time from `docker run` to that line is under 120 s; "/" answers 200
-#      and points to /setup/status, which reports the first run;
+#      (the web UI, or a pointer to the API without it) and
+#      /api/setup/status reports the first run;
 #   4. a setting written through the API survives stop/start and a new
 #      container from a retagged image on the same named volume;
 #   5. no Python process opens a connection to a non-loopback address while
 #      the container starts (socket audit hook, see below);
 #   6. with the container cut off from every network, one discovery run
-#      (POST /procs/ingest/action) attempts only job-board hosts and no
+#      (POST /api/procs/ingest/action) attempts only job-board hosts and no
 #      Tavily or AI-provider host.
 #
 # The audit hook is a throwaway sitecustomize.py mounted read-only for this
@@ -103,8 +104,13 @@ echo "time-to-ready: ${ready}s"
 [ "$ready" -lt 120 ] || fail "time-to-ready ${ready}s >= 120s"
 [ "$(docker logs "$NAME" 2>&1 | grep -c '^Open http')" -eq 1 ] || fail "Open line not printed exactly once"
 code=$(api "$BASE/"); [ "$code" = 200 ] || fail "/ answered $code"
-body | grep -q '"setup_status":"/setup/status"' || fail "/ does not point to /setup/status"
-code=$(api "$BASE/setup/status"); [ "$code" = 200 ] || fail "/setup/status answered $code"
+# With the web UI: its index page; without (WITH_WEB=0): a JSON pointer.
+if body | grep -qi '<html'; then
+    echo "/ serves the web UI"
+else
+    body | grep -q '"setup_status":"/api/setup/status"' || fail "/ is neither the web UI nor a pointer to /api/setup/status"
+fi
+code=$(api "$BASE/api/setup/status"); [ "$code" = 200 ] || fail "/api/setup/status answered $code"
 body | grep -q '"first_run":true' || fail "not a first run: $(body)"
 echo "root + setup status: ok ($(body))"
 
@@ -115,12 +121,12 @@ echo "startup outbound attempts: none"
 
 echo "== 4. persistence"
 code=$(api -X PUT -H 'content-type: application/json' \
-    -d '{"mode":"local","local":{"model":"smoke-model"}}' "$BASE/settings/llm")
+    -d '{"mode":"local","local":{"model":"smoke-model"}}' "$BASE/api/settings/llm")
 [ "$code" = 200 ] || fail "PUT /settings/llm answered $code: $(body)"
 docker stop -t 30 "$NAME" >/dev/null
 docker start "$NAME" >/dev/null
 wait_ready 2 >/dev/null || fail "not ready after restart"
-api "$BASE/settings/llm" >/dev/null
+api "$BASE/api/settings/llm" >/dev/null
 body | grep -q '"model":"smoke-model"' || fail "setting lost after restart: $(body)"
 echo "after stop/start: ok"
 
@@ -128,7 +134,7 @@ docker tag "$IMAGE" "$UPGRADE_TAG"
 docker rm -f "$NAME" >/dev/null
 run_container "$UPGRADE_TAG"
 wait_ready 1 >/dev/null || fail "upgraded container not ready"
-api "$BASE/settings/llm" >/dev/null
+api "$BASE/api/settings/llm" >/dev/null
 body | grep -q '"model":"smoke-model"' || fail "setting lost after upgrade: $(body)"
 echo "after upgrade on the same volume: ok"
 
@@ -142,18 +148,18 @@ req=u.Request('http://127.0.0.1:$PORT'+sys.argv[1], data=(sys.argv[2].encode() i
 print(u.urlopen(req, timeout=10).read().decode())" "$@"
 }
 # Every source is off by default; the user turns them on first.
-in_container /setup/status | grep -q '"sources_enabled":\[\]' || fail "a source is on by default"
-settings_on=$(in_container /settings | python3 -c 'import json,sys; s=json.load(sys.stdin); s["source_enabled"]={k: True for k in ("greenhouse","lever","ashby","remoteok")}; print(json.dumps(s))')
-in_container /settings "$settings_on" >/dev/null
-in_container /procs/ingest/action '{"action":"start"}' >/dev/null
+in_container /api/setup/status | grep -q '"sources_enabled":\[\]' || fail "a source is on by default"
+settings_on=$(in_container /api/settings | python3 -c 'import json,sys; s=json.load(sys.stdin); s["source_enabled"]={k: True for k in ("greenhouse","lever","ashby","remoteok")}; print(json.dumps(s))')
+in_container /api/settings "$settings_on" >/dev/null
+in_container /api/procs/ingest/action '{"action":"start"}' >/dev/null
 for _ in $(seq 1 90); do
-    state=$(in_container /procs/ingest | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state",""))')
+    state=$(in_container /api/procs/ingest | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state",""))')
     [ "$state" = running ] || break
     sleep 2
 done
 echo "ingest state: $state"
 # The ingest child logs into the proc ring buffer, not the container log.
-proc_log=$(in_container '/procs/ingest/logs?tail=500' | python3 -c 'import json,sys; print("\n".join(l["text"] for l in json.load(sys.stdin)["lines"]))')
+proc_log=$(in_container '/api/procs/ingest/logs?tail=500' | python3 -c 'import json,sys; print("\n".join(l["text"] for l in json.load(sys.stdin)["lines"]))')
 printf '%s\n' "$proc_log" | grep -E 'ingest fan-out|unavailable|Error|error' | head -n 8 || true
 hosts=$( { docker logs "$NAME" 2>&1; printf '%s\n' "$proc_log"; } | grep -o 'NETAUDIT .*' | awk '{print $3}' | sort -u | grep -v -E '^(127\.0\.0\.1|localhost|::1)$' || true)
 echo "non-loopback hosts attempted: ${hosts:-none}"
