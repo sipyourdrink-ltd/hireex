@@ -1,131 +1,152 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import {
-  Activity,
-  Lock,
-  Mail,
-  Square,
-  Terminal,
-  Trash2,
-  UserPlus,
-} from "lucide-react";
+import { Activity, Mail, Terminal } from "lucide-react";
 
 import { AppShell } from "@/components/app-shell";
+import { BackgroundJobsSection } from "@/components/operator/background-jobs-section";
+import { DiscoveryMonitorSection } from "@/components/operator/discovery-monitor-section";
+import { ModelCheckSection } from "@/components/operator/model-check-section";
+import { UsersAndPipelineSection } from "@/components/operator/users-and-pipeline-section";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import {
   fetchAdminOverview,
   fetchDiscoveryAttempts,
-  fetchInvitations,
   fetchOperatorMailHealth,
-  inviteUser,
-  removeInvitation,
   stopDiscoveryAttempt,
 } from "@/lib/api-client";
 import {
-  SAMPLE_INVITATIONS,
+  SAMPLE_BACKGROUND_JOBS,
+  SAMPLE_DISCOVERY_MONITOR,
+  SAMPLE_OPERATOR_CONTEXT,
+  SAMPLE_OPERATOR_INVITES,
+  SAMPLE_OPERATOR_MODEL_STATUS,
+  SAMPLE_OPERATOR_USERS,
+  fetchBackgroundJobs,
+  fetchDiscoveryMonitor,
+  fetchOperatorContext,
+  fetchOperatorModelStatus,
+  fetchOperatorUsers,
+  type BackgroundJobItem,
+  type DiscoveryMonitorData,
+  type OperatorContext,
+  type OperatorInviteRow,
+  type OperatorModelStatus,
+  type OperatorUserRow,
+} from "@/lib/operator-client";
+import {
   SAMPLE_MAIL_HEALTH,
   SAMPLE_OPERATOR_OVERVIEW,
 } from "@/lib/sample-data";
 import type {
   AdminDiscoveryOverview,
   DiscoveryAttempt,
-  InvitationRow,
   OperatorMailHealth,
 } from "@/lib/types";
-import { useWorkspace } from "@/lib/workspace-context";
 
 export default function OperatorPage() {
-  const { showUndo } = useWorkspace();
+  const [context, setContext] = useState<OperatorContext>(
+    SAMPLE_OPERATOR_CONTEXT,
+  );
+  const [modelStatus, setModelStatus] = useState<OperatorModelStatus>(
+    SAMPLE_OPERATOR_MODEL_STATUS,
+  );
+  const [jobs, setJobs] = useState<BackgroundJobItem[]>(SAMPLE_BACKGROUND_JOBS);
+  const [users, setUsers] = useState<OperatorUserRow[]>(SAMPLE_OPERATOR_USERS);
+  const [invites, setInvites] = useState<OperatorInviteRow[]>(
+    SAMPLE_OPERATOR_INVITES,
+  );
+  const [monitor, setMonitor] = useState<DiscoveryMonitorData>(
+    SAMPLE_DISCOVERY_MONITOR,
+  );
   const [overview, setOverview] = useState<AdminDiscoveryOverview>(
     SAMPLE_OPERATOR_OVERVIEW,
   );
   const [mailHealth, setMailHealth] =
     useState<OperatorMailHealth>(SAMPLE_MAIL_HEALTH);
   const [attempts, setAttempts] = useState<DiscoveryAttempt[]>([]);
-  const [invites, setInvites] = useState<InvitationRow[]>(SAMPLE_INVITATIONS);
   const [isSample, setIsSample] = useState(true);
-  const [inviteEmail, setInviteEmail] = useState("");
   const [message, setMessage] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
-    const [ov, mh, att, inv] = await Promise.all([
+    const ctx = await fetchOperatorContext();
+    setContext(ctx);
+
+    const [mc, jobRes] = await Promise.all([
+      fetchOperatorModelStatus(),
+      fetchBackgroundJobs(),
+    ]);
+    setModelStatus(mc);
+    setJobs(jobRes.items);
+
+    if (ctx.lite_mode) {
+      setIsSample(Boolean(ctx.is_sample || mc.is_sample || jobRes.is_sample));
+      return;
+    }
+
+    const [ov, mh, att, usrRes, mon] = await Promise.all([
       fetchAdminOverview(),
       fetchOperatorMailHealth(),
       fetchDiscoveryAttempts({ admin: true, limit: 20, offset: 0 }),
-      fetchInvitations(),
+      fetchOperatorUsers(),
+      fetchDiscoveryMonitor(),
     ]);
     setOverview(ov);
     setMailHealth(mh);
     setAttempts(att.items);
-    setInvites(inv.items);
-    setIsSample(Boolean(ov.is_sample || inv.is_sample));
+    setUsers(usrRes.users);
+    setInvites(usrRes.invites);
+    setMonitor(mon);
+    setIsSample(
+      Boolean(ctx.is_sample || ov.is_sample || usrRes.is_sample || mon.is_sample),
+    );
   }, []);
 
   useEffect(() => {
     let active = true;
-    Promise.all([
-      fetchAdminOverview(),
-      fetchOperatorMailHealth(),
-      fetchDiscoveryAttempts({ admin: true, limit: 20, offset: 0 }),
-      fetchInvitations(),
-    ]).then(([ov, mh, att, inv]) => {
+    void (async () => {
+      const ctx = await fetchOperatorContext();
+      if (!active) return;
+      setContext(ctx);
+
+      const [mc, jobRes] = await Promise.all([
+        fetchOperatorModelStatus(),
+        fetchBackgroundJobs(),
+      ]);
+      if (!active) return;
+      setModelStatus(mc);
+      setJobs(jobRes.items);
+
+      if (ctx.lite_mode) {
+        setIsSample(Boolean(ctx.is_sample || mc.is_sample || jobRes.is_sample));
+        return;
+      }
+
+      const [ov, mh, att, usrRes, mon] = await Promise.all([
+        fetchAdminOverview(),
+        fetchOperatorMailHealth(),
+        fetchDiscoveryAttempts({ admin: true, limit: 20, offset: 0 }),
+        fetchOperatorUsers(),
+        fetchDiscoveryMonitor(),
+      ]);
       if (!active) return;
       setOverview(ov);
       setMailHealth(mh);
       setAttempts(att.items);
-      setInvites(inv.items);
-      setIsSample(Boolean(ov.is_sample || inv.is_sample));
-    });
+      setUsers(usrRes.users);
+      setInvites(usrRes.invites);
+      setMonitor(mon);
+      setIsSample(
+        Boolean(
+          ctx.is_sample || ov.is_sample || usrRes.is_sample || mon.is_sample,
+        ),
+      );
+    })();
     return () => {
       active = false;
     };
   }, []);
-
-  const handleInvite = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean = inviteEmail.trim().toLowerCase();
-    if (!clean || !clean.includes("@")) {
-      setMessage("Enter a valid email address before sending an invite.");
-      return;
-    }
-    const res = await inviteUser(clean);
-    if (res.ok) {
-      setMessage(`Invitation created for ${clean}.`);
-      setInviteEmail("");
-      await loadAll();
-    } else {
-      const localInvite: InvitationRow = {
-        id: `inv-${Date.now()}`,
-        email: clean,
-        status: "pending",
-        created_at: new Date().toISOString(),
-      };
-      setInvites((prev) => [localInvite, ...prev]);
-      setInviteEmail("");
-      setMessage(
-        `Added ${clean} in preview mode. Connect as an administrator to send live invites.`,
-      );
-    }
-  };
-
-  const handleRemoveInvite = async (row: InvitationRow) => {
-    const prev = [...invites];
-    setInvites((list) => list.filter((x) => x.id !== row.id));
-    await removeInvitation(row.id);
-    showUndo(`Removed ${row.email}.`, () => setInvites(prev));
-  };
 
   const handleStopAttempt = async (attempt: DiscoveryAttempt) => {
     const res = await stopDiscoveryAttempt(attempt.id, true);
@@ -152,205 +173,138 @@ export default function OperatorPage() {
   return (
     <AppShell
       title="Operator console"
-      description="Monitor background discovery health across users and manage multi-user access."
+      description={
+        context.lite_mode
+          ? "Check your operator model and manage scheduled background jobs in lite mode."
+          : "Operate model checks, background jobs, user accounts, pipelines, and discovery queues."
+      }
       isSample={isSample}
       primaryAction={
-        <Button type="button" variant="outline" size="sm" onClick={() => void loadAll()}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => void loadAll()}
+        >
           Refresh status
         </Button>
       }
     >
       {message && (
-        <p role="status" aria-live="polite" className="text-sm font-medium text-foreground">
+        <p
+          role="status"
+          aria-live="polite"
+          className="text-sm font-medium text-foreground"
+        >
           {message}
         </p>
       )}
 
-      {/* Background discovery health in one sentence + time + logs location (Item 12) */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Activity className="h-4 w-4 text-primary" aria-hidden={true} />
-            Background discovery health
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3 text-sm">
-          <p className="font-medium text-foreground">
-            {overview.summary}
-            {overview.last_failure_at
-              ? ` Last failure at ${overview.last_failure_at}.`
-              : overview.last_completed_at
-                ? ` Last completed at ${overview.last_completed_at}.`
-                : ""}
-          </p>
-          <p className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Terminal className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
-            <span>
-              Logs location:{" "}
-              <code className="rounded bg-muted px-1.5 py-0.5 text-foreground">
-                {overview.logs_hint}
-              </code>{" "}
-              · Active attempts: {overview.active_attempts}
-            </span>
-          </p>
-        </CardContent>
-      </Card>
+      {context.lite_mode && (
+        <p className="rounded-md border border-border bg-muted px-3 py-2 text-sm text-muted-foreground">
+          Running in lite mode: only the operator model check and background jobs
+          apply here.
+        </p>
+      )}
 
-      {/* Outgoing mail health in one sentence + timestamp + logs location (Notifications Item 6) */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Mail className="h-4 w-4 text-primary" aria-hidden={true} />
-            Outgoing mail health
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3 text-sm">
-          <p className="font-medium text-foreground">
-            {mailHealth.summary}
-            {mailHealth.last_attempt_at
-              ? ` Last attempt at ${mailHealth.last_attempt_at}.`
-              : ""}
-          </p>
-          <p className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Terminal className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
-            <span>
-              Logs location:{" "}
-              <code className="rounded bg-muted px-1.5 py-0.5 text-foreground">
-                {mailHealth.logs_hint}
-              </code>
-            </span>
-          </p>
-        </CardContent>
-      </Card>
+      {/* Section 1: Operator model check (lite + multi-user) */}
+      <ModelCheckSection
+        status={modelStatus}
+        onUpdated={setModelStatus}
+        onMessage={setMessage}
+      />
 
-      {/* Multi-user invitations & removal (Item 11) */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Multi-user access</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <p className="flex items-center gap-2 rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
-            <Lock className="h-4 w-4 shrink-0 text-primary" aria-hidden={true} />
-            <span>
-              Isolation: every user sees only their own profile, applications,
-              notes, and settings.
-            </span>
-          </p>
+      {/* Section 2: Background jobs (lite + multi-user) */}
+      <BackgroundJobsSection
+        jobs={jobs}
+        onRefresh={loadAll}
+        onJobsChange={setJobs}
+        onMessage={setMessage}
+      />
 
-          <form onSubmit={handleInvite} className="flex flex-wrap items-end gap-3">
-            <div className="min-w-60 flex-1 space-y-1.5">
-              <Label htmlFor="operator-invite-email">Invite user by email</Label>
-              <Input
-                id="operator-invite-email"
-                type="email"
-                value={inviteEmail}
-                onChange={(e) => setInviteEmail(e.target.value)}
-                placeholder="colleague@example.com"
-              />
-            </div>
-            <Button type="submit" size="sm">
-              <UserPlus className="mr-1.5 h-4 w-4" aria-hidden={true} />
-              Invite user
-            </Button>
-          </form>
+      {/* Multi-user-only sections (3, 4, 5 + cross-user health) */}
+      {!context.lite_mode && (
+        <>
+          <div className="grid gap-6 lg:grid-cols-2">
+            {/* Background discovery health in one sentence + time + logs location */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Activity className="h-4 w-4 text-primary" aria-hidden={true} />
+                  Background discovery health
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3 text-sm">
+                <p className="font-medium text-foreground">
+                  {overview.summary}
+                  {overview.last_failure_at
+                    ? ` Last failure at ${overview.last_failure_at}.`
+                    : overview.last_completed_at
+                      ? ` Last completed at ${overview.last_completed_at}.`
+                      : ""}
+                </p>
+                <p className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Terminal className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
+                  <span>
+                    Logs location:{" "}
+                    <code className="rounded bg-muted px-1.5 py-0.5 text-foreground">
+                      {overview.logs_hint}
+                    </code>{" "}
+                    · Active attempts: {overview.active_attempts}
+                  </span>
+                </p>
+              </CardContent>
+            </Card>
 
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Email</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="text-right">Action</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {invites.length === 0 ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={3}
-                    className="text-center text-sm text-muted-foreground"
-                  >
-                    No users invited yet.
-                  </TableCell>
-                </TableRow>
-              ) : (
-                invites.map((inv) => (
-                  <TableRow key={inv.id}>
-                    <TableCell className="font-medium">{inv.email}</TableCell>
-                    <TableCell>{inv.status}</TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => void handleRemoveInvite(inv)}
-                      >
-                        <Trash2 className="mr-1 h-3.5 w-3.5" aria-hidden={true} />
-                        Remove
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+            {/* Outgoing mail health in one sentence + timestamp + logs location */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Mail className="h-4 w-4 text-primary" aria-hidden={true} />
+                  Outgoing mail health
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3 text-sm">
+                <p className="font-medium text-foreground">
+                  {mailHealth.summary}
+                  {mailHealth.last_attempt_at
+                    ? ` Last attempt at ${mailHealth.last_attempt_at}.`
+                    : ""}
+                </p>
+                <p className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Terminal className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
+                  <span>
+                    Logs location:{" "}
+                    <code className="rounded bg-muted px-1.5 py-0.5 text-foreground">
+                      {mailHealth.logs_hint}
+                    </code>
+                  </span>
+                </p>
+              </CardContent>
+            </Card>
+          </div>
 
-      {/* Cross-user discovery attempts (read-only + stop any attempt, Part A item 8) */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">
-            All users&apos; discovery attempts (read-only)
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>User</TableHead>
-                <TableHead>Started</TableHead>
-                <TableHead>Outcome</TableHead>
-                <TableHead>Found / New</TableHead>
-                <TableHead className="text-right">Control</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {attempts.map((a) => {
-                const inflight = a.phase === "queued" || a.phase === "active";
-                return (
-                  <TableRow key={a.id}>
-                    <TableCell className="font-medium">
-                      {a.user_email ?? a.user_id}
-                    </TableCell>
-                    <TableCell>{a.queued_at}</TableCell>
-                    <TableCell>{a.phase}</TableCell>
-                    <TableCell>
-                      {a.postings_found} / {a.postings_new}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      {inflight ? (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => void handleStopAttempt(a)}
-                        >
-                          <Square className="mr-1 h-3.5 w-3.5" aria-hidden={true} />
-                          Stop
-                        </Button>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">
-                          Read-only
-                        </span>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+          {/* Sections 3 & 4: Users, invites, and per-user pipeline overview */}
+          <UsersAndPipelineSection
+            users={users}
+            invites={invites}
+            mailConfigured={context.mail_configured || mailHealth.configured}
+            onRefresh={loadAll}
+            onAddLocalInvite={(inv) => setInvites((prev) => [inv, ...prev])}
+            onMessage={setMessage}
+          />
+
+          {/* Section 5: Discovery monitor (queue, pause/resume, source failures, attempts) */}
+          <DiscoveryMonitorSection
+            monitor={monitor}
+            attempts={attempts}
+            onMonitorUpdated={setMonitor}
+            onRefresh={loadAll}
+            onStopAttempt={handleStopAttempt}
+            onMessage={setMessage}
+          />
+        </>
+      )}
     </AppShell>
   );
 }

@@ -148,7 +148,7 @@ export interface DiscoveryAttempt {
   id: string;
   user_id: string;
   user_email: string | null;
-  trigger_kind: "manual" | "scheduled" | "triage_refresh";
+  trigger_kind: "manual" | "scheduled" | "triage_refresh" | "admin_collect";
   phase: AttemptPhase;
   outcome_reason: string | null;
   limit_hit: "time" | "network" | "tokens" | null;

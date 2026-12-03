@@ -480,6 +480,11 @@ export default function DiscoveryPage() {
                       >
                         {a.queued_at}
                       </button>
+                      {a.trigger_kind === "admin_collect" && (
+                        <p className="text-xs text-muted-foreground">
+                          Started by administrator
+                        </p>
+                      )}
                     </TableCell>
                     <TableCell>{formatPhase(a.phase)}</TableCell>
                     <TableCell>{a.sources_checked}</TableCell>
