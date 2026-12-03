@@ -236,5 +236,4 @@ jobs:
           # via continue-on-error so a noisy pass doesn't block PRs.
           uv tool run vulture core api flows --min-confidence 80 \
             --exclude "tests,migrations" || true
-      # excluded-pending-rewrite: the web app (web/) is removed; the
-      # ts-prune step returns with a rewrite.
+      # not-available-in-this-version: no ts-prune step for web/ in this version.

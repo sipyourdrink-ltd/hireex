@@ -25,8 +25,8 @@ Migration `core/db/migrations/versions/2026_12_03_0001_discovery_attempts.py` ch
 - **`core/discovery/limits.py`**: `AttemptLimits`, `LimitTracker`, `AttemptLimitExceeded`, `StopRequestedError`. Enforces time, network request, and model token bounds; exposes `record_model_tokens` for downstream features (Part C2 posting-field structuring).
 - **`core/discovery/executor.py`**: executes an attempt against kept `core.sources` adapters and `flows.ingest.bulk_save_job_listings`, records per-source progress and structured events, isolates single-source errors, and responds promptly to stop signals (in-process `asyncio.Event` + DB `stop_requested_at`).
 - **`core/discovery/worker.py`**: `python -m core.discovery.worker` runs an `AsyncIOScheduler` (APScheduler, already in `pyproject.toml`) evaluating due `discovery_schedules` under a Postgres transaction advisory lock (`pg_try_advisory_xact_lock`), claiming queued attempts with `FOR UPDATE SKIP LOCKED`, and running periodic maintenance jobs.
-- **`core/discovery/dispatch.py`**: replaces the `excluded-pending-rewrite` stub in `api/routes/triage.py` so `POST /triage/refresh` enqueues a real `triage_refresh` attempt (idempotent when an attempt is already in flight).
-- **`core/discovery/periodic.py`** & **`core/maintenance/run.py`**: replaces the `excluded-pending-rewrite` maintenance scheduler stubs with `PeriodicTask` (`TypedDict`), data-driven `load_periodic_tasks()`, `PostgresLease` context manager / `run_periodic_task()`, and `attach_periodic_tasks()`. By default `api-worker` schedules discovery-scope tasks only (`scheduler_heartbeat`); legacy maintenance sweeps remain runnable via `python -m core.maintenance.run` or opted in via `HIREEX_ENABLE_MAINTENANCE_JOBS=1`.
+- **`core/discovery/dispatch.py`**: replaces the `not-available-in-this-version` stub in `api/routes/triage.py` so `POST /triage/refresh` enqueues a real `triage_refresh` attempt (idempotent when an attempt is already in flight).
+- **`core/discovery/periodic.py`** & **`core/maintenance/run.py`**: replaces the `not-available-in-this-version` maintenance scheduler stubs with `PeriodicTask` (`TypedDict`), data-driven `load_periodic_tasks()`, `PostgresLease` context manager / `run_periodic_task()`, and `attach_periodic_tasks()`. By default `api-worker` schedules discovery-scope tasks only (`scheduler_heartbeat`); legacy maintenance sweeps remain runnable via `python -m core.maintenance.run` or opted in via `HIREEX_ENABLE_MAINTENANCE_JOBS=1`.
 - **Compose**: re-enabled `api-worker` in `docker-compose.yml` and `deploy/vps/compose.yaml` pointing to `python -m core.discovery.worker`.
 
 ### API Endpoints (`api/routes/discovery.py`)
@@ -66,7 +66,7 @@ Admin routes (mounted under `/admin/discovery`, `require_admin`-gated, item 8):
 
 - `api/routes/triage.py`: `DispatchError` and `dispatch` stub -> `core.discovery.dispatch`
 - `core/maintenance/run.py`: earlier scheduler stubs -> `core.discovery.periodic` (`PeriodicTask`, `load_periodic_tasks`, `run_periodic_task`)
-- `tests/unit/test_maintenance_cli_session_factory.py`: removed `excluded-pending-rewrite` skip mark
+- `tests/unit/test_maintenance_cli_session_factory.py`: removed `not-available-in-this-version` skip mark
 - `api/routes/admin/__init__.py`: mounted `discovery_module.admin_router`
 - `docker-compose.yml` & `deploy/vps/compose.yaml`: re-enabled `api-worker`
 

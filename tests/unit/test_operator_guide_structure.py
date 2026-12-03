@@ -18,7 +18,7 @@ import re
 import pytest
 
 pytestmark = pytest.mark.skip(
-    reason="excluded-pending-rewrite: docs/operator-guide.md is removed",
+    reason="not-available-in-this-version: the operator guide is not available in this version",
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

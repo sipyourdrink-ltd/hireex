@@ -282,9 +282,9 @@ class TavilyWebSearch:
         """Pull markdown + raw_content for ``url`` via Tavily ``/extract``.
 
         Returns ``{"title", "markdown", "raw_content", "url"}`` on
-        success, ``None`` on any failure. excluded-pending-rewrite: the
+        success, ``None`` on any failure. not-available-in-this-version: the
         extraction cascade and the HTML probe that called this are
-        removed.
+        not in this version.
 
         MT-595: cold-cache miss is single-flighted via Redis SETNX so
         concurrent extracts on the same URL hit Tavily once.

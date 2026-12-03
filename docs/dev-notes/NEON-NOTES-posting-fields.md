@@ -20,7 +20,7 @@ Implemented from `functional-list-posting-fields-20261202.md` (items 1–8), usi
   - Single-pass default: already-structured postings are skipped unless `force_rerun=True` (single posting or all postings).
   - `make_discovery_post_ingest_hook`: plugs into Part A's `execute_attempt(..., post_ingest_hook=...)` and charges `tokens_used` against the attempt's `LimitTracker`. When a limit is reached, remaining postings are explicitly marked `unprocessed_limit` while already-completed postings remain committed.
   - Failure containment: a single-posting error marks only that posting `failed`, logs an `error` event on the discovery attempt log, and continues processing remaining postings.
-- **`core/agents/coordinator.py`**: replaced the `excluded-pending-rewrite` `ExtractionCascade` placeholder with `PostingTextStructurer` (aliased as `ExtractionCascade` for callers).
+- **`core/agents/coordinator.py`**: replaced the `not-available-in-this-version` `ExtractionCascade` placeholder with `PostingTextStructurer` (aliased as `ExtractionCascade` for callers).
 - **`api/routes/posting_fields.py`**: `GET /posting-fields/{posting_id}`, `PATCH /posting-fields/{posting_id}`, `POST /posting-fields/{posting_id}/rerun`, `POST /posting-fields/rerun-all`.
 - **Web UI (`web/src/components/posting-fields-panel.tsx`, mounted on `/`)**: collapsed-by-default structured fields panel showing values or `Unknown`, verbatim `From text: "..."` excerpts, inline user correction (`Corrected by you`), single/all re-run buttons, and calm no-model explanation linking to `Sources & AI`.
 

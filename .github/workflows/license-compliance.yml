@@ -95,5 +95,4 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-  # excluded-pending-rewrite: the web app (web/) is removed; its license-checker job
-  # returns with a rewrite.
+  # not-available-in-this-version: no license-checker job for web/ in this version.

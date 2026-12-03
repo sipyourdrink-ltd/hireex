@@ -11,7 +11,7 @@ name = "hireex"
 version = "0.1.0"
 description = "HireEx — personal multi-agent AI workspace; career intelligence is the first vertical. Research, analyst, writer, and reviewer agents read 13 cited sources, de-dupe, filter, and score opportunities against your profile so you wake up to a finished briefing."
 requires-python = ">=3.11"
-# excluded-pending-rewrite: README.md is removed; it returns with the
+# not-available-in-this-version: there is no README.md yet; it comes with the
 # release docs.
 license = { text = "Private pre-release; see PRIVATE-PRERELEASE.txt" }
 authors = [

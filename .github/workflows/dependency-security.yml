@@ -110,5 +110,4 @@ jobs:
               });
             }
 
-  # excluded-pending-rewrite: the web app (web/) is removed; its pnpm audit job
-  # returns with a rewrite.
+  # not-available-in-this-version: no pnpm audit job for web/ in this version.

@@ -9,7 +9,7 @@
 #   Network: deploy_hireex (external; Caddy is also attached to it). The
 #   shared homepage Caddy reverse-proxies api.example.com → api:8000; the
 #   app.example.com → web:3000 route has no upstream since the web app is
-#   removed (excluded-pending-rewrite). No service in this stack publishes a public
+#   removed (not-available-in-this-version). No service in this stack publishes a public
 #   port; Caddy is the only edge.
 #
 # Image tag strategy (MT-645)
@@ -30,7 +30,7 @@
 #   db-backup 128m  (pre-MT-643 was 64m; raised to fit
 #                    gpg + gzip working set, MT-644)
 # The removed api-worker and web services (512m each) are commented out
-# below (excluded-pending-rewrite).
+# below (not-available-in-this-version).
 #
 # But the VPS also runs the SHARED HOMEPAGE STACK off the homepage
 # repo's compose, plus the OS / kernel overhead. Real-world ceiling:
@@ -217,8 +217,8 @@ services:
       # from inside the deploy network.
       # MT-369 will add locale-aware paths (en/he/ru); for v1 we ship
       # English only — GoTrue has no native ``Accept-Language`` plumb.
-      # excluded-pending-rewrite: the templates were served by the removed
-      # web container; GoTrue uses its built-in templates until a rewrite.
+      # not-available-in-this-version: the templates are served by a web container that
+      # this stack does not run; GoTrue uses its built-in templates.
       # GOTRUE_MAILER_TEMPLATES_MAGIC_LINK: http://web:3000/email-templates/magic_link.html
       # GOTRUE_MAILER_TEMPLATES_CONFIRMATION: http://web:3000/email-templates/confirmation.html
       # GOTRUE_MAILER_TEMPLATES_RECOVERY: http://web:3000/email-templates/recovery.html
@@ -293,7 +293,7 @@ services:
       # /srv/hireex/deploy/.env before deploying this compose revision.
       HIREEX_DATABASE__URL: postgresql+asyncpg://app_user_login:${APP_USER_LOGIN_PASSWORD}@db:5432/${POSTGRES_DB}
       # MT-24: alembic uses the privileged DSN (the maintenance scheduler
-      # that also used it is removed: excluded-pending-rewrite).
+      # that also used it is removed: not-available-in-this-version).
       # supabase/postgres ships postgres as a *non-superuser* — `CREATE
       # ROLE` etc lives on supabase_admin (superuser, same password as
       # POSTGRES_PASSWORD per the supabase image's init script).

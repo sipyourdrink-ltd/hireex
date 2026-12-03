@@ -346,7 +346,7 @@ async def test_subscription_created_flips_user_to_plus() -> None:
 
 
 @pytest.mark.skip(
-    reason="excluded-pending-rewrite: run dispatcher and its plan cache removed",
+    reason="not-available-in-this-version: the dispatch plan cache is not available in this version",
 )
 @pytest.mark.asyncio
 async def test_subscription_created_invalidates_dispatch_plan_cache(

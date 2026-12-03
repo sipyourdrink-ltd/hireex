@@ -4,7 +4,7 @@ Pre-MT-802 ``flows.verify_jobs.verify_jobs`` was implemented but never
 wired into ``core/maintenance/scheduler.py``, so prod had 6,590 listings
 and 0 verified rows. This adapter was the entry-point the scheduler's
 ``_register_jobs`` called every 6 hours; that scheduler is removed
-(excluded-pending-rewrite).
+(not-available-in-this-version).
 
 Why a thin adapter and not a direct call:
   * ``with_advisory_lock`` in the removed ``core.maintenance.scheduler``

@@ -136,7 +136,7 @@ async def run_score_lock_sweep(
     Shape: stateless read → bulk UPDATE → log summary. The caller
     commits the transaction (the scheduler wrapper that did so,
     ``core.maintenance.scheduler.with_advisory_lock``, is removed:
-    excluded-pending-rewrite).
+    not-available-in-this-version).
 
     Args:
         session: live :class:`AsyncSession`. Caller owns the

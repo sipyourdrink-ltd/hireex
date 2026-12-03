@@ -43,8 +43,7 @@ updates:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
 
-  # excluded-pending-rewrite: the web app (web/) is removed; its npm
-  # entry returns with a rewrite.
+  # not-available-in-this-version: no npm entry for web/ in this version.
 
   # GitHub Actions — pin updates flow through here too.
   - package-ecosystem: github-actions
