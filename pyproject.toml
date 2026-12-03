@@ -123,7 +123,9 @@ dev = [
     "factory-boy>=3.3.0",
     "freezegun>=1.5.0",
     "respx>=0.21.0",
-    "fakeredis>=2.20.0",
+    # The lua extra (lupa) runs the Redis Lua scripts (Tavily wallet gate)
+    # through fakeredis exactly as in production.
+    "fakeredis[lua]>=2.20.0",
     # Async SQLite driver used by the in-memory test databases.
     "aiosqlite>=0.20.0",
     # SQLAlchemy's asyncio layer needs greenlet; its own dependency marker

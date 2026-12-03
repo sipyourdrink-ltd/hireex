@@ -30,7 +30,13 @@ class TestSniffKind:
         assert _sniff_kind(b"") is None
 
     def test_binary_garbage_returns_none(self) -> None:
-        assert _sniff_kind(b"\xff\xfe\x00\x01\x02") is None
+        # Not UTF-8 and not cp1252 (0x81, 0x8d, 0x8f, 0x90, 0x9d are
+        # undefined there). A leading FF FE would be a UTF-16 BOM, which
+        # MT-533 deliberately routes to the text extractor.
+        assert _sniff_kind(b"\x81\x8d\x8f\x90\x9d\x00") is None
+
+    def test_utf16_bom_routes_to_text(self) -> None:
+        assert _sniff_kind(b"\xff\xfe\x00\x01\x02") == ".txt"
 
 
 class TestExtensionMismatch:

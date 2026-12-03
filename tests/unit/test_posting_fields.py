@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel
 
 from api.dependencies import get_db
@@ -81,8 +82,18 @@ def _create_sqlite_tables(sync_conn: Any) -> None:
 
 
 @pytest.fixture
-async def db_env() -> AsyncIterator[tuple[AsyncEngine, async_sessionmaker[AsyncSession]]]:
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+async def db_env(
+    tmp_path: Path,
+) -> AsyncIterator[tuple[AsyncEngine, async_sessionmaker[AsyncSession]]]:
+    # A file, not ``:memory:``: the attempt executor cancels its watcher
+    # task when the work finishes, and a query cancelled mid-flight
+    # invalidates the pooled connection. A fresh ``:memory:`` connection
+    # is an empty database ("no such table"); a file keeps the schema.
+    # StaticPool keeps the single shared connection the tests had before.
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///{tmp_path / 'posting_fields.db'}",
+        poolclass=StaticPool,
+    )
     async with engine.begin() as conn:
         await conn.run_sync(_create_sqlite_tables)
     maker = async_sessionmaker(engine, expire_on_commit=False)

@@ -207,10 +207,10 @@ class TestIngestPrefilterRouting:
             mock_save_filtered.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_prefilter_error_defaults_to_relevant(
+    async def test_prefilter_error_drops_job(
         self, sample_raw_job, sample_job_listing
     ) -> None:
-        """Test that prefilter errors default to treating job as relevant."""
+        """A prefilter error drops the job (FIX B2): it never reaches the scorer."""
         with (
             patch(
                 "flows.ingest.fetch_job_details", new_callable=AsyncMock
@@ -238,7 +238,7 @@ class TestIngestPrefilterRouting:
             mock_prefilter_class.return_value = mock_prefilter
 
             # Run process_job_batch with prefiltering enabled
-            saved, filtered, failed, _ = await process_job_batch(
+            saved, filtered, failed, dropped = await process_job_batch(
                 raw_jobs=[sample_raw_job],
                 source_name="greenhouse",
                 credentials={},
@@ -247,13 +247,14 @@ class TestIngestPrefilterRouting:
                 prefilter_threshold=0.45,
             )
 
-            # Verify results - job should be treated as relevant despite error
-            assert saved == 1
+            # Verify results - the job is counted as dropped, not saved
+            assert saved == 0
             assert filtered == 0
             assert failed == 0
+            assert dropped == 1
 
-            # Verify job was saved to main table
-            mock_save_jobs.assert_called_once()
+            # Verify nothing was persisted
+            mock_save_jobs.assert_not_called()
             mock_save_filtered.assert_not_called()
 
     @pytest.mark.asyncio
@@ -320,6 +321,6 @@ class TestIngestPrefilterRouting:
             assert prefilter_data["reasoning"] == "Good technical match"
             assert prefilter_data["threshold"] == 0.45
 
-            # Check that reasoning is in ai_model_reasoning
-            assert "[prefilter]" in job.ai_model_reasoning
-            assert "Good technical match" in job.ai_model_reasoning
+            # The score is also persisted to its own column (the standalone
+            # sweep skips rows where it is set).
+            assert job.prefilter_match_score == 0.75

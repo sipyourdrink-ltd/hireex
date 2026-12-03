@@ -146,6 +146,15 @@ def _default_admin_url() -> str:
     explicit = os.environ.get(_ADMIN_URL_ENV)
     if explicit:
         return explicit
+    # Outside the compose network (CI, host runs) the app DSN names the
+    # server; the admin URL is the same server's ``postgres`` database.
+    app_url = os.environ.get("HIREEX_DATABASE__URL")
+    compose_hint = os.environ.get("HIREEX_DB_HOST") or os.environ.get(
+        "POSTGRES_PASSWORD",
+    )
+    if app_url and not compose_hint:
+        base = _strip_asyncpg(app_url).split("?", 1)[0]
+        return base.rsplit("/", 1)[0] + "/postgres"
     # Inside the compose network the api container reaches the DB as
     # ``db:5432``; host-side callers can override with ``HIREEX_DB_ADMIN_URL``.
     pwd = os.environ.get(
@@ -1259,7 +1268,7 @@ async def _build_e2e_coordinator(
         *,
         inputs,
         backend,
-        session,
+        session_factory,
         audit,
     ):
         return boot_plan_obj

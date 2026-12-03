@@ -82,7 +82,8 @@ def test_agent_config_loads_with_defaults() -> None:
     assert cfg.dedup.cosine_threshold == pytest.approx(0.97)
     assert cfg.budgets.tick_wall_seconds == 120
     assert cfg.scheduler.w_hiring_prob == pytest.approx(2.0)
-    assert cfg.tools.tavily_enabled is False
+    # On by default: web search still needs the user's own Tavily key.
+    assert cfg.tools.tavily_enabled is True
 
 
 def test_agent_config_rejects_cosine_below_floor() -> None:

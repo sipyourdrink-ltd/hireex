@@ -15,6 +15,7 @@ from pathlib import Path
 import tomllib
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
+from uuid import UUID
 
 import httpx
 from pydantic import BaseModel
@@ -35,6 +36,7 @@ from core.agents.probes.boot_decomposition import (
     _DEFAULT_EXPANSION_RULES,
     _DEFAULT_SIGNAL_CHANNELS,
     BootDecompositionProbe,
+    _extract_ladder_keywords,
 )
 from core.cache import redis_helper
 from core.config import Settings
@@ -43,8 +45,8 @@ from core.llm.backends.openrouter import OpenRouterBackend
 
 _REPO = Path(__file__).resolve().parents[2]
 _PROMPT_FILE = _REPO / "prompts" / "agent_boot_decomposition.md"
-_SEARCH_QUERIES_TOML = _REPO / "config" / "search_queries.toml"
-_CANDIDATE_PROFILE_TOML = _REPO / "config" / "candidate_profile.toml"
+_SEARCH_QUERIES_TOML = _REPO / "config" / "search_queries.example.toml"
+_CANDIDATE_PROFILE_TOML = _REPO / "config" / "candidate_profile.example.toml"
 
 _BOOT_URL = "https://openrouter.ai/api/v1/chat/completions"
 
@@ -67,10 +69,19 @@ class _FakeCache:
         self.store[key] = value
 
 
+# The probe runs on the backend of the user who owns the agent run; that
+# user calls models on their own key (no installation-wide key).
+_USER_ID = UUID("00000000-0000-4000-8000-0000000000b1")
+
+
 @pytest.fixture(autouse=True)
 def neutralize_user_settings(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep ``user_settings.json`` from overriding test-scoped env."""
-    monkeypatch.setattr(backend_mod, "load_user_settings", lambda: {})
+    """Give the test user their own OpenRouter key in ``user_settings``."""
+    monkeypatch.setattr(
+        backend_mod,
+        "load_user_settings",
+        lambda *_a, **_kw: {"openrouter_api_key": "sk-user-test"},
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -176,6 +187,7 @@ async def test_cache_hit_skips_llm(
 
     backend = OpenRouterBackend(
         settings_fx,
+        user_id=_USER_ID,
         ordered_chain=("tier-one", "tier-two"),
     )
     try:
@@ -209,6 +221,7 @@ async def test_happy_path(
     session = _stub_session(cache_row=None)
     backend = OpenRouterBackend(
         settings_fx,
+        user_id=_USER_ID,
         ordered_chain=("tier-one",),
     )
     try:
@@ -225,7 +238,9 @@ async def test_happy_path(
     # Deterministic merge guarantees the ladder entries appear.
     texts = {q.text for q in plan.seed_queries}
     assert "Forward Deployed Engineer" in texts
-    assert "Applied AI Engineer" in texts
+    ladder = _extract_ladder_keywords(boot_inputs.search_queries)
+    assert ladder
+    assert set(ladder) <= texts
     # Write-back to agent_probes happened.
     session.add.assert_called_once()
     session.flush.assert_awaited()
@@ -248,6 +263,7 @@ async def test_deterministic_expansion_rules_merge(
     session = _stub_session(cache_row=None)
     backend = OpenRouterBackend(
         settings_fx,
+        user_id=_USER_ID,
         ordered_chain=("tier-one",),
     )
     try:
@@ -282,6 +298,7 @@ async def test_deterministic_signal_channels_merge(
     session = _stub_session(cache_row=None)
     backend = OpenRouterBackend(
         settings_fx,
+        user_id=_USER_ID,
         ordered_chain=("tier-one",),
     )
     try:
@@ -312,7 +329,7 @@ async def test_all_tiers_exhausted_fallback(
     audit = MagicMock()
     audit.write = AsyncMock()
 
-    backend = OpenRouterBackend(settings_fx, ordered_chain=chain)
+    backend = OpenRouterBackend(settings_fx, ordered_chain=chain, user_id=_USER_ID)
     try:
         plan = await probe(
             inputs=boot_inputs,
@@ -329,7 +346,9 @@ async def test_all_tiers_exhausted_fallback(
     assert len(plan.signal_channels) == len(_DEFAULT_SIGNAL_CHANNELS)
     assert len(plan.expansion_rules) == 2
     assert any(nf.kind == "title_blacklist" for nf in plan.negative_filters)
-    session.add.assert_called_once()
+    # The fallback plan is not cached in agent_probes, so the next boot
+    # retries the LLM; only the audit row records it.
+    session.add.assert_not_called()
     audit.write.assert_awaited_once()
     call_kwargs = audit.write.await_args.kwargs
     assert call_kwargs["event"] == "boot_decomposition_fallback_deterministic"
@@ -359,7 +378,7 @@ async def test_fallback_survives_audit_write_runtimeerror(
         side_effect=RuntimeError("no bound session and no session_factory"),
     )
 
-    backend = OpenRouterBackend(settings_fx, ordered_chain=chain)
+    backend = OpenRouterBackend(settings_fx, ordered_chain=chain, user_id=_USER_ID)
     try:
         plan = await probe(
             inputs=boot_inputs,
@@ -372,7 +391,7 @@ async def test_fallback_survives_audit_write_runtimeerror(
 
     assert len(plan.seed_queries) > 0
     assert len(plan.signal_channels) == len(_DEFAULT_SIGNAL_CHANNELS)
-    session.add.assert_called_once()
+    session.add.assert_not_called()
     audit.write.assert_awaited_once()
 
 
@@ -412,6 +431,7 @@ async def test_seed_queries_contain_tier1_tier2(
     session = _stub_session(cache_row=None)
     backend = OpenRouterBackend(
         settings_fx,
+        user_id=_USER_ID,
         ordered_chain=("tier-one",),
     )
     try:
@@ -458,6 +478,7 @@ async def test_invalid_json_all_tiers_fallback(
 
     backend = OpenRouterBackend(
         settings_fx,
+        user_id=_USER_ID,
         ordered_chain=("tier-a", "tier-b"),
     )
     try:

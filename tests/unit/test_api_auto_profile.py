@@ -11,6 +11,7 @@ import asyncio
 from collections.abc import AsyncIterator
 import json
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -312,6 +313,14 @@ async def test_auto_profile_rejects_invalid_schema_with_kind(
 
 
 @pytest.fixture
+def no_embedding(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    """Replace the post-commit embedding refresh (it loads model weights)."""
+    refresh = AsyncMock(return_value=None)
+    monkeypatch.setattr(auto_profile_mod, "recompute_user_embedding", refresh)
+    return refresh
+
+
+@pytest.fixture
 def seeded_profile(redirect_profile: Path) -> Path:
     """Redirected path that already holds a prior profile TOML."""
     redirect_profile.write_text("# old profile\n", encoding="utf-8")
@@ -322,6 +331,7 @@ def seeded_profile(redirect_profile: Path) -> Path:
 async def test_commit_profile_writes_file_and_backup(
     seeded_profile: Path,
     client: httpx.AsyncClient,
+    no_embedding: AsyncMock,
 ) -> None:
     """commit writes TOML and preserves the prior file as .bak.toml."""
     resp = await client.post(
@@ -329,6 +339,8 @@ async def test_commit_profile_writes_file_and_backup(
         json={"profile": _CANNED_PROFILE},
     )
     assert resp.status_code == 200, resp.text
+    # The commit refreshes the profile embedding once.
+    no_embedding.assert_awaited_once()
     toml_text = await asyncio.to_thread(
         seeded_profile.read_text,
         encoding="utf-8",
@@ -345,6 +357,7 @@ async def test_commit_profile_writes_file_and_backup(
 async def test_commit_profile_no_backup_when_missing(
     redirect_profile: Path,
     client: httpx.AsyncClient,
+    no_embedding: AsyncMock,
 ) -> None:
     """First-time commit has no prior file — no backup is created."""
     resp = await client.post(

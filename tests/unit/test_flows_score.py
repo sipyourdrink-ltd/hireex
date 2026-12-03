@@ -23,6 +23,8 @@ import pytest
 from flows import score as score_module
 from flows.score import _get_unscored_jobs_impl, _save_scores_batch_impl
 
+_ALICE = "00000000-0000-4000-8000-00000000a11c"
+
 
 @pytest.fixture(autouse=True)
 def _silence_prefect_logger(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -55,6 +57,8 @@ async def test_fetch_unscored_uses_left_join_job_scores(
     main_result.fetchall = MagicMock(return_value=[])
     session.execute = AsyncMock(
         side_effect=[
+            MagicMock(),  # set_config app.current_user_id (MT-915)
+            MagicMock(),  # set_config app.current_user_is_admin
             MagicMock(),  # SET LOCAL statement_timeout
             MagicMock(),  # SET LOCAL lock_timeout
             main_result,  # main CTE
@@ -65,11 +69,18 @@ async def test_fetch_unscored_uses_left_join_job_scores(
     monkeypatch.setattr(score_module, "get_session", lambda: _SessionCtx(session))
 
     rows = await _get_unscored_jobs_impl(
-        "alice@example.com",
+        _ALICE,
         limit=10,
         min_score=0.0,
     )
     assert rows == []
+
+    # MT-915: RLS is stamped with the user's own id, never the admin bypass.
+    calls = session.execute.await_args_list
+    assert "app.current_user_id" in str(calls[0].args[0])
+    assert calls[0].args[1] == {"uid": _ALICE}
+    assert "app.current_user_is_admin" in str(calls[1].args[0])
+    assert calls[1].args[1] == {"flag": "false"}
 
     main_sql = str(session.execute.await_args_list[-1].args[0])
     assert "LEFT JOIN job_scores" in main_sql
@@ -108,8 +119,10 @@ async def test_rescore_all_warns_and_is_a_noop_in_user_mode(
     main_result.fetchall = MagicMock(return_value=[])
     session.execute = AsyncMock(
         side_effect=[
-            MagicMock(),
-            MagicMock(),
+            MagicMock(),  # set_config app.current_user_id
+            MagicMock(),  # set_config app.current_user_is_admin
+            MagicMock(),  # SET LOCAL statement_timeout
+            MagicMock(),  # SET LOCAL lock_timeout
             main_result,
         ]
     )
@@ -117,7 +130,7 @@ async def test_rescore_all_warns_and_is_a_noop_in_user_mode(
     monkeypatch.setattr(score_module, "get_session", lambda: _SessionCtx(session))
 
     rows = await _get_unscored_jobs_impl(
-        "alice@example.com",
+        _ALICE,
         limit=10,
         min_score=0.0,
         rescore_all=True,

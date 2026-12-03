@@ -27,6 +27,7 @@ from sqlmodel import SQLModel, select
 # so ``SQLModel.metadata.create_all`` can mint the schema below.
 from core.auth import sessions as session_helpers
 from core.db.models import UserSession
+from tests import _sqlite_pg_types  # noqa: F401  (SQLite DDL for PG types)
 
 
 @pytest_asyncio.fixture

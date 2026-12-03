@@ -107,16 +107,23 @@ class _InviteFakeSession:
 
         if "INSERT INTO pending_invitations" in sql:
             email = params.get("email", "")
-            if email in self.rows_by_email:
-                # ON CONFLICT (email) WHERE status='pending' DO NOTHING
-                # — only blocks when the existing row IS pending. For
-                # non-pending rows the partial-unique index doesn't fire
-                # and the INSERT would actually create a new row, but
-                # for the admin invite path we treat ALL pre-existing
-                # rows as "no-op" so the helper's status-preserving
-                # contract holds.
+            existing = self.rows_by_email.get(email)
+            # Model the database: ``ON CONFLICT (email) WHERE status =
+            # 'pending' DO NOTHING`` (index uq_pending_invitations_email_open)
+            # blocks only an open row, and the statement's own
+            # ``NOT EXISTS (... status = 'approved')`` guard, when present,
+            # skips an approved email. Any other prior row (rejected, spam,
+            # revoked) does not block: a new pending row is inserted.
+            approved_guard = "status = 'approved'" in sql
+            blocked = existing is not None and (
+                existing["status"] == "pending"
+                or (approved_guard and existing["status"] == "approved")
+            )
+            if blocked:
                 return _FakeResult(scalar=None)
             row_id = str(uuid4())
+            # rows_by_email keeps the newest row per email, which is what
+            # the follow-up ``ORDER BY requested_at DESC LIMIT 1`` returns.
             self.rows_by_email[email] = {"id": row_id, "status": "pending"}
             return _FakeResult(scalar=row_id)
 
