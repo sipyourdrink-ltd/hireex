@@ -27,6 +27,43 @@ pytest tests/integration/
 pytest tests/unit/test_json_extractor.py
 ```
 
+## Test services
+
+Every test run uses throwaway Redis and Postgres containers on
+non-default ports, never the host's own services: a Redis on
+`127.0.0.1:6379` or a Postgres on `127.0.0.1:5432` may be shared with
+other services, and the suite writes counters, cache entries and rows
+(the e2e suite also creates and drops databases).
+
+Without configuration the app points at exactly those host services
+(`REDIS_URL` defaults to `redis://localhost:6379`, `HIREEX_DATABASE__URL`
+to `...@localhost:5432/hireex`). `tests/conftest.py` therefore stops the
+run before collection when `REDIS_URL`, `HIREEX_REDIS__URL`,
+`HIREEX_DATABASE__URL`, `HIREEX_DATABASE__MAINTENANCE_URL`,
+`HIREEX_TEST_DB_DSN`, `HIREEX_DB_ADMIN_URL` or `HIREEX_DB_HOST`/`_PORT`
+(or a code default) resolves to `localhost` / `127.0.0.1` / `::1` on port
+6379 (Redis) or 5432 (Postgres).
+
+Start throwaway services and point the run at them:
+
+```bash
+docker run --rm -d --name hx-test-redis -p 127.0.0.1:56379:6379 redis:7-alpine
+docker run --rm -d --name hx-test-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=hireex_test \
+  -p 127.0.0.1:55432:5432 pgvector/pgvector:pg15
+export REDIS_URL=redis://127.0.0.1:56379/0
+export HIREEX_DATABASE__URL=postgresql+asyncpg://postgres:test@127.0.0.1:55432/hireex_test
+uv run alembic upgrade head
+uv run pytest
+docker rm -f hx-test-redis hx-test-pg
+```
+
+Tests that use fakeredis or mocks need no Redis server; the app's Redis
+helpers fail open when nothing listens on `REDIS_URL`.
+
+Opt-ins, only when the default-port service is itself a throwaway (the
+CI `python` job's service containers): `HIREEX_TEST_ALLOW_HOST_REDIS=1`
+and `HIREEX_TEST_ALLOW_HOST_POSTGRES=1`.
+
 ## Test Database Setup
 
 For integration tests that require a database, we use an in-memory SQLite database:
