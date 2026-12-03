@@ -277,3 +277,40 @@ async def test_invite_redemption_works_under_nobypassrls(
         with pytest.raises(OperatorInviteError):
             await accept_operator_invite(session, token=withdrawn_token)
         assert await is_email_approved(session, "pg-withdrawn@example.com") is False
+
+
+async def test_new_user_sign_in_creates_row_under_nobypassrls(
+    operator_rls_env: dict[str, str],
+) -> None:
+    admin_url = operator_rls_env["admin_url"]
+    role_url = operator_rls_env["role_url"]
+    new_email = f"new-{uuid4().hex[:8]}@example.com"
+    token = _make_jwt(str(uuid4()), new_email)
+
+    async with _role_sessions(role_url) as maker, maker() as session:
+        user = await get_current_user(
+            request=_make_request(),
+            session=session,
+            settings=_make_settings(),
+            authorization=f"Bearer {token}",
+        )
+        assert user.email == new_email
+        stamped = (
+            await session.execute(
+                text(
+                    "SELECT current_setting('app.current_user_id', true), "
+                    "current_setting('app.current_user_is_admin', true)"
+                )
+            )
+        ).one()
+        assert tuple(stamped) == (str(user.id), "false")
+        # Isolation: the new non-admin identity sees only its own users row.
+        visible = (
+            (await session.execute(text("SELECT email FROM users"))).scalars().all()
+        )
+        assert visible == [new_email]
+
+    rows = await _admin_query(
+        admin_url, "SELECT id FROM users WHERE email = :email", email=new_email
+    )
+    assert [r[0] for r in rows] == [user.id]

@@ -44,6 +44,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 import logging
 from typing import Annotated, Any
+from uuid import UUID, uuid4
 
 from fastapi import Cookie, Depends, Header, HTTPException, Request, status
 from jose import JWTError, jwt
@@ -175,6 +176,56 @@ async def _reject_if_operator_deactivated(session: AsyncSession, user_id: Any) -
         )
 
 
+async def _pg_stamp_sign_in_identity(
+    session: AsyncSession, email: str
+) -> tuple[bool, UUID]:
+    """Stamp the RLS identity for the verified sign-in email (B21-3).
+
+    PostgreSQL only. Finds the id of the one user whose email matches the
+    verified token claim, inside :func:`pg_admin_rls_scope` for that single
+    ``SELECT id`` statement (no ``BYPASSRLS`` role, no other rows read). The
+    id is then stamped with :func:`set_session_user` as a NON-admin, so the
+    ORM load, the ``last_active_at`` update and the ``user_sessions`` insert
+    run under the user's own RLS identity. When no row exists, a fresh id is
+    generated and stamped so the new-user insert passes the ``users``
+    ``WITH CHECK`` policy. The caller re-stamps the final identity later.
+
+    Returns ``(stamped, user_id)``. ``stamped`` is ``False`` on non-PostgreSQL
+    backends and lightweight session doubles, where nothing is done. Any
+    database error fails closed with HTTP 503.
+    """
+    from sqlalchemy import text as _sa_text
+
+    new_id = uuid4()
+    get_bind = getattr(session, "get_bind", None)
+    if not callable(get_bind) or not callable(getattr(session, "begin_nested", None)):
+        return False, new_id
+    try:
+        bind = get_bind()
+    except Exception:
+        return False, new_id
+    if getattr(getattr(bind, "dialect", None), "name", "") != "postgresql":
+        return False, new_id
+
+    try:
+        async with pg_admin_rls_scope(session):
+            existing_id = (
+                await session.execute(
+                    _sa_text("SELECT id FROM users WHERE email = :email"),
+                    {"email": email},
+                )
+            ).scalar_one_or_none()
+        user_id = existing_id if existing_id is not None else new_id
+        await set_session_user(session, user_id, is_admin=False)
+    except Exception as exc:
+        logger.warning("auth.sign_in_identity_stamp_failed err=%s", exc)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Unable to verify account status.",
+        ) from exc
+    return True, user_id
+
+
 def _client_ip(request: Request) -> str | None:
     """Return the best-effort client IP for audit purposes.
 
@@ -297,6 +348,12 @@ async def get_current_user(
             "Session revoked.",
             headers=AUTH_INVALID_MARKER,
         )
+    # B21-3: under a NOBYPASSRLS runtime role the ``users`` policies hide
+    # every row until ``app.current_user_id`` is stamped, so the lookup
+    # below would miss an existing user and the auto-create would be
+    # rejected. Resolve the verified email to its id first and stamp that
+    # id (non-admin) before loading the row.
+    pg_identity_stamped, pg_user_id = await _pg_stamp_sign_in_identity(session, email)
     result = await session.execute(select(User).where(User.email == email))
     user = result.scalar_one_or_none()
     if user is None:
@@ -305,6 +362,10 @@ async def get_current_user(
             email=email,
             display_name=meta.get("name") if isinstance(meta, dict) else None,
         )
+        if pg_identity_stamped:
+            # The RLS context already carries this id, so the insert
+            # satisfies the users WITH CHECK policy.
+            user.id = pg_user_id
         session.add(user)
         await session.flush()
     # MT-27: soft-deleted accounts (RGDP tombstones) cannot re-authenticate.
@@ -338,6 +399,11 @@ async def get_current_user(
                 user_agent=request.headers.get("user-agent"),
             )
     await session.commit()
+    if pg_identity_stamped:
+        # B21-3: the commit may hand the connection back to the pool (which
+        # discards RLS state), so re-stamp the same non-admin identity before
+        # the refresh reads the users row again.
+        await set_session_user(session, user.id, is_admin=False)
     await session.refresh(user)
 
     # MT-43 + MT-64 + MT-518: honour the impersonation cookie when the
