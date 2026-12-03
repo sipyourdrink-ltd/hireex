@@ -86,6 +86,8 @@ async def test_fast_fail_triggers_backoff(
     # sees an exit immediately, then a second one on re-entry.
     fake = _FakeManager([("exited", 1), ("exited", 1), ("exited", 1), ("exited", 1)])
     monkeypatch.setattr(supervisor, "get_manager", lambda: fake)
+    # The pipeline is off by default (no auto LLM calls on a fresh install).
+    monkeypatch.setenv("HIREEX_AUTO_PIPELINE", "1")
 
     sleep_calls: list[float] = []
 
@@ -122,6 +124,8 @@ async def test_slow_fail_is_logged_and_alerts_after_n_consecutive(
     """
     fake = _FakeManager([("exited", 1)] * 12)
     monkeypatch.setattr(supervisor, "get_manager", lambda: fake)
+    # The pipeline is off by default (no auto LLM calls on a fresh install).
+    monkeypatch.setenv("HIREEX_AUTO_PIPELINE", "1")
 
     # Force every cycle into the slow-crash branch by setting the
     # threshold to a tiny value. monotonic() advances by ~0 in the test,
