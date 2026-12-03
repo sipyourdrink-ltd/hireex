@@ -651,13 +651,25 @@ def test_callback_cookie_max_age_matches_jwt_exp(app: FastAPI) -> None:
 
     from jose import jwt as _jose_jwt
 
+    # The callback trusts ``exp`` only after verifying the token with the
+    # shared GoTrue secret (Sonar S5659), so sign with the configured one.
+    secret = "test-callback-shared-secret-32-bytes-min"
+    base_settings = app.dependency_overrides[get_settings]
+
+    def _settings_with_secret() -> Settings:
+        s = base_settings()
+        s.auth.jwt_secret = secret
+        return s
+
+    app.dependency_overrides[get_settings] = _settings_with_secret
+
     # 7-day JWT but GoTrue still reports the legacy 3600 expires_in —
     # the cookie must follow the JWT, not the field.
     seven_days = 7 * 24 * 3600
     exp_ts = int((datetime.now(UTC) + timedelta(seconds=seven_days)).timestamp())
     token = _jose_jwt.encode(
         {"sub": "u", "email": "x@y", "aud": "authenticated", "exp": exp_ts},
-        "irrelevant-callback-only-reads-claims",
+        secret,
         algorithm="HS256",
     )
     with respx.mock() as mock:
