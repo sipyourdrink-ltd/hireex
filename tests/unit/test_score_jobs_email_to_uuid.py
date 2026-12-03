@@ -88,14 +88,25 @@ def _patch_common(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(score_module, "OpenRouterBackend", _Backend)
 
-    async def _fake_resolve(uid: str, _logger: Any) -> tuple[UUID, str]:
-        return _USER_UUID, "free"
+    async def _fake_resolve(
+        uid: str,
+        _logger: Any,
+    ) -> tuple[UUID, str, bool, bool]:
+        # (uuid, plan, has_byok, is_admin)
+        return _USER_UUID, "free", True, False
 
     monkeypatch.setattr(
         score_module,
         "_resolve_user_uuid_and_plan",
         _fake_resolve,
     )
+
+    # Score as a regular tenant: admins are skipped before any SQL helper.
+    async def _not_admin(_uid: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(score_module, "_user_is_admin", _not_admin)
+    monkeypatch.setattr(score_module, "_is_lite_owner", _not_admin)
 
     # The score path also runs ``proc_metrics.reset(...)`` and friends —
     # stub them so missing Redis doesn't crash the flow before our
@@ -222,9 +233,8 @@ async def test_save_scores_batch_receives_uuid_not_email(
 
     monkeypatch.setattr(score_module, "get_unscored_jobs", _one_job)
 
-    # Stub the per-row scoring path: bypass the wallet wrapper +
-    # session entirely.
-    async def _fake_persist(*_a: Any, **_kw: Any) -> tuple[Any, str, Any]:
+    # Stub the per-row scoring path (score + persist in one call).
+    async def _fake_persist(*_a: Any, **_kw: Any) -> tuple[Any, str]:
         payload = MagicMock()
         payload.model_dump.return_value = {
             "match_score": 50,
@@ -232,17 +242,14 @@ async def test_save_scores_batch_receives_uuid_not_email(
         }
         payload.ai_model_reasoning = "stub"
         payload.tailoring_hint = None
-        return payload, "live", None
+        return payload, "llm"
 
-    monkeypatch.setattr(
-        score_module,
-        "score_and_persist_with_wallet",
-        _fake_persist,
-    )
+    monkeypatch.setattr(score_module, "score_and_persist", _fake_persist)
 
     class _SessionCtx:
         async def __aenter__(self) -> Any:
             session = MagicMock()
+            session.execute = AsyncMock()
             session.commit = AsyncMock()
             return session
 
