@@ -49,11 +49,12 @@ async def upsert_pending(
     note: str | None = None,
     preferred_locale: str | None = None,
 ) -> bool:
-    """Insert a pending row for ``email`` if no open one exists.
+    """Insert a pending row for ``email`` unless an open or approved one exists.
 
     The partial-unique index ``uq_pending_invitations_email_open``
     blocks two ``status='pending'`` rows for the same email; this
-    helper turns that into a friendly idempotent UPSERT.
+    helper turns that into a friendly idempotent UPSERT. An approved
+    email keeps its approved row (MT-808).
 
     Args:
         session: Per-request ``AsyncSession`` — caller commits.
@@ -80,12 +81,20 @@ async def upsert_pending(
     # of type inet but expression is of type character varying``. The
     # explicit cast makes asyncpg send the bind as text and lets Postgres
     # parse it into ``inet`` server-side.
+    # The partial index only covers ``pending`` rows, so an approved email
+    # would get a second, pending row (and the admin invite would report
+    # it as pending). Skip the INSERT when an approved row exists; a
+    # rejected / spam / revoked email still opens a new pending row.
     result = await session.execute(
         text(
             "INSERT INTO pending_invitations "
             "(email, referer, ip, user_agent, note, preferred_locale) "
-            "VALUES (:email, :referer, CAST(:ip AS inet), :ua, :note, "
-            "        COALESCE(:locale, 'en')) "
+            "SELECT :email, :referer, CAST(:ip AS inet), :ua, :note, "
+            "       COALESCE(:locale, 'en') "
+            "WHERE NOT EXISTS ("
+            "    SELECT 1 FROM pending_invitations "
+            "     WHERE email = :email AND status = 'approved'"
+            ") "
             "ON CONFLICT (email) WHERE status = 'pending' DO NOTHING "
             "RETURNING id",
         ).bindparams(
