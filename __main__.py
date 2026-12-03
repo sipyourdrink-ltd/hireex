@@ -1,5 +1,5 @@
 """
-Main entry point for the HireEx Rebirth application.
+Main entry point for the HireEx application.
 
 Provides CLI interface for job ingestion, scoring, and management operations.
 All operations are designed for production use with proper error handling,
@@ -24,7 +24,7 @@ import structlog
 import typer
 
 """Bootstrap import path so package-internal absolute imports work via -m."""
-# When executing `python -m rebirth` from the repository root, absolute imports
+# When executing `python __main__.py` from the repository root, absolute imports
 # like `from core...` or `from flows...` refer to modules inside this directory.
 # Ensure this directory is on sys.path before importing local packages.
 current_dir = os.path.dirname(__file__)
@@ -69,8 +69,8 @@ logger = structlog.get_logger(__name__)
 console = Console()
 
 app = typer.Typer(
-    name="hireex-rebirth",
-    help="HireEx Rebirth - AI-powered job search and evaluation system",
+    name="hireex",
+    help="HireEx - AI-powered job search and evaluation system",
     add_completion=False,
     rich_markup_mode="markdown",
 )

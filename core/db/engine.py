@@ -315,7 +315,7 @@ async def get_engine() -> AsyncEngine:
             # Set timezone to UTC for consistent datetime handling
             "server_settings": {
                 "timezone": "UTC",
-                "application_name": "hireex_rebirth",
+                "application_name": "hireex",
             },
             # Remove prepare_threshold from _connect_args entirely.
             # Some older asyncpg versions do not accept prepare_threshold.

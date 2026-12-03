@@ -1,4 +1,4 @@
-"""Clean-room discovery-agent run tracking, worker, and scheduler."""
+"""Discovery-agent run tracking, worker, and scheduler."""
 
 from __future__ import annotations
 

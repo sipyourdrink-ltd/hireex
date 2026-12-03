@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-End-to-end test for the HireEx Rebirth pipeline.
+End-to-end test for the HireEx pipeline.
 """
 
 import asyncio
@@ -122,7 +122,7 @@ async def main() -> None:
     """Run all tests."""
     console.print(
         Panel.fit(
-            "Running end-to-end tests for HireEx Rebirth",
+            "Running end-to-end tests for HireEx",
             title="HireEx E2E Test",
             border_style="blue",
         ),

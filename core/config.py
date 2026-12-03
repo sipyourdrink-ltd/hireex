@@ -308,7 +308,7 @@ class KeysSettings(BaseSettings):
     """API key management settings."""
 
     source: str = "db"  # "db" or "json"
-    json_path: str = "rebirth/config/keys.json"
+    json_path: str = "config/keys.json"
 
     model_config = SettingsConfigDict(env_prefix="HIREEX_KEYS__")
 

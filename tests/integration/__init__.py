@@ -1,3 +1,3 @@
 """
-Integration tests for HireEx Rebirth.
+Integration tests for HireEx.
 """

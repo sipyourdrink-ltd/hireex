@@ -11,7 +11,7 @@ silently shortcut tenant B's identical-query ingest, losing tenant B's
 ``dropped_user_reject`` chance to influence the corpus. The file path
 now resolves to ``.hireex/checkpoints/<user_slug>.json`` when a
 ``user_id`` is provided; the legacy global path stays for back-compat
-single-tenant runs (e.g. CLI ``python -m rebirth ingest`` with no
+single-tenant runs (e.g. CLI ``python __main__.py ingest`` with no
 ``--user-id``).
 
 The checkpoint is NOT persistent across full ingest cycles — it is a

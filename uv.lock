@@ -944,7 +944,7 @@ wheels = [
 ]
 
 [[package]]
-name = "hireex-rebirth"
+name = "hireex"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

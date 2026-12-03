@@ -47,16 +47,16 @@ cat <<'EOF'
 ==> Stack is up. Next commands:
 
     # Sanity-check DB connectivity
-    uv run python -m rebirth check-db
+    uv run python __main__.py check-db
 
     # Ingest jobs from every source enabled in /settings
-    uv run python -m rebirth ingest --limit 30
+    uv run python __main__.py ingest --limit 30
 
     # Score ingested jobs
-    uv run python -m rebirth score --limit 30
+    uv run python __main__.py score --limit 30
 
     # Run the FastAPI bridge for the web dashboard
-    uv run python -m rebirth web
+    uv run python __main__.py web
 
     # In another terminal, run the Next.js dashboard
     cd web && pnpm dev

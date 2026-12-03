@@ -7,7 +7,7 @@ build-backend = "hatchling.build"  # Fixed backend reference
 packages = ["core", "flows", "scripts", "config", "prompts"]
 
 [project]
-name = "hireex-rebirth"
+name = "hireex"
 version = "0.1.0"
 description = "HireEx — personal multi-agent AI workspace; career intelligence is the first vertical. Research, analyst, writer, and reviewer agents read 13 cited sources, de-dupe, filter, and score opportunities against your profile so you wake up to a finished briefing."
 requires-python = ">=3.11"

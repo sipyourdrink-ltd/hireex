@@ -1,4 +1,4 @@
-# HireEx Rebirth Makefile
+# HireEx Makefile
 # Production-ready development and deployment commands
 
 .PHONY: help install dev all test lint format type-check security audit clean build docker up down logs shell migrate seed backup restore
@@ -17,10 +17,10 @@ RESET := \033[0m
 PYTHON := python3.11
 PIP := pip
 DOCKER_COMPOSE := docker-compose
-PROJECT_NAME := hireex-rebirth
+PROJECT_NAME := hireex
 
 help: ## Show this help message
-	@printf "$(BLUE)HireEx Rebirth - Available Commands$(RESET)\n\n"
+	@printf "$(BLUE)HireEx - Available Commands$(RESET)\n\n"
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z_-]+:.*?##/ { printf "  $(GREEN)%-20s$(RESET) %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 	@printf "\n$(BLUE)Usage Examples:$(RESET)\n"
 	@printf "  make install          # Install all dependencies\n"
@@ -77,15 +77,15 @@ stop: ## Stop docker compose stack
 
 cli: ## Start CLI interface
 	@printf "$(BLUE)Starting HireEx CLI...$(RESET)\n"
-	$(PYTHON) -m rebirth
+	$(PYTHON) __main__.py
 
 ingest: ## Run job ingestion
 	@printf "$(BLUE)Running job ingestion...$(RESET)\n"
-	$(PYTHON) -m rebirth ingest "Python Developer" --location "Remote" --limit 25
+	$(PYTHON) __main__.py ingest "Python Developer" --location "Remote" --limit 25
 
 score: ## Run job scoring
 	@printf "$(BLUE)Running job scoring...$(RESET)\n"
-	$(PYTHON) -m rebirth score --batch-size 10 --onepass
+	$(PYTHON) __main__.py score --batch-size 10 --onepass
 
 # =============================================================================
 # TESTING AND QUALITY ASSURANCE
@@ -148,7 +148,7 @@ audit: ## Audit dependencies for vulnerabilities
 
 db-check: ## Check database connection
 	@printf "$(BLUE)Checking database connection...$(RESET)\n"
-	$(PYTHON) -m rebirth check-db
+	$(PYTHON) __main__.py check-db
 
 db-init: ## Initialize database
 	@printf "$(BLUE)Initializing database...$(RESET)\n"
@@ -216,14 +216,14 @@ logs: ## Show application logs
 stats: ## Show system statistics
 	@printf "$(BLUE)System Statistics:$(RESET)\n"
 	@printf "$(YELLOW)Database Stats:$(RESET)\n"
-	$(PYTHON) -m rebirth db-manage stats || true
+	$(PYTHON) __main__.py db-manage stats || true
 	@printf "$(YELLOW)API Key Stats:$(RESET)\n"
-	$(PYTHON) -m rebirth keys stats || true
+	$(PYTHON) __main__.py keys stats || true
 
 health: ## Check system health
 	@printf "$(BLUE)Checking system health...$(RESET)\n"
 	@printf "$(YELLOW)Database:$(RESET) "
-	@$(PYTHON) -m rebirth check-db && printf "$(GREEN)✓ Healthy$(RESET)\n" || printf "$(RED)✗ Unhealthy$(RESET)\n"
+	@$(PYTHON) __main__.py check-db && printf "$(GREEN)✓ Healthy$(RESET)\n" || printf "$(RED)✗ Unhealthy$(RESET)\n"
 
 monitor: ## Start monitoring dashboard
 	@printf "$(BLUE)Starting monitoring dashboard...$(RESET)\n"
@@ -306,7 +306,7 @@ notebook: ## Start Jupyter notebook
 
 profile: ## Run application with profiling
 	@printf "$(BLUE)Running with profiling...$(RESET)\n"
-	$(PYTHON) -m cProfile -o profile.prof -m rebirth gui
+	$(PYTHON) -m cProfile -o profile.prof __main__.py gui
 	@printf "$(GREEN)Profile saved to profile.prof$(RESET)\n"
 
 # =============================================================================
