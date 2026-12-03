@@ -127,7 +127,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     Record<string, boolean>
   >({
     remoteok: true,
-    wwr: true,
     greenhouse: true,
     lever: false,
     ashby: false,

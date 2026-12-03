@@ -42,7 +42,8 @@ The `Host` check applies to the web files and the API alike.
 Image builds:
 
 - `docker build -t hireex .` builds the web app as a static export
-  (`NEXT_OUTPUT=export`, no network after the package install, Next.js
+  (`NEXT_OUTPUT=export`, with `NEXT_PUBLIC_API_BASE=/api` so the web client
+  calls the API under `/api`; no network after the package install, Next.js
   telemetry off) and copies `web/out` to `/app/web-dist`. If the web build
   produces no `web/out/index.html`, the image build stops with a message
   saying so.

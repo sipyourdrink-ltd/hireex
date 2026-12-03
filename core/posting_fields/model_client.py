@@ -8,6 +8,10 @@ Invariant (Spec items 3 & 7):
   email, notes) ever enters the request.
 - Validates user-supplied ``base_url`` values against SSRF (scheme, credentials,
   cloud metadata, and private-range policy) and never follows HTTP redirects.
+- A local model is reached under the rules of :mod:`core.llm.local`: the
+  operator's address in a multi-user install (the user's only in single-user
+  mode), checked by ``ensure_safe_target`` right before the call; local mode
+  never falls back to a hosted provider.
 """
 
 from __future__ import annotations
@@ -24,7 +28,16 @@ from uuid import UUID
 
 import httpx
 
-from core.llm.local import ollama_chat_body, ollama_chat_url, openai_shape
+from core.llm.local import (
+    LocalModelError,
+    default_local_base_url,
+    effective_base_url,
+    ensure_safe_target,
+    ollama_chat_body,
+    ollama_chat_url,
+    openai_shape,
+    users_set_base_url,
+)
 from core.settings_store import load_user_settings
 
 SYSTEM_PROMPT = (
@@ -215,6 +228,26 @@ PostingModelCaller = Callable[
 ]
 
 
+def _local_base_url(stored: object) -> str:
+    """The Ollama address for a local call (core.llm.local rules).
+
+    The user's stored address counts only in single-user mode; a multi-user
+    install always uses the operator's address.
+    """
+    return effective_base_url({"llm_local_base_url": str(stored or "")})
+
+
+def _local_selection(stored_url: object, model: object) -> UserModelSelection:
+    local_model = str(model or "").strip()
+    if not local_model:
+        return UserModelSelection(mode="none")
+    try:
+        base_url = _local_base_url(stored_url)
+    except LocalModelError:
+        return UserModelSelection(mode="none")
+    return UserModelSelection(mode="local", base_url=base_url, model=local_model, api_key=None)
+
+
 def adapt_stored_llm_settings(
     settings: Mapping[str, Any] | None,
 ) -> UserModelSelection:
@@ -222,8 +255,13 @@ def adapt_stored_llm_settings(
 
     Supports the backend's stored LLM settings contract:
     - Local model: ``backend="ollama"`` (or ``"local"``) with
-      ``llm_local_base_url`` and ``llm_local_model`` (also accepts legacy nested
-      ``local_model: {"enabled": True, "base_url": ..., "model": ...}``).
+      ``llm_local_model`` (also accepts legacy nested
+      ``local_model: {"enabled": True, "base_url": ..., "model": ...}``). The
+      address follows the local-model rules of :mod:`core.llm.local`: the
+      user's stored address only in single-user (lite) mode, otherwise the
+      operator's (``HIREEX_LOCAL_LLM_BASE_URL``). The own-key ``base_url`` is
+      never used for a local model, and a local-mode user without a model
+      gets ``mode="none"``: local mode never falls back to a hosted provider.
     - Own API key: ``openrouter_api_key`` (or ``llm_api_key``) with
       ``model_default`` and ``base_url``.
     Returns ``mode="none"`` when the user has configured neither.
@@ -233,31 +271,13 @@ def adapt_stored_llm_settings(
 
     backend = str(settings.get("backend") or "").strip().lower()
     if backend in {"ollama", "local"}:
-        local_url = str(
-            settings.get("llm_local_base_url") or settings.get("base_url") or ""
-        ).strip()
-        local_model = str(
-            settings.get("llm_local_model") or settings.get("model_default") or ""
-        ).strip()
-        if local_url and local_model:
-            return UserModelSelection(
-                mode="local",
-                base_url=local_url.rstrip("/"),
-                model=local_model,
-                api_key=None,
-            )
+        return _local_selection(
+            settings.get("llm_local_base_url"), settings.get("llm_local_model")
+        )
 
     local_cfg = settings.get("local_model")
     if isinstance(local_cfg, Mapping) and local_cfg.get("enabled"):
-        local_url = str(local_cfg.get("base_url") or "").strip()
-        local_model = str(local_cfg.get("model") or "").strip()
-        if local_url and local_model:
-            return UserModelSelection(
-                mode="local",
-                base_url=local_url.rstrip("/"),
-                model=local_model,
-                api_key=None,
-            )
+        return _local_selection(local_cfg.get("base_url"), local_cfg.get("model"))
 
     own_key = str(
         settings.get("openrouter_api_key") or settings.get("llm_api_key") or ""
@@ -294,10 +314,16 @@ async def invoke_user_model(
     if not selection.is_configured:
         raise RuntimeError("No user model is configured.")
 
-    safe_base = validate_model_base_url(
-        selection.base_url,
-        allow_private_local=(selection.mode == "local"),
-    )
+    local = selection.mode == "local"
+    if local:
+        # PR #5's local-model rules: operator-only address in a multi-user
+        # install (re-applied here, whatever the selection carries), then
+        # http/https only and link-local / metadata addresses refused after
+        # DNS resolution, right before the call.
+        base = selection.base_url if users_set_base_url() else default_local_base_url()
+        safe_base = await ensure_safe_target(base)
+    else:
+        safe_base = validate_model_base_url(selection.base_url, allow_private_local=False)
 
     headers: dict[str, str] = {"Content-Type": "application/json"}
     if selection.mode == "own_key" and selection.api_key:
@@ -307,14 +333,11 @@ async def invoke_user_model(
         {"role": "system", "content": request.system_prompt},
         {"role": "user", "content": request.posting_text},
     ]
-    local = selection.mode == "local"
     if local:
         # Ollama's native endpoint: the only one that takes a per-request
         # context window (``options.num_ctx``, see core.llm.local).
         endpoint = ollama_chat_url(safe_base)
-        payload = ollama_chat_body(
-            request.model, messages, json_mode=True, temperature=0
-        )
+        payload = ollama_chat_body(request.model, messages, json_mode=True, temperature=0)
     else:
         endpoint = f"{safe_base}/chat/completions"
         payload = {
@@ -324,7 +347,13 @@ async def invoke_user_model(
             "messages": messages,
         }
 
-    async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
+    # No redirects; a local server is reached directly (no proxy from the
+    # environment), with a short connect timeout.
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(30.0, connect=5.0),
+        follow_redirects=False,
+        trust_env=not local,
+    ) as client:
         resp = await client.post(endpoint, headers=headers, json=payload)
         resp.raise_for_status()
         data = openai_shape(resp.json()) if local else resp.json()

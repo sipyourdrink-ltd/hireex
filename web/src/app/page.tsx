@@ -24,13 +24,15 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import {
   fetchJobs,
+  fetchSources,
   getActionLabel,
   getSourceAttribution,
   postBulkJobAction,
   postFitFeedback,
   postJobAction,
 } from "@/lib/api-client";
-import type { JobRow, UserAction } from "@/lib/types";
+import { SAMPLE_SOURCES } from "@/lib/sample-data";
+import type { JobRow, SourceDescriptor, UserAction } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace-context";
 
 const PAGE_SIZE = 4;
@@ -59,6 +61,7 @@ export default function PostingsPage() {
   } = useWorkspace();
 
   const [rawJobs, setRawJobs] = useState<JobRow[]>([]);
+  const [sources, setSources] = useState<SourceDescriptor[]>(SAMPLE_SOURCES);
   const [isSample, setIsSample] = useState(false);
   const [loading, setLoading] = useState(true);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -72,11 +75,12 @@ export default function PostingsPage() {
 
   useEffect(() => {
     let active = true;
-    fetchJobs()
-      .then((res) => {
+    Promise.all([fetchJobs(), fetchSources()])
+      .then(([jobsRes, srcRes]) => {
         if (!active) return;
-        setRawJobs(res.items);
-        setIsSample(Boolean(res.is_sample));
+        setRawJobs(jobsRes.items);
+        setIsSample(Boolean(jobsRes.is_sample));
+        setSources(srcRes.sources);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -356,12 +360,11 @@ export default function PostingsPage() {
                 className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
               >
                 <option value="all">All sources</option>
-                <option value="remoteok">Remote OK</option>
-                <option value="greenhouse">Greenhouse</option>
-                <option value="wwr">We Work Remotely</option>
-                <option value="lever">Lever</option>
-                <option value="ashby">Ashby</option>
-                <option value="techcrunch">TechCrunch</option>
+                {sources.map((src) => (
+                  <option key={src.name} value={src.name}>
+                    {src.label}
+                  </option>
+                ))}
               </select>
             </div>
           </div>

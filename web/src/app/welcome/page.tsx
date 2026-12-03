@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, CheckCircle2, Lock, Upload } from "lucide-react";
 
@@ -12,7 +12,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { fetchSources } from "@/lib/api-client";
 import { SAMPLE_SOURCES } from "@/lib/sample-data";
+import type { SourceDescriptor } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace-context";
 
 export default function WelcomePage() {
@@ -27,6 +29,7 @@ export default function WelcomePage() {
     setAiKeyConfigured,
   } = useWorkspace();
 
+  const [sources, setSources] = useState<SourceDescriptor[]>(SAMPLE_SOURCES);
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [cvText, setCvText] = useState("");
   const [cvFileName, setCvFileName] = useState<string | null>(null);
@@ -34,6 +37,16 @@ export default function WelcomePage() {
   const [apiKeyDraft, setApiKeyDraft] = useState("");
   const [skippedSteps, setSkippedSteps] = useState<number[]>([]);
   const [finished, setFinished] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchSources().then((res) => {
+      if (active) setSources(res.sources);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSkip = () => {
     setSkippedSteps((prev) => [...new Set([...prev, step])]);
@@ -192,7 +205,7 @@ export default function WelcomePage() {
                 </p>
 
                 <div className="grid gap-3 sm:grid-cols-2">
-                  {SAMPLE_SOURCES.map((src) => (
+                  {sources.map((src) => (
                     <div
                       key={src.name}
                       className="flex items-center justify-between rounded-md border border-border px-3 py-2.5"

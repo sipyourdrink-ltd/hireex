@@ -24,7 +24,9 @@
 # The web app builds as a static export when NEXT_OUTPUT=export is set at
 # build time; the output (web/out) is copied to /app/web-dist. In lite mode
 # the one process serves it at "/" and the API under "/api" (api/single.py),
-# so the image needs no Node at run time.
+# so the image needs no Node at run time. NEXT_PUBLIC_API_BASE=/api tells the
+# web client, at build time, that the API lives under "/api" on the same
+# origin.
 #
 #   docker build -t hireex .                      # with the web UI (default)
 #   docker build --build-arg WITH_WEB=0 -t hireex .   # API only, no Node stage
@@ -44,7 +46,7 @@ WORKDIR /web
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN corepack enable && pnpm install --frozen-lockfile
 COPY web/ ./
-RUN --network=none NEXT_OUTPUT=export pnpm build \
+RUN --network=none NEXT_OUTPUT=export NEXT_PUBLIC_API_BASE=/api pnpm build \
  && if [ ! -f out/index.html ]; then \
         echo "The web build did not produce web/out/index.html. The web app must build as a static export when NEXT_OUTPUT=export is set. Build with --build-arg WITH_WEB=0 for an image without the web UI." >&2; \
         exit 1; \
