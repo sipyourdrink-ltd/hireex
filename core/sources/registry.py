@@ -110,20 +110,37 @@ def get_enabled_adapters(
 
 
 def describe_sources(user_id: UUID | str | None = None) -> list[dict]:
-    """Registry snapshot for the /sources catalog endpoint."""
+    """Registry snapshot for the /sources catalog endpoint.
+
+    Only the job sources this build ships
+    (:data:`core.sources.attribution.SOURCE_NAMES`). Each row carries
+    ``id`` (= ``name``), ``display_name`` (the provider's name, as used in
+    attribution), ``label`` (the adapter's label), ``enabled``, ``needs_key``
+    (= ``requires_auth``), ``default_on`` and the plain-text ``attribution``
+    a UI shows next to the source.
+    """
+    from core.sources.attribution import SOURCE_ATTRIBUTION, SOURCE_NAMES
+
     user = load_user_settings(user_id) if user_id else load_user_settings()
     flags = user.get("source_enabled") or {}
     out: list[dict] = []
     for name, cls in _REGISTRY.items():
+        if name not in SOURCE_NAMES:
+            continue
         default_on = name in _DEFAULT_ON
-        label = getattr(cls, "display_label", "") or name.replace("_", " ").title()
+        label = getattr(cls, "display_label", "") or SOURCE_NAMES[name]
+        needs_key = bool(getattr(cls, "requires_auth", False))
         out.append(
             {
+                "id": name,
                 "name": name,
+                "display_name": SOURCE_NAMES[name],
                 "label": label,
-                "requires_auth": bool(getattr(cls, "requires_auth", False)),
-                "default_on": default_on,
                 "enabled": bool(flags.get(name, default_on)),
+                "needs_key": needs_key,
+                "requires_auth": needs_key,
+                "default_on": default_on,
+                "attribution": SOURCE_ATTRIBUTION.get(name, ""),
             },
         )
     return out
