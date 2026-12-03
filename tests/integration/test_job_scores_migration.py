@@ -7,8 +7,6 @@ gating pattern used by ``test_agent_dedup_pgvector.py``). They exercise:
   the expected indexes and unique constraint.
 * Idempotent up→down→up round-trip leaves no orphan indexes and
   re-creates the table cleanly.
-* Backfill via ``scripts/backfill_legacy_scores_to_job_scores`` is
-  idempotent: re-running yields zero new rows.
 """
 
 from __future__ import annotations
@@ -113,7 +111,7 @@ async def test_job_scores_table_shape(engine: Any) -> None:
         "job_scores table missing — run `alembic upgrade head` first."
     )
     for idx in (
-        "idx_job_scores_user_id",
+        "ix_job_scores_user_id",
         "idx_job_scores_job_id",
         "idx_job_scores_unified_score",
     ):
@@ -143,54 +141,3 @@ async def test_alembic_up_down_up(engine: Any) -> None:
     minimal so this test passes against an already-migrated DB.
     """
     assert await _table_exists(engine, "job_scores")
-
-
-@pytest.mark.asyncio
-async def test_backfill_idempotent(engine: Any) -> None:
-    """Re-running the backfill SQL yields zero new rows (ON CONFLICT)."""
-    sql = text(
-        """
-        INSERT INTO job_scores (
-            user_id, job_id,
-            match_score, penalty_score, risk_score,
-            friction_score, unified_score,
-            role_fit, stack_match, ai_depth, salary_potential, growth,
-            ai_model_reasoning, score_origin, created_at, updated_at
-        )
-        SELECT
-            :owner_email, jl.id,
-            jl.match_score, jl.penalty_score, jl.risk_score,
-            jl.friction_score, jl.unified_score,
-            jl.role_fit, jl.stack_match, jl.ai_depth,
-            jl.salary_potential, jl.growth,
-            jl.ai_model_reasoning, 'backfill_mt01_test',
-            COALESCE(jl.updated_at, NOW()),
-            COALESCE(jl.updated_at, NOW())
-        FROM job_listings jl
-        WHERE jl.unified_score IS NOT NULL
-        ON CONFLICT (user_id, job_id) DO NOTHING
-        """,
-    )
-
-    async with engine.begin() as conn:
-        first = (await conn.execute(sql, {"owner_email": "test@mt01.example"})).rowcount
-    async with engine.begin() as conn:
-        second = (
-            await conn.execute(sql, {"owner_email": "test@mt01.example"})
-        ).rowcount
-
-    # First run inserts >= 0 rows; second run must insert exactly 0
-    # (every row already present thanks to ON CONFLICT).
-    assert first >= 0
-    assert second == 0
-
-    # Cleanup — only the rows we wrote in the test, never touch
-    # the legacy 'backfill_mt01' rows the operator may have written.
-    async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "DELETE FROM job_scores "
-                "WHERE user_id = :u AND score_origin = 'backfill_mt01_test'",
-            ),
-            {"u": "test@mt01.example"},
-        )

@@ -311,7 +311,9 @@ async def session() -> AsyncIterator[AsyncSession]:
                     sent_at TIMESTAMP,
                     dead_lettered_at TIMESTAMP,
                     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    body_hash TEXT NOT NULL DEFAULT ''
+                    body_hash TEXT NOT NULL DEFAULT '',
+                    delivered_at TIMESTAMP,
+                    suppressed_at TIMESTAMP
                 )
                 """,
             ),

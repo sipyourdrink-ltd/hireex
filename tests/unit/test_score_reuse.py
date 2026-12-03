@@ -393,7 +393,7 @@ def test_scoring_settings_exposes_user_sim_knobs(
 
     # Defaults
     defaults = ScoringSettings()
-    assert defaults.user_sim_threshold == pytest.approx(0.92)
+    assert defaults.user_sim_threshold == pytest.approx(0.95)  # MT-127
     assert defaults.user_sim_shadow is True
 
     # Overrides

@@ -1,31 +1,41 @@
 """Unit tests for ``GET /settings`` and ``POST /settings``.
 
-The routes delegate to ``core.settings_store``; we patch the module-level
-path constants so the test never touches the real ``config/`` directory.
+The routes delegate to ``core.settings_store`` (one ``user_settings`` row
+per user). The store functions are replaced with an in-memory row that
+keeps the UPSERT contract (a ``None`` value keeps the stored one), so the
+test never touches a database.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
 
 from api.main import app
+from api.routes import settings as settings_route
 from core import settings_store
 
 
 @pytest.fixture
-def redirect_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    live = tmp_path / "user_settings.json"
-    example = tmp_path / "user_settings.example.json"
-    monkeypatch.setattr(settings_store, "_PATH", live)
-    monkeypatch.setattr(settings_store, "_EXAMPLE", example)
-    return live
+def stored(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """In-memory ``user_settings`` row behind the settings routes."""
+    row: dict[str, Any] = {}
+
+    def _load(_user_id: Any = None) -> dict[str, Any]:
+        return {**settings_store._DEFAULTS, **row}
+
+    def _save(_user_id: Any, data: dict[str, Any]) -> None:
+        row.update({k: v for k, v in data.items() if v is not None})
+
+    monkeypatch.setattr(settings_route, "load_user_settings", _load)
+    monkeypatch.setattr(settings_route, "save_user_settings", _save)
+    return row
 
 
 @pytest.mark.asyncio
-async def test_get_settings_returns_defaults(redirect_settings: Path) -> None:
+async def test_get_settings_returns_defaults(stored: dict[str, Any]) -> None:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         resp = await client.get("/settings")
@@ -38,7 +48,7 @@ async def test_get_settings_returns_defaults(redirect_settings: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_post_settings_persists(redirect_settings: Path) -> None:
+async def test_post_settings_persists(stored: dict[str, Any]) -> None:
     transport = httpx.ASGITransport(app=app)
     payload = {
         "backend": "openrouter",
@@ -49,17 +59,19 @@ async def test_post_settings_persists(redirect_settings: Path) -> None:
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         resp = await client.post("/settings", json=payload)
     assert resp.status_code == 200
-    assert resp.json() == payload
-    # file was actually written
-    assert redirect_settings.exists()
+    body = resp.json()
+    assert {k: body[k] for k in payload} == payload
+    # the row was actually written
+    assert {k: stored[k] for k in payload} == payload
     # and GET returns it
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         read = await client.get("/settings")
-    assert read.json()["model_default"] == "minimax/minimax-m2.5"
+    assert read.json()["model_default"] == "openai/gpt-oss-120b:free"
+    assert read.json()["model_fallback"] == "openai/gpt-oss-20b:free"
 
 
 @pytest.mark.asyncio
-async def test_post_settings_rejects_bad_backend(redirect_settings: Path) -> None:
+async def test_post_settings_rejects_bad_backend(stored: dict[str, Any]) -> None:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         resp = await client.post(
@@ -72,3 +84,4 @@ async def test_post_settings_rejects_bad_backend(redirect_settings: Path) -> Non
             },
         )
     assert resp.status_code == 422
+    assert stored == {}

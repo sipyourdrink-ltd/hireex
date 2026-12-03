@@ -84,8 +84,10 @@ def test_memory_limit_check_lru_touch_keeps_active_keys(
 def test_memory_limit_check_count_grows_then_caps() -> None:
     rl._reset_email_limiter()
     now = 1_000_000.0
-    counts = [rl._memory_limit_check("x@example.com", now + i) for i in range(7)]
-    assert counts == [1, 2, 3, 4, 5, 6, 7]
+    results = [rl._memory_limit_check("x@example.com", now + i) for i in range(7)]
+    assert [count for count, _ in results] == [1, 2, 3, 4, 5, 6, 7]
+    # The oldest timestamp in the window (for retry-after) stays the first hit.
+    assert {oldest for _, oldest in results} == {now}
 
 
 # ---------------------------------------------------------------------
@@ -95,7 +97,7 @@ def test_memory_limit_check_count_grows_then_caps() -> None:
 async def test_redis_path_uses_sorted_set_pipeline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Confirm the Redis branch fires the four-step pipeline once.
+    """Confirm the Redis branch fires the five-step pipeline once.
 
     A multi-replica deploy needs a single shared store: the test makes
     sure the limiter actually talks to Redis (not just the in-memory
@@ -106,8 +108,11 @@ async def test_redis_path_uses_sorted_set_pipeline(
     pipe.zadd = MagicMock()
     pipe.zcard = MagicMock()
     pipe.expire = MagicMock()
-    # zcard's value lands at index 2 of the execute() result.
-    pipe.execute = AsyncMock(return_value=[3, 1, 3, 1])
+    pipe.zrange = MagicMock()
+    # zcard's value lands at index 2, the oldest (member, score) at index 4.
+    pipe.execute = AsyncMock(
+        return_value=[3, 1, 3, 1, [(b"999990.000000", 999_990.0)]],
+    )
 
     fake_client = MagicMock()
     fake_client.pipeline = MagicMock(return_value=pipe)
@@ -122,12 +127,13 @@ async def test_redis_path_uses_sorted_set_pipeline(
         raising=True,
     )
 
-    count = await rl._redis_limit_check("auth:link:user1@example.com", 1_000_000.0)
-    assert count == 3
+    result = await rl._redis_limit_check("auth:link:user1@example.com", 1_000_000.0)
+    assert result == (3, 999_990.0)
     pipe.zremrangebyscore.assert_called_once()
     pipe.zadd.assert_called_once()
     pipe.zcard.assert_called_once()
     pipe.expire.assert_called_once()
+    pipe.zrange.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -144,7 +150,7 @@ async def test_redis_path_returns_minus_one_on_outage(
         fake_cache,
         raising=True,
     )
-    assert await rl._redis_limit_check("k", 0) == -1
+    assert await rl._redis_limit_check("k", 0) == (-1, None)
 
 
 @pytest.mark.asyncio

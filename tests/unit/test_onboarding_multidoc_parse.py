@@ -154,9 +154,12 @@ async def test_multidoc_total_over_10mib_returns_413(
     )
     assert resp.status_code == 413, resp.text
     detail = resp.json()["detail"]
-    # MT-06 ships the user-facing copy verbatim. The frontend toast
-    # mirrors it; the snapshot test below pins the wording.
-    assert detail == "Together that's over 10 MB — trim it down a bit?"
+    # MT-06 ships the user-facing copy verbatim inside a typed error
+    # body; the frontend toast mirrors it.
+    assert detail == {
+        "kind": "total_too_large",
+        "detail": "Together that's over 10 MB — trim it down a bit?",
+    }
 
 
 @pytest.mark.asyncio

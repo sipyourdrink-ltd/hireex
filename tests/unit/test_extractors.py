@@ -31,7 +31,7 @@ def _load(name: str) -> bytes:
 
 def test_supported_suffixes_covers_every_branch() -> None:
     """The suffix tuple must list every format the dispatcher dispatches."""
-    assert set(SUPPORTED_SUFFIXES) == {".pdf", ".docx", ".md", ".txt"}
+    assert set(SUPPORTED_SUFFIXES) == {".pdf", ".docx", ".md", ".txt", ".rtf"}
 
 
 def test_extract_txt_happy() -> None:
@@ -133,7 +133,11 @@ def test_extract_pdf_happy() -> None:
 
 
 def test_extract_pdf_rejects_garbage() -> None:
+    # Bytes with the PDF magic reach the parser, which rejects them.
     with pytest.raises(ExtractionError):
+        extract_text("bad.pdf", b"%PDF-1.7 not really a pdf")
+    # Plain text declared as PDF is refused before any parser runs.
+    with pytest.raises(UnsupportedFileError, match="extension_mismatch"):
         extract_text("bad.pdf", b"not a pdf at all")
 
 
@@ -146,13 +150,17 @@ def test_extract_docx_happy() -> None:
 
 
 def test_extract_docx_rejects_garbage() -> None:
+    # Bytes with the ZIP magic reach the parser, which rejects them.
     with pytest.raises(ExtractionError):
+        extract_text("bad.docx", b"PK\x03\x04 definitely not a docx")
+    # Plain text declared as DOCX is refused before any parser runs.
+    with pytest.raises(UnsupportedFileError, match="extension_mismatch"):
         extract_text("bad.docx", b"definitely not a docx")
 
 
 def test_unsupported_suffix_raises() -> None:
     with pytest.raises(UnsupportedFileError):
-        extract_text("resume.rtf", b"{\\rtf1}")
+        extract_text("resume.odt", b"PK\x03\x04odt")
 
 
 def test_mime_fallback_dispatches() -> None:

@@ -2,7 +2,7 @@
 Tests for the JSON extractor module.
 """
 
-from core.llm.json_extractor import extract_json_dict_sync
+from core.llm.json_extractor import extract_json_dict_sync, validate_extraction_result
 
 
 def test_extract_json_dict_simple() -> None:
@@ -40,6 +40,8 @@ def test_extract_json_dict_with_empty_input() -> None:
 
 
 def test_extract_json_dict_with_non_json() -> None:
-    """Test handling non-JSON input."""
+    """Non-JSON text falls through to the intelligent default (strategy 8)."""
     result = extract_json_dict_sync("This is not JSON")
-    assert result is None
+    assert result is not None
+    assert validate_extraction_result(result)
+    assert result["reasoning"].startswith("Intelligent default")

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -31,8 +32,13 @@ from core.config import Settings, get_settings
 class _FakeResult:
     def __init__(self, scalar: Any = None) -> None:
         self._scalar = scalar
+        # Rows affected (the email outbox INSERT reads it).
+        self.rowcount = 1
 
     def scalar_one_or_none(self) -> Any:
+        return self._scalar
+
+    def scalar(self) -> Any:
         return self._scalar
 
     def mappings(self) -> _FakeResult:
@@ -55,6 +61,8 @@ class FakeSession:
         approved_email: str | None = None,
     ) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        # ``AsyncSession.bind``: no engine behind the double.
+        self.bind = None
         self._mode_value = mode_value
         self._approved_email = approved_email
         self.committed = 0
@@ -120,7 +128,15 @@ def _build_app(session: FakeSession) -> FastAPI:
 
 
 @pytest.fixture(autouse=True)
-def _reset_limiter() -> Iterator[None]:
+def _reset_limiter(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    # Keep the per-email limiter on its in-memory window, which this
+    # fixture resets; a reachable Redis would carry counts across tests
+    # and runs.
+    offline = MagicMock()
+    offline.client = None
+    offline.connected = False
+    offline.connect = AsyncMock(side_effect=RuntimeError("redis offline"))
+    monkeypatch.setattr("core.cache.redis_helper.cache", offline)
     _reset_email_limiter()
     yield
     _reset_email_limiter()

@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+import hashlib
+import math
 import os
+import re
 from typing import Any
 import uuid
 
@@ -33,7 +36,6 @@ from core.agents.schemas import (
     JobPostingDTO,
     JobPostingProvenanceDTO,
 )
-from core.semantic.embedder import get_embedder
 
 # ---------------------------------------------------------------------------
 # DB availability probe — copied from ``test_agent_models.py`` pattern.
@@ -129,12 +131,33 @@ async def company_id(session: AsyncSession) -> int:
     return int(row.scalar_one())
 
 
+class _HashingEmbedder:
+    """Deterministic offline stand-in for the local FastEmbed model.
+
+    Hashes word tokens into a 384-dim bag of words and L2-normalises it:
+    identical text gives cosine 1.0, unrelated text a low cosine. These
+    tests exercise the dedup layers and the pgvector query, not embedding
+    quality, and must not download model weights at run time.
+    """
+
+    dim = 384
+
+    async def embed(self, text: str) -> list[float]:
+        vec = [0.0] * self.dim
+        for token in re.findall(r"[a-z0-9']+", text.lower()):
+            digest = hashlib.blake2b(token.encode("utf-8"), digest_size=8)
+            vec[int.from_bytes(digest.digest(), "big") % self.dim] += 1.0
+        norm = math.sqrt(sum(x * x for x in vec)) or 1.0
+        return [x / norm for x in vec]
+
+    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        return [await self.embed(t) for t in texts]
+
+
 @pytest.fixture
 def embedder() -> Any:
-    """FastEmbed instance. Weights are cached by the module-level lock
-    inside :func:`core.semantic.embedder._load_fastembed_model`, so
-    re-instantiating per test is cheap."""
-    return get_embedder("local")
+    """Offline embedder with the production vector width (384)."""
+    return _HashingEmbedder()
 
 
 # ---------------------------------------------------------------------------

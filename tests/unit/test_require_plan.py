@@ -67,7 +67,7 @@ def test_default_plans_match_amendment_table() -> None:
     assert free.price_cents == 0
     assert free.queries_max == 1
     assert free.runs_per_day == 1
-    assert free.ranked_jobs_per_day == 20
+    assert free.ranked_jobs_per_day == 3  # MT-520: matches FEATURES and the seed
     assert free.agents is False
     assert free.advanced_edit is False
     assert free.retention_days == 7

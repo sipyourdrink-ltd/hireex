@@ -1,11 +1,12 @@
-"""MT-917 — ``/admin/users/{uid}/magic-link`` audit row must be required.
+"""MT-917 — admin mutation audit rows must be required.
 
 Two guarantees:
 
 1. **Behavioral**: when the ``admin_audit`` INSERT fails the route returns
-   5xx and does NOT return a 200 ``{"status": "audited", ...}`` response.
-   This prevents the operator from believing a magic-link was sent when
-   the audit trail is empty.
+   5xx, runs no further mutation and does not commit. Exercised on
+   ``DELETE /admin/invitations/{id}`` (MT-625: the audit row is the only
+   trace of the hard delete). The ``/admin/users`` tab this test used to
+   drive is not part of the tree.
 
 2. **Static guard**: every ``@router.post`` / ``@router.delete`` /
    ``@router.patch`` handler in ``api/routes/admin/`` that calls
@@ -73,17 +74,19 @@ class _Result:
 
 
 class _AuditFailSession:
-    """Session double that serves user-lookup rows but raises on audit INSERT."""
+    """Session double that serves the pending invitation but raises on audit INSERT."""
 
-    def __init__(self, target_row: dict[str, Any]) -> None:
-        self._target = target_row
+    def __init__(self, invitation_email: str) -> None:
+        self._email = invitation_email
+        self.statements: list[str] = []
 
     async def execute(self, stmt: Any, *_a: Any, **_kw: Any) -> _Result:
         sql = str(stmt)
+        self.statements.append(sql)
         if "admin_audit" in sql and "INSERT" in sql.upper():
             raise RuntimeError("simulated audit INSERT failure")
-        if "FROM users" in sql and "CAST" in sql:
-            return _Result(rows=[self._target])
+        if "FROM pending_invitations" in sql and "SELECT" in sql.upper():
+            return _Result(scalar=self._email)
         return _Result()
 
     async def commit(self) -> None:
@@ -101,29 +104,6 @@ def _ultra_admin() -> User:
         is_ultra_admin=True,
         plan="free",
     )
-
-
-def _target_row(uid: Any, email: str = "target@example.com") -> dict[str, Any]:
-    return {
-        "id": uid,
-        "email": email,
-        "display_name": None,
-        "is_admin": False,
-        "is_ultra_admin": False,
-        "plan": "free",
-        "has_nerd_pack": False,
-        "nerd_pack_until": None,
-        "org_id": None,
-        "deleted_at": None,
-        "billing_customer_id": None,
-        "billing_subscription_id": None,
-        "plan_started_at": None,
-        "plan_renews_at": None,
-        "payment_grace_until": None,
-        "created_at": None,
-        "last_active_at": None,
-        "profile_embedding": None,
-    }
 
 
 def _build_app(session: Any, user: User) -> FastAPI:
@@ -151,17 +131,16 @@ def _build_app(session: Any, user: User) -> FastAPI:
 # ---------------------------------------------------------------------------
 
 
-def test_magic_link_returns_5xx_when_audit_fails() -> None:
-    """POST /magic-link must 5xx when audit INSERT fails (required=True)."""
-    target_uid = uuid4()
+def test_invitation_delete_returns_5xx_when_audit_fails() -> None:
+    """DELETE /admin/invitations/{id} must 5xx when audit INSERT fails."""
+    invitation_id = str(uuid4())
     actor = _ultra_admin()
-    session = _AuditFailSession(_target_row(target_uid))
+    session = _AuditFailSession("invitee@example.com")
     app = _build_app(session, actor)
 
     with TestClient(app, raise_server_exceptions=False) as client:
-        resp = client.post(
-            f"/users/{target_uid}/magic-link",
-            json={"note": "test"},
+        resp = client.delete(
+            f"/admin/invitations/{invitation_id}",
             headers={"Authorization": "Bearer fake"},
         )
 
@@ -169,6 +148,8 @@ def test_magic_link_returns_5xx_when_audit_fails() -> None:
         f"Expected 5xx when audit INSERT fails, got {resp.status_code}. "
         "MT-917: write_audit must have required=True so the route rolls back."
     )
+    # The hard delete never ran after the failed audit write.
+    assert not any("DELETE" in sql.upper() for sql in session.statements)
 
 
 # ---------------------------------------------------------------------------
@@ -191,6 +172,15 @@ _EXEMPT_ACTIONS = {
     "view_users",             # users_search — read-only list
     "view_user",              # users_get_one — read-only detail
     "admin.maintenance.test_send.throttled",  # throttle audit — best-effort by design
+}
+
+# Per-recipient audit rows written after each email of a bulk send has
+# already gone out (MT-624): a failed row must not roll back the rows of
+# the recipients already mailed. Exempt only that (route, action) pair;
+# each route's other audit rows stay required.
+_EXEMPT_ROUTE_ACTIONS = {
+    ("invitations_bulk_send", "send_invite"),
+    ("invitations_admin_bulk_invite", "send_invite"),
 }
 
 
@@ -249,6 +239,8 @@ def _find_write_audit_without_required(source_path: pathlib.Path) -> list[str]:
                     if kw.arg == "action" and isinstance(kw.value, ast.Constant):
                         action_val = str(kw.value.value)
                 if action_val in _EXEMPT_ACTIONS:
+                    continue
+                if (node.name, action_val) in _EXEMPT_ROUTE_ACTIONS:
                     continue
                 violations.append(
                     f"{source_path.name}:{node.lineno} {node.name}() — "

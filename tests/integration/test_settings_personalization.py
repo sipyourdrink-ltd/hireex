@@ -320,8 +320,10 @@ async def test_personalization_fully_personalized(fake_repo: Path) -> None:
         "ats_companies",
     ):
         _write_personalized(fake_repo, key)
-    # Replace candidate_profile with a real TOML so role_headline works.
-    (fake_repo / "config" / "candidate_profile.toml").write_text(
+    # Replace the per-user candidate_profile (MT-91: the route reads
+    # users/<id>/..., never the legacy global file) with a real TOML so
+    # role_headline works.
+    (fake_repo / _user_rel("candidate_profile")).write_text(
         '[candidateProfile]\nrole_titles = ["Applied AI"]\n',
         encoding="utf-8",
     )
@@ -387,6 +389,12 @@ def stub_openrouter(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         _fake_text_chain,
     )
     monkeypatch.setattr(OpenRouterBackend, "aclose", _fake_aclose)
+    # Generator calls run on the user's own key (no operator fallback);
+    # give the fixture user one.
+    monkeypatch.setattr(
+        "core.llm.backends.openrouter.load_user_settings",
+        lambda *_a, **_kw: {"openrouter_api_key": "sk-user-test-unused"},
+    )
     return calls
 
 
@@ -396,8 +404,12 @@ async def test_generate_never_writes(
     stub_openrouter: dict[str, Any],
 ) -> None:
     # Need a personalized profile present on disk so the helper can
-    # template-build the prompt.
-    _write_personalized(fake_repo, "candidate_profile")
+    # template-build the prompt; the route refuses a profile that is not
+    # valid TOML (422), so write a parseable one.
+    (fake_repo / _user_rel("candidate_profile")).write_text(
+        '[candidateProfile]\nrole_titles = ["Backend Engineer"]\n',
+        encoding="utf-8",
+    )
     # Per-user search queries live file absent.
     user_live_path = fake_repo / _user_rel("search_queries")
     legacy_path = fake_repo / "config" / "search_queries.toml"
@@ -405,7 +417,7 @@ async def test_generate_never_writes(
     assert not legacy_path.exists()
     async with await _client() as client:
         resp = await client.post("/settings/generate/search_queries")
-    assert resp.status_code == 200
+    assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["draft_content"] == "GENERATED DRAFT\n"
     assert body["model_used"] == "stub/model"

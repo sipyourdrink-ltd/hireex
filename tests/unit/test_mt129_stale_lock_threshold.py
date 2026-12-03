@@ -1,4 +1,4 @@
-"""MT-129 — stale-claim sweeper preserves the 15-minute threshold.
+"""MT-129 / MT-912 — stale-claim sweeper threshold.
 
 A 5-minute window unlocked another tenant's healthy in-flight rows
 because the realistic LLM wall-clock — primary x 2 tenacity x 30s wait
@@ -10,6 +10,11 @@ Post-MT-556 the inline CTE moves out-of-band into
 :mod:`core.maintenance.score_locks`; the threshold contract carries
 forward unchanged so realistic LLM tail latency still leaves the
 healthy claim alone.
+
+MT-912 lowered the default to 5 minutes: with retries the realistic
+ceiling of one scoring call is ~4-5 minutes, and the 15-minute window
+left zombie claims stuck for up to 20 minutes after a worker was
+killed. ``HIREEX_SCORE_LOCK_STALE_MINUTES`` raises it for incidents.
 """
 
 from __future__ import annotations
@@ -17,14 +22,19 @@ from __future__ import annotations
 from datetime import timedelta
 import inspect
 
+import pytest
+
 from core.maintenance import score_locks
 
 
-def test_stale_claim_sweeper_uses_15_minute_threshold() -> None:
-    """The sweeper's stale threshold must be ``timedelta(minutes=15)``."""
-    assert timedelta(minutes=15) == score_locks._STALE_THRESHOLD, (
-        "MT-129: stale-claim threshold must remain 15 minutes (matches "
-        "realistic LLM wall-clock under load)"
+def test_stale_claim_sweeper_uses_5_minute_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without an override the stale threshold is ``timedelta(minutes=5)``."""
+    monkeypatch.delenv("HIREEX_SCORE_LOCK_STALE_MINUTES", raising=False)
+    assert score_locks._stale_threshold() == timedelta(minutes=5), (
+        "MT-912: default stale-claim threshold is 5 minutes (one scoring "
+        "call with retries tops out at ~4-5 minutes)"
     )
 
 

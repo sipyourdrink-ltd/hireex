@@ -73,21 +73,29 @@ async def test_upsert_defaults_profile_revision_to_one() -> None:
 
 @pytest.mark.asyncio
 async def test_recompute_user_embedding_bumps_revision() -> None:
-    """``recompute_user_embedding`` runs an UPDATE that increments revision."""
-    from unittest.mock import patch
+    """``recompute_user_embedding`` bumps the revision, then writes the embedding.
+
+    MT-557: the bump is its own statement and runs first, so an embedding
+    failure cannot skip cache invalidation.
+    """
+    from unittest.mock import MagicMock, patch
     from uuid import uuid4
 
     captured: list[tuple[str, dict[str, Any]]] = []
     session = AsyncMock()
 
-    async def _capture(stmt: Any, params: Any = None) -> None:
+    async def _capture(stmt: Any, params: Any = None) -> Any:
         rendered = str(stmt.compile())
         captured.append((rendered, params or {}))
+        result = MagicMock()
+        result.first.return_value = (2,)  # RETURNING profile_revision
+        return result
 
     session.execute = AsyncMock(side_effect=_capture)
 
     async def _fake_embed(_profile: object) -> list[float]:
-        return [0.0] * 384
+        # Non-zero: a zero vector is refused (MT-559) and never written.
+        return [0.1] * 384
 
     user_id = uuid4()
     with patch(
@@ -105,10 +113,10 @@ async def test_recompute_user_embedding_bumps_revision() -> None:
             profile=profile,
         )
 
-    assert len(captured) == 1
-    sql, _ = captured[0]
+    assert len(captured) == 2
     # Whitespace normalisation — the SQL pretty-print pads the right
     # side of the assignment for column alignment.
-    normalised = " ".join(sql.split())
-    assert "profile_revision = profile_revision + 1" in normalised
-    assert "profile_embedding" in normalised
+    bump_sql, embed_sql = (" ".join(sql.split()) for sql, _ in captured)
+    assert "profile_revision = profile_revision + 1" in bump_sql
+    assert "profile_embedding" not in bump_sql
+    assert "profile_embedding" in embed_sql
