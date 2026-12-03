@@ -51,6 +51,10 @@ from core.llm.local import (
 from core.settings_store import load_user_settings, save_user_settings
 
 router = APIRouter(tags=["settings"])
+# The external-UI contract. Included under "/api" in the root layout
+# (``/api/local-models/*``) and with no extra prefix inside the single
+# image's "/api" mount, so the public path is the same in both.
+local_models_router = APIRouter(prefix="/local-models", tags=["local-models"])
 
 TAVILY_NOTICE = "Search queries are sent to Tavily and may be used to train its models."
 
@@ -458,10 +462,9 @@ async def write_service_key(
 # ---------------------------------------------------------------------------
 
 
-@router.get(
-    "/api/local-models/status",
+@local_models_router.get(
+    "/status",
     response_model=LocalModelsStatus,
-    tags=["local-models"],
 )
 async def local_models_status(current_user: CurrentUser) -> LocalModelsStatus:
     """Return the saved LLM mode and whether AI features can run now.
@@ -532,10 +535,9 @@ async def local_models_status(current_user: CurrentUser) -> LocalModelsStatus:
     )
 
 
-@router.post(
-    "/api/local-models/test",
+@local_models_router.post(
+    "/test",
     response_model=LocalModelsTestResult,
-    tags=["local-models"],
     # Runs a model for the user: refused while an admin impersonates.
     dependencies=[Depends(forbid_llm_during_impersonation)],
 )
@@ -556,4 +558,4 @@ async def local_models_test(
     return LocalModelsTestResult(ok=ok, message=message, models=models)
 
 
-__all__ = ["TAVILY_NOTICE", "router"]
+__all__ = ["TAVILY_NOTICE", "local_models_router", "router"]

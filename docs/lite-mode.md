@@ -13,15 +13,48 @@ in a named Docker volume.
 
 When the log (`docker logs hireex`) shows `Open http://localhost:8080`, open
 that address. Measured on a laptop: 5–6 seconds from `docker run` to that
-line on a fresh volume. `GET /setup/status` reports what the first run still
-needs (an LLM mode, job sources). No env file is needed: keys are entered in
-settings, the database password is generated on first start.
+line on a fresh volume. `GET /api/setup/status` reports what the first run
+still needs (an LLM mode, job sources). No env file is needed: keys are
+entered in settings, the database password is generated on first start.
 
 `docker compose -f compose.lite.yml up -d` does the same with Compose.
 
 To use another port, set it on both sides, e.g.
 `-e HIREEX_PORT=9090 -p 127.0.0.1:9090:9090`; the log line follows
 `HIREEX_PORT`.
+
+## One process, one port: web UI and API
+
+In lite mode one process serves everything on `HIREEX_PORT`
+(`api/single.py`):
+
+| Path | Served |
+|---|---|
+| `/api/...` | the API, with the same auth and checks as below (`/api/setup/status`, `/api/settings/llm`, `/api/local-models/status`, ...) |
+| `/healthz`, `/health` | liveness, also at `/api/healthz` |
+| everything else | the web UI: a static export copied into the image at `/app/web-dist` |
+
+The web UI is a set of static files: `/` is `index.html`, `/<route>` is the
+export's `<route>.html` (or `<route>/index.html`), assets are served as
+files, and an unknown path answers the export's `404.html` with status 404.
+The `Host` check applies to the web files and the API alike.
+
+Image builds:
+
+- `docker build -t hireex .` builds the web app as a static export
+  (`NEXT_OUTPUT=export`, with `NEXT_PUBLIC_API_BASE=/api` so the web client
+  calls the API under `/api`; no network after the package install, Next.js
+  telemetry off) and copies `web/out` to `/app/web-dist`. If the web build
+  produces no `web/out/index.html`, the image build stops with a message
+  saying so.
+- `docker build --build-arg WITH_WEB=0 -t hireex .` skips the web build (no
+  Node stage). `/` then answers a JSON pointer to `/api/setup/status`.
+
+With external services (`HIREEX_DATABASE__URL` set) the image serves the API
+with its routes at the root, as before (`/setup/status`, `/settings/llm`,
+`/api/local-models/status`); the paths in the API list below are relative to
+`/api` in lite mode and to `/` in that layout. `/api/local-models/*` is the
+same path in both.
 
 ## Single local user
 
@@ -61,7 +94,7 @@ host (this needs `--add-host=host.docker.internal:host-gateway`, or the
 `extra_hosts` entry in `compose.lite.yml`). Ollama must listen on an address
 the container can reach (for example `OLLAMA_HOST=0.0.0.0`).
 
-API:
+API (paths relative to `/api` in lite mode, see above):
 
 ```
 GET  /settings/llm
@@ -116,15 +149,16 @@ used to train its models.
 
 Discovery uses the public job-board sources listed in
 [ingestion.md](ingestion.md). **Every source is off until you turn it on**,
-at first run or in settings (`POST /settings` with
-`{"source_enabled": {"remoteok": true, ...}}`); `/setup/status` lists them
-in `sources_available` and keeps the `sources` step open until one is on.
+at first run or in settings (`POST /api/settings` with
+`{"source_enabled": {"remoteok": true, ...}}`); `/api/setup/status` lists
+them in `sources_available` and keeps the `sources` step open until one is
+on.
 The first discovery run that deduplicates postings downloads the local
 embedding model (fastembed, about 100 MB, from Hugging Face) into the
 container, once; starting the container itself makes no outbound connection.
 Discovery runs inside the container — no worker container and no queue:
 
-- on demand: `POST /procs/ingest/action` with `{"action": "start"}`;
+- on demand: `POST /api/procs/ingest/action` with `{"action": "start"}`;
 - on a schedule: set `auto_pipeline` in settings (or `HIREEX_AUTO_PIPELINE=true`);
   the API's supervisor then starts the ingest command every 30 minutes.
 
@@ -166,12 +200,14 @@ stopped.
 ## Using external services
 
 Set `HIREEX_DATABASE__URL` (and `REDIS_URL`) and the same image starts no
-embedded service and does not enable the single local user.
+embedded service, does not enable the single local user and serves the API
+with its routes at the root (`api.main:app`).
 
 ## Smoke test
 
 `scripts/lite_smoke.sh [image]` checks the points above against a built
 image: one `docker run`, the `Open http://localhost:<port>` line, time to
-ready, `/` and `/setup/status`, a setting surviving stop/start and an image
+ready, `/` (the web UI, or the JSON pointer in a `WITH_WEB=0` image) and
+`/api/setup/status`, a setting surviving stop/start and an image
 upgrade on the same volume, no outbound connection at startup, and one
 offline discovery run that attempts only job-board hosts.

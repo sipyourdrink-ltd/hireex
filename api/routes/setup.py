@@ -7,6 +7,10 @@
 - ``GET /`` — serves the bundled web build when the image carries one
   (``HIREEX_WEB_DIR``, default ``/app/web-dist``); otherwise a small JSON
   answer that points to ``/setup/status``. No HTML is generated here.
+
+This ``/`` belongs to the root layout (:data:`api.main.app`). Lite mode runs
+:mod:`api.single` instead: the API under ``/api`` and the web export at
+``/`` with page-route resolution.
 """
 
 from __future__ import annotations

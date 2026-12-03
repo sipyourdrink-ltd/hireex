@@ -19,6 +19,24 @@ SOURCE_NAMES: Final[dict[str, str]] = {
     "remoteok": "Remote OK",
 }
 
+#: Plain-text attribution a UI shows next to each source (no logos).
+SOURCE_ATTRIBUTION: Final[dict[str, str]] = {
+    "greenhouse": (
+        "Postings from employers' public Greenhouse job boards. "
+        "Each posting links to the original."
+    ),
+    "lever": (
+        "Postings from employers' public Lever job boards. Each posting links to the original."
+    ),
+    "ashby": (
+        "Postings from employers' public Ashby job boards. Each posting links to the original."
+    ),
+    "remoteok": (
+        "Postings from Remote OK. Each posting credits Remote OK and links back "
+        "to the original posting."
+    ),
+}
+
 #: Sources whose terms ask for a visible, followed link back.
 _LINK_BACK: Final[frozenset[str]] = frozenset({"remoteok"})
 
@@ -45,4 +63,10 @@ def attribution_for(source: str | None, url: str | None) -> Attribution | None:
     return {"name": SOURCE_NAMES[source], "url": url, "nofollow": False}
 
 
-__all__ = ["SOURCE_NAMES", "Attribution", "attribution_for", "source_display_name"]
+__all__ = [
+    "SOURCE_ATTRIBUTION",
+    "SOURCE_NAMES",
+    "Attribution",
+    "attribution_for",
+    "source_display_name",
+]

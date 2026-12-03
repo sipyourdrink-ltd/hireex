@@ -71,15 +71,31 @@ def _is_free_model(model: dict[str, Any]) -> bool:
 async def list_sources(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict[str, Any]:
-    """Registered job-source adapters + their enabled/default state.
+    """Job sources and agent signal channels with this user's state.
 
     Consumed by the Settings UI (T-405) to render the per-source
     toggle grid. MT-112: scope ``describe_sources`` to the caller so
     per-tenant ``source_enabled`` overrides actually appear in the UI.
+
+    ``data``: the job sources this build ships (Greenhouse, Lever, Ashby,
+    Remote OK), each ``{id, name, display_name, label, enabled, needs_key,
+    requires_auth, default_on, attribution}``; ``available`` and ``enabled``
+    list their ids; ``signals``: the discovery agent's signal channels,
+    separate from the job sources, each ``{id, display_name, enabled,
+    needs_key, attribution}``. Every source is off until the user turns it on
+    (``POST /settings`` with ``source_enabled``). No network call.
     """
+    from core.agents.signal_catalog import describe_signals
+    from core.settings_store import load_user_settings
     from core.sources import describe_sources
 
-    return {"data": describe_sources(user_id=current_user.id)}
+    sources = describe_sources(user_id=current_user.id)
+    return {
+        "data": sources,
+        "available": [s["id"] for s in sources],
+        "enabled": [s["id"] for s in sources if s["enabled"]],
+        "signals": describe_signals(load_user_settings(current_user.id)),
+    }
 
 
 @router.get(
