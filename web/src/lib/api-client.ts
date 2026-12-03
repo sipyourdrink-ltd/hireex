@@ -6,6 +6,7 @@
  * explains what is missing.
  */
 
+import { buildApiUrl, getApiBase } from "@/lib/api-base";
 import {
   SAMPLE_ALERT_PREFS,
   SAMPLE_ALERTS,
@@ -39,23 +40,21 @@ import type {
   UserAction,
 } from "@/lib/types";
 
-export function getApiBase(): string {
-  const configured = process.env.NEXT_PUBLIC_API_BASE;
-  if (configured !== undefined && configured !== "") {
-    return configured.replace(/\/+$/, "");
-  }
-  if (typeof window !== "undefined" && window.location) {
-    const { hostname, port, origin } = window.location;
-    // Local dev (`make front` / `next dev` on localhost:3000) talks to the API on :8000.
-    if ((hostname === "localhost" || hostname === "127.0.0.1") && port === "3000") {
-      return "http://localhost:8000";
-    }
-    // Reverse-proxied VPS deployments serve API and web from the same origin.
-    if (origin && origin !== "null") {
-      return "";
-    }
-  }
-  return "http://localhost:8000";
+export { buildApiUrl, getApiBase };
+
+const EXCLUDED_SOURCE_NAMES = new Set([
+  "wwr",
+  "weworkremotely",
+  "we_work_remotely",
+  "workable",
+]);
+
+export function filterSupportedSources(
+  sources: SourceDescriptor[],
+): SourceDescriptor[] {
+  return sources.filter(
+    (s) => !EXCLUDED_SOURCE_NAMES.has((s.name || "").trim().toLowerCase()),
+  );
 }
 
 /**
@@ -71,11 +70,9 @@ export function getSourceAttribution(
   const key = (source || "").toLowerCase();
   const labels: Record<string, string> = {
     remoteok: "Remote OK",
-    wwr: "We Work Remotely",
     greenhouse: "Greenhouse",
     lever: "Lever",
     ashby: "Ashby",
-    workable: "Workable",
     techcrunch: "TechCrunch",
   };
   const label = labels[key] || (source ? source : "Direct source");
@@ -110,7 +107,7 @@ async function apiJson<T>(
   init?: RequestInit,
 ): Promise<{ ok: true; data: T } | { ok: false; status: number; detail: string }> {
   try {
-    const resp = await fetch(`${getApiBase()}${path}`, {
+    const resp = await fetch(buildApiUrl(path), {
       credentials: "include",
       ...init,
       headers: {
@@ -238,9 +235,12 @@ export async function fetchSources(): Promise<{
 }> {
   const res = await apiJson<{ data: SourceDescriptor[] }>("/sources");
   if (res.ok && Array.isArray(res.data?.data)) {
-    return { sources: res.data.data, is_sample: false };
+    return {
+      sources: filterSupportedSources(res.data.data),
+      is_sample: false,
+    };
   }
-  return { sources: SAMPLE_SOURCES, is_sample: true };
+  return { sources: filterSupportedSources(SAMPLE_SOURCES), is_sample: true };
 }
 
 export async function fetchSettings(): Promise<{
