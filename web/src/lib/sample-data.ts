@@ -28,14 +28,6 @@ export const SAMPLE_SOURCES: SourceDescriptor[] = [
     homepage_url: "https://remoteok.example.com",
   },
   {
-    name: "wwr",
-    label: "We Work Remotely",
-    requires_auth: false,
-    default_on: false,
-    enabled: true,
-    homepage_url: "https://weworkremotely.example.com",
-  },
-  {
     name: "greenhouse",
     label: "Greenhouse",
     requires_auth: false,
@@ -251,8 +243,8 @@ export const SAMPLE_POSTINGS: JobRow[] = [
     role_location: "London (Hybrid)",
     work_type: "hybrid",
     salary: "GBP 95,000 - 115,000",
-    url: "https://weworkremotely.example.com/remote-jobs/osprey-cloud-data-pipeline-1004",
-    source: "wwr",
+    url: "https://jobs.lever.example.com/osprey-cloud/data-pipeline-1004",
+    source: "lever",
     posting_date: "2026-11-28T10:00:00Z",
     collection_date: "2026-11-29T08:00:00Z",
     role_description:

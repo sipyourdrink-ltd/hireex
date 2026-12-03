@@ -14,6 +14,7 @@
  * cleanly to a calm no-AI state without throwing unhandled errors.
  */
 
+import { buildApiUrl } from "@/lib/api-base";
 import type {
   LlmMode,
   LlmSettings,
@@ -37,26 +38,6 @@ export interface LocalModelClientOptions {
 }
 
 const STORAGE_KEY = "hireex.local_model.config.v1";
-
-function resolveApiBase(options?: LocalModelClientOptions): string {
-  if (options?.apiBase !== undefined) {
-    return options.apiBase.replace(/\/+$/, "");
-  }
-  const configured = process.env.NEXT_PUBLIC_API_BASE;
-  if (configured !== undefined && configured !== "") {
-    return configured.replace(/\/+$/, "");
-  }
-  if (typeof window !== "undefined" && window.location) {
-    const { hostname, port, origin } = window.location;
-    if ((hostname === "localhost" || hostname === "127.0.0.1") && port === "3000") {
-      return "http://localhost:8000";
-    }
-    if (origin && origin !== "null") {
-      return "";
-    }
-  }
-  return "http://localhost:8000";
-}
 
 function coerceLlmMode(raw: unknown): LlmMode {
   if (raw === "local" || raw === "own_key" || raw === "none") {
@@ -194,13 +175,15 @@ export async function getLocalModelStatus(
   options?: LocalModelClientOptions,
 ): Promise<LocalModelStatus> {
   const fetcher = options?.fetcher ?? fetch;
-  const apiBase = resolveApiBase(options);
 
   try {
-    const resp = await fetcher(`${apiBase}/api/local-models/status`, {
-      method: "GET",
-      credentials: "include",
-    });
+    const resp = await fetcher(
+      buildApiUrl("/api/local-models/status", options?.apiBase),
+      {
+        method: "GET",
+        credentials: "include",
+      },
+    );
     if (resp.ok) {
       const data = (await resp.json()) as Record<string, unknown>;
       return {
@@ -253,16 +236,18 @@ export async function testLocalModelConnection(
     typeof model === "string" && model.trim() !== "" ? model.trim() : null;
 
   const fetcher = options?.fetcher ?? fetch;
-  const apiBase = resolveApiBase(options);
   const started = Date.now();
 
   try {
-    const resp = await fetcher(`${apiBase}/api/local-models/test`, {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ base_url: normalized, model: normalizedModel }),
-    });
+    const resp = await fetcher(
+      buildApiUrl("/api/local-models/test", options?.apiBase),
+      {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ base_url: normalized, model: normalizedModel }),
+      },
+    );
 
     if (resp.ok) {
       const data = (await resp.json()) as Record<string, unknown>;
@@ -411,10 +396,9 @@ export async function getLlmSettings(
   options?: LocalModelClientOptions,
 ): Promise<LlmSettings> {
   const fetcher = options?.fetcher ?? fetch;
-  const apiBase = resolveApiBase(options);
 
   try {
-    const resp = await fetcher(`${apiBase}/settings/llm`, {
+    const resp = await fetcher(buildApiUrl("/settings/llm", options?.apiBase), {
       method: "GET",
       credentials: "include",
     });
@@ -474,10 +458,9 @@ export async function saveLlmSettings(
   };
 
   const fetcher = options?.fetcher ?? fetch;
-  const apiBase = resolveApiBase(options);
 
   try {
-    const resp = await fetcher(`${apiBase}/settings/llm`, {
+    const resp = await fetcher(buildApiUrl("/settings/llm", options?.apiBase), {
       method: "PUT",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
