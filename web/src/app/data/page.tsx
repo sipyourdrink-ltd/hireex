@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Download, Shield, Trash2 } from "lucide-react";
 
 import { AppShell } from "@/components/app-shell";
@@ -21,8 +21,10 @@ import {
   exportAllUserData,
   fetchDiscoveryAttempts,
   fetchProfile,
+  fetchSources,
 } from "@/lib/api-client";
 import { SAMPLE_SOURCES } from "@/lib/sample-data";
+import type { SourceDescriptor } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace-context";
 
 export default function DataPrivacyPage() {
@@ -38,12 +40,23 @@ export default function DataPrivacyPage() {
     clearAllLocalData,
   } = useWorkspace();
 
+  const [sources, setSources] = useState<SourceDescriptor[]>(SAMPLE_SOURCES);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [exportPreview, setExportPreview] = useState<string | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState("");
   const [deleting, setDeleting] = useState(false);
 
-  const activeBoards = SAMPLE_SOURCES.filter(
+  useEffect(() => {
+    let active = true;
+    fetchSources().then((res) => {
+      if (active) setSources(res.sources);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const activeBoards = sources.filter(
     (s) => enabledSources[s.name],
   ).map((s) => s.label);
 
