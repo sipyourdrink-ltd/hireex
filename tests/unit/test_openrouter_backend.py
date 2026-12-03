@@ -43,6 +43,28 @@ def _neutralize_user_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(backend_mod, "load_user_settings", lambda: {})
 
 
+class _FreshLLMCache:
+    """Per-test, dict-backed stand-in for the shared Redis response cache."""
+
+    def __init__(self) -> None:
+        self.store: dict[str, str] = {}
+
+    async def get_llm_response(self, key: str) -> str | None:
+        return self.store.get(key)
+
+    async def set_llm_response(self, key: str, value: str) -> None:
+        self.store[key] = value
+
+
+@pytest.fixture(autouse=True)
+def _isolated_llm_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test reuses prompt "x"; a shared Redis would serve one test's
+    cached body to the next (the fallback answer of the 5xx test)."""
+    from core.cache import redis_helper
+
+    monkeypatch.setattr(redis_helper, "cache", _FreshLLMCache())
+
+
 @pytest.fixture
 def settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
