@@ -21,24 +21,22 @@ class TestDedupeAcrossBothTables:
             mock_session = AsyncMock()
             mock_get_session.return_value.__aenter__.return_value = mock_session
 
-            # Mock results from job_listings table
-            mock_result1 = MagicMock()
-            mock_result1.scalars.return_value.all.return_value = [
-                ("job-1",),
-                ("job-2",),
-                ("job-3",),
-            ]
+            # Rows from job_listings (the function iterates the result).
+            mock_result1 = [("job-1",), ("job-2",), ("job-3",)]
 
-            # Mock results from filtered_jobs table
-            mock_result2 = MagicMock()
-            mock_result2.scalars.return_value.all.return_value = [
+            # Rows from filtered_jobs
+            mock_result2 = [
                 ("filtered-1",),
                 ("filtered-2",),
                 ("job-2",),  # job-2 exists in both
             ]
 
-            # Set up session.execute to return different results for each query
-            mock_session.execute.side_effect = [mock_result1, mock_result2]
+            # SET LOCAL statement_timeout, then one SELECT per table
+            mock_session.execute.side_effect = [
+                MagicMock(),
+                mock_result1,
+                mock_result2,
+            ]
 
             # Call the function
             existing_ids = await load_existing_external_ids("greenhouse")
@@ -47,8 +45,10 @@ class TestDedupeAcrossBothTables:
             expected_ids = {"job-1", "job-2", "job-3", "filtered-1", "filtered-2"}
             assert existing_ids == expected_ids
 
-            # Verify both queries were executed
-            assert mock_session.execute.call_count == 2
+            # Verify the timeout and both queries were executed
+            assert mock_session.execute.call_count == 3
+            first_sql = str(mock_session.execute.call_args_list[0].args[0])
+            assert "statement_timeout" in first_sql
 
     @pytest.mark.asyncio
     async def test_load_existing_ids_empty_tables(self) -> None:
@@ -58,20 +58,15 @@ class TestDedupeAcrossBothTables:
             mock_session = AsyncMock()
             mock_get_session.return_value.__aenter__.return_value = mock_session
 
-            # Mock empty results from both tables
-            mock_result1 = MagicMock()
-            mock_result1.scalars.return_value.all.return_value = []
-
-            mock_result2 = MagicMock()
-            mock_result2.scalars.return_value.all.return_value = []
-
-            mock_session.execute.side_effect = [mock_result1, mock_result2]
+            # Empty results from both tables
+            mock_session.execute.side_effect = [MagicMock(), [], []]
 
             # Call the function
             existing_ids = await load_existing_external_ids("greenhouse")
 
-            # Verify empty set is returned
+            # Verify empty set is returned, on the first attempt
             assert existing_ids == set()
+            assert mock_session.execute.call_count == 3
 
     @pytest.mark.asyncio
     async def test_load_existing_ids_with_retry_on_timeout(self) -> None:
@@ -83,24 +78,12 @@ class TestDedupeAcrossBothTables:
             mock_session = AsyncMock()
             mock_get_session.return_value.__aenter__.return_value = mock_session
 
-            # First attempt times out, second succeeds
-            mock_session.execute.side_effect = [
-                AsyncMock(side_effect=TimeoutError("Database timeout")),
-                MagicMock(),  # Success on retry
-                MagicMock(),  # Second query success
-            ]
-
-            # Mock successful results on retry
-            mock_result1 = MagicMock()
-            mock_result1.scalars.return_value.all.return_value = [("job-1",)]
-            mock_result2 = MagicMock()
-            mock_result2.scalars.return_value.all.return_value = [("filtered-1",)]
-
-            # Set up the successful retry
+            # First attempt times out, the retry succeeds
             mock_session.execute.side_effect = [
                 TimeoutError("Database timeout"),  # First attempt fails
-                mock_result1,  # Retry succeeds for job_listings
-                mock_result2,  # Second query succeeds for filtered_jobs
+                MagicMock(),  # Retry: SET LOCAL statement_timeout
+                [("job-1",)],  # Retry: job_listings
+                [("filtered-1",)],  # Retry: filtered_jobs
             ]
 
             # Call the function
