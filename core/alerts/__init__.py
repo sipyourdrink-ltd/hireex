@@ -1,4 +1,4 @@
-"""Clean-room user alerts and optional operator-configured mail summaries."""
+"""User alerts and optional operator-configured mail summaries."""
 
 from __future__ import annotations
 

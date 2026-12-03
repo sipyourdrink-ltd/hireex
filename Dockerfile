@@ -108,6 +108,9 @@ RUN set -eu; \
 # API process, read-only for the app user.
 COPY --from=web /web-dist/ /app/web-dist/
 
+# Pre-release terms and third-party licence notices travel with the image.
+COPY PRIVATE-PRERELEASE.txt THIRD_PARTY_NOTICES.md /app/
+
 # Defaults that make `docker run` work with no env editing. The local model
 # server is the host's Ollama (needs --add-host=host.docker.internal:host-gateway
 # or the extra_hosts entry in compose.lite.yml).

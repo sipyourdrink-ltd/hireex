@@ -1,4 +1,4 @@
-"""P2-HX-SESS — ``get_session`` survives a poisoned-transaction teardown.
+"""Session rollback guard: ``get_session`` survives a poisoned-transaction teardown.
 
 Regression for the prod failure where the supervisor's ``_leader_lock``
 held an advisory-lock session for the full ingest cycle (~30 minutes),

@@ -1,5 +1,5 @@
 """
-Core utilities for HireEx Rebirth.
+Core utilities for HireEx.
 """
 
 from .dedup import generate_job_id

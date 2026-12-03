@@ -2,7 +2,7 @@
 
 Branch: `neon/notifications`
 
-## Design Overview (Clean-Room)
+## Design Overview
 
 Implemented from `functional-list-notifications-20261202.md` (items 1–6) and `ui-rules-20261202.md`.
 

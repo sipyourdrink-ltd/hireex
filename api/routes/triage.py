@@ -99,8 +99,8 @@ _REFRESH_CAPS: dict[str, int | None] = {
     "pro": None,  # unlimited
 }
 
-# Job name routed to the worker: the per-user discovery+ingest loop
-# (excluded-pending-rewrite: no runner executes it in this tree).
+# Job name recorded on the queued discovery attempt: the per-user
+# discovery+ingest loop.
 _REFRESH_JOB_NAME: str = "agent.run_user_tick"
 
 

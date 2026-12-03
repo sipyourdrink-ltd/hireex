@@ -39,7 +39,7 @@ _MODEL_TOKENS = (
 
 # Source roots the snapshot scans: the Python profile templates. The
 # frontend live-text bundle and the locale catalogs it also scanned were
-# removed with the web app (excluded-pending-rewrite). Adding a new
+# removed with the web app (not-available-in-this-version). Adding a new
 # user-visible surface here is the expected place to extend the
 # snapshot's reach.
 _SCAN_ROOTS = (REPO_ROOT / "core" / "profile",)

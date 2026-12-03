@@ -93,7 +93,7 @@ _SessionStop = Literal[
 
 
 class PostingTextStructurer:
-    """Clean-room replacement for the removed extraction placeholder.
+    """Structure raw posting text for the coordinator's extraction step.
 
     Delegates raw posting text structuring to :mod:`core.posting_fields`
     using only the user's configured model (local or own key).

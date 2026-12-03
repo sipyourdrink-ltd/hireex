@@ -18,7 +18,7 @@ from pathlib import Path
 
 import tomli
 
-_DIST_NAME = "hireex-rebirth"
+_DIST_NAME = "hireex"
 _PRODUCT = "HireEx"
 
 

@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-# Comprehensive wrapper for HireEx Rebirth CLI commands
+# Comprehensive wrapper for HireEx CLI commands
 # Supports all operations from __main__.py with enhanced argument handling
 
 # Colors
@@ -29,7 +29,7 @@ run_py() {
 }
 
 print_usage() {
-  echo -e "${YELLOW}HireEx Rebirth - AI-Powered Job Search & Evaluation Platform${NC}\n"
+  echo -e "${YELLOW}HireEx - AI-Powered Job Search & Evaluation Platform${NC}\n"
   echo -e "${GREEN}Usage:${NC} ./run.sh ${MAG}<command>${NC} ${CYAN}[args]${NC}\n"
   
   echo -e "${BLUE}═══ GENERAL ═══${NC}"
@@ -236,7 +236,7 @@ case "${cmd}" in
       iteration=1
       while true; do
         echo -e "${BLUE}═══ Iteration $iteration ═══${NC} $(date)"
-        echo -e "${GREEN}Running:${NC} python3 -m rebirth ingest --time day --prefilter --limit 200"
+        echo -e "${GREEN}Running:${NC} python3 __main__.py ingest --time day --prefilter --limit 200"
 
         if run_py ingest --time day --prefilter --limit 200; then
           echo -e "${GREEN}✓ Iteration $iteration completed successfully${NC}"
@@ -251,7 +251,7 @@ case "${cmd}" in
       done
     else
       parsed_args=($(parse_ingest_args "$@"))
-      echo -e "${GREEN}Running:${NC} python3 -m rebirth ingest ${parsed_args[*]}"
+      echo -e "${GREEN}Running:${NC} python3 __main__.py ingest ${parsed_args[*]}"
       run_py ingest "${parsed_args[@]}"
     fi
     ;;
@@ -259,7 +259,7 @@ case "${cmd}" in
   # Enhanced scoring with argument parsing  
   score)
     parsed_args=($(parse_score_args "$@"))
-    echo -e "${GREEN}Running:${NC} python3 -m rebirth score ${parsed_args[*]}"
+    echo -e "${GREEN}Running:${NC} python3 __main__.py score ${parsed_args[*]}"
     run_py score "${parsed_args[@]}"
     ;;
 
@@ -292,14 +292,14 @@ case "${cmd}" in
         args=("sweep" "${args[@]}")
       fi
       
-      echo -e "${GREEN}Running:${NC} python3 -m rebirth prefilter ${args[*]}"
+      echo -e "${GREEN}Running:${NC} python3 __main__.py prefilter ${args[*]}"
       run_py prefilter "${args[@]}"
     fi
     ;;
 
   # Aliases for convenience/compatibility
   api)
-    echo -e "${GREEN}Running:${NC} python3 -m rebirth gui $*"
+    echo -e "${GREEN}Running:${NC} python3 __main__.py gui $*"
     run_py gui "$@"
     ;;
 
@@ -370,13 +370,13 @@ PY
 
   # Direct Typer subcommands from __main__.py
   check-db|check-dns|gui|health-check|migrate-resilience|list-jobs|keys|db-manage|restore-error-jobs|prefilter-stats|clean-duplicates)
-    echo -e "${GREEN}Running:${NC} python3 -m rebirth ${cmd} $*"
+    echo -e "${GREEN}Running:${NC} python3 __main__.py ${cmd} $*"
     run_py "${cmd}" "$@"
     ;;
 
   # Pass-through for any other commands
   *)
-    echo -e "${GREEN}Running:${NC} python3 -m rebirth ${cmd} $*"
+    echo -e "${GREEN}Running:${NC} python3 __main__.py ${cmd} $*"
     run_py "${cmd}" "$@"
     ;;
 esac

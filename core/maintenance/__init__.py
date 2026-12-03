@@ -1,6 +1,6 @@
 """Scheduled-maintenance job bodies (MT-13).
 
-excluded-pending-rewrite: the APScheduler that ran these jobs inside the
+not-available-in-this-version: the APScheduler that ran these jobs inside the
 RQ worker (`api-worker`) process is removed, together with its glue
 module ``core.maintenance.scheduler``. Idempotent jobs include:
 
@@ -11,7 +11,7 @@ module ``core.maintenance.scheduler``. Idempotent jobs include:
 
 The removed scheduler glue acquired a Postgres advisory lock per job,
 keyed on ``hashtext('maint:' || name)``, so multi-replica deploys did not
-double-fire; a rewrite must restore that guard.
+double-fire; any scheduler that runs these jobs must keep that guard.
 
 The package never imports from ``api/`` (per coding rules: lower-layer
 modules cannot pull from the higher layer).

@@ -36,10 +36,10 @@ _DOCS_ROOT = (_HERE / ".." / ".." / ".." / "docs").resolve()
 #
 # Root items keep this registry order in the sidebar.
 #
-# excluded-pending-rewrite: the operator guide, index, getting-started,
+# not-available-in-this-version: the operator guide, index, getting-started,
 # architecture, configuration, scoring, jobs-and-schedules, agent,
-# privacy-and-data, tavily and contributing pages are removed; new docs
-# are written at release from the new code and get their slugs back then.
+# privacy-and-data, tavily and contributing pages are not in this version;
+# they are written at release and get their slugs then.
 _SLUG_TO_PATH: dict[str, Path] = {
     "ingestion": _DOCS_ROOT / "ingestion.md",
     "billing": _DOCS_ROOT / "billing.md",

@@ -1,3 +1,3 @@
 """
-Unit tests for HireEx Rebirth.
+Unit tests for HireEx.
 """

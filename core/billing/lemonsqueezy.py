@@ -762,7 +762,7 @@ async def _handle_subscription_event(
     session.add(snapshot)
     await session.flush()
 
-    # excluded-pending-rewrite: the run dispatcher and its per-user plan
+    # not-available-in-this-version: the run dispatcher and its per-user plan
     # cache are removed, so there is no queue cache to invalidate here.
 
     return {
