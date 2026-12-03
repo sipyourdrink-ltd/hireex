@@ -62,8 +62,14 @@ jobs:
       - run: uv run pytest --cov --cov-fail-under=20
         env:
           HIREEX_DATABASE__URL: postgresql+asyncpg://postgres:ci_password@localhost:5432/hireex_ci
-          HIREEX_REDIS__URL: redis://localhost:6379/0
+          # The app reads REDIS_URL (HIREEX_REDIS__URL is read by nothing).
+          REDIS_URL: redis://localhost:6379/0
           HIREEX_AUTH__JWT_SECRET: ci_jwt_secret_must_match_gotrue
+          # The job's postgres/redis services are throwaway containers on
+          # the default ports; tests/conftest.py refuses those ports unless
+          # these opt-ins are set (see "Test services" in tests/README.md).
+          HIREEX_TEST_ALLOW_HOST_REDIS: '1'
+          HIREEX_TEST_ALLOW_HOST_POSTGRES: '1'
 
   web:
     runs-on: ubuntu-24.04
@@ -236,5 +242,4 @@ jobs:
           # via continue-on-error so a noisy pass doesn't block PRs.
           uv tool run vulture core api flows --min-confidence 80 \
             --exclude "tests,migrations" || true
-      # excluded-pending-rewrite: the web app (web/) is removed; the
-      # ts-prune step returns with a rewrite.
+      # not-available-in-this-version: no ts-prune step for web/ in this version.

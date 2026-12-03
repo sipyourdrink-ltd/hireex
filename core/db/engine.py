@@ -315,7 +315,7 @@ async def get_engine() -> AsyncEngine:
             # Set timezone to UTC for consistent datetime handling
             "server_settings": {
                 "timezone": "UTC",
-                "application_name": "hireex_rebirth",
+                "application_name": "hireex",
             },
             # Remove prepare_threshold from _connect_args entirely.
             # Some older asyncpg versions do not accept prepare_threshold.
@@ -501,7 +501,7 @@ async def get_session() -> AsyncGenerator[AsyncSession, None]:
             result = await session.execute(select(User))
         ```
 
-    P2-HX-SESS: the teardown path used to call ``session.commit()``
+    Session rollback guard: the teardown path used to call ``session.commit()``
     unconditionally, which raised :class:`PendingRollbackError` whenever
     the underlying asyncpg connection had been killed mid-yield (a 30-s
     ``idle_in_transaction_session_timeout`` plus a long-held supervisor
@@ -574,7 +574,7 @@ async def get_session() -> AsyncGenerator[AsyncSession, None]:
 async def _safe_commit_or_rollback(session: AsyncSession) -> None:
     """Commit ``session``; rollback if the connection is poisoned.
 
-    P2-HX-SESS: SQLAlchemy raises :class:`PendingRollbackError` (and
+    Session rollback guard: SQLAlchemy raises :class:`PendingRollbackError` (and
     sometimes :class:`InvalidRequestError`) when ``commit()`` runs on a
     session whose underlying DBAPI connection has been invalidated.
     The canonical trigger in hireex is the supervisor's
@@ -610,7 +610,7 @@ async def _safe_commit_or_rollback(session: AsyncSession) -> None:
     except Exception as exc:
         msg = str(exc).lower()
         # Match the SQLAlchemy 2.0 broken-transaction signatures we see
-        # in prod logs (P2-HX-SESS reproduction). Anything else is a
+        # in prod logs (poisoned-connection teardown). Anything else is a
         # genuine commit failure and must surface — we still rollback
         # so the connection is left clean for the pool.
         broken_txn_markers = (

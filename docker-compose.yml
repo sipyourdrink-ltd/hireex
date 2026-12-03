@@ -6,7 +6,7 @@
 #   scripts/run_back.sh # uvicorn on host
 #
 # Volume names (`db_data`, `redis_data`) are unchanged so existing data under
-# the compose-prefixed volumes (e.g. `rebirth_db_data`) keeps resolving.
+# the compose-prefixed volumes (`<project>_db_data`) keeps resolving.
 
 # Shared logging policy — caps json-file logs at 30 MiB / service so a runaway
 # log loop cannot fill the host disk (added 2026-04-25 per infra bug-hunt).

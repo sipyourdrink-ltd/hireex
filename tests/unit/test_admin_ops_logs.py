@@ -21,7 +21,7 @@ from core.config import Settings, get_settings
 from core.db.models import User
 
 
-pytestmark = pytest.mark.skip(reason="excluded-pending-legal: api.routes.admin.ops is not in this tree")
+pytestmark = pytest.mark.skip(reason="not-available-in-this-version: the admin ops routes are not available in this version")
 
 
 class _Result:

@@ -1,5 +1,5 @@
 """
-Logger package for HireEx Rebirth
+Logger package for HireEx
 """
 
 from .logger import logger

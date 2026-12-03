@@ -1,4 +1,4 @@
-"""Clean-room structuring of raw job-posting text into backend-defined fields."""
+"""Structuring of raw job-posting text into backend-defined fields."""
 
 from __future__ import annotations
 

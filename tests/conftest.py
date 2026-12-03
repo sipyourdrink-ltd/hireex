@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 import os
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -19,6 +20,35 @@ import pytest
 from api.deps.auth import get_current_user
 from api.main import app
 from core.db.models import User
+from tests._service_guard import find_host_services, refusal_message
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Stop before collection if the run would use the host's Redis/Postgres.
+
+    Importing the app opens no connection; test modules probe the
+    database at collection time, so this check runs first. See
+    ``tests/_service_guard.py`` and "Test services" in ``tests/README.md``.
+    """
+    from dotenv import dotenv_values
+
+    # ``Settings`` (the database URLs) also reads ``.env`` from the
+    # working directory, below the process environment. ``REDIS_URL`` and
+    # the test-only DSNs are read from the process environment only.
+    dotenv_file = Path.cwd() / ".env"
+    env: dict[str, str] = {}
+    if dotenv_file.is_file():
+        env.update(
+            {
+                k: v
+                for k, v in dotenv_values(dotenv_file).items()
+                if v is not None and k.startswith("HIREEX_DATABASE__")
+            },
+        )
+    env.update(os.environ)
+    hits = find_host_services(env)
+    if hits:
+        raise pytest.UsageError(refusal_message(hits))
 
 
 def _stub_user() -> User:

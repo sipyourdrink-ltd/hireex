@@ -18,10 +18,10 @@ pytestmark = [
         "HIREEX_TEST_DSN" not in os.environ,
         reason="Live Postgres required (set HIREEX_TEST_DSN).",
     ),
-    # excluded-pending-rewrite: the fixture used the sync engine helper of
-    # the removed run worker.
+    # not-available-in-this-version: the fixture needs a sync engine helper that is
+    # not in this version.
     pytest.mark.skip(
-        reason="excluded-pending-rewrite: sync engine helper removed with the run worker",
+        reason="not-available-in-this-version: the sync engine helper is not available in this version",
     ),
 ]
 

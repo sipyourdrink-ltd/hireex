@@ -4,6 +4,8 @@
 #   scripts/lite_smoke.sh [image]        # default image: hireex:lite
 #
 # Checks, with no key and no env file:
+#   0. the image ships /app/PRIVATE-PRERELEASE.txt and
+#      /app/THIRD_PARTY_NOTICES.md, and no docs/dev-notes;
 #   1. one `docker run` starts the image (the documented command);
 #   2. the log prints exactly one line "Open http://localhost:<port>";
 #   3. time from `docker run` to that line is under 120 s; "/" answers the
@@ -98,6 +100,14 @@ wait_ready() {
 
 api() { curl -sS --noproxy '*' -o "$BODY_FILE" -w '%{http_code}' "$@"; }
 body() { cat "$BODY_FILE"; }
+
+echo "== 0. notices in the image"
+docker run --rm --entrypoint ls "$IMAGE" /app/PRIVATE-PRERELEASE.txt /app/THIRD_PARTY_NOTICES.md >/dev/null \
+    || fail "PRIVATE-PRERELEASE.txt or THIRD_PARTY_NOTICES.md missing from /app"
+if docker run --rm --entrypoint ls "$IMAGE" /app/docs/dev-notes >/dev/null 2>&1; then
+    fail "docs/dev-notes reached the image"
+fi
+echo "notices: /app/PRIVATE-PRERELEASE.txt, /app/THIRD_PARTY_NOTICES.md; no docs/dev-notes"
 
 docker volume create "$VOLUME" >/dev/null
 

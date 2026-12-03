@@ -1,5 +1,5 @@
 """
-Centralized logging configuration for HireEx Rebirth.
+Centralized logging configuration for HireEx.
 """
 
 from datetime import datetime

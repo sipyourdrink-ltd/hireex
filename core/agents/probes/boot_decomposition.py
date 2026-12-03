@@ -96,8 +96,8 @@ _LADDER_KEYS: tuple[str, ...] = (
 def _prompt_path() -> Path:
     """Resolve the prompt file relative to the repository root.
 
-    The probe runs out of ``rebirth/core/agents/probes/`` so the prompt
-    lives three levels up at ``rebirth/prompts/``. Tests monkeypatch
+    The probe lives in ``core/agents/probes/``, so the prompt is three
+    levels up, under ``prompts/`` at the repository root. Tests monkeypatch
     :attr:`BootDecompositionProbe.prompt_file` when they need to pin a
     fixture prompt.
     """

@@ -27,7 +27,7 @@ from api.main import app
 from core.llm.backends.openrouter import AllTiersExhausted
 
 
-pytestmark = pytest.mark.skip(reason="excluded-pending-legal: api.routes.admin.ai_workbench is not in this tree")
+pytestmark = pytest.mark.skip(reason="not-available-in-this-version: the admin AI workbench is not available in this version")
 
 
 def _post_chat(payload: dict[str, Any]) -> Any:

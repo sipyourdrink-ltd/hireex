@@ -1,3 +1,3 @@
 """
-Test package for HireEx Rebirth.
+Test package for HireEx.
 """
