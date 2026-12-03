@@ -228,7 +228,7 @@ Packages whose distribution ships no licence file (5): flatbuffers, loguru, open
 For those under Apache-2.0, the licence text is identical to the Apache License 2.0 text reproduced
 below for other packages; for the others, see the package homepage.
 
-### 3.2 Development and documentation extras, not installed in the image (56)
+### 3.2 Development and documentation extras, not installed in the image (57)
 
 | Package | Version | Licence |
 |---|---|---|
@@ -253,6 +253,7 @@ below for other packages; for the others, see the package homepage.
 | identify | 2.6.19 | MIT |
 | iniconfig | 2.3.0 | MIT |
 | librt | 0.9.0 | MIT |
+| lupa | 2.8 | MIT style |
 | Markdown | 3.10.2 | BSD-3-Clause |
 | mergedeep | 1.3.4 | MIT License |
 | mkdocs | 1.6.1 | BSD-2-Clause |
