@@ -761,7 +761,7 @@ async def test_b8_2_stop_email_verifies_token_before_opening_privileged_session(
         )
         await s.commit()
 
-    test_secret = "b8-2-signing-secret-key"
+    test_secret = "unit-test-signing-key-example"
     monkeypatch.setattr(get_settings().auth, "jwt_secret", test_secret)
 
     opened = 0
