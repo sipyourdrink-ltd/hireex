@@ -6,8 +6,9 @@ Exercises ``OpenRouterBackend.complete_chain`` under six scenarios:
 2. Every tier returns 500 → :class:`AllTiersExhausted`.
 3. Cache hit on tier 1 short-circuits all wire calls and honours chain
    order (per-tier cache slots).
-4. Malformed JSON at tier 1 advances to tier 2 after the retry budget
-   is spent (``ValidationError`` is in ``_RETRYABLE``).
+4. Malformed JSON at tier 1 advances to tier 2 at once
+   (``ValidationError`` falls through to the next tier; it is never
+   retried on the same tier because the model already spent tokens).
 5. Default chain from settings matches the five-model list from
    ``config/settings.toml``.
 6. Integration-style five-tier walk: four 5xx tiers then a successful
@@ -21,7 +22,6 @@ with an in-memory dict-backed fake via ``monkeypatch`` on
 from __future__ import annotations
 
 from collections.abc import Callable
-from hashlib import sha256
 import json
 from typing import Any
 
@@ -81,9 +81,9 @@ class _FakeCache:
 
 
 def _cache_key(model: str, prompt: str) -> str:
-    """Mirror the cache-key construction in ``OpenRouterBackend._call``."""
+    """The per-tier cache slot ``OpenRouterBackend._call`` uses for ``_Echo``."""
 
-    return "llm:resp:" + sha256(f"{model}|{prompt}".encode()).hexdigest()[:32]
+    return backend_mod._build_cache_key(model, prompt, _Echo)
 
 
 def _ok_body(payload: dict[str, Any]) -> dict[str, Any]:
@@ -286,8 +286,9 @@ async def test_malformed_json_tier1_advances_to_tier2(
     """Tier 1 returns HTTP 200 with an inner content that fails validation.
 
     Inside ``_call``, ``_Echo.model_validate_json("not json")`` raises
-    ``ValidationError`` which is in ``_RETRYABLE``. Tenacity retries
-    once, tier 1 gives up after 2 attempts, chain advances to tier 2.
+    ``ValidationError``. It is in ``_RETRYABLE`` (tier fall-through) but
+    not retried on the same tier (MT-125), so the chain advances to
+    tier 2 after one tier-1 call.
     """
 
     chain = ("tier-one", "tier-two")
@@ -295,7 +296,6 @@ async def test_malformed_json_tier1_advances_to_tier2(
         {
             "tier-one": [
                 httpx.Response(200, json=_raw_body("not json")),
-                httpx.Response(200, json=_raw_body("still not json")),
             ],
             "tier-two": [
                 httpx.Response(200, json=_ok_body({"ok": True})),
@@ -313,10 +313,10 @@ async def test_malformed_json_tier1_advances_to_tier2(
         await backend.aclose()
 
     assert out.ok is True
-    # 2 tier-1 attempts + 1 tier-2 success.
-    assert route.call_count == 3
+    # 1 tier-1 call + 1 tier-2 success.
+    assert route.call_count == 2
     models_hit = [json.loads(call.request.content)["model"] for call in route.calls]
-    assert models_hit == ["tier-one", "tier-one", "tier-two"]
+    assert models_hit == ["tier-one", "tier-two"]
     assert [k for k, _ in fake_cache.sets] == [_cache_key("tier-two", "p")]
 
 
