@@ -7,14 +7,27 @@ with appropriate warnings for env overrides of non-secret settings.
 
 import logging
 import os
+from pathlib import Path
+import tomllib
 from unittest.mock import patch
 
 import pytest
 
+import core.config as config_mod
 from core.config import (
     _clear_user_caches,
     get_settings,
 )
+
+# Expected non-secret values come from the shipped settings.toml, so the
+# tests check precedence rather than one deployment's model choice.
+_TOML = tomllib.loads(
+    (Path(__file__).resolve().parents[1] / "config" / "settings.toml").read_text(
+        encoding="utf-8",
+    ),
+)
+_LLM = _TOML["llm"]
+_SCORING = _TOML["scoring"]
 
 
 class TestConfigCentralization:
@@ -22,8 +35,7 @@ class TestConfigCentralization:
 
     def setup_method(self) -> None:
         """Reset warning flags before each test."""
-        global _warned_env_overrides
-        _warned_env_overrides = False
+        config_mod._warned_env_overrides = False
 
         # Clear the lru_cache to ensure fresh settings
         _clear_user_caches()
@@ -33,25 +45,27 @@ class TestConfigCentralization:
         settings = get_settings()
 
         # These should come from settings.toml, not env vars
-        assert settings.llm.model == "tngtech/deepseek-r1t2-chimera:free"
-        assert settings.llm.base_url == "https://openrouter.ai/api/v1"
-        assert settings.llm.temperature == 0.1
-        assert settings.llm.max_tokens == 50000
-        assert settings.scoring.batch_size == 3
-        assert settings.scoring.concurrent_requests == 3
+        assert settings.llm.model == _LLM["model"]
+        assert settings.llm.base_url == _LLM["base_url"]
+        assert settings.llm.temperature == _LLM["temperature"]
+        assert settings.llm.max_tokens == _LLM["max_tokens"]
+        assert settings.scoring.batch_size == _SCORING["batch_size"]
+        assert settings.scoring.concurrent_requests == _SCORING["concurrent_requests"]
 
+    @patch.dict(os.environ, {"HIREEX_LLM__API_KEY": "env-secret"}, clear=False)
     def test_env_precedence_for_secrets(self) -> None:
-        """Test that .env values are used for secrets."""
+        """Test that environment values are used for secrets."""
+        _clear_user_caches()
         settings = get_settings()
 
-        # These should come from .env
-        assert settings.llm.api_key is not None
+        # These should come from the environment
+        assert settings.llm.api_key == "env-secret"
         assert settings.database.url.startswith("postgresql+asyncpg://")
 
     def test_concurrent_requests_configuration(self) -> None:
         """Test that concurrent_requests is properly configured."""
         settings = get_settings()
-        assert settings.scoring.concurrent_requests == 3
+        assert settings.scoring.concurrent_requests == _SCORING["concurrent_requests"]
 
     @patch.dict(
         os.environ,
@@ -67,8 +81,8 @@ class TestConfigCentralization:
             settings = get_settings()
 
         # Values should still come from settings.toml, not env
-        assert settings.scoring.batch_size == 3  # From TOML, not 999 from env
-        assert settings.llm.model == "tngtech/deepseek-r1t2-chimera:free"  # From TOML
+        assert settings.scoring.batch_size == _SCORING["batch_size"]  # not 999
+        assert settings.llm.model == _LLM["model"]  # not some-other-model
 
         # Should have logged a warning
         warning_messages = [
@@ -81,21 +95,24 @@ class TestConfigCentralization:
 
     @patch.dict(os.environ, {"OPENAI_API_KEY": "fallback-key"}, clear=False)
     @patch.dict(os.environ, {"HIREEX_LLM__API_KEY": ""}, clear=False)
+    @patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}, clear=False)
     def test_openai_api_key_fallback(self, caplog) -> None:
         """Test OPENAI_API_KEY fallback when HIREEX_LLM__API_KEY is not set."""
         with caplog.at_level(logging.WARNING):
             _clear_user_caches()
             settings = get_settings()
 
-        # Should use fallback key
+        # Should use fallback key, and seed the empty OpenRouter key from it
         assert settings.llm.api_key == "fallback-key"
+        assert settings.openrouter.api_key == "fallback-key"
 
-        # Should have logged a warning about fallback
+        # Should have logged a warning about the fallback
         warning_messages = [
             record.message for record in caplog.records if record.levelname == "WARNING"
         ]
         assert any(
-            "Using OPENAI_API_KEY as fallback" in msg for msg in warning_messages
+            "OPENROUTER_API_KEY is empty; falling back" in msg
+            for msg in warning_messages
         )
 
     def test_provider_routing_configuration(self) -> None:
@@ -124,10 +141,13 @@ class TestConfigCentralization:
         settings = get_settings()
 
         # All from settings.toml
-        assert settings.scoring.batch_size == 3
-        assert settings.scoring.concurrent_requests == 3
-        assert settings.scoring.timeout == 180
-        assert settings.scoring.min_description_length == 50
+        assert settings.scoring.batch_size == _SCORING["batch_size"]
+        assert settings.scoring.concurrent_requests == _SCORING["concurrent_requests"]
+        assert settings.scoring.timeout == _SCORING["timeout"]
+        assert (
+            settings.scoring.min_description_length
+            == _SCORING["min_description_length"]
+        )
 
     @patch("core.config._load_toml")
     def test_missing_toml_file_handling(self, mock_load_toml) -> None:
@@ -165,18 +185,16 @@ class TestConfigValidation:
             "base_url": settings.llm.base_url,
         }
 
-        # Validate expected values
-        assert result["batch_size"] == 3  # From settings.toml
-        assert result["concurrent"] == 3  # From settings.toml
-        assert (
-            result["llm_model"] == "tngtech/deepseek-r1t2-chimera:free"
-        )  # From settings.toml
-        assert (
-            result["base_url"] == "https://openrouter.ai/api/v1"
-        )  # From settings.toml
+        # Validate expected values (all from settings.toml)
+        assert result["batch_size"] == _SCORING["batch_size"]
+        assert result["concurrent"] == _SCORING["concurrent_requests"]
+        assert result["llm_model"] == _LLM["model"]
+        assert result["base_url"] == _LLM["base_url"]
 
+    @patch.dict(os.environ, {"HIREEX_LLM__API_KEY": "env-secret"}, clear=False)
     def test_no_functional_regressions(self) -> None:
         """Test that core functionality still works after config changes."""
+        _clear_user_caches()
         settings = get_settings()
 
         # Test that all required settings are present and valid
@@ -205,12 +223,14 @@ class TestConfigValidation:
             settings = get_settings()
 
         # All values should come from settings.toml, ignoring env overrides
-        assert settings.scoring.batch_size == 3  # TOML value, not 10 from env
-        assert settings.scoring.concurrent_requests == 3  # TOML value, not 5 from env
-        assert settings.llm.model == "tngtech/deepseek-r1t2-chimera:free"  # TOML value
-        assert settings.llm.base_url == "https://openrouter.ai/api/v1"  # TOML value
-        assert settings.llm.temperature == 0.1  # TOML value, not 0.9 from env
-        assert settings.llm.max_tokens == 50000  # TOML value, not 999999 from env
+        assert settings.scoring.batch_size == _SCORING["batch_size"]  # not 10
+        assert (
+            settings.scoring.concurrent_requests == _SCORING["concurrent_requests"]
+        )  # not 5
+        assert settings.llm.model == _LLM["model"]  # not env-model
+        assert settings.llm.base_url == _LLM["base_url"]  # not env-url
+        assert settings.llm.temperature == _LLM["temperature"]  # not 0.9
+        assert settings.llm.max_tokens == _LLM["max_tokens"]  # not 999999
 
         # Should have logged warning about ignored overrides
         warning_messages = [
@@ -265,13 +285,13 @@ class TestConfigIntegration:
 
         # For non-secrets, values should match what's in settings.toml
         expected_non_secret_values = {
-            "llm.model": "tngtech/deepseek-r1t2-chimera:free",
-            "llm.temperature": 0.1,
-            "llm.max_tokens": 50000,
-            "scoring.batch_size": 3,
-            "scoring.concurrent_requests": 3,
-            "database.pool_size": 5,
-            "database.max_overflow": 10,
+            "llm.model": _LLM["model"],
+            "llm.temperature": _LLM["temperature"],
+            "llm.max_tokens": _LLM["max_tokens"],
+            "scoring.batch_size": _SCORING["batch_size"],
+            "scoring.concurrent_requests": _SCORING["concurrent_requests"],
+            "database.pool_size": _TOML["database"]["pool_size"],
+            "database.max_overflow": _TOML["database"]["max_overflow"],
         }
 
         for path, expected_value in expected_non_secret_values.items():
