@@ -5,15 +5,9 @@ End-to-end test for the HireEx Rebirth pipeline.
 
 import asyncio
 import logging
-from pathlib import Path
-import sys
 
 from rich.console import Console
 from rich.panel import Panel
-
-# Add the project root to Python path
-project_root = Path(__file__).parent.absolute()
-sys.path.insert(0, str(project_root))
 
 # Configure logging
 logging.basicConfig(
