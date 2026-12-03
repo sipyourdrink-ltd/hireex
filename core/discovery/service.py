@@ -312,6 +312,7 @@ async def enqueue_attempt(
         TriggerKind.MANUAL: "Started on demand.",
         TriggerKind.SCHEDULED: "Started automatically on schedule.",
         TriggerKind.TRIAGE_REFRESH: "Started from triage refresh.",
+        TriggerKind.ADMIN_COLLECT: "Started by administrator (collect-only, no user key).",
     }[trigger_kind]
     await append_event(
         session,

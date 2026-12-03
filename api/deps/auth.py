@@ -106,6 +106,41 @@ def extract_token(authz: str | None, cookie_val: str | None) -> str | None:
 _extract_token = extract_token
 
 
+async def _reject_if_operator_deactivated(session: AsyncSession, user_id: Any) -> None:
+    """Block sign-in when an operator deactivated or scheduled deletion for the user."""
+    from sqlalchemy import text as _sa_text
+
+    uid_param = (
+        user_id
+        if getattr(getattr(session.get_bind(), "dialect", None), "name", "")
+        == "postgresql"
+        else user_id.hex
+    )
+    try:
+        async with session.begin_nested():
+            admin_state = (
+                await session.execute(
+                    _sa_text(
+                        "SELECT deactivated_at, pending_delete_at "
+                        "FROM user_admin_states WHERE user_id = :uid"
+                    ),
+                    {"uid": uid_param},
+                )
+            ).first()
+    except Exception:
+        logger.debug("auth.user_admin_states_table_unavailable")
+        return
+
+    if admin_state is not None and (
+        admin_state[0] is not None or admin_state[1] is not None
+    ):
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "Account deactivated.",
+            headers=AUTH_INVALID_MARKER,
+        )
+
+
 def _client_ip(request: Request) -> str | None:
     """Return the best-effort client IP for audit purposes.
 
@@ -250,38 +285,7 @@ async def get_current_user(
             headers=AUTH_INVALID_MARKER,
         )
     # Operator deactivation or pending deletion blocks sign-in while keeping data intact.
-    try:
-        from sqlalchemy import text as _sa_text
-
-        uid_param = (
-            user.id
-            if getattr(getattr(session.get_bind(), "dialect", None), "name", "")
-            == "postgresql"
-            else user.id.hex
-        )
-        async with session.begin_nested():
-            admin_state = (
-                await session.execute(
-                    _sa_text(
-                        "SELECT deactivated_at, pending_delete_at "
-                        "FROM user_admin_states WHERE user_id = :uid"
-                    ),
-                    {"uid": uid_param},
-                )
-            ).first()
-        if admin_state is not None and (
-            admin_state[0] is not None or admin_state[1] is not None
-        ):
-            raise HTTPException(
-                status.HTTP_401_UNAUTHORIZED,
-                "Account deactivated.",
-                headers=AUTH_INVALID_MARKER,
-            )
-    except HTTPException:
-        raise
-    except Exception:
-        # Minimal unit DBs without user_admin_states continue uninterrupted.
-        pass
+    await _reject_if_operator_deactivated(session, user.id)
     user.last_active_at = datetime.now(UTC)
     # Project the JWT into user_sessions so logout / admin-revoke can
     # flip it later. Tokens without a ``jti`` (older issuers, custom

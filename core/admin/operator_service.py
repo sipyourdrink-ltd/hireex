@@ -2038,7 +2038,7 @@ async def get_discovery_monitor(
         }
         for g in sorted(
             grouped.values(),
-            key=lambda x: (-x["affected_users_count"], -x["failure_count"]),
+            key=lambda x: (-len(x["users"]), -x["failure_count"]),
         )
     ]
 
