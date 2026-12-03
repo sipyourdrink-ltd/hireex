@@ -41,6 +41,7 @@ from api.deps.auth import get_current_user
 from api.routes.auth import router as auth_router
 from core.config import Settings, get_settings
 from core.db.models import User, UserSession
+from tests import _sqlite_pg_types  # noqa: F401  (SQLite DDL for PG types)
 
 # Test-only constant — the production secret comes from
 # ``HIREEX_AUTH__JWT_SECRET`` and is never hard-coded.
@@ -85,6 +86,7 @@ async def db_factory() -> AsyncIterator[Any]:
         "sqlite+aiosqlite:///:memory:",
         future=True,
     )
+    _sqlite_pg_types.add_set_config(engine)
     try:
         async with engine.begin() as conn:
             await conn.run_sync(
@@ -117,8 +119,16 @@ def app(db_factory: Any) -> FastAPI:
         return {"email": user.email, "id": str(user.id)}
 
     async def _gen_db() -> AsyncIterator[AsyncSession]:
+        # Mirrors ``get_db`` -> ``get_session``: commit when the request
+        # body completes, roll back when it raises.
         async with db_factory() as session:
-            yield session
+            try:
+                yield session
+            except Exception:
+                await session.rollback()
+                raise
+            else:
+                await session.commit()
 
     def _settings_override() -> Settings:
         s = Settings()
