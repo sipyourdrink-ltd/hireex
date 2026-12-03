@@ -63,6 +63,7 @@ class TriggerKind(StrEnum):
     MANUAL = "manual"
     SCHEDULED = "scheduled"
     TRIAGE_REFRESH = "triage_refresh"
+    ADMIN_COLLECT = "admin_collect"
 
 
 class EventLevel(StrEnum):
@@ -175,7 +176,7 @@ class DiscoveryAttempt(SQLModel, table=True):
             name="ck_discovery_attempts_phase",
         ),
         CheckConstraint(
-            "trigger_kind IN ('manual', 'scheduled', 'triage_refresh')",
+            "trigger_kind IN ('manual', 'scheduled', 'triage_refresh', 'admin_collect')",
             name="ck_discovery_attempts_trigger",
         ),
         CheckConstraint(

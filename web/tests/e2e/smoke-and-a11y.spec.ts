@@ -259,6 +259,130 @@ async function mockHireexApi(page: import("@playwright/test").Page) {
         }),
       });
     }
+    if (path === "/admin/operator/context") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          mode: "multi_user",
+          lite_mode: false,
+          mail_configured: false,
+          visible_sections: [
+            "model_check",
+            "jobs",
+            "users",
+            "pipeline",
+            "discovery_monitor",
+          ],
+        }),
+      });
+    }
+    if (path === "/admin/operator/model-check") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          provider: "local",
+          model: "llama3.2",
+          host: "localhost:11434",
+          key_set: false,
+          status: "not_checked",
+          last_checked_at: null,
+          last_check_ok: null,
+          last_check_latency_ms: null,
+          last_check_reply: null,
+          last_check_message: "No operator model check has been run yet.",
+        }),
+      });
+    }
+    if (path === "/admin/operator/jobs") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          items: [
+            {
+              task_id: "scheduler_heartbeat",
+              scope: "discovery",
+              purpose: "Writes a one-minute heartbeat confirming the scheduler is alive.",
+              period_seconds: 60,
+              enabled: true,
+              running: false,
+              uses_user_key: false,
+              run_now_allowed: true,
+              run_now_blocked_reason: null,
+              status: "idle",
+              status_explanation: "This job completed normally on its last run.",
+              last_run_at: "2026-12-03T06:55:00Z",
+              last_result: "ok",
+              last_duration_ms: 15,
+              next_run_at: "2026-12-03T06:56:00Z",
+              next_run_label: "2026-12-03T06:56:00Z",
+              recent_runs: [],
+            },
+          ],
+        }),
+      });
+    }
+    if (path === "/admin/operator/users") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          users: [
+            {
+              id: "00000000-0000-0000-0000-000000000001",
+              email: "operator@example.com",
+              role: "admin",
+              state: "active",
+              is_last_admin: true,
+              last_seen_at: "2026-12-03T06:50:00Z",
+              created_at: "2026-11-01T09:00:00Z",
+              deactivated_at: null,
+              pending_delete_at: null,
+              delete_after_at: null,
+              counts: {
+                postings_found: 12,
+                postings_scored: 6,
+                postings_tracked: 2,
+                discovery_runs: 3,
+              },
+              status_explanation: "Active account with normal sign-in access.",
+            },
+          ],
+          invites: [],
+        }),
+      });
+    }
+    if (path === "/admin/operator/discovery/monitor") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          paused: false,
+          paused_at: null,
+          pause_reason: null,
+          active_count: 0,
+          status_explanation:
+            "Discovery is accepting new runs and the queue is currently empty.",
+          queue: [],
+          source_failures: [],
+        }),
+      });
+    }
+    if (path === "/me/operator-visibility") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          summary:
+            "Your server operator can see only activity counts, account state, run statuses, sanitized errors, and timestamps.",
+          visible_to_operator: ["Activity counts and account state"],
+          never_visible_to_operator: ["Your CV, notes, scores, and API keys"],
+          admin_started_runs: [],
+        }),
+      });
+    }
     return route.fulfill({ status: 404, body: "{}" });
   });
 }

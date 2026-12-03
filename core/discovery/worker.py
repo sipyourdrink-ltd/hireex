@@ -68,6 +68,50 @@ async def _try_advisory_xact_lock(session: AsyncSession, key: int) -> bool:
     return bool(res.scalar())
 
 
+async def is_discovery_paused(session: AsyncSession) -> bool:
+    """Return True when an administrator paused starting new discovery runs."""
+    from core.db.rls import pg_admin_rls_scope
+
+    try:
+        async with pg_admin_rls_scope(session):
+            row = (
+                await session.execute(
+                    text("SELECT paused FROM discovery_control_state WHERE id = 1")
+                )
+            ).first()
+        return bool(row[0]) if row is not None else False
+    except Exception as exc:
+        msg = str(exc).lower()
+        if "no such table" in msg or "does not exist" in msg:
+            return False
+        logger.warning("discovery.pause_check_failed err=%s", exc)
+        return True
+
+
+async def _inactive_user_ids(session: AsyncSession) -> set[UUID]:
+    """Return user IDs that are deactivated or scheduled for deletion."""
+    from core.db.rls import pg_admin_rls_scope
+
+    try:
+        sql = text(
+            "SELECT user_id FROM user_admin_states "
+            "WHERE deactivated_at IS NOT NULL OR pending_delete_at IS NOT NULL"
+        )
+        async with pg_admin_rls_scope(session):
+            rows = (await session.execute(sql)).all()
+        out: set[UUID] = set()
+        for (raw_uid,) in rows:
+            if raw_uid is not None:
+                out.add(raw_uid if isinstance(raw_uid, UUID) else UUID(str(raw_uid)))
+    except Exception as exc:
+        msg = str(exc).lower()
+        if "no such table" in msg or "does not exist" in msg:
+            return set()
+        raise
+    else:
+        return out
+
+
 async def enqueue_due_scheduled_attempts(
     session: AsyncSession,
     *,
@@ -78,12 +122,18 @@ async def enqueue_due_scheduled_attempts(
     if ts.tzinfo is None:
         ts = ts.replace(tzinfo=UTC)
 
+    from core.discovery.periodic import is_task_enabled_in_db
+
+    if not await is_task_enabled_in_db(session, "user_scheduled_discovery"):
+        return []
+
     async with lock_scope(session):
         acquired = await _try_advisory_xact_lock(session, _SCHEDULE_TICK_LOCK_KEY)
         if not acquired:
             return []
 
         await reclaim_stale_attempts(session, now=ts)
+        inactive_uids = await _inactive_user_ids(session)
 
         stmt = select(DiscoverySchedule).where(
             DiscoverySchedule.enabled.is_(True),
@@ -94,6 +144,8 @@ async def enqueue_due_scheduled_attempts(
         enqueued_ids: list[UUID] = []
 
         for sched in due_schedules:
+            if sched.user_id in inactive_uids:
+                continue
             attempt, created = await enqueue_attempt(
                 session,
                 sched.user_id,
@@ -121,6 +173,9 @@ async def claim_next_queued_attempt(
         ts = ts.replace(tzinfo=UTC)
 
     await reclaim_stale_attempts(session, now=ts, lease_seconds=lease_seconds)
+
+    if await is_discovery_paused(session):
+        return None
 
     stmt = (
         select(DiscoveryAttempt)
@@ -184,16 +239,24 @@ async def run_worker_iteration(
 
     async with session_factory() as session:
         claimed_id = await claim_next_queued_attempt(session)
+        claimed_trigger: str | None = None
+        if claimed_id is not None:
+            claimed_row = await session.get(DiscoveryAttempt, claimed_id)
+            claimed_trigger = claimed_row.trigger_kind if claimed_row is not None else None
         await session.commit()
 
     if claimed_id is None:
         return None
 
-    hook = (
-        post_ingest_hook
-        if post_ingest_hook is not None
-        else _default_post_ingest_hook(session_factory)
-    )
+    # Admin-initiated collection runs never invoke LLM structuring or any user key.
+    if claimed_trigger == TriggerKind.ADMIN_COLLECT.value:
+        hook = None
+    else:
+        hook = (
+            post_ingest_hook
+            if post_ingest_hook is not None
+            else _default_post_ingest_hook(session_factory)
+        )
     await execute_attempt(
         session_factory,
         claimed_id,
@@ -251,12 +314,25 @@ async def run_worker_forever(
             try:
                 async with session_factory() as session:
                     claimed_id = await claim_next_queued_attempt(session)
+                    claimed_trigger = None
+                    if claimed_id is not None:
+                        claimed_row = await session.get(DiscoveryAttempt, claimed_id)
+                        claimed_trigger = (
+                            claimed_row.trigger_kind
+                            if claimed_row is not None
+                            else None
+                        )
                     await session.commit()
                 if claimed_id is not None:
+                    hook = (
+                        None
+                        if claimed_trigger == TriggerKind.ADMIN_COLLECT.value
+                        else _default_post_ingest_hook(session_factory)
+                    )
                     await execute_attempt(
                         session_factory,
                         claimed_id,
-                        post_ingest_hook=_default_post_ingest_hook(session_factory),
+                        post_ingest_hook=hook,
                     )
                     continue
             except Exception:

@@ -191,12 +191,15 @@ async def is_email_approved(session: AsyncSession, email: str) -> bool:
     Returns:
         ``True`` if a row exists, else ``False``.
     """
-    result = await session.execute(
-        text(
-            "SELECT 1 FROM approved_invitations WHERE email = :email LIMIT 1",
-        ).bindparams(email=email),
-    )
-    return result.scalar_one_or_none() is not None
+    from core.db.rls import pg_admin_rls_scope
+
+    async with pg_admin_rls_scope(session):
+        result = await session.execute(
+            text(
+                "SELECT 1 FROM approved_invitations WHERE email = :email LIMIT 1",
+            ).bindparams(email=email),
+        )
+        return result.scalar_one_or_none() is not None
 
 
 class InvitationService:

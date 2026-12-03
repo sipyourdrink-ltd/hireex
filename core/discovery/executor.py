@@ -219,6 +219,36 @@ async def _persist_progress(
             await session.commit()
 
 
+async def _record_source_failure(
+    session_factory: SessionFactory,
+    *,
+    attempt_id: UUID,
+    user_id: UUID,
+    source_name: str,
+    source_label: str,
+    exc: Exception,
+) -> None:
+    """Persist a sanitized source-failure row for cross-user operator grouping."""
+    try:
+        from core.admin.operator_models import DiscoverySourceFailure
+
+        async with session_factory() as fail_session:
+            fail_session.add(
+                DiscoverySourceFailure(
+                    attempt_id=attempt_id,
+                    user_id=user_id,
+                    source_name=source_name[:64],
+                    source_label=source_label[:128],
+                    error_category=type(exc).__name__[:64],
+                    message=f"Failed to read {source_label} ({type(exc).__name__})."[:300],
+                    occurred_at=datetime.now(UTC),
+                )
+            )
+            await fail_session.commit()
+    except Exception:
+        logger.debug("discovery.source_failure_record_skipped source=%s", source_name)
+
+
 async def _run_sources(
     session_factory: SessionFactory,
     attempt_id: UUID,
@@ -290,6 +320,14 @@ async def _run_sources(
             await log_event(
                 EventLevel.ERROR,
                 f"Failed to read {source_label} ({type(exc).__name__}).",
+            )
+            await _record_source_failure(
+                session_factory,
+                attempt_id=attempt_id,
+                user_id=user_id,
+                source_name=source_name,
+                source_label=source_label,
+                exc=exc,
             )
             continue
         finally:

@@ -372,7 +372,7 @@ def _resolve_cookie_secure(request: Request, cfg: Any) -> bool:
 
 
 class LoginIn(BaseModel):
-    """Body of ``POST /auth/login`` — email + optional ``next`` deep-link.
+    """Body of ``POST /auth/login`` — email + optional ``next`` and ``invite_token``.
 
     MT-68: ``next`` is the path to land on after the magic link is
     consumed. Validated through :func:`_safe_next` before forwarding to
@@ -382,6 +382,15 @@ class LoginIn(BaseModel):
 
     email: EmailStr
     next: str | None = None
+    invite_token: str | None = None
+
+
+class AcceptInviteIn(BaseModel):
+    """Body of ``POST /auth/invite/accept``."""
+
+    token: str
+    next: str | None = None
+    send_magic_link: bool = True
 
 
 def _safe_locale_header(locale: str) -> str:
@@ -772,7 +781,24 @@ async def login(
 
         # ---- Branch 2: live mode OR already-approved email ----------
         mode = await get_mode(session, settings)
-        if mode == "live" or await is_email_approved(session, email):
+        approved = mode == "live" or await is_email_approved(session, email)
+        if not approved and payload.invite_token:
+            from core.admin.operator_service import (
+                OperatorInviteError,
+                accept_operator_invite,
+            )
+
+            try:
+                await accept_operator_invite(
+                    session,
+                    token=payload.invite_token,
+                    expected_email=email,
+                )
+                await session.commit()
+                approved = True
+            except (KeyError, OperatorInviteError):
+                await session.commit()
+        if approved:
             await _send_gotrue_otp(
                 settings,
                 email,
@@ -1769,3 +1795,95 @@ async def logout(
         cleared_names.add(host_prefixed)
     response.status_code = status.HTTP_204_NO_CONTENT
     return response
+
+
+@router.get("/invite/{token}")
+async def read_operator_invite(
+    token: str,
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    """Inspect an operator invitation token for the ``/welcome?invite=`` flow."""
+    from core.admin.operator_service import inspect_operator_invite
+
+    try:
+        info = await inspect_operator_invite(session, token=token)
+    except KeyError as exc:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            "Invitation not found.",
+        ) from exc
+
+    if info["status"] == "withdrawn":
+        raise HTTPException(
+            status.HTTP_410_GONE,
+            "This invitation was withdrawn by the operator.",
+        )
+    if info["status"] == "expired":
+        raise HTTPException(
+            status.HTTP_410_GONE,
+            "This invitation has expired.",
+        )
+    return {
+        "status": info["status"],
+        "email": info["email"],
+        "expires_at": info["expires_at"],
+    }
+
+
+@router.post("/invite/accept")
+async def accept_invite_endpoint(
+    payload: AcceptInviteIn,
+    request: Request,
+    settings: Annotated[Settings, Depends(get_settings)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    accept_language: Annotated[str | None, Header(alias="accept-language")] = None,
+) -> dict[str, Any]:
+    """Redeem a valid operator invite token, granting access and sending sign-in link."""
+    from core.admin.operator_service import (
+        OperatorInviteError,
+        accept_operator_invite,
+    )
+
+    locale = locale_from_request(
+        accept_language,
+        request.cookies.get("hireex-locale"),
+    )
+    next_path = _safe_next(payload.next)
+
+    try:
+        accepted = await accept_operator_invite(session, token=payload.token)
+    except KeyError as exc:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            "Invitation not found.",
+        ) from exc
+    except OperatorInviteError as exc:
+        await session.commit()
+        raise HTTPException(
+            status.HTTP_410_GONE,
+            str(exc),
+        ) from exc
+
+    await session.commit()
+
+    if payload.send_magic_link:
+        await _send_gotrue_otp(
+            settings,
+            accepted["email"],
+            locale,
+            subject_key="magic_link_subject",
+            body_key="magic_link_body_intro",
+            next_path=next_path,
+            request=request,
+        )
+
+    return {
+        "status": "accepted",
+        "email": accepted["email"],
+        "sign_in_sent": payload.send_magic_link,
+        "message": (
+            f"Invitation accepted for {accepted['email']}. Check your inbox for your sign-in link."
+            if payload.send_magic_link
+            else f"Invitation accepted for {accepted['email']}. You can now sign in."
+        ),
+    }

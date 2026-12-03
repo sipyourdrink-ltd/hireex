@@ -13,6 +13,11 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { fetchSources } from "@/lib/api-client";
+import {
+  acceptInviteToken,
+  inspectInviteToken,
+  type InviteTokenInfo,
+} from "@/lib/operator-client";
 import { SAMPLE_SOURCES } from "@/lib/sample-data";
 import type { SourceDescriptor } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -38,15 +43,56 @@ export default function WelcomePage() {
   const [skippedSteps, setSkippedSteps] = useState<number[]>([]);
   const [finished, setFinished] = useState(false);
 
+  const [inviteToken, setInviteToken] = useState<string | null>(null);
+  const [inviteInfo, setInviteInfo] = useState<InviteTokenInfo | null>(null);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [inviteMessage, setInviteMessage] = useState<string | null>(null);
+
   useEffect(() => {
     let active = true;
     fetchSources().then((res) => {
       if (active) setSources(res.sources);
     });
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const tok = params.get("invite")?.trim() || null;
+      if (tok) {
+        inspectInviteToken(tok).then((res) => {
+          if (!active) return;
+          setInviteToken(tok);
+          if (res.ok) {
+            setInviteInfo(res.invite);
+            setInviteError(null);
+          } else {
+            setInviteInfo(null);
+            setInviteError(res.detail);
+          }
+        });
+      }
+    }
     return () => {
       active = false;
     };
   }, []);
+
+  const handleAcceptInvite = async () => {
+    if (!inviteToken) return;
+    setInviteBusy(true);
+    setInviteError(null);
+    const res = await acceptInviteToken(inviteToken);
+    setInviteBusy(false);
+    if (res.ok) {
+      setInviteInfo((prev) =>
+        prev
+          ? { ...prev, status: "accepted" }
+          : { status: "accepted", email: res.result.email, expires_at: null },
+      );
+      setInviteMessage(res.result.message);
+    } else {
+      setInviteError(res.detail);
+    }
+  };
 
   const handleSkip = () => {
     setSkippedSteps((prev) => [...new Set([...prev, step])]);
@@ -89,6 +135,49 @@ export default function WelcomePage() {
         </Link>
       }
     >
+      {inviteToken && (
+        <Card aria-label="Invitation">
+          <CardHeader>
+            <CardTitle className="text-lg">Server invitation</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            {inviteError ? (
+              <p role="alert" className="text-foreground">
+                {inviteError}
+              </p>
+            ) : inviteInfo ? (
+              inviteInfo.status === "accepted" ? (
+                <p className="text-foreground">
+                  {inviteMessage ??
+                    `Invitation accepted for ${inviteInfo.email}. You can now sign in and complete setup below.`}
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  <p className="text-muted-foreground">
+                    You have been invited as{" "}
+                    <span className="font-medium text-foreground">
+                      {inviteInfo.email}
+                    </span>
+                    . Accept this invitation to enable sign-in for your account.
+                  </p>
+                  <Button
+                    type="button"
+                    disabled={inviteBusy}
+                    onClick={handleAcceptInvite}
+                  >
+                    {inviteBusy
+                      ? "Accepting invitation..."
+                      : "Accept invitation and send sign-in link"}
+                  </Button>
+                </div>
+              )
+            ) : (
+              <p className="text-muted-foreground">Checking invitation link...</p>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       {/* Visible step progress */}
       <nav aria-label="Setup progress" className="flex items-center gap-3 text-sm">
         {[

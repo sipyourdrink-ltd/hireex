@@ -26,6 +26,7 @@ from api.routes.admin import (
     kpis as kpis_module,
     maintenance as maintenance_module,
     monitoring as monitoring_module,
+    operator as operator_module,
     plans as plans_module,
     pricing as pricing_module,
     settings as settings_module,
@@ -42,6 +43,7 @@ def build_admin_router() -> APIRouter:
     """
     router = APIRouter(prefix="/admin", tags=["admin"])
     router.include_router(dashboard_module.router)
+    router.include_router(operator_module.router)
     router.include_router(discovery_module.admin_router)
     router.include_router(alerts_module.admin_router)
     router.include_router(invitations_module.router)

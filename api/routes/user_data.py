@@ -521,4 +521,15 @@ async def delete_all_user_data(
     }
 
 
+@router.get("/operator-visibility")
+async def read_operator_visibility(
+    current_user: CurrentUser,
+    session: Annotated[AsyncSession, DBDep],
+) -> dict[str, Any]:
+    """Plain-language disclosure of what operators can see plus any admin-started runs."""
+    from core.admin.operator_service import get_user_operator_visibility
+
+    return await get_user_operator_visibility(session, user_id=current_user.id)
+
+
 __all__ = ["load_user_preferences_doc", "router", "save_user_preferences_doc"]
