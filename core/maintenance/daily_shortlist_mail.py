@@ -492,12 +492,28 @@ async def send_all_due(
     return stats
 
 
+async def run_daily_shortlist_mail(session: AsyncSession) -> ShortlistMailStats:
+    """Periodic entry (``daily_shortlist_mail``, every 24 h): :func:`send_all_due`.
+
+    Skips the whole pass when this instance has no mail delivery
+    configured (no Resend key or no sender address, e.g. lite mode):
+    enqueued digests could never be delivered and would only pile up as
+    dead letters. The per-user 20 h cap keeps a restart from sending twice.
+    """
+    resend = get_settings().resend
+    if not resend.api_key or not (resend.from_address or "").strip():
+        log.info("daily_shortlist.skip reason=mail_delivery_not_configured")
+        return ShortlistMailStats()
+    return await send_all_due(session, source="catch_up_cron")
+
+
 __all__ = (
     "DIGEST_CAP_WINDOW_HOURS",
     "NOTIFICATION_KIND_DIGEST",
     "TOP_N_ROLES",
     "ShortlistMailStats",
     "ShortlistRow",
+    "run_daily_shortlist_mail",
     "send_all_due",
     "send_for_user",
 )

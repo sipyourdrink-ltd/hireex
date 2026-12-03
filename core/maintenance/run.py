@@ -3,9 +3,12 @@
 Usage:
 
     python -m core.maintenance.run retention_sweep
-    python -m core.maintenance.run cap_recycler
-    python -m core.maintenance.run billing_reconcile
-    python -m core.maintenance.run health_snapshot
+    python -m core.maintenance.run verify_jobs_sweep
+    python -m core.maintenance.run score_lock_sweep
+
+Any task id of the periodic table (``core.discovery.periodic``) is
+accepted, whatever ``HIREEX_DISABLE_MAINTENANCE_JOBS`` holds: the
+opt-out governs the schedulers, not an explicit operator run.
 
 Each invocation runs exactly one job under the same advisory-lock /
 audit-row wrapper as the scheduler. Useful for ad-hoc operator

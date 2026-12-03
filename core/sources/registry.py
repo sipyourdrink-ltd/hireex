@@ -14,11 +14,18 @@ multi-tenant regressions are grep-able (MT-112).
 from __future__ import annotations
 
 import inspect
+import json
 import logging
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
+
+from sqlalchemy import text
 
 from core.settings_store import load_user_settings
 from core.sources.base import SourceAdapter
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 log = logging.getLogger(__name__)
 
@@ -107,6 +114,46 @@ def get_enabled_adapters(
             accepts_user = False
         out.append(cls(user_id=user_id) if accepts_user and user_id else cls())
     return out
+
+
+def _enabled_flags(raw: Any) -> dict[str, Any]:
+    """Decode one ``user_settings.source_enabled`` value (jsonb or text)."""
+    if isinstance(raw, (str, bytes, bytearray)):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+async def instance_enabled_sources(session: AsyncSession) -> list[str]:
+    """Shipped job sources that at least one active user has turned on.
+
+    Cross-tenant background work (the URL re-verify sweep) contacts only
+    these: a source no user enabled is never fetched, and neither is a
+    source outside :data:`core.sources.attribution.SOURCE_NAMES` (the
+    reviewed set this build ships), whatever a settings row holds. Only an
+    explicit JSON ``true`` counts as enabled.
+
+    ``session`` must see every ``user_settings`` row: the maintenance role
+    (BYPASSRLS) or a session stamped with the RLS admin context.
+
+    Returns:
+        Source names in :data:`SOURCE_NAMES` order; empty when none is on.
+    """
+    from core.sources.attribution import SOURCE_NAMES
+
+    rows = await session.execute(
+        text(
+            "SELECT s.source_enabled FROM user_settings s "
+            "JOIN users u ON u.id = s.user_id "
+            "WHERE u.deleted_at IS NULL",
+        ),
+    )
+    enabled: set[str] = set()
+    for (raw,) in rows.all():
+        enabled.update(name for name, on in _enabled_flags(raw).items() if on is True)
+    return [name for name in SOURCE_NAMES if name in enabled]
 
 
 def describe_sources(user_id: UUID | str | None = None) -> list[dict]:

@@ -14,6 +14,19 @@ The flow is intentionally conservative:
   host) so we don't hammer any single ATS / vendor.
 * ``dry_run=True`` logs what would happen without writing.
 
+Source guards (the same ones the ingest adapters use, compliance C-1):
+
+* Only listings from enabled, shipped sources are considered: a source
+  is checked when it is in :data:`core.sources.attribution.SOURCE_NAMES`
+  and at least one active user has turned it on
+  (:func:`core.sources.registry.instance_enabled_sources`). With every
+  source off (the default) the flow makes no request at all.
+* Every request carries the honest ``HireEx/<version>`` User-Agent.
+* robots.txt is honoured per origin (:func:`core.sources.robots.ensure_allowed`).
+* A 403 / 429 answer or a robots.txt refusal marks that source
+  unavailable for the rest of the run: its remaining rows are skipped and
+  left untouched, and nothing is retried another way.
+
 One ``VERIFY_JSON:`` line is emitted per row action so the existing
 LogViewer / stat-strip (same parsing contract as ``INGEST_JSON:`` in
 ``flows/ingest.py``) can pick it up unchanged.
@@ -23,6 +36,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
+from collections.abc import Sequence
 import json
 import logging
 import re
@@ -32,9 +46,13 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 from core.db.engine import get_maintenance_session, get_session
+from core.sources.attribution import SOURCE_NAMES
+from core.sources.base import SourceUnavailable, raise_if_refused
+from core.sources.robots import ensure_allowed
+from core.utils.user_agent import user_agent
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +79,6 @@ CLOSED_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bapplications? closed\b", re.I),
 )
 
-USER_AGENT = "HireEx-verify/1.0"
 HEAD_TIMEOUT_S = 10.0
 GET_TIMEOUT_S = 15.0
 BODY_PREVIEW_BYTES = 8000
@@ -164,9 +181,10 @@ def _emit_verify_event(
 
 _SELECT_SQL = text(
     """
-    SELECT id, job_posting_url, first_seen, last_verified_ts
+    SELECT id, source, job_posting_url, first_seen, last_verified_ts
       FROM job_listings
      WHERE is_archived = FALSE
+       AND source IN :sources
        AND job_posting_url IS NOT NULL
        AND job_posting_url <> ''
        -- MT-600: ``user_action`` writes moved to per-user job_scores so
@@ -194,7 +212,7 @@ _SELECT_SQL = text(
      ORDER BY first_seen ASC NULLS LAST
      LIMIT :batch_size
     """,
-)
+).bindparams(bindparam("sources", expanding=True))
 
 _UPDATE_VERIFIED_SQL = text(
     """
@@ -215,10 +233,31 @@ _UPDATE_ARCHIVED_SQL = text(
 )
 
 
-async def _load_candidates(batch_size: int) -> list[dict[str, Any]]:
+async def _load_candidates(
+    batch_size: int,
+    sources: Sequence[str],
+) -> list[dict[str, Any]]:
     async with get_session() as session:
-        result = await session.execute(_SELECT_SQL, {"batch_size": batch_size})
+        result = await session.execute(
+            _SELECT_SQL,
+            {"batch_size": batch_size, "sources": list(sources)},
+        )
         return [dict(r._mapping) for r in result]
+
+
+async def _resolve_sources(sources: Sequence[str] | None) -> list[str]:
+    """Return the sources this run may contact, in ``SOURCE_NAMES`` order.
+
+    ``None`` reads the instance's enabled set; an explicit list is still
+    narrowed to the shipped sources.
+    """
+    if sources is None:
+        from core.sources.registry import instance_enabled_sources
+
+        async with get_maintenance_session() as session:
+            sources = await instance_enabled_sources(session)
+    wanted = set(sources)
+    return [name for name in SOURCE_NAMES if name in wanted]
 
 
 async def _mark_verified(job_id: int) -> None:
@@ -293,6 +332,124 @@ def _matches_closed(body: str) -> str | None:
     return None
 
 
+async def _guarded_request(
+    client: httpx.AsyncClient,
+    limiter: _PerHostLimiter,
+    method: str,
+    url: str,
+    *,
+    source: str,
+    unavailable: dict[str, SourceUnavailable],
+    request_timeout: float,
+    headers: dict[str, str] | None = None,
+) -> httpx.Response:
+    """Send one request under the ingest path's source guards (C-1).
+
+    Raises :class:`SourceUnavailable` when the source already refused in
+    this run, when robots.txt refuses ``url`` for HireEx, or when the
+    answer is a 403 / 429. The honest User-Agent goes with every request.
+    """
+    if source in unavailable:
+        raise unavailable[source]
+    await ensure_allowed(client, url, source)
+    await limiter.acquire(_host_of(url))
+    if source in unavailable:  # refused while this request waited its turn
+        raise unavailable[source]
+    resp = await client.request(
+        method,
+        url,
+        timeout=request_timeout,
+        follow_redirects=True,
+        headers={"User-Agent": user_agent(), **(headers or {})},
+    )
+    raise_if_refused(resp, source)
+    return resp
+
+
+def _note_refusal(
+    refused: SourceUnavailable,
+    *,
+    job_id: int,
+    url: str,
+    source: str,
+    unavailable: dict[str, SourceUnavailable],
+    dry_run: bool,
+    run_logger: logging.Logger,
+) -> str:
+    """Record a refusal: the row stays untouched, the source is skipped."""
+    if source not in unavailable:
+        unavailable[source] = refused
+        run_logger.warning(
+            "verify_jobs.source_unavailable source=%s status=%s — "
+            "skipped for this run: %s",
+            source,
+            refused.status,
+            refused,
+        )
+    _emit_verify_event(
+        job_id=job_id,
+        url=url,
+        decision="source_unavailable",
+        status=refused.status or None,
+        reason=str(refused),
+        dry_run=dry_run,
+    )
+    return "source_unavailable"
+
+
+async def _decide_from_body(
+    job_id: int,
+    url: str,
+    get_resp: httpx.Response,
+    *,
+    dry_run: bool,
+) -> str:
+    """Archive on a closure phrase in the body preview, else mark verified."""
+    # Some servers ignore ``Range`` and return the full body; cap in
+    # memory so a 20 MB HTML page doesn't bloat a re-verify cycle.
+    body = get_resp.text[: BODY_PREVIEW_BYTES * 2]
+    match = _matches_closed(body)
+    if match is not None:
+        if dry_run:
+            _emit_verify_event(
+                job_id=job_id,
+                url=url,
+                decision="archived_closed",
+                status=get_resp.status_code,
+                reason=f"match={match!r}",
+                dry_run=True,
+            )
+            return "skipped_dry_closed"
+        await _mark_archived(job_id, "auto-verify-closed")
+        _emit_verify_event(
+            job_id=job_id,
+            url=url,
+            decision="archived_closed",
+            status=get_resp.status_code,
+            reason=f"match={match!r}",
+        )
+        return "archived_closed"
+
+    # 200 + no closure phrase → just bump last_verified_ts.
+    if dry_run:
+        _emit_verify_event(
+            job_id=job_id,
+            url=url,
+            decision="verified",
+            status=get_resp.status_code,
+            dry_run=True,
+        )
+        return "skipped_dry_verified"
+    await _mark_verified(job_id)
+    _emit_verify_event(
+        job_id=job_id,
+        url=url,
+        decision="verified",
+        status=get_resp.status_code,
+    )
+    return "verified"
+
+
 async def _verify_one(
     row: dict[str, Any],
     client: httpx.AsyncClient,
@@ -300,27 +457,33 @@ async def _verify_one(
     *,
     dry_run: bool,
     run_logger: logging.Logger,
+    unavailable: dict[str, SourceUnavailable],
 ) -> str:
     """Verify one row. Returns the decision label for stat aggregation.
 
     Decisions:
-      * ``"verified"``         — 200 and no closure pattern matched.
-      * ``"archived_404"``     — HEAD returned 404/410.
-      * ``"archived_closed"``  — body matched a ``CLOSED_PATTERNS`` entry.
-      * ``"error"``            — transport error / timeout.
-      * ``"skipped_dry"``      — ``dry_run`` short-circuit after deciding.
+      * ``"verified"``           — 200 and no closure pattern matched.
+      * ``"archived_404"``       — HEAD returned 404/410.
+      * ``"archived_closed"``    — body matched a ``CLOSED_PATTERNS`` entry.
+      * ``"error"``              — transport error / timeout.
+      * ``"source_unavailable"`` — the source refused (403 / 429 / robots.txt)
+        on this row or earlier in the run; the row is left untouched.
+      * ``"skipped_dry"``        — ``dry_run`` short-circuit after deciding.
     """
     job_id = int(row["id"])
     url = str(row["job_posting_url"])
+    source = str(row.get("source") or "")
     host = _host_of(url)
 
     try:
-        await limiter.acquire(host)
-        head_resp = await client.head(
+        head_resp = await _guarded_request(
+            client,
+            limiter,
+            "HEAD",
             url,
-            timeout=HEAD_TIMEOUT_S,
-            follow_redirects=True,
-            headers={"User-Agent": USER_AGENT},
+            source=source,
+            unavailable=unavailable,
+            request_timeout=HEAD_TIMEOUT_S,
         )
         status = head_resp.status_code
 
@@ -346,60 +509,19 @@ async def _verify_one(
             return "archived_404"
 
         if status in _FOLLOW_STATUSES:
-            await limiter.acquire(host)
-            final_url = str(head_resp.url)
-            get_resp = await client.get(
-                final_url,
-                timeout=GET_TIMEOUT_S,
-                follow_redirects=True,
-                headers={
-                    "User-Agent": USER_AGENT,
-                    "Range": f"bytes=0-{BODY_PREVIEW_BYTES}",
-                },
+            # A redirect to another origin is checked against that
+            # origin's robots.txt before the GET.
+            get_resp = await _guarded_request(
+                client,
+                limiter,
+                "GET",
+                str(head_resp.url),
+                source=source,
+                unavailable=unavailable,
+                request_timeout=GET_TIMEOUT_S,
+                headers={"Range": f"bytes=0-{BODY_PREVIEW_BYTES}"},
             )
-            # Some servers ignore ``Range`` and return the full body; cap in
-            # memory so a 20 MB HTML page doesn't bloat a re-verify cycle.
-            body = get_resp.text[: BODY_PREVIEW_BYTES * 2]
-            match = _matches_closed(body)
-            if match is not None:
-                if dry_run:
-                    _emit_verify_event(
-                        job_id=job_id,
-                        url=url,
-                        decision="archived_closed",
-                        status=get_resp.status_code,
-                        reason=f"match={match!r}",
-                        dry_run=True,
-                    )
-                    return "skipped_dry_closed"
-                await _mark_archived(job_id, "auto-verify-closed")
-                _emit_verify_event(
-                    job_id=job_id,
-                    url=url,
-                    decision="archived_closed",
-                    status=get_resp.status_code,
-                    reason=f"match={match!r}",
-                )
-                return "archived_closed"
-
-            # 200 + no closure phrase → just bump last_verified_ts.
-            if dry_run:
-                _emit_verify_event(
-                    job_id=job_id,
-                    url=url,
-                    decision="verified",
-                    status=get_resp.status_code,
-                    dry_run=True,
-                )
-                return "skipped_dry_verified"
-            await _mark_verified(job_id)
-            _emit_verify_event(
-                job_id=job_id,
-                url=url,
-                decision="verified",
-                status=get_resp.status_code,
-            )
-            return "verified"
+            return await _decide_from_body(job_id, url, get_resp, dry_run=dry_run)
 
         # Any other status (4xx non-gone, 5xx): treat as transient, bump
         # last_verified_ts so we don't re-hit every cycle, but don't archive.
@@ -423,6 +545,18 @@ async def _verify_one(
         )
         return "verified"
 
+    except SourceUnavailable as refused:
+        # A refusal is not a verification: nothing is written for the row,
+        # the source is skipped for the rest of this run, nothing is retried.
+        return _note_refusal(
+            refused,
+            job_id=job_id,
+            url=url,
+            source=source,
+            unavailable=unavailable,
+            dry_run=dry_run,
+            run_logger=run_logger,
+        )
     except (httpx.TimeoutException, httpx.TransportError) as exc:
         run_logger.warning(
             "verify transport error id=%s host=%s: %s",
@@ -460,10 +594,28 @@ async def _verify_one(
 # ---------------------------------------------------------------------------
 
 
+def _empty_stats(start: float, sources: Sequence[str]) -> dict[str, Any]:
+    return {
+        "checked": 0,
+        "verified": 0,
+        "closed_404": 0,
+        "closed_content": 0,
+        "errors": 0,
+        "skipped_dry": 0,
+        "source_unavailable": 0,
+        "sources": list(sources),
+        "unavailable_sources": [],
+        "wall_ms": int((time.monotonic() - start) * 1000),
+    }
+
+
 async def verify_jobs(
     batch_size: int = 50,
     max_concurrent: int = 8,
     dry_run: bool = False,
+    *,
+    sources: Sequence[str] | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any]:
     """Re-verify open job postings and archive rows whose URL is dead.
 
@@ -471,43 +623,47 @@ async def verify_jobs(
         batch_size: Rows per cycle.
         max_concurrent: Max concurrent HTTP checks.
         dry_run: When ``True``, log intended actions without writing.
+        sources: Sources whose listings may be checked. ``None`` (default)
+            reads the instance's enabled set; either way only shipped
+            sources (``SOURCE_NAMES``) are kept. Empty: no request at all.
+        transport: Optional ``httpx`` transport (tests).
 
     Returns:
         Stats dict with ``checked / verified / closed_404 / closed_content /
-        errors / skipped_dry / wall_ms`` keys.
+        errors / skipped_dry / source_unavailable / sources /
+        unavailable_sources / wall_ms`` keys.
     """
     run_logger = get_run_logger()
     start = time.monotonic()
 
-    rows = await _load_candidates(batch_size)
+    allowed = await _resolve_sources(sources)
+    if not allowed:
+        run_logger.info("verify cycle skipped · no enabled source")
+        return _empty_stats(start, allowed)
+
+    rows = await _load_candidates(batch_size, allowed)
     run_logger.info(
         "verify cycle start · candidates=%d · batch=%d · max_concurrent=%d · "
-        "dry_run=%s",
+        "dry_run=%s · sources=%s",
         len(rows),
         batch_size,
         max_concurrent,
         dry_run,
+        ",".join(allowed),
     )
 
     if not rows:
-        wall_ms = int((time.monotonic() - start) * 1000)
-        return {
-            "checked": 0,
-            "verified": 0,
-            "closed_404": 0,
-            "closed_content": 0,
-            "errors": 0,
-            "skipped_dry": 0,
-            "wall_ms": wall_ms,
-        }
+        return _empty_stats(start, allowed)
 
     limiter = _PerHostLimiter()
     sem = asyncio.Semaphore(max(1, int(max_concurrent)))
+    unavailable: dict[str, SourceUnavailable] = {}
 
     async with httpx.AsyncClient(
         timeout=GET_TIMEOUT_S,
         follow_redirects=True,
-        headers={"User-Agent": USER_AGENT},
+        headers={"User-Agent": user_agent()},
+        transport=transport,
     ) as client:
 
         async def _bound(row: dict[str, Any]) -> str:
@@ -518,6 +674,7 @@ async def verify_jobs(
                     limiter,
                     dry_run=dry_run,
                     run_logger=run_logger,
+                    unavailable=unavailable,
                 )
 
         decisions = await asyncio.gather(
@@ -527,6 +684,7 @@ async def verify_jobs(
 
     # Aggregate ------------------------------------------------------------
     verified = closed_404 = closed_content = errors = skipped_dry = 0
+    refused = 0
     for d in decisions:
         if isinstance(d, BaseException):
             errors += 1
@@ -539,6 +697,8 @@ async def verify_jobs(
             closed_content += 1
         elif d == "error":
             errors += 1
+        elif d == "source_unavailable":
+            refused += 1
         elif d.startswith("skipped_dry"):
             skipped_dry += 1
 
@@ -550,6 +710,9 @@ async def verify_jobs(
         "closed_content": closed_content,
         "errors": errors,
         "skipped_dry": skipped_dry,
+        "source_unavailable": refused,
+        "sources": allowed,
+        "unavailable_sources": sorted(unavailable),
         "wall_ms": wall_ms,
     }
 
