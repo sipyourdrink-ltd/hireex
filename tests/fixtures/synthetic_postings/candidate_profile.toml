@@ -1,0 +1,83 @@
+# Fictional candidate for the model-tier scoring test
+# (scripts/eval_model_tiers.py). Not a real person; no name on purpose.
+
+[candidateProfile]
+identity = "Senior backend engineer (Python), 8 years, based in Portugal, remote-first within EU time zones"
+summary = """
+Builds and runs Python backend services (FastAPI, Django) on PostgreSQL and
+Redis, with event pipelines on Kafka, deployed with Docker and Kubernetes on
+AWS. Domain experience in freight logistics and payments. Looking for a
+senior backend or platform individual-contributor role, remote within EU
+time zones, with a disclosed salary.
+"""
+total_years = 8
+target_roles = ["Senior Backend Engineer", "Backend Engineer", "Platform Engineer"]
+
+[[candidateProfile.proof_stack]]
+name = "Shipment tracking API"
+type = "web service"
+tagline = "Public tracking API for a freight network"
+signals = ["FastAPI + PostgreSQL, 4k requests/s at peak", "p99 latency cut from 900 ms to 120 ms"]
+
+[[candidateProfile.proof_stack]]
+name = "Payment events pipeline"
+type = "data pipeline"
+tagline = "Kafka pipeline reconciling card payments with a ledger"
+signals = ["Exactly-once processing with idempotent consumers", "Replaced nightly batch with streaming"]
+
+[core]
+tools = ["Python + FastAPI", "Django", "PostgreSQL", "Redis", "Kafka", "Docker", "Kubernetes", "AWS"]
+
+[secondary]
+tools = ["Go", "TypeScript", "Terraform"]
+
+[exploratory]
+tools = ["Rust"]
+
+[transferable_skills]
+tools = ["Java"]
+max_ramp_weeks = 6
+
+[management]
+people_lead = false
+max_team_size = 4
+want_architect_role = false
+technical_lead = true
+mentoring = true
+
+[preferences]
+preferred_domains = ["logistics", "payments", "developer tools"]
+avoid_domains = ["gambling", "defence"]
+favourite_domains = ["logistics"]
+work_style = "Async, written design docs, small teams"
+preferred_work_modes = ["remote"]
+reject_phrases = ["24/7 on-call rotation without compensation"]
+
+[filters]
+exclude_roles = ["Sales", "Nursing", "Warehouse"]
+notes = """
+Not interested in mobile, embedded or non-engineering roles.
+"""
+
+[constraints]
+preferred_work_modes = ["remote", "hybrid"]
+
+[constraints.geography]
+preferred = "Remote within EU time zones"
+primary_regions = ["Remote", "EU"]
+neutral = "Hybrid in Lisbon"
+penalized = "Roles that require US working hours"
+dealbreaker = "On-site outside the EU"
+
+[constraints.salary]
+floor = { EUR = 65000, GBP = 57000, USD = 75000 }
+target_min = { EUR = 80000, GBP = 70000, USD = 95000 }
+target_max = { EUR = 110000, GBP = 95000, USD = 130000 }
+stretch = "above target_max"
+
+[avoid_stack]
+php = "does not want PHP roles"
+
+[domain_focus]
+primary = ["logistics", "payments"]
+avoid = ["gambling", "defence"]
