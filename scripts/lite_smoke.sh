@@ -10,7 +10,9 @@
 #      web export's index.html, one exported (nested when possible) route
 #      answers its page file and an unknown path 404 (an image built with
 #      WITH_WEB=0 answers a JSON pointer to the API instead); /api/healthz
-#      answers and /api/setup/status reports the first run;
+#      answers, /api/setup/status reports the first run and /api/settings
+#      answers JSON; with the web export, a headless browser load of "/"
+#      renders data from the API with no 404/5xx and no console error (3b);
 #   4. a setting written through the API survives stop/start and a new
 #      container from a retagged image on the same named volume;
 #   5. no Python process opens a connection to a non-loopback address while
@@ -144,11 +146,26 @@ body | grep -q '"status":"ok"' || fail "/api/healthz: $(body)"
 code=$(api "$BASE/api/setup/status"); [ "$code" = 200 ] || fail "/api/setup/status answered $code"
 body | grep -q '"first_run":true' || fail "not a first run: $(body)"
 echo "root + setup status: ok ($(body))"
+# The settings the UI loads first answer JSON under /api.
+code=$(api "$BASE/api/settings"); [ "$code" = 200 ] || fail "/api/settings answered $code"
+python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$BODY_FILE" || fail "/api/settings is not JSON"
+echo "/api/settings: 200 JSON"
 
 echo "== 5. no outbound connection at startup"
 outbound=$(docker logs "$NAME" 2>&1 | grep '^NETAUDIT' | grep -v -E ' (127\.0\.0\.1|localhost|::1) ' || true)
 [ -z "$outbound" ] || fail "outbound attempts at startup: $outbound"
 echo "startup outbound attempts: none"
+
+# 3b. The served UI in a browser: "/" renders data from the API with no
+# 404/5xx response and no console error (scripts/lite_web_check.py, headless
+# Chromium through Playwright, run with uv outside the project). Runs before
+# step 4 switches the LLM mode, so the page makes no model-server call.
+# HIREEX_SMOKE_BROWSER=0 skips it.
+if docker exec "$NAME" test -f /app/web-dist/index.html && [ "${HIREEX_SMOKE_BROWSER:-1}" = 1 ]; then
+    echo "== 3b. browser load of /"
+    uv run --no-project --quiet --with "playwright==1.65.3" \
+        python "$(dirname "$0")/lite_web_check.py" "$BASE" || fail "browser check of / failed"
+fi
 
 echo "== 4. persistence"
 code=$(api -X PUT -H 'content-type: application/json' \
