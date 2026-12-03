@@ -844,6 +844,77 @@ async def test_triage_refresh_enqueues_discovery_attempt(
         assert detail.json()["trigger_kind"] == "triage_refresh"
 
 
+@pytest.mark.asyncio
+async def test_triage_refresh_returns_503_on_discovery_queue_error_and_stamps_rls(
+    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from core.discovery.dispatch import (
+        DiscoveryQueueError,
+        dispatch as sync_dispatch,
+        dispatch_async,
+    )
+
+    _, maker = db_env
+    user = await _insert_user(maker, email="triage-err@example.com", plan="pro")
+
+    # Invalid user ID raises DiscoveryQueueError directly.
+    with pytest.raises(DiscoveryQueueError):
+        await dispatch_async("agent.run_user_tick", "not-a-uuid")
+
+    # Synchronous dispatch inside a running event loop raises DiscoveryQueueError.
+    with pytest.raises(DiscoveryQueueError):
+        sync_dispatch("agent.run_user_tick", user.id)
+
+    # Self-opened Postgres session stamps and clears RLS user around enqueue.
+    rls_events: list[tuple[str, Any]] = []
+
+    async def _fake_set_user(_sess: Any, uid: Any) -> None:
+        rls_events.append(("set", uid))
+
+    async def _fake_clear_user(_sess: Any) -> None:
+        rls_events.append(("clear", None))
+
+    class _PgProxySession:
+        def __init__(self, inner: AsyncSession) -> None:
+            self._inner = inner
+
+        def get_bind(self) -> Any:
+            return SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._inner, name)
+
+    @asynccontextmanager
+    async def _pg_get_session() -> AsyncIterator[Any]:
+        async with maker() as s:
+            yield _PgProxySession(s)
+
+    monkeypatch.setattr("core.discovery.dispatch.get_session", _pg_get_session)
+    monkeypatch.setattr("core.discovery.dispatch.set_session_user", _fake_set_user)
+    monkeypatch.setattr("core.discovery.dispatch.clear_session_user", _fake_clear_user)
+
+    queued_id = await dispatch_async("agent.run_user_tick", user.id)
+    assert UUID(queued_id)
+    assert rls_events == [("set", user.id), ("clear", None)]
+
+    # Enqueue failure wraps into DiscoveryQueueError and maps to 503 on /triage/refresh.
+    async def _failing_enqueue(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("db unavailable")
+
+    monkeypatch.setattr("core.discovery.dispatch.enqueue_attempt", _failing_enqueue)
+
+    with pytest.raises(DiscoveryQueueError):
+        await dispatch_async("agent.run_user_tick", user.id)
+
+    async with _api_client(maker, user) as client:
+        resp = await client.post("/triage/refresh")
+        assert resp.status_code == 503
+        assert resp.json()["detail"] == "refresh enqueue failed"
+
+
 # --------------------------------------------------------------------------- #
 # Worker claim, Alembic migration chain, and maintenance scheduler
 # --------------------------------------------------------------------------- #
