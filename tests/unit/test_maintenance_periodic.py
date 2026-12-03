@@ -51,6 +51,7 @@ EXPECTED: dict[str, tuple[int, str]] = {
     "alert_dispatcher": (300, "maintenance"),
     "email_outbox": (60, "maintenance"),
     "daily_shortlist_mail": (86_400, "maintenance"),
+    "expired_user_purge": (300, "maintenance"),
 }
 MAINTENANCE = frozenset(
     k for k, (_p, scope) in EXPECTED.items() if scope == "maintenance"

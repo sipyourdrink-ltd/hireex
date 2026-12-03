@@ -239,6 +239,7 @@ async def test_every_job_runs_once_on_the_migrated_schema(
         "alert_dispatcher": 0,
         "email_outbox": 0,
         "daily_shortlist_mail": 0,
+        "expired_user_purge": 0,
     }
     for task_id, rows in expected.items():
         extra = {"client": _FakeRedis()} if task_id == "cap_recycler" else {}

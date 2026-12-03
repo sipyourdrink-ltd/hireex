@@ -56,7 +56,7 @@ from core.admin.ultra_admin import is_ultra_admin_email
 from core.auth.sessions import is_revoked, record_session
 from core.config import Settings, get_settings
 from core.db.models import User
-from core.db.rls import set_session_user
+from core.db.rls import pg_admin_rls_scope, set_session_user
 from core.llm.errors import LLMBlockedDuringImpersonationError
 from core.llm.impersonation import set_admin_tool_actor, set_impersonation_actor
 
@@ -107,29 +107,63 @@ _extract_token = extract_token
 
 
 async def _reject_if_operator_deactivated(session: AsyncSession, user_id: Any) -> None:
-    """Block sign-in when an operator deactivated or scheduled deletion for the user."""
+    """Block sign-in when an operator deactivated or scheduled deletion for the user.
+
+    Runs before ``set_session_user`` stamps the caller's RLS context. On
+    PostgreSQL, wraps the lookup in :func:`pg_admin_rls_scope` so it works under
+    a ``NOBYPASSRLS`` runtime role without relying on ``BYPASSRLS``, and fails
+    closed (HTTP 503) on any database error so a deactivated user can never slip
+    through. Lightweight in-memory session doubles without ``get_bind`` /
+    ``begin_nested`` are skipped safely.
+    """
     from sqlalchemy import text as _sa_text
 
-    uid_param = (
-        user_id
-        if getattr(getattr(session.get_bind(), "dialect", None), "name", "")
-        == "postgresql"
-        else user_id.hex
-    )
-    try:
-        async with session.begin_nested():
-            admin_state = (
-                await session.execute(
-                    _sa_text(
-                        "SELECT deactivated_at, pending_delete_at "
-                        "FROM user_admin_states WHERE user_id = :uid"
-                    ),
-                    {"uid": uid_param},
-                )
-            ).first()
-    except Exception:
-        logger.debug("auth.user_admin_states_table_unavailable")
+    get_bind = getattr(session, "get_bind", None)
+    if not callable(get_bind) or not callable(getattr(session, "begin_nested", None)):
         return
+    try:
+        bind = get_bind()
+    except Exception:
+        return
+    if bind is None:
+        return
+
+    dialect_name = getattr(getattr(bind, "dialect", None), "name", "")
+    is_pg = dialect_name == "postgresql"
+    uid_param = user_id if is_pg else user_id.hex
+
+    try:
+        if is_pg:
+            async with pg_admin_rls_scope(session):
+                admin_state = (
+                    await session.execute(
+                        _sa_text(
+                            "SELECT deactivated_at, pending_delete_at "
+                            "FROM user_admin_states WHERE user_id = :uid"
+                        ),
+                        {"uid": uid_param},
+                    )
+                ).first()
+        else:
+            async with session.begin_nested():
+                admin_state = (
+                    await session.execute(
+                        _sa_text(
+                            "SELECT deactivated_at, pending_delete_at "
+                            "FROM user_admin_states WHERE user_id = :uid"
+                        ),
+                        {"uid": uid_param},
+                    )
+                ).first()
+    except Exception as exc:
+        if not is_pg and "no such table" in str(exc).lower():
+            logger.debug("auth.user_admin_states_table_unavailable")
+            return
+        logger.warning("auth.operator_state_check_failed err=%s", exc)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Unable to verify account status.",
+        ) from exc
 
     if admin_state is not None and (
         admin_state[0] is not None or admin_state[1] is not None

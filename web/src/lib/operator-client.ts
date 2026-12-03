@@ -700,3 +700,45 @@ export async function fetchUserOperatorVisibility(): Promise<UserOperatorVisibil
   const res = await opJson<UserOperatorVisibility>("/me/operator-visibility");
   return res.ok ? { ...res.data, is_sample: false } : SAMPLE_USER_VISIBILITY;
 }
+
+export interface InviteTokenInfo {
+  status: "pending" | "accepted";
+  email: string;
+  expires_at: string | null;
+}
+
+export interface InviteAcceptResponse {
+  status: "accepted";
+  email: string;
+  sign_in_sent: boolean;
+  message: string;
+}
+
+export async function inspectInviteToken(
+  token: string,
+): Promise<
+  | { ok: true; invite: InviteTokenInfo }
+  | { ok: false; status: number; detail: string }
+> {
+  const res = await opJson<InviteTokenInfo>(
+    `/auth/invite/${encodeURIComponent(token)}`,
+  );
+  return res.ok
+    ? { ok: true, invite: res.data }
+    : { ok: false, status: res.status, detail: res.detail };
+}
+
+export async function acceptInviteToken(
+  token: string,
+): Promise<
+  | { ok: true; result: InviteAcceptResponse }
+  | { ok: false; status: number; detail: string }
+> {
+  const res = await opJson<InviteAcceptResponse>("/auth/invite/accept", {
+    method: "POST",
+    body: JSON.stringify({ token, next: "/welcome" }),
+  });
+  return res.ok
+    ? { ok: true, result: res.data }
+    : { ok: false, status: res.status, detail: res.detail };
+}

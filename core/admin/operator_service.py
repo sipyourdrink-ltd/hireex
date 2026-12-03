@@ -98,6 +98,14 @@ class OperatorKeyPolicyError(PermissionError):
     """Raised when an admin tries to trigger work that would spend a user's key."""
 
 
+class OperatorInviteError(ValueError):
+    """Raised when an invite token is expired, withdrawn, or does not match."""
+
+    def __init__(self, message: str, *, code: str = "invalid") -> None:
+        super().__init__(message)
+        self.code = code
+
+
 def _ensure_utc(dt: datetime | None) -> datetime | None:
     if dt is None:
         return None
@@ -1237,6 +1245,12 @@ async def purge_expired_deleted_users(
     return purged_emails
 
 
+async def run_expired_user_purge(session: AsyncSession) -> int:
+    """Periodic maintenance task: purge accounts whose deletion undo period has ended."""
+    purged = await purge_expired_deleted_users(session, actor=None)
+    return len(purged)
+
+
 async def list_operator_invites(
     session: AsyncSession,
     *,
@@ -1362,8 +1376,25 @@ async def withdraw_operator_invite(
     if inv is None:
         return None
     ts = _ensure_utc(now) or datetime.now(UTC)
+    was_accepted = inv.status == "accepted"
     inv.status = "withdrawn"
     inv.withdrawn_at = ts
+    if was_accepted:
+        try:
+            if _is_postgres(session):
+                async with session.begin_nested():
+                    await session.execute(
+                        text("DELETE FROM approved_invitations WHERE email = :email"),
+                        {"email": inv.email},
+                    )
+            else:
+                await session.execute(
+                    text("DELETE FROM approved_invitations WHERE email = :email"),
+                    {"email": inv.email},
+                )
+        except Exception as exc:
+            if not _is_missing_table_error(exc):
+                raise
     await record_operator_audit(
         session,
         actor_user_id=actor.id,
@@ -1383,6 +1414,141 @@ async def withdraw_operator_invite(
         "created_at": _ensure_utc(inv.created_at),
         "withdrawn_at": ts,
     }
+
+
+async def inspect_operator_invite(
+    session: AsyncSession,
+    *,
+    token: str,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Read an invitation by token without exposing raw secrets (NOBYPASSRLS-safe)."""
+    from core.db.rls import pg_admin_rls_scope
+
+    clean_token = token.strip()
+    if not clean_token:
+        raise KeyError("Invitation not found.")
+    ts = _ensure_utc(now) or datetime.now(UTC)
+
+    async with pg_admin_rls_scope(session):
+        inv = (
+            await session.execute(
+                select(OperatorInvite).where(OperatorInvite.token == clean_token)
+            )
+        ).scalar_one_or_none()
+        if inv is None:
+            raise KeyError("Invitation not found.")
+        exp = _ensure_utc(inv.expires_at)
+        eff_status = inv.status
+        if eff_status == "pending" and exp is not None and exp <= ts:
+            eff_status = "expired"
+        return {
+            "id": inv.id,
+            "email": inv.email,
+            "status": eff_status,
+            "expires_at": exp,
+            "created_at": _ensure_utc(inv.created_at),
+            "withdrawn_at": _ensure_utc(inv.withdrawn_at),
+        }
+
+
+async def accept_operator_invite(
+    session: AsyncSession,
+    *,
+    token: str,
+    expected_email: str | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Validate and redeem an operator invite token, granting preflight sign-in access.
+
+    Only pending, unexpired, non-withdrawn invites (or an already-accepted
+    retry) succeed. Grants access by inserting the invitee's email into
+    ``approved_invitations`` so preflight sign-in admits them. Runs under
+    :func:`pg_admin_rls_scope` so it works under a ``NOBYPASSRLS`` runtime role.
+    """
+    from core.db.rls import pg_admin_rls_scope
+
+    clean_token = token.strip()
+    if not clean_token:
+        raise KeyError("Invitation not found.")
+    ts = _ensure_utc(now) or datetime.now(UTC)
+    expired_error: OperatorInviteError | None = None
+
+    async with pg_admin_rls_scope(session):
+        inv = (
+            await session.execute(
+                select(OperatorInvite).where(OperatorInvite.token == clean_token)
+            )
+        ).scalar_one_or_none()
+        if inv is None:
+            raise KeyError("Invitation not found.")
+
+        if expected_email is not None and (
+            expected_email.strip().lower() != inv.email.strip().lower()
+        ):
+            raise OperatorInviteError(
+                "This invitation is for a different email address.",
+                code="email_mismatch",
+            )
+
+        if inv.status == "withdrawn":
+            raise OperatorInviteError(
+                "This invitation was withdrawn by the operator.",
+                code="withdrawn",
+            )
+
+        exp = _ensure_utc(inv.expires_at)
+        if inv.status == "expired" or (
+            inv.status == "pending" and exp is not None and exp <= ts
+        ):
+            if inv.status == "pending":
+                inv.status = "expired"
+                await session.flush()
+            expired_error = OperatorInviteError(
+                "This invitation has expired.",
+                code="expired",
+            )
+        else:
+            already_accepted = inv.status == "accepted"
+            inv.status = "accepted"
+            approved_by = (
+                _uid_param(session, inv.created_by)
+                if inv.created_by is not None
+                else None
+            )
+            await session.execute(
+                text(
+                    "INSERT INTO approved_invitations (email, approved_at, approved_by) "
+                    "VALUES (:email, :approved_at, :approved_by) "
+                    "ON CONFLICT (email) DO NOTHING"
+                ),
+                {
+                    "email": inv.email,
+                    "approved_at": ts,
+                    "approved_by": approved_by,
+                },
+            )
+            if not already_accepted:
+                await record_operator_audit(
+                    session,
+                    actor_user_id=None,
+                    actor_email=inv.email,
+                    action="operator.invite_accepted",
+                    target=inv.email,
+                    payload={"invite_id": str(inv.id)},
+                )
+            await session.flush()
+            result = {
+                "id": inv.id,
+                "email": inv.email,
+                "status": "accepted",
+                "already_accepted": already_accepted,
+                "expires_at": exp,
+            }
+
+    if expired_error is not None:
+        raise expired_error
+    return result
 
 
 async def list_operator_users(

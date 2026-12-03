@@ -10,6 +10,7 @@ vi.mock("next/navigation", () => ({
 import DataPrivacyPage from "@/app/data/page";
 import DiscoveryPage from "@/app/discovery/page";
 import OperatorPage from "@/app/operator/page";
+import WelcomePage from "@/app/welcome/page";
 import { WorkspaceProvider } from "@/lib/workspace-context";
 
 function renderWithWorkspace(ui: React.ReactElement) {
@@ -341,5 +342,51 @@ describe("Operator & Admin Console UI (Sections 1-5, lite mode, calm tone, priva
     await waitFor(() => {
       expect(screen.getByText(/Started by administrator/i)).toBeInTheDocument();
     });
+  });
+
+  it("reads ?invite=<token> on /welcome, accepts a valid invite, and surfaces withdrawn/expired errors", async () => {
+    const user = userEvent.setup();
+    window.history.pushState({}, "", "/welcome?invite=tok-valid-123");
+
+    const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/auth/invite/tok-valid-123")) {
+        return jsonResp({
+          status: "pending",
+          email: "invitee@example.com",
+          expires_at: "2026-12-10T00:00:00Z",
+        });
+      }
+      if (url.endsWith("/auth/invite/accept") && init?.method === "POST") {
+        return jsonResp({
+          status: "accepted",
+          email: "invitee@example.com",
+          sign_in_sent: true,
+          message:
+            "Invitation accepted for invitee@example.com. Check your inbox for your sign-in link.",
+        });
+      }
+      if (url.endsWith("/auth/invite/tok-expired-999")) {
+        return jsonResp({ detail: "This invitation has expired." }, 410);
+      }
+      return jsonResp({ sources: [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { unmount } = renderWithWorkspace(<WelcomePage />);
+    expect(await screen.findByText(/invitee@example\.com/i)).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: /Accept invitation and send sign-in link/i }),
+    );
+    expect(
+      await screen.findByText(/Invitation accepted for invitee@example\.com/i),
+    ).toBeInTheDocument();
+    unmount();
+
+    window.history.pushState({}, "", "/welcome?invite=tok-expired-999");
+    renderWithWorkspace(<WelcomePage />);
+    expect(
+      await screen.findByText(/This invitation has expired\./i),
+    ).toBeInTheDocument();
+    window.history.pushState({}, "", "/");
   });
 });

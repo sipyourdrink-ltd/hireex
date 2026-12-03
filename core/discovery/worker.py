@@ -70,43 +70,44 @@ async def _try_advisory_xact_lock(session: AsyncSession, key: int) -> bool:
 
 async def is_discovery_paused(session: AsyncSession) -> bool:
     """Return True when an administrator paused starting new discovery runs."""
+    from core.db.rls import pg_admin_rls_scope
+
     try:
-        if _is_postgres(session):
-            async with session.begin_nested():
-                row = (
-                    await session.execute(
-                        text("SELECT paused FROM discovery_control_state WHERE id = 1")
-                    )
-                ).first()
-        else:
+        async with pg_admin_rls_scope(session):
             row = (
                 await session.execute(
                     text("SELECT paused FROM discovery_control_state WHERE id = 1")
                 )
             ).first()
         return bool(row[0]) if row is not None else False
-    except Exception:
-        return False
+    except Exception as exc:
+        msg = str(exc).lower()
+        if "no such table" in msg or "does not exist" in msg:
+            return False
+        logger.warning("discovery.pause_check_failed err=%s", exc)
+        return True
 
 
 async def _inactive_user_ids(session: AsyncSession) -> set[UUID]:
     """Return user IDs that are deactivated or scheduled for deletion."""
+    from core.db.rls import pg_admin_rls_scope
+
     try:
         sql = text(
             "SELECT user_id FROM user_admin_states "
             "WHERE deactivated_at IS NOT NULL OR pending_delete_at IS NOT NULL"
         )
-        if _is_postgres(session):
-            async with session.begin_nested():
-                rows = (await session.execute(sql)).all()
-        else:
+        async with pg_admin_rls_scope(session):
             rows = (await session.execute(sql)).all()
         out: set[UUID] = set()
         for (raw_uid,) in rows:
             if raw_uid is not None:
                 out.add(raw_uid if isinstance(raw_uid, UUID) else UUID(str(raw_uid)))
-    except Exception:
-        return set()
+    except Exception as exc:
+        msg = str(exc).lower()
+        if "no such table" in msg or "does not exist" in msg:
+            return set()
+        raise
     else:
         return out
 

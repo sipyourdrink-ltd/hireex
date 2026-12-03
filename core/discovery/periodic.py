@@ -194,6 +194,15 @@ _SCHEDULE_TABLE: Final[dict[str, tuple[int, int, str, str, bool, TaskScope]]] = 
         False,
         "maintenance",
     ),
+    # Scheduled permanent purge of accounts past their deletion undo window.
+    "expired_user_purge": (
+        8_741_300_014,
+        300,
+        "core.admin.operator_service",
+        "run_expired_user_purge",
+        False,
+        "maintenance",
+    ),
 }
 
 
@@ -257,6 +266,10 @@ TASK_METADATA: Final[dict[str, TaskMeta]] = {
         "purpose": "Sends scheduled daily shortlist digests using the operator's mail server.",
         "uses_user_key": False,
     },
+    "expired_user_purge": {
+        "purpose": "Permanently removes accounts whose deletion undo window has ended.",
+        "uses_user_key": False,
+    },
     "user_scheduled_discovery": {
         "purpose": "Runs each user's scheduled discovery and scoring on their own configured keys.",
         "uses_user_key": True,
@@ -267,20 +280,14 @@ TASK_METADATA: Final[dict[str, TaskMeta]] = {
 async def is_task_enabled_in_db(session: AsyncSession, task_id: str) -> bool:
     """Return False when an operator disabled ``task_id`` in ``background_job_controls``.
 
-    Defaults to True when the control table or row does not exist yet.
+    Defaults to True when the control table or row does not exist yet. On
+    PostgreSQL, wraps the read in :func:`pg_admin_rls_scope` so it works under
+    a ``NOBYPASSRLS`` role without relying on ``BYPASSRLS``.
     """
+    from core.db.rls import pg_admin_rls_scope
+
     try:
-        if _dialect_is_postgres(session):
-            async with session.begin_nested():
-                row = (
-                    await session.execute(
-                        text(
-                            "SELECT enabled FROM background_job_controls WHERE task_id = :tid"
-                        ),
-                        {"tid": task_id},
-                    )
-                ).first()
-        else:
+        async with pg_admin_rls_scope(session):
             row = (
                 await session.execute(
                     text(
@@ -292,8 +299,14 @@ async def is_task_enabled_in_db(session: AsyncSession, task_id: str) -> bool:
         if row is None:
             return True
         return bool(row[0])
-    except Exception:
-        return True
+    except Exception as exc:
+        msg = str(exc).lower()
+        if "no such table" in msg or "does not exist" in msg:
+            return True
+        logger.warning(
+            "periodic.control_read_failed task_id=%s err=%s", task_id, exc
+        )
+        return False
 
 
 def _make_handler(

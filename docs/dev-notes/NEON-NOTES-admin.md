@@ -21,9 +21,9 @@ All five operator areas from the admin specification plus cross-cutting mode, au
 
 3. **Users (multi-user only)** (`/admin/operator/users*`, `/admin/operator/invites*`)
    - Lists users with role (`user`/`admin`), state (`active`/`deactivated`/`pending_delete`), last seen, and aggregate activity counts only (`postings_found`, `postings_scored`, `postings_tracked`, `discovery_runs`).
-   - Invites: creates copyable invite links (and sends mail via configured operator transport when available) with configurable expiry and withdraw support.
-   - Deactivate / reactivate: `user_admin_states` companion table blocks sign-in in `api/deps/auth.py` (`_reject_if_operator_deactivated`, HTTP 401) and skips scheduled discovery in `core/discovery/worker.py`, while preserving all user data; reactivate restores both.
-   - Delete with undo: requires exact email confirmation, explains what will be removed, sets a configurable undo window (`undo_seconds`), supports `undo-delete`, and permanently purges user data (`purge-expired` / `purge_expired_deleted_users`) once expired.
+   - Invites: creates copyable invite links (`/welcome?invite=<token>`) and optionally sends mail with configurable expiry and withdrawal; `GET /auth/invite/{token}`, `POST /auth/invite/accept`, `POST /auth/login` (`invite_token`), and `/welcome` wire token redemption end-to-end into `approved_invitations` so only valid, unexpired, non-withdrawn invites grant preflight sign-in.
+   - Deactivate / reactivate: `user_admin_states` companion table blocks sign-in in `api/deps/auth.py` (`_reject_if_operator_deactivated`, HTTP 401) using `pg_admin_rls_scope` so it works under `NOBYPASSRLS` roles and fails closed (HTTP 503) on DB errors, while safely skipping lightweight test doubles; reactivate restores both sign-in and scheduled discovery.
+   - Delete with undo: requires exact email confirmation, explains what will be removed, sets a configurable undo window (`undo_seconds`), supports `undo-delete`, and permanently purges user data on schedule via the registered `expired_user_purge` maintenance task in `core/discovery/periodic.py` (every 5 min) as well as on demand.
    - Role toggle & **last-admin guard**: refuses demoting, deactivating, or deleting the last active admin with HTTP `409`.
    - Plain-language user disclosure: `GET /me/operator-visibility` and a dedicated card on `/data` explain what operators can and never can see, plus list any admin-started discovery runs.
 

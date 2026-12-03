@@ -134,6 +134,36 @@ def _create_sqlite_schema(sync_conn: Any) -> None:
             ")"
         )
     )
+    sync_conn.execute(
+        text(
+            "CREATE TABLE IF NOT EXISTS approved_invitations ("
+            "email TEXT PRIMARY KEY, "
+            "approved_at TIMESTAMP NOT NULL, "
+            "approved_by CHAR(32) NULL"
+            ")"
+        )
+    )
+    sync_conn.execute(
+        text(
+            "CREATE TABLE IF NOT EXISTS app_settings ("
+            "key TEXT PRIMARY KEY, "
+            "value TEXT NOT NULL"
+            ")"
+        )
+    )
+    sync_conn.execute(
+        text(
+            "CREATE TABLE IF NOT EXISTS cron_runs ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "name TEXT NOT NULL, "
+            "started_at TIMESTAMP NOT NULL, "
+            "finished_at TIMESTAMP NULL, "
+            "ok BOOLEAN NOT NULL DEFAULT 1, "
+            "rows_touched INTEGER NOT NULL DEFAULT 0, "
+            "error TEXT NULL"
+            ")"
+        )
+    )
     tables: list[Table] = [
         DiscoverySchedule.__table__,  # type: ignore[list-item]
         DiscoveryAttempt.__table__,  # type: ignore[list-item]
@@ -940,3 +970,305 @@ async def test_deactivated_user_blocked_at_auth_and_restored_on_reactivate(
 
     async with maker() as s:
         await _reject_if_operator_deactivated(s, member.id)
+
+
+def _build_preflight_invite_app(
+    maker: async_sessionmaker[AsyncSession],
+    admin: User,
+) -> Any:
+    from fastapi import FastAPI
+
+    from api.deps.auth import require_admin
+    from api.routes.auth import router as auth_router
+    from core.config import Settings, get_settings
+
+    app = FastAPI()
+    app.include_router(operator_routes.router, prefix="/admin")
+    app.include_router(auth_router)
+
+    async def _db_override() -> Any:
+        async with maker() as s:
+            yield s
+
+    def _settings_override() -> Settings:
+        s = Settings()
+        s.auth.local_single_user = False
+        s.auth.gotrue_url = "http://gotrue.test"
+        s.auth.gotrue_anon_key = "anon-test"
+        s.admin.ultra_admins = []
+        s.resend.api_key = ""
+        return s
+
+    app.dependency_overrides[get_db] = _db_override
+    app.dependency_overrides[get_settings] = _settings_override
+    app.dependency_overrides[require_admin] = lambda: admin
+    return app
+
+
+@pytest.mark.asyncio
+async def test_b21_2_invite_token_grants_preflight_signin_and_rejects_expired_or_withdrawn(
+    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B21-2: valid unexpired invite grants preflight sign-in; expired/withdrawn do not."""
+    from unittest.mock import AsyncMock, MagicMock
+    from urllib.parse import parse_qs, urlsplit
+
+    import respx
+
+    from api.middleware.rate_limiter import _reset_email_limiter
+
+    _, maker, _ = db_env
+    admin = await _insert_user(maker, email="inv-op@example.com", is_admin=True)
+
+    async with maker() as s:
+        await s.execute(
+            text("INSERT INTO app_settings (key, value) VALUES ('mode', '\"preflight\"')")
+        )
+        await s.commit()
+
+    offline = MagicMock(client=None, connected=False)
+    offline.connect = AsyncMock(side_effect=RuntimeError("redis offline"))
+    monkeypatch.setattr("core.cache.redis_helper.cache", offline)
+    _reset_email_limiter()
+
+    pending_emails: list[str] = []
+
+    async def _fake_upsert_pending(_s: Any, *, email: str, **_kw: Any) -> bool:
+        pending_emails.append(email)
+        return True
+
+    async def _fake_send_email(*_a: Any, **_kw: Any) -> None:
+        return None
+
+    monkeypatch.setattr("api.routes.auth.upsert_pending", _fake_upsert_pending)
+    monkeypatch.setattr("api.routes.auth.send_email", _fake_send_email)
+
+    app = _build_preflight_invite_app(maker, admin)
+
+    def _tok(inv: dict[str, Any]) -> str:
+        return parse_qs(urlsplit(inv["invite_url"]).query)["invite"][0]
+
+    with respx.mock(assert_all_called=False) as mock:
+        otp_route = mock.post("http://gotrue.test/otp").mock(
+            return_value=httpx.Response(200, json={})
+        )
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            valid_inv = (
+                await client.post(
+                    "/admin/operator/invites",
+                    json={"email": "valid@example.com", "expires_in_hours": 24},
+                )
+            ).json()
+            login_inv = (
+                await client.post(
+                    "/admin/operator/invites",
+                    json={"email": "login-token@example.com", "expires_in_hours": 24},
+                )
+            ).json()
+            expired_inv = (
+                await client.post(
+                    "/admin/operator/invites",
+                    json={"email": "expired@example.com", "expires_in_hours": 1},
+                )
+            ).json()
+            withdrawn_inv = (
+                await client.post(
+                    "/admin/operator/invites",
+                    json={"email": "withdrawn@example.com", "expires_in_hours": 24},
+                )
+            ).json()
+
+            async with maker() as s:
+                await s.execute(
+                    text(
+                        "UPDATE operator_invites SET expires_at = :past "
+                        "WHERE email = 'expired@example.com'"
+                    ),
+                    {"past": datetime.now(UTC) - timedelta(hours=2)},
+                )
+                await s.commit()
+            assert (
+                await client.post(
+                    f"/admin/operator/invites/{withdrawn_inv['id']}/withdraw"
+                )
+            ).status_code == 200
+
+            valid_tok, login_tok = _tok(valid_inv), _tok(login_inv)
+            expired_tok, withdrawn_tok = _tok(expired_inv), _tok(withdrawn_inv)
+
+            # 1. Before accepting: preflight login hits pending branch, no GoTrue OTP.
+            assert (
+                await client.post("/auth/login", json={"email": "valid@example.com"})
+            ).status_code == 202
+            assert otp_route.call_count == 0 and "valid@example.com" in pending_emails
+
+            # 2. Inspect + accept valid invite -> 200, approves email, sends GoTrue OTP.
+            assert (await client.get(f"/auth/invite/{valid_tok}")).json()["status"] == "pending"
+            assert (
+                await client.post("/auth/invite/accept", json={"token": valid_tok})
+            ).status_code == 200
+            assert otp_route.call_count == 1
+            assert (
+                await client.post("/auth/login", json={"email": "valid@example.com"})
+            ).status_code == 202
+            assert otp_route.call_count == 2
+
+            # 3. Direct /auth/login with valid invite_token also redeems and grants sign-in.
+            assert (
+                await client.post(
+                    "/auth/login",
+                    json={"email": "login-token@example.com", "invite_token": login_tok},
+                )
+            ).status_code == 202
+            assert otp_route.call_count == 3
+
+            # 4 & 5. Expired and withdrawn invites: 410 on inspect/accept, no OTP on login.
+            for email_addr, bad_tok in (
+                ("expired@example.com", expired_tok),
+                ("withdrawn@example.com", withdrawn_tok),
+            ):
+                assert (await client.get(f"/auth/invite/{bad_tok}")).status_code == 410
+                assert (
+                    await client.post("/auth/invite/accept", json={"token": bad_tok})
+                ).status_code == 410
+                assert (
+                    await client.post(
+                        "/auth/login",
+                        json={"email": email_addr, "invite_token": bad_tok},
+                    )
+                ).status_code == 202
+            assert otp_route.call_count == 3
+
+
+@pytest.mark.asyncio
+async def test_h21_3_deactivated_check_uses_admin_rls_scope_and_fails_closed() -> None:
+    """H21-3: under a non-bypass Postgres role, check stamps admin RLS, restores it, and fails closed."""
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from api.deps.auth import _reject_if_operator_deactivated
+
+    uid = uuid4()
+    deactivated_at = datetime.now(UTC)
+
+    class _RowResult:
+        def __init__(self, row: Any = None, scalar: Any = None) -> None:
+            self._row = row
+            self._scalar = scalar
+
+        def first(self) -> Any:
+            return self._row
+
+        def scalar_one_or_none(self) -> Any:
+            return self._scalar
+
+    class _NoBypassPgSession:
+        """Simulates a PostgreSQL NOBYPASSRLS connection enforcing admin-only RLS."""
+
+        def __init__(self, *, fail_query: bool = False) -> None:
+            self.is_admin_guc = ""
+            self.fail_query = fail_query
+            self.saw_admin_during_select = False
+
+        def get_bind(self) -> Any:
+            return SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+
+        @asynccontextmanager
+        async def begin_nested(self) -> Any:
+            saved = self.is_admin_guc
+            try:
+                yield
+            except Exception:
+                self.is_admin_guc = saved
+                raise
+
+        async def execute(self, stmt: Any, params: dict[str, Any] | None = None) -> Any:
+            sql = str(stmt)
+            if "current_setting('app.current_user_is_admin'" in sql:
+                return _RowResult(scalar=self.is_admin_guc)
+            if "set_config('app.current_user_is_admin'" in sql:
+                if params and "prev" in params:
+                    self.is_admin_guc = str(params["prev"])
+                elif "'true'" in sql:
+                    self.is_admin_guc = "true"
+                return _RowResult(scalar=self.is_admin_guc)
+            if "FROM user_admin_states" in sql:
+                if self.fail_query:
+                    raise RuntimeError("permission denied for table user_admin_states")
+                self.saw_admin_during_select = self.is_admin_guc == "true"
+                # Enforce FORCE RLS: only return the row when admin GUC is 'true'!
+                if self.is_admin_guc == "true":
+                    return _RowResult(row=(deactivated_at, None))
+                return _RowResult(row=None)
+            return _RowResult()
+
+    # 1. NOBYPASSRLS role sees deactivated row via admin RLS scope -> blocks with 401 and restores GUC.
+    sess = _NoBypassPgSession()
+    with pytest.raises(HTTPException) as blocked:
+        await _reject_if_operator_deactivated(sess, uid)  # type: ignore[arg-type]
+    assert blocked.value.status_code == 401
+    assert sess.saw_admin_during_select is True
+    assert sess.is_admin_guc == ""
+
+    # 2. DB error on Postgres fails CLOSED (HTTP 503), never lets the user through.
+    broken = _NoBypassPgSession(fail_query=True)
+    with pytest.raises(HTTPException) as failed_closed:
+        await _reject_if_operator_deactivated(broken, uid)  # type: ignore[arg-type]
+    assert failed_closed.value.status_code == 503
+    assert broken.is_admin_guc == ""
+
+
+@pytest.mark.asyncio
+async def test_periodic_expired_user_purge_runs_on_schedule(
+    db_env: tuple[AsyncEngine, async_sessionmaker[AsyncSession], Path],
+) -> None:
+    """Expired pending-delete accounts are purged by the scheduled periodic task."""
+    from core.discovery.periodic import load_periodic_tasks, run_periodic_task
+
+    _, maker, _ = db_env
+    admin = await _insert_user(maker, email="sched-op@example.com", is_admin=True)
+    expired_user = await _insert_user(maker, email="gone-sched@example.com")
+    active_undo_user = await _insert_user(maker, email="still-undo@example.com")
+
+    async with _api_client(maker, admin) as client:
+        assert (
+            await client.post(
+                f"/admin/operator/users/{expired_user.id}/delete",
+                json={"confirm_email": expired_user.email, "undo_seconds": 60},
+            )
+        ).status_code == 200
+        assert (
+            await client.post(
+                f"/admin/operator/users/{active_undo_user.id}/delete",
+                json={"confirm_email": active_undo_user.email, "undo_seconds": 3600},
+            )
+        ).status_code == 200
+
+    # Move expired_user's delete_after_at into the past.
+    async with maker() as s:
+        st = await s.get(UserAdminState, expired_user.id)
+        assert st is not None
+        st.delete_after_at = datetime.now(UTC) - timedelta(minutes=5)
+        await s.commit()
+
+    # Run the registered periodic task (NOT list_operator_users / purge-expired).
+    task = next(
+        t for t in load_periodic_tasks() if t["task_id"] == "expired_user_purge"
+    )
+    assert task["scope"] == "maintenance"
+    purged_count = await run_periodic_task(maker, task)
+    assert purged_count == 1
+
+    async with maker() as s:
+        remaining = {
+            row[0]
+            for row in (await s.execute(text("SELECT email FROM users"))).all()
+        }
+        assert expired_user.email not in remaining
+        assert active_undo_user.email in remaining
+        assert admin.email in remaining

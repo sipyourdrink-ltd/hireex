@@ -49,6 +49,8 @@ from uuid import UUID
 from sqlalchemy import event, text
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
     from sqlalchemy.engine import Engine
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -240,9 +242,55 @@ async def clear_session_user(session: AsyncSession) -> None:
         pass
 
 
+@contextlib.asynccontextmanager
+async def pg_admin_rls_scope(session: AsyncSession) -> AsyncIterator[None]:
+    """Temporarily stamp ``app.current_user_is_admin = 'true'`` for one check.
+
+    Allows authentication and unauthenticated invite-redemption paths to read
+    admin-only RLS tables (``user_admin_states``, ``operator_invites``,
+    ``approved_invitations``) under a ``NOBYPASSRLS`` runtime role without
+    depending on ``BYPASSRLS`` or leaking elevated privileges onto the rest of
+    the request.
+
+    Uses ``set_config(..., true)`` inside a savepoint so an error automatically
+    reverts the flag on rollback, and explicitly restores the previous setting
+    on normal exit. No-op on non-PostgreSQL backends and lightweight test
+    doubles without ``get_bind`` / ``begin_nested``.
+    """
+    get_bind = getattr(session, "get_bind", None)
+    if not callable(get_bind) or not callable(getattr(session, "begin_nested", None)):
+        yield
+        return
+    try:
+        bind = get_bind()
+    except Exception:
+        yield
+        return
+    if getattr(getattr(bind, "dialect", None), "name", "") != "postgresql":
+        yield
+        return
+
+    async with session.begin_nested():
+        prev_admin = (
+            await session.execute(
+                text("SELECT current_setting('app.current_user_is_admin', true)"),
+            )
+        ).scalar_one_or_none()
+        await session.execute(
+            text("SELECT set_config('app.current_user_is_admin', 'true', true)"),
+        )
+        _mark_connection_rls_touched(session)
+        yield
+        await session.execute(
+            text("SELECT set_config('app.current_user_is_admin', :prev, true)"),
+            {"prev": prev_admin if prev_admin is not None else ""},
+        )
+
+
 __all__ = (
     "_RLS_TOUCHED_KEY",
     "_install_discard_all_on_checkin",
     "clear_session_user",
+    "pg_admin_rls_scope",
     "set_session_user",
 )
