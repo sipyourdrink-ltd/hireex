@@ -113,7 +113,7 @@ async def test_job_scores_table_shape(engine: Any) -> None:
         "job_scores table missing — run `alembic upgrade head` first."
     )
     for idx in (
-        "idx_job_scores_user_id",
+        "ix_job_scores_user_id",
         "idx_job_scores_job_id",
         "idx_job_scores_unified_score",
     ):
