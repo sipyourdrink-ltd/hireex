@@ -83,7 +83,7 @@ def requests_seen(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         seen.append(str(request.url))
         if request.url.path.endswith("/models"):
             return httpx.Response(200, json={"data": [{"id": "m"}]})
-        return httpx.Response(200, json={"choices": [{"message": {"content": "OK"}}]})
+        return httpx.Response(200, json={"message": {"role": "assistant", "content": "OK"}})
 
     monkeypatch.setattr(
         local,

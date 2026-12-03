@@ -24,6 +24,7 @@ from uuid import UUID
 
 import httpx
 
+from core.llm.local import ollama_chat_body, ollama_chat_url, openai_shape
 from core.settings_store import load_user_settings
 
 SYSTEM_PROMPT = (
@@ -302,26 +303,31 @@ async def invoke_user_model(
     if selection.mode == "own_key" and selection.api_key:
         headers["Authorization"] = f"Bearer {selection.api_key}"
 
-    endpoint = (
-        f"{safe_base}/v1/chat/completions"
-        if selection.mode == "local" and not safe_base.endswith("/v1")
-        else f"{safe_base}/chat/completions"
-    )
-
-    payload = {
-        "model": request.model,
-        "temperature": 0,
-        "response_format": {"type": "json_object"},
-        "messages": [
-            {"role": "system", "content": request.system_prompt},
-            {"role": "user", "content": request.posting_text},
-        ],
-    }
+    messages = [
+        {"role": "system", "content": request.system_prompt},
+        {"role": "user", "content": request.posting_text},
+    ]
+    local = selection.mode == "local"
+    if local:
+        # Ollama's native endpoint: the only one that takes a per-request
+        # context window (``options.num_ctx``, see core.llm.local).
+        endpoint = ollama_chat_url(safe_base)
+        payload = ollama_chat_body(
+            request.model, messages, json_mode=True, temperature=0
+        )
+    else:
+        endpoint = f"{safe_base}/chat/completions"
+        payload = {
+            "model": request.model,
+            "temperature": 0,
+            "response_format": {"type": "json_object"},
+            "messages": messages,
+        }
 
     async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
         resp = await client.post(endpoint, headers=headers, json=payload)
         resp.raise_for_status()
-        data = resp.json()
+        data = openai_shape(resp.json()) if local else resp.json()
 
     content = (
         data.get("choices", [{}])[0]

@@ -107,7 +107,9 @@ async def test_local_mode_score_is_persisted_on_a_fresh_database(
     def _ollama(request: httpx.Request) -> httpx.Response:
         seen.append(str(request.url))
         message = {"role": "assistant", "content": json.dumps(_SCORE)}
-        return httpx.Response(200, json={"choices": [{"message": message}]})
+        # Ollama's native chat answer (local calls use /api/chat with num_ctx).
+        assert json.loads(request.content)["options"]["num_ctx"] == 8192
+        return httpx.Response(200, json={"message": message})
 
     backend = ormod.OpenRouterBackend(
         get_settings(),
@@ -157,4 +159,4 @@ async def test_local_mode_score_is_persisted_on_a_fresh_database(
     assert payload.match_score is not None
     assert row[0] in {"llm", "native"}
     assert row[1] is not None
-    assert seen == ["http://localhost:11434/v1/chat/completions"]
+    assert seen == ["http://localhost:11434/api/chat"]

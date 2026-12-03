@@ -249,7 +249,10 @@ async def test_models_listing_unreachable_and_invalid(
 @pytest.mark.asyncio
 async def test_test_endpoint_ok_and_fail(store: dict[str, Any], ollama: Any) -> None:
     def ok(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"choices": [{"message": {"content": "OK"}}]})
+        if request.url.path == "/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "llama3.2"}]})
+        assert request.url.path == "/api/chat"
+        return httpx.Response(200, json={"message": {"role": "assistant", "content": "OK"}})
 
     ollama(ok)
     resp = await _call(
