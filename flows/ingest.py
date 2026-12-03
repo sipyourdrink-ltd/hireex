@@ -1160,15 +1160,6 @@ async def process_job_batch(
                             timeout=90,
                         )
 
-                        # Store prefilter results
-                        reasoning = f"[prefilter] {prefilter_response.reasoning}"
-                        if job_listing.ai_model_reasoning:
-                            job_listing.ai_model_reasoning = (
-                                f"{reasoning}; {job_listing.ai_model_reasoning}"
-                            )
-                        else:
-                            job_listing.ai_model_reasoning = reasoning
-
                         # FIX B1: persist score to the dedicated DB column so the
                         # standalone sweep (flows/prefilter.py) treats this row as
                         # already-prefiltered (WHERE prefilter_match_score IS NULL).
