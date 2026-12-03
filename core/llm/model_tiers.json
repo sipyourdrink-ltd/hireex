@@ -1,14 +1,13 @@
 {
-  "version": 1,
+  "version": 2,
   "tested": "2026-12-03",
   "method": "docs/model-tiers.md",
   "num_ctx": 8192,
-  "tiers": [
+  "default_model": "ministral-3:3b",
+  "models": [
     {
-      "id": "small",
-      "label": "8 GB of memory or less",
-      "min_memory_gb": 0,
       "model": "ministral-3:3b",
+      "min_memory_gb": 0,
       "download_gb": 3.0,
       "loaded_gb": 2.9,
       "parameters": "3.8B",
@@ -24,10 +23,8 @@
       }
     },
     {
-      "id": "medium",
-      "label": "16 GB of memory",
-      "min_memory_gb": 16,
       "model": "ministral-3:8b",
+      "min_memory_gb": 16,
       "download_gb": 6.0,
       "loaded_gb": 5.7,
       "parameters": "8.9B",
@@ -43,10 +40,8 @@
       }
     },
     {
-      "id": "large",
-      "label": "32 GB of memory or more",
-      "min_memory_gb": 32,
       "model": "ministral-3:14b",
+      "min_memory_gb": 32,
       "download_gb": 9.1,
       "loaded_gb": 9.0,
       "parameters": "13.9B",
@@ -60,6 +55,29 @@
         "spearman": 0.944,
         "median_latency_s": 75.7
       }
+    }
+  ],
+  "tiers": [
+    {
+      "id": "small",
+      "label": "8 GB of memory or less",
+      "min_memory_gb": 0,
+      "default": "ministral-3:3b",
+      "alternatives": []
+    },
+    {
+      "id": "medium",
+      "label": "16 GB of memory",
+      "min_memory_gb": 16,
+      "default": "ministral-3:3b",
+      "alternatives": ["ministral-3:8b"]
+    },
+    {
+      "id": "large",
+      "label": "32 GB of memory or more",
+      "min_memory_gb": 32,
+      "default": "ministral-3:3b",
+      "alternatives": ["ministral-3:8b", "ministral-3:14b"]
     }
   ]
 }

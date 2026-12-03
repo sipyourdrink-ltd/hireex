@@ -1,19 +1,29 @@
 # Local model tiers
 
-`recommend_model` (see [agent setup](agent-setup.md)) offers one pre-tested
-local model per memory tier and picks the strongest that fits the computer.
-The tiers live in `core/llm/model_tiers.json`; this page records how they
-were chosen.
+`recommend_model` (see [agent setup](agent-setup.md)) recommends one
+pre-tested local model on every computer and lists the larger tested models
+that fit its memory tier as alternatives. The data lives in
+`core/llm/model_tiers.json`; this page records how it was chosen.
 
 Tested on 2026-12-03.
 
 ## Tiers
 
-| Tier | Memory | Model | Licence | Download | Loaded (8k context) | Valid | Exact band | Within one band | Median per posting |
-|---|---|---|---|---|---|---|---|---|---|
-| small | 8 GB or less | `ministral-3:3b` | Apache-2.0 | 3.0 GB | 2.9 GB | 100% | 90% | 100% | 21.0 s |
-| medium | 16 GB | `ministral-3:8b` | Apache-2.0 | 6.0 GB | 5.7 GB | 100% | 70% | 100% | 26.7 s |
-| large | 32 GB or more | `ministral-3:14b` | Apache-2.0 | 9.1 GB | 9.0 GB | 100% | 65% | 100% | 75.7 s |
+`ministral-3:3b` is the default on every tier: it matched the expected fit
+best and was the fastest of the three. The larger tested models are offered as
+alternatives where they fit.
+
+| Tier | Memory | Default | Alternatives |
+|---|---|---|---|
+| small | 8 GB or less | `ministral-3:3b` | none |
+| medium | 16 GB | `ministral-3:3b` | `ministral-3:8b` |
+| large | 32 GB or more | `ministral-3:3b` | `ministral-3:8b`, `ministral-3:14b` |
+
+| Model | Licence | Download | Loaded (8k context) | Valid | Exact band | Within one band | Median per posting |
+|---|---|---|---|---|---|---|---|
+| `ministral-3:3b` | Apache-2.0 | 3.0 GB | 2.9 GB | 100% | 90% | 100% | 21.0 s |
+| `ministral-3:8b` | Apache-2.0 | 6.0 GB | 5.7 GB | 100% | 70% | 100% | 26.7 s |
+| `ministral-3:14b` | Apache-2.0 | 9.1 GB | 9.0 GB | 100% | 65% | 100% | 75.7 s |
 
 "Memory" means memory a model can use: on Apple Silicon, the RAM, which the
 GPU shares; on a PC, the graphics card's memory when it is at least as large
@@ -50,17 +60,21 @@ rank the same but are more decisive, pushing a medium posting up or down.
 rated six of the seven medium postings as strong and returned one invalid
 answer; both were dropped.
 
-Why these three: they are one family (the same prompt behaviour across
-tiers), each is the largest tested size that leaves room for the operating
-system and Hireex in its tier, every answer was valid, and their ordering was
-perfect. On this set the small model matched the labels best and is about
-3.5 times faster than the large one.
+Why these three: they are one family (the same prompt behaviour), every
+answer was valid and their ordering was perfect. Each alternative is the
+largest tested size that leaves room for the operating system and Hireex in
+its tier. The default is the small model on every tier because it matched the
+labels best and is about 3.5 times faster than the large one. Twenty postings
+is a small sample; a larger test can follow and may change the default.
 
 Context window: every candidate failed with Ollama's default context window
 (2048 tokens on this version). qwen3 got a 400 "exceeds the available
 context size"; the Ministral and Granite models returned answers that did not
-match the schema. With the `hireex-<model>` variant (8192 tokens) all of them
-answered.
+match the schema. With an 8192-token window all of them answered. Hireex now
+sends that window with every local call (native `/api/chat`,
+`options.num_ctx`), so no model change is needed. These numbers were measured
+with the window stored in a `hireex-<model>` variant (the same files with
+`num_ctx` 8192), which the server applies the same way.
 
 ## Method
 
@@ -78,8 +92,8 @@ answered.
   (Consider), weak below 50 (Skip).
 - **Context window.** The prompt is about 2,700 to 2,900 tokens. Each model
   was first called once as pulled, with the server's default context. It was
-  then registered as `hireex-<model>` with `num_ctx` 8192, which is what
-  `pull_model` does, and that variant was scored.
+  then registered as `hireex-<model>` with `num_ctx` 8192 and that variant
+  was scored. Hireex now sends the same `num_ctx` with every local call.
 - **Run.** One posting at a time on the local Ollama, after one untimed
   warm-up call that loads the model. Nothing left the machine. The LLM
   response cache was off.

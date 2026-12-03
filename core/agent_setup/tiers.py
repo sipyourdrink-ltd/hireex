@@ -1,10 +1,12 @@
-"""Model tiers: which tested local model fits this computer.
+"""Model tiers: which tested local model to recommend for this computer.
 
-``core/llm/model_tiers.json`` lists three tiers, each with one model that
-was pre-tested on the synthetic scoring set (``docs/model-tiers.md``,
-``scripts/eval_model_tiers.py``). A tier fits when the memory a model can use
-reaches its ``min_memory_gb``; the recommendation is the strongest tier that
-fits. Usable memory is:
+``core/llm/model_tiers.json`` lists the pre-tested models (results of the
+synthetic scoring test, ``docs/model-tiers.md``,
+``scripts/eval_model_tiers.py``) and three memory tiers. Every tier has the
+same default, ``default_model`` (the model that scored best and fastest), and
+lists the larger tested models that fit it as alternatives. A tier fits when
+the memory a model can use reaches its ``min_memory_gb``; the computer's tier
+is the largest that fits. Usable memory is:
 
 - Apple Silicon (memory shared with the GPU): the RAM;
 - a discrete GPU with at least as much video memory as the RAM: the VRAM;
@@ -32,6 +34,11 @@ def load_tiers(path: Path = TIERS_PATH) -> dict[str, Any]:
     return data
 
 
+def model_entry(data: dict[str, Any], name: str) -> dict[str, Any] | None:
+    """The tested-model record for ``name`` (``None`` when untested)."""
+    return next((m for m in data["models"] if m["model"] == name), None)
+
+
 def usable_memory(
     hw: Hardware | None,
     *,
@@ -55,12 +62,16 @@ def usable_memory(
     return ram, "system memory (no GPU found; the model runs on the CPU)"
 
 
+def _fits(min_memory_gb: float, memory_gb: float | None) -> bool:
+    return memory_gb is None or min_memory_gb * FIT_MARGIN <= memory_gb
+
+
 def pick_tier(tiers: list[dict[str, Any]], memory_gb: float | None) -> dict[str, Any]:
-    """The strongest tier whose ``min_memory_gb`` fits; the smallest if none does."""
+    """The largest tier whose ``min_memory_gb`` fits; the smallest if none does."""
     ordered = sorted(tiers, key=lambda t: t["min_memory_gb"])
     if memory_gb is None:
         return ordered[0]
-    fitting = [t for t in ordered if t["min_memory_gb"] * FIT_MARGIN <= memory_gb]
+    fitting = [t for t in ordered if _fits(t["min_memory_gb"], memory_gb)]
     return fitting[-1] if fitting else ordered[0]
 
 
@@ -72,32 +83,37 @@ def recommend(
     installed: set[str] | None = None,
     data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Recommendation plus every tier, marked ``fits`` / ``installed``."""
+    """The tier, its default model and its alternatives, marked ``installed``."""
     data = data or load_tiers()
-    tiers = data["tiers"]
     memory, basis = usable_memory(hw, ram_gb=ram_gb, vram_gb=vram_gb)
-    chosen = pick_tier(tiers, memory)
+    tier = pick_tier(data["tiers"], memory)
     installed = installed or set()
-    out = []
-    for tier in sorted(tiers, key=lambda t: t["min_memory_gb"]):
-        fits = memory is None or tier["min_memory_gb"] * FIT_MARGIN <= memory
-        out.append(
-            {
-                **tier,
-                "fits": fits,
-                "recommended": tier["id"] == chosen["id"],
-                "installed": tier["model"] in installed,
-            }
-        )
+
+    def described(name: str) -> dict[str, Any]:
+        entry = dict(model_entry(data, name) or {"model": name})
+        entry["installed"] = name in installed
+        entry["fits"] = _fits(entry.get("min_memory_gb", 0), memory)
+        return entry
+
+    default = described(tier["default"])
     return {
         "memory_gb": memory,
         "memory_basis": basis,
-        "recommended": chosen["model"],
-        "recommended_tier": chosen["id"],
+        "tier": tier["id"],
+        "tier_label": tier["label"],
+        "recommended": default["model"],
+        "default": default,
+        "alternatives": [described(name) for name in tier["alternatives"]],
         "below_smallest_tier": memory is not None and memory < 8 * FIT_MARGIN,
         "tested": data.get("tested"),
-        "tiers": out,
     }
 
 
-__all__ = ["TIERS_PATH", "load_tiers", "pick_tier", "recommend", "usable_memory"]
+__all__ = [
+    "TIERS_PATH",
+    "load_tiers",
+    "model_entry",
+    "pick_tier",
+    "recommend",
+    "usable_memory",
+]

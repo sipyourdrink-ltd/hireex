@@ -8,7 +8,8 @@ Not part of pytest: it runs real local inference. Each posting in
 fictional candidate in ``candidate_profile.toml`` by
 :class:`core.scoring.engine.JobScorer` with an
 :class:`core.llm.backends.openrouter.OpenRouterBackend` in local-model mode
-(the same request, schema and parsing the product uses), and the unified
+(the same request, schema and parsing the product uses: Ollama's native
+``/api/chat`` with ``options.num_ctx``), and the unified
 score (:func:`core.scoring.formulas.final_score_from_job_score`) is mapped to
 a fit band with the product's recommendation thresholds.
 
@@ -162,11 +163,13 @@ async def loaded_memory(client: httpx.AsyncClient, model: str) -> dict[str, Any]
     return {}
 
 
-async def evaluate(model: str, base: str, prompt_path: Path) -> dict[str, Any]:  # noqa: PLR0915
-    from core.agent_setup.ollama import HIREEX_NUM_CTX, OllamaClient
+async def evaluate(  # noqa: PLR0915
+    model: str, base: str, prompt_path: Path, limit: int | None = None
+) -> dict[str, Any]:
     from core.cache import redis_helper
     from core.config import CandidateProfile, get_settings
     from core.llm.backends import openrouter
+    from core.llm.local import local_num_ctx
     from core.profile.traits import strip_excluded_profile_traits
     from core.scoring.engine import JobScorer
     from core.scoring.formulas import final_score_from_job_score
@@ -180,29 +183,20 @@ async def evaluate(model: str, base: str, prompt_path: Path) -> dict[str, Any]: 
     openrouter.load_user_settings = lambda *_a, **_k: dict(user)  # type: ignore[assignment]
 
     data = json.loads((FIXTURES / "postings.json").read_text(encoding="utf-8"))
+    if limit:
+        data["postings"] = data["postings"][:limit]
     thresholds = data["bands"]
     raw_profile = tomllib.loads(
         (FIXTURES / "candidate_profile.toml").read_text(encoding="utf-8")
     )
     profile = CandidateProfile(**strip_excluded_profile_traits(raw_profile))
 
-    def make_scorer() -> tuple[Any, JobScorer]:
-        backend = openrouter.OpenRouterBackend(get_settings(), user_id=uuid4())
-        return backend, JobScorer(get_settings(), backend, prompt_path=prompt_path)
+    # The backend sends options.num_ctx with every local call (native /api/chat).
+    backend = openrouter.OpenRouterBackend(get_settings(), user_id=uuid4())
+    scorer = JobScorer(get_settings(), backend, prompt_path=prompt_path)
 
     async with await _ollama(base) as client:
         facts = await model_facts(client, model)
-        # The model as pulled, with the server's default context window.
-        _, plain = make_scorer()
-        try:
-            await plain.score(data["postings"][0], profile)
-            default_context = "ok"
-        except Exception as exc:
-            default_context = f"{type(exc).__name__}: {str(exc)[:120]}"
-        # What the setup server registers: hireex-<model> with a larger context.
-        variant = await OllamaClient(base).create_variant(model, HIREEX_NUM_CTX)
-        user["llm_local_model"] = variant
-        backend, scorer = make_scorer()
         warm_start = time.perf_counter()
         warm_ok = True
         try:
@@ -210,7 +204,7 @@ async def evaluate(model: str, base: str, prompt_path: Path) -> dict[str, Any]: 
         except Exception:
             warm_ok = False
         warmup_s = round(time.perf_counter() - warm_start, 1)
-        peak: dict[str, Any] = await loaded_memory(client, variant)
+        peak: dict[str, Any] = await loaded_memory(client, model)
 
         # The backend retries a failed first answer once (same model in local
         # mode) and logs "primary model ... failed"; count those per posting.
@@ -237,7 +231,7 @@ async def evaluate(model: str, base: str, prompt_path: Path) -> dict[str, Any]: 
             meta = backend.pop_last_call_meta()
             row["prompt_tokens"] = meta[0] if meta else None
             row["completion_tokens"] = meta[1] if meta else None
-            mem = await loaded_memory(client, variant)
+            mem = await loaded_memory(client, model)
             if (mem.get("size") or 0) > (peak.get("size") or 0):
                 peak = mem
             rows.append(row)
@@ -256,9 +250,7 @@ async def evaluate(model: str, base: str, prompt_path: Path) -> dict[str, Any]: 
     prompt_tokens = [r["prompt_tokens"] for r in rows if r.get("prompt_tokens")]
     return {
         "model": model,
-        "variant": variant,
-        "num_ctx": HIREEX_NUM_CTX,
-        "default_context_result": default_context,
+        "num_ctx": local_num_ctx(),
         **facts,
         "postings": n,
         "valid_rate": round(len(valid) / n, 3),
@@ -295,6 +287,9 @@ def main() -> None:
     parser.add_argument(
         "--out", type=Path, default=None, help="write full results as JSON"
     )
+    parser.add_argument(
+        "--limit", type=int, default=None, help="score only the first N postings"
+    )
     args = parser.parse_args()
     base = _loopback_only(args.base_url)
     prompt = args.prompt
@@ -305,7 +300,7 @@ def main() -> None:
     results = []
     for model in args.models:
         print(f"== {model}", flush=True)
-        results.append(asyncio.run(evaluate(model, base, prompt)))
+        results.append(asyncio.run(evaluate(model, base, prompt, args.limit)))
     report = {
         "date": datetime.now(UTC).strftime("%Y-%m-%d"),
         "machine": {

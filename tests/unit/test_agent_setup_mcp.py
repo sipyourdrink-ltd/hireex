@@ -31,7 +31,9 @@ from core.llm.local import BlockedAddressError, LocalModelError
 
 SOURCES = ["greenhouse", "lever", "ashby", "remoteok"]
 TIER_DATA = tiers.load_tiers()
-TIER_MODEL = {t["id"]: t["model"] for t in TIER_DATA["tiers"]}
+DEFAULT = TIER_DATA["default_model"]
+MEDIUM, LARGE = "ministral-3:8b", "ministral-3:14b"
+TIER_MODEL = {"small": DEFAULT, "medium": MEDIUM, "large": LARGE}
 
 
 # --------------------------------------------------------------------------- #
@@ -367,46 +369,68 @@ def test_usable_memory_rules() -> None:
     assert tiers.usable_memory(None, ram_gb=8)[0] == 8
 
 
-def test_recommend_marks_one_tier_and_installed() -> None:
-    rec = tiers.recommend(_hw(16), installed={TIER_MODEL["small"]})
-    assert rec["recommended"] == TIER_MODEL["medium"]
-    assert [t["recommended"] for t in rec["tiers"]] == [False, True, False]
-    assert [t["fits"] for t in rec["tiers"]] == [True, True, False]
-    assert rec["tiers"][0]["installed"] is True
-    low = tiers.recommend(_hw(4))
-    assert low["recommended"] == TIER_MODEL["small"]
-    assert low["below_smallest_tier"] is True
+@pytest.mark.parametrize(
+    ("memory", "tier", "alternatives"),
+    [
+        (4, "small", []),
+        (16, "medium", [MEDIUM]),
+        (32, "large", [MEDIUM, LARGE]),
+    ],
+)
+def test_recommend_defaults_to_the_small_model_on_every_tier(
+    memory: float, tier: str, alternatives: list[str]
+) -> None:
+    rec = tiers.recommend(_hw(memory), installed={DEFAULT})
+    assert rec["tier"] == tier
+    assert rec["recommended"] == DEFAULT
+    assert rec["default"]["installed"] is True
+    assert [a["model"] for a in rec["alternatives"]] == alternatives
+    assert all(a["fits"] for a in rec["alternatives"])
+    assert rec["below_smallest_tier"] is (memory < 8)
 
 
 def test_tiers_file_is_complete() -> None:
+    assert TIER_DATA["default_model"] == DEFAULT == "ministral-3:3b"
     assert [t["id"] for t in TIER_DATA["tiers"]] == ["small", "medium", "large"]
+    assert {t["default"] for t in TIER_DATA["tiers"]} == {DEFAULT}
+    named = {m["model"] for m in TIER_DATA["models"]}
+    assert {DEFAULT, MEDIUM, LARGE} == named
     for tier in TIER_DATA["tiers"]:
-        assert valid_model_name(tier["model"])
-        assert tier["licence"] in {"Apache-2.0", "MIT"}
+        assert set(tier["alternatives"]) <= named
+    for entry in TIER_DATA["models"]:
+        assert valid_model_name(entry["model"])
+        assert entry["licence"] in {"Apache-2.0", "MIT"}
         assert {
             "valid_rate",
             "exact_band_agreement",
             "within_one_band_agreement",
             "median_latency_s",
-        } <= set(tier["results"])
+        } <= set(entry["results"])
 
 
 @pytest.mark.asyncio
-async def test_recommend_model_defaults_to_strongest_fitting_tier() -> None:
-    ollama = FakeOllama(installed=[f"hireex-{TIER_MODEL['large']}"])
+async def test_recommend_model_offers_the_default_and_fitting_alternatives() -> None:
+    ollama = FakeOllama(installed=[DEFAULT])
     result = await _call(
         _deps(ollama=ollama, hw=_hw(32, unified=True)), "recommend_model"
     )
-    assert result.structured_content["recommended"] == TIER_MODEL["large"]
-    assert f"Recommended: {TIER_MODEL['large']}" in _text(result)
-    assert "already installed" in _text(result)
-    assert "confirm: true" in _text(result)
+    data = result.structured_content
+    assert data["recommended"] == DEFAULT
+    assert [a["model"] for a in data["alternatives"]] == [MEDIUM, LARGE]
+    text = _text(result)
+    assert f"Recommended: {DEFAULT}" in text
+    assert "already installed" in text
+    assert "best and fastest on the 20-posting test" in text
+    assert f"Larger alternatives that fit this computer: {MEDIUM}" in text
+    assert "confirm: true" in text
 
 
 @pytest.mark.asyncio
 async def test_recommend_model_uses_the_users_figures() -> None:
     result = await _call(_deps(hw=_hw(64)), "recommend_model", {"ram_gb": 8})
-    assert result.structured_content["recommended"] == TIER_MODEL["small"]
+    assert result.structured_content["recommended"] == DEFAULT
+    assert result.structured_content["tier"] == "small"
+    assert result.structured_content["alternatives"] == []
 
 
 # --------------------------------------------------------------------------- #
@@ -429,7 +453,7 @@ async def test_pull_without_confirm_downloads_nothing() -> None:
 
 
 @pytest.mark.asyncio
-async def test_pull_with_confirm_streams_progress_and_selects_the_variant() -> None:
+async def test_pull_with_confirm_streams_progress_and_selects_the_model() -> None:
     ollama = FakeOllama()
     api = FakeHireex()
     progress: list[tuple[float, float | None, str | None]] = []
@@ -450,11 +474,28 @@ async def test_pull_with_confirm_streams_progress_and_selects_the_variant() -> N
     assert result.structured_content == {
         "ok": True,
         "model": model,
-        "variant": variant_name(model),
+        "variant": None,
         "downloaded": True,
         "selected_in_hireex": True,
     }
     assert (40, 100, "downloading") in progress
+    # No variant needed: Hireex sends the context window with every call.
+    assert "/api/create" not in ollama.paths()
+    assert api.model == model
+    assert "8192-token context window with every call" in _text(result)
+
+
+@pytest.mark.asyncio
+async def test_pull_can_also_register_the_variant() -> None:
+    model = TIER_MODEL["small"]
+    ollama = FakeOllama(installed=[model])
+    api = FakeHireex()
+    result = await _call(
+        _deps(api, ollama),
+        "pull_model",
+        {"model": model, "confirm": True, "register_variant": True},
+    )
+    assert result.structured_content["variant"] == variant_name(model)
     create = next(body for path, body in ollama.calls if path == "/api/create")
     assert create == {
         "model": variant_name(model),
@@ -462,7 +503,8 @@ async def test_pull_with_confirm_streams_progress_and_selects_the_variant() -> N
         "parameters": {"num_ctx": HIREEX_NUM_CTX},
         "stream": False,
     }
-    assert api.model == variant_name(model)
+    # Hireex still uses the model itself.
+    assert api.model == model
 
 
 @pytest.mark.asyncio

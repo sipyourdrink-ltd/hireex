@@ -51,8 +51,8 @@ from core.agent_setup.ollama import (
     valid_model_name,
     variant_name,
 )
-from core.agent_setup.tiers import load_tiers, recommend
-from core.llm.local import LocalModelError
+from core.agent_setup.tiers import load_tiers, model_entry, recommend
+from core.llm.local import LocalModelError, local_num_ctx
 from core.profile.traits import strip_excluded_profile_traits
 
 GUIDE = "docs/agent-setup.md"
@@ -227,7 +227,7 @@ def build_server(deps: Deps | None = None) -> MCPServer:  # noqa: PLR0915 - one 
     async def recommend_model(
         ram_gb: float | None = None, vram_gb: float | None = None
     ) -> CallToolResult:
-        """Recommend one of three pre-tested local models; the strongest that fits is the default.
+        """Recommend the default local model (ministral-3:3b) and the larger ones that fit.
 
         Pass ram_gb / vram_gb only when the user tells you their computer's figures
         (for example when check_hardware runs inside a container).
@@ -242,39 +242,40 @@ def build_server(deps: Deps | None = None) -> MCPServer:  # noqa: PLR0915 - one 
         rec = recommend(
             hw, ram_gb=ram_gb, vram_gb=vram_gb, installed=installed, data=deps.tiers()
         )
-        chosen = next(t for t in rec["tiers"] if t["recommended"])
+        chosen = rec["default"]
         basis = (
-            f"Based on {rec['memory_gb']:g} GB of {rec['memory_basis']}."
+            f"This computer has {rec['memory_gb']:g} GB of {rec['memory_basis']} "
+            f"(tier: {rec['tier_label']})."
             if rec["memory_gb"]
             else "The memory could not be read: ask the user how much memory the "
             "computer has and call recommend_model with ram_gb."
         )
         lines = [
-            f"Recommended: {chosen['model']} ({chosen['label']}), a {chosen['download_gb']:g} GB "
-            f"download, licence {chosen['licence']}"
+            f"Recommended: {chosen['model']}, a {chosen.get('download_gb', 0):g} GB "
+            f"download, licence {chosen.get('licence', 'unknown')}"
             + (" (already installed)." if chosen["installed"] else "."),
             basis,
         ]
         result = chosen.get("results") or {}
         if result:
             lines.append(
-                f"On the synthetic scoring test it gave valid output for "
-                f"{result['valid_rate']:.0%} of postings, matched the expected fit for "
+                f"It scored best and fastest on the 20-posting test: valid output for "
+                f"{result['valid_rate']:.0%}, the expected fit for "
                 f"{result['exact_band_agreement']:.0%} (within one band: "
                 f"{result['within_one_band_agreement']:.0%}), about "
                 f"{result['median_latency_s']:g} s per posting on the test machine."
             )
-        others = [t for t in rec["tiers"] if not t["recommended"]]
-        if others:
+        if rec["alternatives"]:
             lines.append(
-                "Other options: "
+                "Larger alternatives that fit this computer: "
                 + "; ".join(
-                    f"{t['model']} ({t['label']}, {t['download_gb']:g} GB"
-                    + ("" if t["fits"] else ", too large for this computer")
-                    + ")"
-                    for t in others
+                    f"{alt['model']} ({alt.get('download_gb', 0):g} GB, expected fit "
+                    f"{alt['results']['exact_band_agreement']:.0%}, about "
+                    f"{alt['results']['median_latency_s']:g} s per posting)"
+                    for alt in rec["alternatives"]
                 )
-                + "."
+                + ". They ranked the postings the same way, matched the expected fit "
+                "less often and are slower."
             )
         if rec["below_smallest_tier"]:
             lines.append(
@@ -287,13 +288,18 @@ def build_server(deps: Deps | None = None) -> MCPServer:  # noqa: PLR0915 - one 
 
     @mcp.tool()
     async def pull_model(
-        model: str, ctx: Context, confirm: bool = False, use_in_hireex: bool = True
+        model: str,
+        ctx: Context,
+        confirm: bool = False,
+        use_in_hireex: bool = True,
+        register_variant: bool = False,
     ) -> CallToolResult:
         """Download a model into the local Ollama (needs confirm: true from the user) and use it.
 
-        Without confirm: true nothing is downloaded. After the download the model is
-        registered for Hireex as hireex-<model> (same files, larger context window) and,
-        with use_in_hireex, selected as Hireex's local model.
+        Without confirm: true nothing is downloaded. With use_in_hireex the model is
+        selected as Hireex's local model; Hireex sets the context window on every call.
+        register_variant (optional) also registers hireex-<model> with that context
+        window stored in Ollama, for other tools on the OpenAI-compatible endpoint.
         """
         if not valid_model_name(model):
             return _result(
@@ -301,8 +307,8 @@ def build_server(deps: Deps | None = None) -> MCPServer:  # noqa: PLR0915 - one 
                 {"ok": False, "reason": "invalid_model_name"},
                 error=True,
             )
-        tiers = {t["model"]: t for t in deps.tiers()["tiers"]}
-        download_gb = (tiers.get(base_model(model)) or {}).get("download_gb")
+        entry = model_entry(deps.tiers(), base_model(model)) or {}
+        download_gb = entry.get("download_gb")
         size_text = (
             f"about {download_gb:g} GB" if download_gb else "a size Ollama reports"
         )
@@ -351,7 +357,11 @@ def build_server(deps: Deps | None = None) -> MCPServer:  # noqa: PLR0915 - one 
 
                 await ollama.pull(base, progress)
                 downloaded = True
-            variant = await ollama.create_variant(base, HIREEX_NUM_CTX)
+            variant = (
+                await ollama.create_variant(base, HIREEX_NUM_CTX)
+                if register_variant
+                else None
+            )
         except OllamaError as exc:
             return _result(
                 str(exc), {"ok": False, "reason": "ollama_error"}, error=True
@@ -361,15 +371,22 @@ def build_server(deps: Deps | None = None) -> MCPServer:  # noqa: PLR0915 - one 
                 f"Downloaded {base}."
                 if downloaded
                 else f"{base} was already installed; nothing downloaded."
-            ),
-            f"Registered it for Hireex as {variant} (same files, {HIREEX_NUM_CTX}-token context).",
+            )
         ]
+        if variant:
+            lines.append(
+                f"Also registered {variant} (same files, {HIREEX_NUM_CTX}-token context "
+                "stored in Ollama)."
+            )
         selected = False
         if use_in_hireex:
             try:
-                await deps.api.use_local_model(variant)
+                await deps.api.use_local_model(base)
                 selected = True
-                lines.append(f"Hireex now uses {variant} as its local model.")
+                lines.append(
+                    f"Hireex now uses {base} as its local model and sends a "
+                    f"{local_num_ctx()}-token context window with every call."
+                )
             except HireexUnavailableError:
                 lines.append("Hireex is not running, so it was not selected there yet.")
             except HireexAPIError as exc:

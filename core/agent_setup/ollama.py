@@ -6,12 +6,13 @@ to any model-server address (:func:`core.llm.local.ensure_safe_target`:
 metadata addresses refused). Requests never use proxy settings from the
 environment and never follow redirects.
 
-A pulled model is registered for Hireex as ``hireex-<model>``: the same
-weights with a context window of :data:`HIREEX_NUM_CTX` tokens. Ollama's
-default context (2048 tokens on the version measured) is shorter than a
-scoring prompt, and the OpenAI-compatible endpoint Hireex calls cannot raise
-it per request; a model parameter can. The variant shares the model's files,
-so it takes no extra disk.
+Hireex sets the context window on every local call itself
+(:func:`core.llm.local.local_num_ctx`), so a pulled model is used as is.
+Optionally, :meth:`OllamaClient.create_variant` registers ``hireex-<model>``:
+the same weights with ``num_ctx`` stored as a model parameter, for other
+tools that reach the model through Ollama's OpenAI-compatible endpoint,
+which cannot set the window per request. The variant shares the model's
+files, so it takes no extra disk.
 """
 
 from __future__ import annotations
@@ -28,13 +29,14 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from core.llm.local import LocalModelError, ensure_safe_target
+from core.llm.local import DEFAULT_LOCAL_NUM_CTX, LocalModelError, ensure_safe_target
 
 DEFAULT_OLLAMA_URL: Final = "http://127.0.0.1:11434"
 #: Where the setup server reaches Ollama (on the host, not in the container).
 OLLAMA_URL_ENV: Final = "HIREEX_MCP_OLLAMA_URL"
-#: Context window of the ``hireex-<model>`` variant.
-HIREEX_NUM_CTX: Final = 8192
+#: Context window of the optional ``hireex-<model>`` variant (the same
+#: default Hireex sends per call).
+HIREEX_NUM_CTX: Final = DEFAULT_LOCAL_NUM_CTX
 VARIANT_PREFIX: Final = "hireex-"
 
 _MODEL_NAME = re.compile(

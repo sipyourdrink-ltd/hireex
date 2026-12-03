@@ -6,10 +6,23 @@ description: Set up a local Hireex install for its user through the local "hiree
 # Hireex setup
 
 Hireex is a job-search assistant that runs on the user's own computer. The
-`hireex` MCP server (started by `hireex-mcp` from the user's Hireex folder) is
-local: it talks only to Hireex at `http://localhost:8080` and to Ollama on the
-same computer. The user guide is `docs/agent-setup.md`; point the user there
-when they ask how something works.
+`hireex` MCP server is local: it talks only to Hireex at
+`http://localhost:8080` and to Ollama on the same computer. The user guide is
+`docs/agent-setup.md` in the Hireex repository; point the user there when they
+ask how something works.
+
+## Start the server
+
+If the `hireex` MCP server is not connected yet, add it to the agent's MCP
+settings with one command and no clone (needs `uv`):
+
+```json
+{"mcpServers": {"hireex": {"command": "uvx", "args": ["--from", "git+https://github.com/sipyourdrink-ltd/hireex-oss@main", "hireex-mcp"]}}}
+```
+
+With a local clone, use `"args": ["--from", "/path/to/hireex", "hireex-mcp"]`.
+The first start installs its Python dependencies once and can take a few
+minutes.
 
 ## How to talk to the user
 
@@ -26,12 +39,14 @@ when they ask how something works.
    `check_hardware` says it runs inside a container or could not read the memory,
    ask the user how much memory their computer has and call `recommend_model` with
    `ram_gb` (and `vram_gb` if they know their graphics card's memory).
-   Tell the user the recommended model, its download size and licence, and that
-   the download comes from the Ollama registry.
+   The recommendation is `ministral-3:3b` on every computer (best and fastest
+   on the 20-posting test); larger alternatives that fit are listed too. Tell the
+   user the recommended model, its download size and licence, and that the
+   download comes from the Ollama registry. Mention the alternatives only if the
+   user asks for a larger model.
 3. **Ask before any download.** Ask: "Download <model> (<size> GB) now?" Only
    after a clear yes, call `pull_model` with `confirm: true`. Never pass
-   `confirm: true` without that answer. If they say no, offer the smaller tiers
-   from the recommendation, or stop.
+   `confirm: true` without that answer. If they say no, stop.
 4. **CV.** Ask for their CV: a file path on this computer (.pdf, .docx, .md or
    .txt) or pasted text. Call `set_cv` with `path` or `text` and show the summary.
    `set_cv` works only with a local model, so the CV is read on this computer;
