@@ -6,8 +6,10 @@ Pre-MT-556 the equivalent stale-claim CTE lived inline in
 mutex on ``job_scores`` is swept by an out-of-band 5-min job; this
 unit suite locks down the contract:
 
-* Rows with ``in_flight_started_at < now() - 15 min`` get released.
-* Fresh rows (claim < 15 min old) are left untouched.
+* Rows with ``in_flight_started_at < now() - threshold`` get released
+  (default 5 min since MT-912; ``HIREEX_SCORE_LOCK_STALE_MINUTES``
+  overrides it, MT-953).
+* Fresh rows (claim younger than the threshold) are left untouched.
 * The sweep tolerates a missing table / DB blip without crashing
   the scheduler tick.
 """
@@ -209,18 +211,17 @@ async def test_sweeper_honours_env_threshold_override(
     session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """MT-953: ``HIREEX_SCORE_LOCK_STALE_MINUTES=5`` reclaims a 6-min claim.
+    """MT-953: ``HIREEX_SCORE_LOCK_STALE_MINUTES=2`` reclaims a 3-min claim.
 
-    Pre-MT-953 the threshold was hardcoded to 15 min — a 6-min-old
-    stuck claim sat for an extra ~10 min during an incident. With the
-    env override an operator can dial reclamation aggressive without
-    a code-deploy.
+    The 3-min claim is fresh under the 5-min default (MT-912); with the
+    env override an operator can dial reclamation more aggressive
+    without a code-deploy.
     """
-    monkeypatch.setenv("HIREEX_SCORE_LOCK_STALE_MINUTES", "5")
+    monkeypatch.setenv("HIREEX_SCORE_LOCK_STALE_MINUTES", "2")
     user_id = uuid4()
     now = datetime(2026, 4, 30, 14, 0, 0, tzinfo=UTC)
-    six_min_ago = now - timedelta(minutes=6)
-    await _seed_claim(session, user_id=user_id, job_id=101, started_at=six_min_ago)
+    three_min_ago = now - timedelta(minutes=3)
+    await _seed_claim(session, user_id=user_id, job_id=101, started_at=three_min_ago)
 
     stats = await run_score_lock_sweep(session, now=now)
     await session.commit()
@@ -232,12 +233,12 @@ async def test_sweeper_clamps_invalid_env_to_default(
     session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A garbage env value falls back to the 15-min default — does NOT crash."""
+    """A garbage env value falls back to the 5-min default — does NOT crash."""
     monkeypatch.setenv("HIREEX_SCORE_LOCK_STALE_MINUTES", "definitely-not-an-int")
     user_id = uuid4()
     now = datetime(2026, 4, 30, 14, 0, 0, tzinfo=UTC)
-    # 10 min < 15 min default → must NOT release.
-    fresh = now - timedelta(minutes=10)
+    # 3 min < 5 min default → must NOT release.
+    fresh = now - timedelta(minutes=3)
     await _seed_claim(session, user_id=user_id, job_id=202, started_at=fresh)
 
     stats = await run_score_lock_sweep(session, now=now)
@@ -254,13 +255,13 @@ async def test_sweeper_clamps_out_of_range_env_to_default(
     monkeypatch.setenv("HIREEX_SCORE_LOCK_STALE_MINUTES", "0")
     user_id = uuid4()
     now = datetime(2026, 4, 30, 14, 0, 0, tzinfo=UTC)
-    fresh = now - timedelta(minutes=10)
+    fresh = now - timedelta(minutes=3)
     await _seed_claim(session, user_id=user_id, job_id=303, started_at=fresh)
 
     stats = await run_score_lock_sweep(session, now=now)
     await session.commit()
 
-    # Default 15-min still applies — 10-min claim is fresh.
+    # Default 5-min still applies — 3-min claim is fresh.
     assert stats.rows_touched == 0
 
 
