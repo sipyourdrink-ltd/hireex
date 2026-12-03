@@ -174,6 +174,30 @@ Discovery runs inside the container — no worker container and no queue:
 Both are off at startup, so starting the container makes no outbound
 connection.
 
+## Maintenance jobs
+
+The API process also runs the maintenance jobs of the periodic table
+(`core/discovery/periodic.py`), on by default: retention sweep (daily),
+Redis cap recycler (hourly), billing drift check (daily, no-op without a
+billing provider), health snapshot and stale score-claim release (every
+5 minutes), URL re-verify of postings (every 6 hours), techmap re-import
+(weekly, skipped without its data directory), cron-failure alerter
+(5 minutes), email outbox drain (every minute) and the daily digest
+(skipped without mail delivery configured). Each job first runs 5 minutes
+after start (the minute jobs after one minute), then on its period.
+
+Only the URL re-verify makes outbound requests, and only to sources a
+user turned on: with every source off it contacts nothing. It sends the
+honest `HireEx/<version>` User-Agent, honours robots.txt, and treats a
+403, a 429 or a robots.txt refusal as "source unavailable" for that run,
+with no retry. No job calls a model provider or Tavily.
+
+Opt out with `HIREEX_DISABLE_MAINTENANCE_JOBS=1` (all jobs) or a
+comma-separated list of job ids, e.g.
+`HIREEX_DISABLE_MAINTENANCE_JOBS=verify_jobs_sweep,daily_shortlist_mail`.
+`HIREEX_ENABLE_MAINTENANCE_JOBS=0` (the former opt-in variable) also turns
+them all off.
+
 ## Why embedded PostgreSQL and not SQLite
 
 The code cannot run on SQLite without a rewrite:

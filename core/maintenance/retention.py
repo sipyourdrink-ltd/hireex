@@ -222,10 +222,17 @@ async def _sweep_job_scores_per_plan(
     return total
 
 
+def _is_postgres(session: AsyncSession | None) -> bool:
+    bind = getattr(session, "bind", None)
+    return getattr(getattr(bind, "dialect", None), "name", "") == "postgresql"
+
+
 async def _step(
     name: str,
     stats: RetentionStats,
     coro_factory,
+    *,
+    session: AsyncSession | None = None,
 ) -> None:
     """Run one per-table sweep step under isolation.
 
@@ -237,9 +244,17 @@ async def _step(
     sentinel value; ``maintenance_runs`` records ``ok=FALSE`` only when
     the *whole* tick crashed, which now never happens for a single
     bad table.
+
+    On Postgres a failed statement aborts the whole transaction, so with
+    ``session`` given each step runs in its own savepoint: a failing step
+    rolls back alone and the later steps still see a usable transaction.
     """
     try:
-        n = await coro_factory()
+        if _is_postgres(session):
+            async with session.begin_nested():  # type: ignore[union-attr]
+                n = await coro_factory()
+        else:
+            n = await coro_factory()
         if n is None:
             return
         stats.per_table[name] = stats.per_table.get(name, 0) + n
@@ -271,6 +286,7 @@ async def run_retention_sweep(
         "job_scores",
         stats,
         lambda: _sweep_job_scores_per_plan(session, now=eval_now),
+        session=session,
     )
 
     # 2) ``agent_audit_entries`` — flat at MAX(plan retention) so we
@@ -310,7 +326,7 @@ async def run_retention_sweep(
         )
         return n_audit + n_long
 
-    await _step("agent_audit_entries", stats, _sweep_audit_entries)
+    await _step("agent_audit_entries", stats, _sweep_audit_entries, session=session)
 
     # 3) ``score_reuse_audit`` — analytics; flat 30d.
     # MT-15: exclude rows where the viewer is a synthetic study user.
@@ -326,13 +342,12 @@ async def run_retention_sweep(
             and getattr(session.bind, "dialect", None) is not None
             and session.bind.dialect.name == "sqlite",
         )
+        # ``score_reuse_audit.user_id`` and ``users.id`` are both uuid on
+        # Postgres; comparing uuid with a TEXT cast fails there.
         synthetic_pred = (
             ""
             if is_sqlite
-            else (
-                "user_id NOT IN "
-                "(SELECT CAST(id AS TEXT) FROM users WHERE is_synthetic = TRUE)"
-            )
+            else ("user_id NOT IN (SELECT id FROM users WHERE is_synthetic = TRUE)")
         )
         kwargs: dict[str, object] = {
             "session": session,
@@ -344,7 +359,7 @@ async def run_retention_sweep(
             kwargs["extra_predicate"] = synthetic_pred
         return await _batched_delete(**kwargs)
 
-    await _step("score_reuse_audit", stats, _sweep_score_reuse_audit)
+    await _step("score_reuse_audit", stats, _sweep_score_reuse_audit, session=session)
 
     # 4) ``webhook_inbox`` — replay buffer; flat 14d.
     # MT-622: schema column is ``received_at`` (see migration
@@ -363,7 +378,7 @@ async def run_retention_sweep(
             cutoff=cutoff,
         )
 
-    await _step("webhook_inbox", stats, _sweep_webhook_inbox)
+    await _step("webhook_inbox", stats, _sweep_webhook_inbox, session=session)
 
     # 5) MT-196: ``maintenance_runs`` — split by ok flag. Failures
     #    retained 4x longer so post-mortems can correlate.
@@ -389,7 +404,7 @@ async def run_retention_sweep(
         )
         return n_ok + n_fail
 
-    await _step("maintenance_runs", stats, _sweep_maintenance_runs)
+    await _step("maintenance_runs", stats, _sweep_maintenance_runs, session=session)
 
     # 6) MT-196: ``admin_audit`` — operator-tunable; defaults to 730 d.
     async def _sweep_admin_audit() -> int | None:
@@ -418,7 +433,7 @@ async def run_retention_sweep(
             cutoff=cutoff,
         )
 
-    await _step("admin_audit", stats, _sweep_admin_audit)
+    await _step("admin_audit", stats, _sweep_admin_audit, session=session)
 
     # 7) MT-157: ``agent_dead_letter`` — flat 90 d. Operator post-mortem
     #    window for jobs that exhausted retries past RQ's 7-day failure
@@ -436,7 +451,7 @@ async def run_retention_sweep(
             cutoff=cutoff,
         )
 
-    await _step("agent_dead_letter", stats, _sweep_dead_letter)
+    await _step("agent_dead_letter", stats, _sweep_dead_letter, session=session)
 
     log.info(
         "retention.sweep_done rows_touched=%d per_table=%s",

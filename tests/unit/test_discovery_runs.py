@@ -1191,14 +1191,21 @@ async def test_maintenance_scheduler_specs_and_advisory_lock(
     ids = {task["task_id"] for task in tasks}
     assert {"retention_sweep", "cap_recycler", "health_snapshot", "scheduler_heartbeat"} <= ids
 
-    # F6-4: Default api-worker schedule restricts to discovery-scope tasks unless opted in.
+    # Maintenance jobs are on by default; HIREEX_DISABLE_MAINTENANCE_JOBS opts out.
     monkeypatch.delenv("HIREEX_ENABLE_MAINTENANCE_JOBS", raising=False)
+    monkeypatch.delenv("HIREEX_DISABLE_MAINTENANCE_JOBS", raising=False)
     registered_ids: list[str] = []
 
     class _FakeScheduler:
         def add_job(self, _fn: Any, **kwargs: Any) -> None:
             registered_ids.append(str(kwargs["id"]))
 
+    attach_periodic_tasks(_FakeScheduler(), session_factory=maker)
+    assert "periodic_scheduler_heartbeat" in registered_ids
+    assert "periodic_retention_sweep" in registered_ids
+
+    registered_ids.clear()
+    monkeypatch.setenv("HIREEX_DISABLE_MAINTENANCE_JOBS", "1")
     attach_periodic_tasks(_FakeScheduler(), session_factory=maker)
     assert "periodic_scheduler_heartbeat" in registered_ids
     assert "periodic_retention_sweep" not in registered_ids

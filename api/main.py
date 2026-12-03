@@ -64,6 +64,7 @@ from api.routes import (
 )
 from api.routes.admin import build_admin_router
 from core.config import get_settings
+from core.discovery.periodic import start_lite_scheduler
 from core.llm.backends.openrouter import UserApiKeyMissingError
 from core.llm.errors import LLMBlockedDuringImpersonationError
 from core.observability.auth_log_handler import install as install_auth_log_handler
@@ -206,9 +207,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             supervisor.watchdog(registry),
             name="supervisor-watchdog",
         )
+    # Lite single process: no separate worker runs the periodic table, so
+    # the maintenance jobs run here (on by default; see
+    # core.discovery.periodic for the opt-out). None outside lite mode.
+    periodic_scheduler = start_lite_scheduler()
     try:
         yield
     finally:
+        if periodic_scheduler is not None:
+            periodic_scheduler.shutdown(wait=False)
         # Stop the watchdog FIRST so it cannot respawn a task we are
         # about to cancel — otherwise teardown races spawn-vs-cancel.
         if watchdog_task is not None:
