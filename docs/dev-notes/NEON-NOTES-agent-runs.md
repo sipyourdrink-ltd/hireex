@@ -2,9 +2,9 @@
 
 Branch: `neon/agent-runs`
 
-## Design Overview (Clean-Room)
+## Design Overview
 
-Implemented from `functional-list-agent-runs-20261202.md` (items 1–8) without referencing any prior schema or code.
+Implemented from `functional-list-agent-runs-20261202.md` (items 1–8).
 
 ### Data Model & Indexing (`core/discovery/models.py`, migration `2026_12_03_0001`)
 

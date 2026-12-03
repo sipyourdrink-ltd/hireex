@@ -13,7 +13,7 @@ description = "HireEx — personal multi-agent AI workspace; career intelligence
 requires-python = ">=3.11"
 # excluded-pending-rewrite: README.md is removed; it returns with the
 # release docs.
-license = { text = "LicenseRef-HireEx-NonCommercial-1.0" }
+license = { text = "Private pre-release; see PRIVATE-PRERELEASE.txt" }
 authors = [
     { name = "HireEx" }
 ]

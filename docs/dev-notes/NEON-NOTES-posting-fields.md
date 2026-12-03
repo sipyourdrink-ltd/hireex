@@ -2,7 +2,7 @@
 
 Branch: `neon/posting-fields`
 
-## Design Overview (Clean-Room)
+## Design Overview
 
 Implemented from `functional-list-posting-fields-20261202.md` (items 1–8), using the exact backend API field names defined in `core/db/models.py::JobListing` and `api/schemas.py::JobRow`:
 `role_title`, `company_title`, `role_location`, `work_type`, `salary_min`, `salary_max`, `salary_currency`, `keywords_extracted`.

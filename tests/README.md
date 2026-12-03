@@ -1,6 +1,6 @@
-# Testing HireEx Rebirth
+# Testing HireEx
 
-This document outlines the testing strategy for the HireEx Rebirth project.
+This document outlines the testing strategy for the HireEx project.
 
 ## Test Structure
 
@@ -17,7 +17,7 @@ The tests are organized into the following categories:
 pytest
 
 # Run with coverage report
-pytest --cov=rebirth
+pytest --cov
 
 # Run specific test category
 pytest tests/unit/

@@ -3,7 +3,7 @@ name: License Compliance
 # Push-to-main on lockfile changes + weekly cron. We deliberately skip PRs
 # (Dependabot already gates new deps via the auto-merge workflow + this
 # job runs on the resulting main commit). Fails on GPL/AGPL/copyleft so a
-# rogue transitive dep can't poison the proprietary license stance.
+# rogue transitive dep can't narrow the project's licensing options.
 # MT-938: push + weekly cron commented out — minutes-budget protection.
 # Operator can run on demand via workflow_dispatch.
 on:
@@ -59,9 +59,9 @@ jobs:
           import json, sys
           with open("python-licenses.json") as fh:
               data = json.load(fh)
-          # GPL/AGPL family + SSPL are incompatible with the proprietary
-          # NonCommercial-1.0 license HireEx ships under. LGPL is allowed
-          # because we only link dynamically.
+          # GPL/AGPL family + SSPL would narrow the project's licensing
+          # options (see PRIVATE-PRERELEASE.txt). LGPL is allowed because
+          # we only link dynamically.
           banned = {
               "GPL", "GPLv2", "GPLv3", "GPL-2.0", "GPL-3.0",
               "AGPL", "AGPL-3.0", "AGPLv3",
