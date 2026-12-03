@@ -6,9 +6,11 @@
 # Checks, with no key and no env file:
 #   1. one `docker run` starts the image (the documented command);
 #   2. the log prints exactly one line "Open http://localhost:<port>";
-#   3. time from `docker run` to that line is under 120 s; "/" answers 200
-#      (the web UI, or a pointer to the API without it) and
-#      /api/setup/status reports the first run;
+#   3. time from `docker run` to that line is under 120 s; "/" answers the
+#      web export's index.html, one exported (nested when possible) route
+#      answers its page file and an unknown path 404 (an image built with
+#      WITH_WEB=0 answers a JSON pointer to the API instead); /api/healthz
+#      answers and /api/setup/status reports the first run;
 #   4. a setting written through the API survives stop/start and a new
 #      container from a retagged image on the same named volume;
 #   5. no Python process opens a connection to a non-loopback address while
@@ -104,12 +106,41 @@ echo "time-to-ready: ${ready}s"
 [ "$ready" -lt 120 ] || fail "time-to-ready ${ready}s >= 120s"
 [ "$(docker logs "$NAME" 2>&1 | grep -c '^Open http')" -eq 1 ] || fail "Open line not printed exactly once"
 code=$(api "$BASE/"); [ "$code" = 200 ] || fail "/ answered $code"
-# With the web UI: its index page; without (WITH_WEB=0): a JSON pointer.
-if body | grep -qi '<html'; then
-    echo "/ serves the web UI"
+if docker exec "$NAME" test -f /app/web-dist/index.html; then
+    # The image carries the web export: "/" is its index page, an exported
+    # route resolves to its page file, an unknown path is a 404.
+    docker exec "$NAME" cat /app/web-dist/index.html >"$AUDIT_DIR/index.html"
+    cmp -s "$BODY_FILE" "$AUDIT_DIR/index.html" || fail "/ is not the web export's index.html"
+    grep -qi '<html' "$BODY_FILE" || fail "/ is not HTML"
+    # One exported page other than index/404, a nested one when there is one.
+    # Prints "<route> <page file>": <route>.html, or <route>/index.html when
+    # the export uses trailing slashes.
+    pick=$(docker exec "$NAME" python -c "import pathlib
+root = pathlib.Path('/app/web-dist')
+found = []
+for p in sorted(root.rglob('*.html')):
+    rel = str(p.relative_to(root))
+    if rel in ('index.html', '404.html') or p.name.startswith('_') or '_next' in p.parts:
+        continue
+    route = rel[:-len('index.html')] if rel.endswith('/index.html') else rel[:-len('.html')]
+    found.append((route.count('/') > 0, '/' + route, rel))
+found.sort(key=lambda f: not f[0])
+print(*(found[0][1:] if found else ('', '')))")
+    route=$(printf '%s' "$pick" | cut -d' ' -f1)
+    page=$(printf '%s' "$pick" | cut -d' ' -f2)
+    [ -n "$page" ] || fail "the web export has no page besides index.html"
+    code=$(api "$BASE$route"); [ "$code" = 200 ] || fail "exported route $route answered $code"
+    docker exec "$NAME" cat "/app/web-dist/$page" >"$AUDIT_DIR/page.html"
+    cmp -s "$BODY_FILE" "$AUDIT_DIR/page.html" || fail "$route did not serve $page"
+    code=$(api "$BASE/no-such-page-$$"); [ "$code" = 404 ] || fail "unknown path answered $code"
+    echo "web UI: / is index.html, $route is $page, unknown path 404"
 else
-    body | grep -q '"setup_status":"/api/setup/status"' || fail "/ is neither the web UI nor a pointer to /api/setup/status"
+    # WITH_WEB=0: a JSON pointer to the API.
+    body | grep -q '"setup_status":"/api/setup/status"' || fail "/ does not point to /api/setup/status"
+    echo "no web export in this image: / is the JSON pointer"
 fi
+code=$(api "$BASE/api/healthz"); [ "$code" = 200 ] || fail "/api/healthz answered $code"
+body | grep -q '"status":"ok"' || fail "/api/healthz: $(body)"
 code=$(api "$BASE/api/setup/status"); [ "$code" = 200 ] || fail "/api/setup/status answered $code"
 body | grep -q '"first_run":true' || fail "not a first run: $(body)"
 echo "root + setup status: ok ($(body))"
