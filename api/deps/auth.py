@@ -249,6 +249,39 @@ async def get_current_user(
             "Account deleted.",
             headers=AUTH_INVALID_MARKER,
         )
+    # Operator deactivation or pending deletion blocks sign-in while keeping data intact.
+    try:
+        from sqlalchemy import text as _sa_text
+
+        uid_param = (
+            user.id
+            if getattr(getattr(session.get_bind(), "dialect", None), "name", "")
+            == "postgresql"
+            else user.id.hex
+        )
+        async with session.begin_nested():
+            admin_state = (
+                await session.execute(
+                    _sa_text(
+                        "SELECT deactivated_at, pending_delete_at "
+                        "FROM user_admin_states WHERE user_id = :uid"
+                    ),
+                    {"uid": uid_param},
+                )
+            ).first()
+        if admin_state is not None and (
+            admin_state[0] is not None or admin_state[1] is not None
+        ):
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED,
+                "Account deactivated.",
+                headers=AUTH_INVALID_MARKER,
+            )
+    except HTTPException:
+        raise
+    except Exception:
+        # Minimal unit DBs without user_admin_states continue uninterrupted.
+        pass
     user.last_active_at = datetime.now(UTC)
     # Project the JWT into user_sessions so logout / admin-revoke can
     # flip it later. Tokens without a ``jti`` (older issuers, custom

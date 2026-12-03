@@ -197,6 +197,105 @@ _SCHEDULE_TABLE: Final[dict[str, tuple[int, int, str, str, bool, TaskScope]]] = 
 }
 
 
+class TaskMeta(TypedDict):
+    """Human-readable purpose and user-key safety metadata for a scheduled job."""
+
+    purpose: str
+    uses_user_key: bool
+
+
+TASK_METADATA: Final[dict[str, TaskMeta]] = {
+    "retention_sweep": {
+        "purpose": "Deletes expired history rows past each table's configured retention window.",
+        "uses_user_key": False,
+    },
+    "cap_recycler": {
+        "purpose": "Repairs expiry times on stale rate-limit keys stored in Redis.",
+        "uses_user_key": False,
+    },
+    "billing_reconcile": {
+        "purpose": "Checks background account sync consistency (no-op when disabled).",
+        "uses_user_key": False,
+    },
+    "health_snapshot": {
+        "purpose": "Records a periodic system health snapshot for operator diagnostics.",
+        "uses_user_key": False,
+    },
+    "scheduler_heartbeat": {
+        "purpose": "Writes a one-minute heartbeat confirming the background scheduler is alive.",
+        "uses_user_key": False,
+    },
+    "alert_email_summaries": {
+        "purpose": "Sends opted-in notification email summaries using the operator's mail server.",
+        "uses_user_key": False,
+    },
+    "tracked_closed_alerts": {
+        "purpose": "Notifies opted-in users when a posting they are tracking is archived.",
+        "uses_user_key": False,
+    },
+    "verify_jobs_sweep": {
+        "purpose": "Re-checks live job posting URLs and archives listings that have closed.",
+        "uses_user_key": False,
+    },
+    "score_lock_sweep": {
+        "purpose": "Releases stale in-flight scoring locks left behind by interrupted runs.",
+        "uses_user_key": False,
+    },
+    "techmap_resync": {
+        "purpose": "Refreshes the local company directory from disk when source files are present.",
+        "uses_user_key": False,
+    },
+    "alert_dispatcher": {
+        "purpose": "Reviews recent background job failures and records operator alerts.",
+        "uses_user_key": False,
+    },
+    "email_outbox": {
+        "purpose": "Drains queued operator emails from the outgoing mail outbox.",
+        "uses_user_key": False,
+    },
+    "daily_shortlist_mail": {
+        "purpose": "Sends scheduled daily shortlist digests using the operator's mail server.",
+        "uses_user_key": False,
+    },
+    "user_scheduled_discovery": {
+        "purpose": "Runs each user's scheduled discovery and scoring on their own configured keys.",
+        "uses_user_key": True,
+    },
+}
+
+
+async def is_task_enabled_in_db(session: AsyncSession, task_id: str) -> bool:
+    """Return False when an operator disabled ``task_id`` in ``background_job_controls``.
+
+    Defaults to True when the control table or row does not exist yet.
+    """
+    try:
+        if _dialect_is_postgres(session):
+            async with session.begin_nested():
+                row = (
+                    await session.execute(
+                        text(
+                            "SELECT enabled FROM background_job_controls WHERE task_id = :tid"
+                        ),
+                        {"tid": task_id},
+                    )
+                ).first()
+        else:
+            row = (
+                await session.execute(
+                    text(
+                        "SELECT enabled FROM background_job_controls WHERE task_id = :tid"
+                    ),
+                    {"tid": task_id},
+                )
+            ).first()
+        if row is None:
+            return True
+        return bool(row[0])
+    except Exception:
+        return True
+
+
 def _make_handler(
     module_path: str,
     entrypoint_attr: str,
@@ -479,12 +578,15 @@ class PostgresLease:
 async def run_periodic_task(
     session_factory: SessionFactory,
     task: PeriodicTask,
+    *,
+    check_db_enabled: bool = False,
     **extra: Any,
 ) -> int | None:
     """Execute ``task`` exclusively under ``PostgresLease``.
 
-    Returns ``None`` when another replica holds the lease; otherwise returns
-    the integer count of touched rows.
+    Returns ``None`` when another replica holds the lease or when
+    ``check_db_enabled=True`` and the task has been disabled by an operator;
+    otherwise returns the integer count of touched rows.
     """
     async with PostgresLease(
         session_factory,
@@ -493,6 +595,12 @@ async def run_periodic_task(
         rls_admin=task["scope"] == "maintenance",
     ) as lease:
         if not lease.acquired or lease.session is None:
+            return None
+        if check_db_enabled and not await is_task_enabled_in_db(
+            lease.session, task["task_id"]
+        ):
+            lease.acquired = False
+            logger.info("periodic.skipped_disabled task=%s", task["task_id"])
             return None
         touched = int(await task["execute"](lease.session, **extra))
         lease.rows_touched = touched
@@ -521,7 +629,11 @@ def attach_periodic_tasks(
 
         async def _scheduled_entry(entry: PeriodicTask = task) -> None:
             try:
-                await run_periodic_task(session_factory, entry)
+                await run_periodic_task(
+                    session_factory,
+                    entry,
+                    check_db_enabled=True,
+                )
             except Exception:
                 logger.exception("periodic.scheduled_failed task=%s", entry["task_id"])
 
