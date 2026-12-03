@@ -110,8 +110,13 @@ async def test_upsert_strips_script_from_reasoning() -> None:
 
 
 @pytest.mark.asyncio
-async def test_load_donor_score_strips_legacy_html() -> None:
-    """Defense-in-depth: a legacy row with HTML reads back as plain text."""
+async def test_load_donor_score_drops_donor_free_text() -> None:
+    """A donor row's free text never crosses tenants (MT-913).
+
+    Stricter than stripping markup (MT-126): the donor's reasoning, hint,
+    summary and evidence are dropped entirely, so neither injected HTML
+    nor donor PII reaches the consumer's row.
+    """
     session = AsyncMock()
     result = MagicMock()
     # Legacy row pre-MT-126: column carries an injection payload.
@@ -137,14 +142,13 @@ async def test_load_donor_score_strips_legacy_html() -> None:
 
     payload = await load_donor_score(session, donor_job_score_id=99)
 
-    assert "<script>" not in (payload["ai_model_reasoning"] or "")
-    assert "fetch(" not in (payload["ai_model_reasoning"] or "")
-    assert "Solid backend match." in payload["ai_model_reasoning"]
-    assert "<img" not in (payload["tailoring_hint"] or "")
-    assert "onerror" not in (payload["tailoring_hint"] or "")
-    assert "tailor this." in payload["tailoring_hint"]
+    assert payload["ai_model_reasoning"] is None
+    assert payload["tailoring_hint"] is None
+    assert payload["reasoning_summary"] is None
+    assert payload["match_evidence"] is None
     # Numeric columns pass through untouched.
     assert payload["match_score"] == 80.0
+    assert payload["unified_score"] == 70.0
 
 
 @pytest.mark.asyncio
