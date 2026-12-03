@@ -14,15 +14,13 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-import hashlib
-import re
 from typing import Any
 
 
 def _to_utc_datetime(value: Any) -> Any:
     """Best-effort coerce a date-ish value to a tz-aware ``datetime``.
 
-    RemoteOK emits ISO-8601 strings; WWR (via feedparser) emits RFC-822.
+    RemoteOK emits ISO-8601 strings; RFC-822 is accepted as a fallback.
     The ``JobListing.ensure_timezone_aware`` validator drops anything
     that isn't already ``datetime`` (bug hunt A #3), so parse here.
     """
@@ -46,7 +44,7 @@ def _to_utc_datetime(value: Any) -> Any:
             return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
         except ValueError:
             pass
-        # Fall back to RFC-822 (WWR RSS).
+        # Fall back to RFC-822.
         try:
             dt = parsedate_to_datetime(s)
         except (TypeError, ValueError):
@@ -55,13 +53,6 @@ def _to_utc_datetime(value: Any) -> Any:
             return None
         return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
     return None
-
-
-# WWR sometimes formats titles as "Company Name: Senior Engineer".
-# First ':' followed by whitespace is the split boundary; colons inside
-# the role title ("Engineer: AI/ML") are preserved because we only split
-# once.
-_WWR_TITLE_SPLIT = re.compile(r":\s+")
 
 
 def strip_html(html: str) -> str:
@@ -99,85 +90,4 @@ def parse_remoteok_item(row: dict[str, Any]) -> dict[str, Any]:
         "work_type": "remote",
         "source": "remoteok",
         "raw_payload": row,
-    }
-
-
-def _sanitize_feedparser_payload(raw: dict[str, Any]) -> dict[str, Any]:
-    """Drop / stringify feedparser fields that aren't JSONB-safe.
-
-    feedparser attaches parsed date tuples (``published_parsed``,
-    ``updated_parsed``) as ``time.struct_time``. asyncpg currently
-    serializes them as JSON arrays, but the struct leaks parser
-    internals into the audit row and trips up downstream consumers that
-    expect native types. Coerce to an ISO-8601 string when possible and
-    drop anything still non-serializable.
-    """
-    import time
-
-    out: dict[str, Any] = {}
-    for k, v in raw.items():
-        if isinstance(v, time.struct_time):
-            try:
-                out[k] = time.strftime("%Y-%m-%dT%H:%M:%SZ", v)
-            except (TypeError, ValueError):
-                continue
-            continue
-        # Cheap JSON-serializability probe: primitives + common containers
-        # round-trip; anything else gets stringified so the row still saves.
-        if isinstance(v, (str, int, float, bool)) or v is None:
-            out[k] = v
-        elif isinstance(v, (list, tuple)):
-            out[k] = list(v)
-        elif isinstance(v, dict):
-            out[k] = v
-        else:
-            out[k] = str(v)
-    return out
-
-
-def parse_wwr_item(entry: Any) -> dict[str, Any]:
-    """Map one WWR RSS ``feedparser`` entry to the canonical job dict.
-
-    WWR has no stable id — we synthesise ``external_id`` from a
-    truncated SHA-1 of the canonical link. Titles occasionally arrive
-    as ``"Company: Role"``; when that prefix is detectable we split it
-    into ``company_title`` and ``role_title``, otherwise the whole
-    string stays as the title.
-    """
-    link = entry.get("link") or ""
-    title = (entry.get("title") or "").strip()
-    company = ""
-    role_title = title
-    if title:
-        parts = _WWR_TITLE_SPLIT.split(title, 1)
-        if len(parts) == 2 and parts[0].strip() and parts[1].strip():
-            company, role_title = parts[0].strip(), parts[1].strip()
-    summary_html = entry.get("summary") or entry.get("description") or ""
-    # Derive a stable external_id. Prefer link; when link is missing, fall
-    # back to title+published hash. Previously an empty link hashed every
-    # row to the *same* digest, collapsing entire batches to 1 row post-
-    # in-batch-dedup. Guid is also honoured when present.
-    guid = entry.get("id") or entry.get("guid") or ""
-    id_source = link or guid or f"{title}|{entry.get('published') or ''}"
-    external_id = f"wwr:{hashlib.sha1(id_source.encode('utf-8')).hexdigest()[:16]}"
-    # feedparser entries are FeedParserDict objects; cast to plain dict
-    # for JSONB persistence. Falls back to the source mapping if the
-    # dict() cast fails (e.g. entries without __dict__-like semantics).
-    try:
-        raw_payload: dict[str, Any] = _sanitize_feedparser_payload(dict(entry))
-    except Exception:
-        raw_payload = {
-            k: entry.get(k) for k in ("title", "link", "summary", "published")
-        }
-    return {
-        "external_id": external_id,
-        "role_title": role_title,
-        "company_title": company,
-        "role_location": "Remote",
-        "role_description": strip_html(summary_html),
-        "job_posting_url": link,
-        "posting_date": _to_utc_datetime(entry.get("published")),
-        "work_type": "remote",
-        "source": "wwr",
-        "raw_payload": raw_payload,
     }

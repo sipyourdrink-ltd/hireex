@@ -1,7 +1,7 @@
 """MT-147 (P0): make every RLS predicate fail-closed when session vars unset.
 
 Revision ID: 2026_04_26_0009
-Revises:    2026_04_26_0008
+Revises:    2026_04_26_0007
 Create Date: 2026-04-26
 
 Today's policies use the bare ``current_setting('app.current_user_is_admin', true) = 'true'``
@@ -38,7 +38,7 @@ from __future__ import annotations
 from alembic import op
 
 revision = "2026_04_26_0009"
-down_revision = "2026_04_26_0008"
+down_revision = "2026_04_26_0007"
 branch_labels = None
 depends_on = None
 

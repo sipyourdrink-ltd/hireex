@@ -450,6 +450,33 @@ class AuthSettings(BaseSettings):
     default_user: str = "admin@example.com"
     strict_user_config: bool = False
 
+    # Lite mode: one person on their own machine, no auth service. Every
+    # request runs as ``local_user_email`` (created on first use, admin of
+    # the instance); tokens are not read. Safe only when the port is
+    # published on loopback (``-p 127.0.0.1:...``), as the lite docs say.
+    # Set by the lite entrypoint (``HIREEX_AUTH__LOCAL_SINGLE_USER``).
+    local_single_user: bool = False
+    local_user_email: str = "owner@localhost"
+    # Review round 2 (lite exposure). Requests whose ``Host`` header is not
+    # loopback (``localhost``, ``127.0.0.1``, ``[::1]``) or listed here are
+    # refused in single-user mode, and in any mode once this list is set:
+    # a DNS-rebinding page cannot reach the API. Comma-separated host
+    # names, no ports (``HIREEX_AUTH__ALLOWED_HOSTS``).
+    allowed_hosts: str = ""
+    # Explicit opt-in to reach the API from the LAN or remotely
+    # (``HIREEX_AUTH__ALLOW_REMOTE``). It requires login: single-user mode
+    # (no password) refuses to start with it.
+    allow_remote: bool = False
+
+    def allowed_host_names(self) -> frozenset[str]:
+        """Return the accepted ``Host`` names (lower case, no port)."""
+        extra = {h.strip().lower() for h in self.allowed_hosts.split(",") if h.strip()}
+        return frozenset({"localhost", "127.0.0.1", "::1", *extra})
+
+    def host_check_enabled(self) -> bool:
+        """Whether the ``Host`` allowlist applies to requests."""
+        return self.local_single_user or bool(self.allowed_hosts.strip())
+
     # MT-502 — XFF trust list. ONLY honour ``X-Forwarded-For`` /
     # ``X-Real-IP`` when the connecting peer (`request.client.host`)
     # falls inside one of these CIDRs. An empty list means "do not
@@ -614,6 +641,14 @@ class AuthSettings(BaseSettings):
                 dev path is ``False``). The error chain points at the
                 offending attribute combination.
         """
+        # Review round 2: no passwordless single-user mode when exposed.
+        if self.local_single_user and self.allow_remote:
+            raise ValueError(
+                "HIREEX_AUTH__ALLOW_REMOTE needs login: single-user mode "
+                "(HIREEX_AUTH__LOCAL_SINGLE_USER, no password) cannot be "
+                "exposed beyond this machine. Configure the auth service or "
+                "keep the loopback-only default.",
+            )
         # Secure path — what production will actually emit. Wrapped so
         # the failure log line names the surface that's broken.
         try:

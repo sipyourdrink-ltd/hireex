@@ -11,7 +11,6 @@ from core.sources.ats_direct.parsers import (
     parse_ashby_job,
     parse_greenhouse_job,
     parse_lever_job,
-    parse_workable_job,
 )
 from core.utils.html import strip_html
 
@@ -99,17 +98,3 @@ def test_ashby_parser_strips_html() -> None:
     parsed = parse_ashby_job(raw, company_slug="co")
     assert "<p>" not in parsed["role_description"]
     assert "steal" not in parsed["role_description"]
-
-
-def test_workable_parser_strips_html() -> None:
-    raw = {
-        "id": "wk-1",
-        "shortcode": "ABCDEF",
-        "title": "Engineer",
-        "description": "<p>Workable <em>posting</em></p>",
-        "location": {"city": "Tel Aviv", "country": "Israel"},
-        "url": "https://apply.workable.com/co/j/ABCDEF/",
-    }
-    parsed = parse_workable_job(raw, company_slug="co")
-    assert "<p>" not in parsed["role_description"]
-    assert "Workable posting" in parsed["role_description"]

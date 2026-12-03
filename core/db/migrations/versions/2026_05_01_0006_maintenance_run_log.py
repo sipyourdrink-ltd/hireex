@@ -1,7 +1,7 @@
 """MT-957 — ``maintenance_run_log`` sidecar table for the live-logs drawer.
 
 Revision ID: 2026_05_01_0006
-Revises:    2026_05_01_0005
+Revises:    2026_05_01_0003
 Create Date: 2026-05-01
 
 Backs the SSE-driven "live logs" drawer on the admin Ops Runner page.
@@ -36,7 +36,7 @@ from alembic import op
 
 
 revision: str = "2026_05_01_0006"
-down_revision: str | tuple[str, ...] | None = "2026_05_01_0005"
+down_revision: str | tuple[str, ...] | None = "2026_05_01_0003"
 branch_labels: tuple[str, ...] | None = None
 depends_on: str | None = None
 

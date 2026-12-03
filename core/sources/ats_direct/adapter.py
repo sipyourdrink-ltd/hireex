@@ -1,6 +1,6 @@
 """ATS-direct source adapters.
 
-One class per supported ATS — Greenhouse, Lever, Ashby, Workable. Each
+One class per supported ATS — Greenhouse, Lever, Ashby. Each
 adapter reads the curated board-slug list from
 ``config/ats_companies.toml`` (see ``companies.py``) and fans out one
 public HTTP GET per company per ingest cycle. No auth, no browser.
@@ -12,7 +12,9 @@ Design:
 - ``search_jobs`` walks the slug list, applies a case-insensitive
   substring filter on job title against ``query``, and caps at
   ``limit``. Per-slug HTTP errors are logged and skipped so one bad
-  slug doesn't break the cycle.
+  slug doesn't break the cycle. A 403 or 429 is a refusal: the source is
+  unavailable for the rest of the run (:class:`SourceUnavailable`); no
+  further slug is fetched and nothing is retried.
 - ``teardown`` closes the client.
 """
 
@@ -31,10 +33,10 @@ from core.sources.ats_direct.parsers import (
     parse_ashby_job,
     parse_greenhouse_job,
     parse_lever_job,
-    parse_workable_job,
 )
-from core.sources.base import SourceAdapter
+from core.sources.base import SourceAdapter, raise_if_refused
 from core.sources.registry import register_source
+from core.sources.robots import ensure_allowed
 from core.utils.user_agent import user_agent
 
 log = logging.getLogger(__name__)
@@ -128,7 +130,9 @@ class GreenhouseAdapter(_ATSBase):
         for slug in self._slugs:
             url = f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs"
             try:
+                await ensure_allowed(self._client, url, self.source_name)
                 r = await self._client.get(url, params={"content": "true"})
+                raise_if_refused(r, self.source_name)
                 r.raise_for_status()
             except httpx.HTTPError as exc:
                 log.warning("greenhouse %s failed: %s", slug, exc)
@@ -171,7 +175,9 @@ class LeverAdapter(_ATSBase):
         for slug in self._slugs:
             url = f"https://api.lever.co/v0/postings/{slug}"
             try:
+                await ensure_allowed(self._client, url, self.source_name)
                 r = await self._client.get(url, params={"mode": "json"})
+                raise_if_refused(r, self.source_name)
                 r.raise_for_status()
             except httpx.HTTPError as exc:
                 log.warning("lever %s failed: %s", slug, exc)
@@ -216,10 +222,12 @@ class AshbyAdapter(_ATSBase):
         for slug in self._slugs:
             url = f"https://api.ashbyhq.com/posting-api/job-board/{slug}"
             try:
+                await ensure_allowed(self._client, url, self.source_name)
                 r = await self._client.get(
                     url,
                     params={"includeCompensation": "true"},
                 )
+                raise_if_refused(r, self.source_name)
                 r.raise_for_status()
             except httpx.HTTPError as exc:
                 log.warning("ashby %s failed: %s", slug, exc)
@@ -230,61 +238,6 @@ class AshbyAdapter(_ATSBase):
                 if q and q not in title:
                     continue
                 out.append(parse_ashby_job(raw, company_slug=slug))
-                if len(out) >= limit:
-                    break
-            if len(out) >= limit:
-                break
-            await _polite_sleep()
-        return out
-
-
-@register_source
-class WorkableAdapter(_ATSBase):
-    """Workable widget adapter (listing-only).
-
-    Endpoint: ``GET apply.workable.com/api/v1/widget/accounts/{slug}``.
-    The widget API is undocumented; we use the single listing call and
-    synthesize a canonical job URL from the returned shortcode. Skips
-    the per-posting detail endpoint to keep the cycle under budget.
-    """
-
-    source_name: ClassVar[str] = "workable"
-    ats_key: ClassVar[str] = "workable"
-    display_label: ClassVar[str] = "Workable ATS"
-
-    async def search_jobs(
-        self,
-        query: str,
-        location: str | None = None,
-        limit: int = 50,
-    ) -> list[dict]:
-        assert self._client is not None, "initialize() not called"
-        out: list[dict] = []
-        q = (query or "").lower()
-        for slug in self._slugs:
-            url = f"https://apply.workable.com/api/v1/widget/accounts/{slug}"
-            try:
-                r = await self._client.get(url)
-                r.raise_for_status()
-            except httpx.HTTPError as exc:
-                log.warning("workable %s failed: %s", slug, exc)
-                await _polite_sleep()
-                continue
-            payload = r.json()
-            # The widget API has shipped both a flat ``jobs`` list and
-            # a paginated ``{"jobs": [...]}`` envelope across versions;
-            # handle either.
-            if isinstance(payload, list):
-                items = payload
-            elif isinstance(payload, dict):
-                items = payload.get("jobs") or payload.get("results") or []
-            else:
-                items = []
-            for raw in items:
-                title = (raw.get("title") or raw.get("full_title") or "").lower()
-                if q and q not in title:
-                    continue
-                out.append(parse_workable_job(raw, company_slug=slug))
                 if len(out) >= limit:
                     break
             if len(out) >= limit:

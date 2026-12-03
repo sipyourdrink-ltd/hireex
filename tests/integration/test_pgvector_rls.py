@@ -23,6 +23,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 
+from tests.integration.rls_helpers import act_as_app_user
+
 
 def _dsn() -> str:
     explicit = os.environ.get("HIREEX_TEST_DB_DSN")
@@ -103,7 +105,8 @@ async def _stamp(
     *,
     is_admin: bool,
 ) -> None:
-    """Apply RLS context to ``session`` (transaction-local for tests)."""
+    """Apply RLS context to ``session`` (transaction-local), as the app role."""
+    await act_as_app_user(session, "users", "agent_job_postings")
     await session.execute(
         text("SELECT set_config('app.current_user_id', :uid, true)"),
         {"uid": "" if user_id is None else str(user_id)},
@@ -227,18 +230,38 @@ async def test_agent_postings_admin_sees_corpus(
     engine: Any,
     _postings_rls_ready: bool,
 ) -> None:
-    """Admin context reads the corpus — dedup contract."""
-    posting_id = 9_700_000 + (uuid4().int & 0xFFFF)
+    """Admin context reads the corpus — dedup contract.
+
+    The seed sets every NOT NULL column (``uuid``, the owning company,
+    ``apply_url``) and a ``status`` the check constraint allows.
+    """
+    marker = uuid4()
     async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO agent_job_postings "
-                "(id, source_channel, external_id, role_title, status) "
-                "VALUES (:id, 'rls-test', :ext, 'rls-marker', 'open') "
-                "ON CONFLICT (id) DO NOTHING",
-            ),
-            {"id": posting_id, "ext": f"rls-{posting_id}"},
-        )
+        company_id = (
+            await conn.execute(
+                text(
+                    "INSERT INTO agent_companies (uuid, domain, name_canonical) "
+                    "VALUES (:uuid, :domain, 'rls-marker') RETURNING id",
+                ),
+                {"uuid": str(uuid4()), "domain": f"rls-{marker.hex[:12]}.invalid"},
+            )
+        ).scalar_one()
+        posting_id = (
+            await conn.execute(
+                text(
+                    "INSERT INTO agent_job_postings (uuid, company_id, "
+                    "source_channel, external_id, role_title, apply_url, status) "
+                    "VALUES (:uuid, :company_id, 'rls-test', :ext, 'rls-marker', "
+                    ":url, 'live') RETURNING id",
+                ),
+                {
+                    "uuid": str(marker),
+                    "company_id": company_id,
+                    "ext": f"rls-{marker.hex}",
+                    "url": f"https://jobs.invalid/{marker.hex}",
+                },
+            )
+        ).scalar_one()
     try:
         async with _maker(engine)() as session:
             await _stamp(session, None, is_admin=True)
@@ -255,6 +278,10 @@ async def test_agent_postings_admin_sees_corpus(
             await conn.execute(
                 text("DELETE FROM agent_job_postings WHERE id = :id"),
                 {"id": posting_id},
+            )
+            await conn.execute(
+                text("DELETE FROM agent_companies WHERE id = :id"),
+                {"id": company_id},
             )
 
 

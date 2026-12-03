@@ -24,10 +24,13 @@ ATS-бордов и опубликованные JSON/RSS-фиды. Ни оди�
 (URL или email, по умолчанию пусто) добавляет `(+<contact>)`, чтобы операторы
 апстрима могли связаться с владельцем инстанса (`core/utils/user_agent.py`).
 
+Список источников этой сборки, правила отказов (403/429) и атрибуции описаны
+в `docs/ingestion.md`.
+
 ### 1. ATS Direct (`core/sources/ats_direct/`)
 
-**Точки входа**: `GreenhouseAdapter`, `LeverAdapter`, `AshbyAdapter`,
-`WorkableAdapter` (`adapter.py:52-180`).
+**Точки входа**: `GreenhouseAdapter`, `LeverAdapter`, `AshbyAdapter`
+(`adapter.py`).
 
 Читает курируемый список slug'ов из `config/ats_companies.toml`
 (`companies.py`) + DB-seed из `companies_seed` (MT-541). Без auth — все slug'и
@@ -41,9 +44,9 @@ public HTTP GET. Per-slug HTTP-ошибки логируются и пропус
 
 ### 2. Remote-фиды (`core/sources/remote_rss/`)
 
-**Точки входа**: `RemoteOKAdapter`, `WWRAdapter` (`adapter.py`).
+**Точка входа**: `RemoteOKAdapter` (`adapter.py`).
 
-Public RSS/JSON. Оба remote-only; адаптеры hardcode `work_type = "remote"`.
+Public JSON. Remote-only; адаптер hardcode `work_type = "remote"`.
 
 - **Remote OK**: публичный JSON API на `https://remoteok.com/remote-jobs.json`.
   Условия API требуют указывать Remote OK как источник и ставить ссылку на
@@ -51,7 +54,6 @@ Public RSS/JSON. Оба remote-only; адаптеры hardcode `work_type = "rem
   сохраняет собственную страницу вакансии на remoteok.com (поле `url` API) как
   `job_posting_url`, так что каждая вакансия ведёт обратно на Remote OK. При
   изменении отображения вакансий сохраните оба пункта.
-- **WWR**: пять RSS per category (`remote-programming-jobs`, ...).
 
 ## Поток ингеста: `flows/ingest.py`
 

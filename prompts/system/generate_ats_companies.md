@@ -7,7 +7,6 @@ Sections (one per ATS provider, even if empty):
 - `[greenhouse]`  `slugs = [...]`
 - `[lever]`       `slugs = [...]`
 - `[ashby]`       `slugs = [...]`
-- `[workable]`    `slugs = [...]`
 
 Each slug is the last path segment of the company's public board URL
 (e.g. `anthropic` for `https://boards.greenhouse.io/anthropic`). Use

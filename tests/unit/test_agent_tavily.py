@@ -180,7 +180,7 @@ def test_get_enabled_web_search_returns_none_when_disabled() -> None:
 
     # Enabled but no key also short-circuits to ``None`` without ctor call.
     cfg = AgentConfig(
-        tools=AgentTools(tavily_enabled=True, tavily_api_key=None),
+        tools=AgentTools(tavily_enabled=True),
     )
     assert get_enabled_web_search(cfg) is None
 

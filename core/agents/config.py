@@ -143,6 +143,16 @@ TAVILY_NO_USER_KEY_MESSAGE = (
 )
 
 
+def user_tavily_key(user_settings: dict[str, Any] | None) -> str | None:
+    """Return the Tavily key stored in one user's settings row, or ``None``.
+
+    The single place that reads the key from a ``user_settings`` row: the
+    agent resolver below and the ``/settings/keys`` view both use it.
+    """
+    key = ((user_settings or {}).get("tavily_api_key") or "").strip()
+    return key or None
+
+
 class AgentTools(BaseSettings):
     """Optional external-tool toggles (§13 — Tavily retrieval).
 
@@ -211,7 +221,7 @@ class AgentTools(BaseSettings):
             user = load_user_settings(user_id) or {}
         except Exception:
             return None
-        from_user = (user.get("tavily_api_key") or "").strip()
+        from_user = user_tavily_key(user)
         if from_user:
             return from_user, "user"
         return None
@@ -282,6 +292,7 @@ class AgentConfig(BaseSettings):
 
 
 __all__ = (
+    "TAVILY_NO_USER_KEY_MESSAGE",
     "AgentAudit",
     "AgentBudgets",
     "AgentConfig",
@@ -290,4 +301,5 @@ __all__ = (
     "AgentSignals",
     "AgentTools",
     "TavilySkipReason",
+    "user_tavily_key",
 )

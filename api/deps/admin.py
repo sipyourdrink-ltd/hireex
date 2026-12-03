@@ -18,7 +18,7 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
 
-from api.deps.auth import get_current_user
+from api.deps.auth import get_current_user, mark_admin_tool
 from core.admin import is_ultra_admin_email
 from core.config import Settings, get_settings
 from core.db.models import User
@@ -58,6 +58,9 @@ async def require_ultra_admin(
     )
     if not is_ultra_admin_email(actor_email, settings.admin.ultra_admins):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Ultra-admin only.")
+    # Admin tool: model work in this request runs only for the actor's own
+    # account, never on another user's key.
+    mark_admin_tool(real_actor if real_actor is not None else user)
     return user
 
 

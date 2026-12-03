@@ -1,7 +1,7 @@
 """MT-927/928/929 — growth-side tables (referrals, churn alerts, quarterly offers).
 
 Revision ID: 2026_05_01_0008
-Revises:    2026_05_01_0005
+Revises:    2026_05_01_0003
 Create Date: 2026-05-01
 
 Skeleton MVP storage for the three growth campaigns shipped in batch V:
@@ -39,7 +39,7 @@ from __future__ import annotations
 from alembic import op
 
 revision: str = "2026_05_01_0008"
-down_revision: str | tuple[str, ...] | None = "2026_05_01_0005"
+down_revision: str | tuple[str, ...] | None = "2026_05_01_0003"
 branch_labels: tuple[str, ...] | None = None
 depends_on: str | None = None
 

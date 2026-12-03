@@ -12,7 +12,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
+
+from core.sources.attribution import attribution_for, source_display_name
 
 # ---------------------------------------------------------------------------
 # jobs
@@ -122,6 +124,28 @@ class JobRow(BaseModel):
     duplicate_of: int | None = None
     semantic_sim: float | None = None
     score_reused_from: int | None = None
+
+    # Source attribution (compliance C-3 / RO-1): the provider name as
+    # text, the original posting URL, and a link-back hint for sources
+    # whose terms require one (Remote OK: followed link, no nofollow).
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def source_name(self) -> str | None:
+        """Provider name shown next to the posting (text, no logo)."""
+        return source_display_name(self.source)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def original_url(self) -> str | None:
+        """The posting's own URL at its source."""
+        return self.url
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def attribution(self) -> dict[str, Any] | None:
+        """Link-back hint ``{name, url, nofollow}`` or ``None``."""
+        hint = attribution_for(self.source, self.url)
+        return dict(hint) if hint is not None else None
 
     # MT-802 — when the URL-verification flow last confirmed the
     # posting is still live. Drives the /today freshness chip ("verified
@@ -295,15 +319,17 @@ class JobFacets(BaseModel):
 class SettingsPayload(BaseModel):
     """Writable user settings mirrored in ``config/user_settings.json``.
 
-    ``backend`` is a ``Literal``: OpenRouter is the only scoring backend.
+    ``backend`` stores the LLM mode (``openrouter`` = own key, ``ollama`` =
+    local models, ``none`` = off); ``None`` on a write keeps the stored
+    mode. ``/settings/llm`` is the dedicated surface for it.
 
-    Optional fields (``openrouter_api_key``, ``tavily_api_key``,
-    ``prefilter_model``) let a fresh install be fully configured
-    from the web UI — no ``.env`` edit required.
-    When set, they override any equivalent environment variable.
+    Keys (``openrouter_api_key``, ``tavily_api_key``) are write-only:
+    accepted on ``POST``, never returned (responses carry ``null``; a
+    ``null`` on write keeps the stored key). ``/settings/keys`` reports
+    ``key_set`` per service.
     """
 
-    backend: Literal["openrouter"] = "openrouter"
+    backend: Literal["openrouter", "ollama", "none"] | None = None
     model_default: str
     model_fallback: str
     base_url: str
@@ -315,6 +341,9 @@ class SettingsPayload(BaseModel):
     # map on careers pages. None (default) = the agent runs without
     # any web enrichment; ATS / RSS sources still work unchanged.
     tavily_api_key: str | None = None
+    # Required (true) to store a non-empty ``tavily_api_key`` here, as on
+    # ``PUT /settings/keys/tavily``: the user has read the Tavily notice.
+    tavily_notice_acknowledged: bool = False
     # Per-provider on/off map. Keys = ``source_name`` of registered
     # adapters. Missing keys fall back to the registry defaults.
     source_enabled: dict[str, bool] | None = None

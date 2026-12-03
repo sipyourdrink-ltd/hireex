@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # HireEx ingest — pull jobs from the enabled official sources (ATS
-# board APIs, Remote OK, We Work Remotely) into the DB.
+# board APIs, Remote OK) into the DB.
 #
 # Run in a terminal: `./scripts/run_ingest.sh [--limit 30] [--source greenhouse]`
 # Streams logs to stdout. Ctrl+C to stop.

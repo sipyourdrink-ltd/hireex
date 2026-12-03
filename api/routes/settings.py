@@ -158,13 +158,26 @@ ProfileFormat = Literal["toml", "yaml", "json"]
 # ---------------------------------------------------------------------------
 
 
+_WRITE_ONLY_KEYS: Final[tuple[str, ...]] = ("openrouter_api_key", "tavily_api_key")
+
+
+def _public_settings(data: dict[str, Any]) -> SettingsPayload:
+    """Build the response payload with every key redacted (write-only)."""
+    return SettingsPayload(**{**data, **dict.fromkeys(_WRITE_ONLY_KEYS)})
+
+
 @router.get("/settings", response_model=SettingsPayload)
 async def read_settings(current_user: CurrentUser) -> SettingsPayload:
-    """Return the current user settings, defaults-merged."""
-    return SettingsPayload(**load_user_settings(current_user.id))
+    """Return the current user settings, defaults-merged, keys redacted."""
+    return _public_settings(load_user_settings(current_user.id))
 
 
-@router.post("/settings", response_model=SettingsPayload)
+@router.post(
+    "/settings",
+    response_model=SettingsPayload,
+    # An impersonating admin must not set the user's keys or model.
+    dependencies=[Depends(forbid_llm_during_impersonation)],
+)
 async def write_settings(
     payload: SettingsPayload,
     current_user: CurrentUser,
@@ -172,11 +185,20 @@ async def write_settings(
     """Persist the submitted settings and echo the merged result.
 
     A pasted OpenRouter key (bring-your-own-key) is accepted on every
-    plan; runtime calls then use it as the bearer.
+    plan; runtime calls then use it as the bearer. Keys are never echoed.
+    A Tavily key needs ``tavily_notice_acknowledged: true`` (422
+    ``notice_not_acknowledged`` otherwise), as on ``/settings/keys``.
     """
-    data = payload.model_dump()
+    if (payload.tavily_api_key or "").strip() and not payload.tavily_notice_acknowledged:
+        from api.routes.settings_llm import TAVILY_NOTICE
+
+        raise HTTPException(
+            422,
+            detail={"kind": "notice_not_acknowledged", "detail": TAVILY_NOTICE},
+        )
+    data = payload.model_dump(exclude={"tavily_notice_acknowledged"})
     save_user_settings(current_user.id, data)
-    return SettingsPayload(**load_user_settings(current_user.id))
+    return _public_settings(load_user_settings(current_user.id))
 
 
 # ---------------------------------------------------------------------------

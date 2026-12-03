@@ -1,0 +1,22 @@
+# HireEx lite mode — one service, no external services.
+#
+#   docker compose -f compose.lite.yml up -d
+#
+# Equivalent to the single `docker run` in docs/lite-mode.md. PostgreSQL and
+# Redis run inside the container; all state lives in the named volume. No
+# key or secret is set here: keys are entered in settings, the database
+# password is generated on first start.
+services:
+  hireex:
+    build: .
+    image: hireex:lite
+    restart: unless-stopped
+    # Loopback only: lite mode has a single local user and no login.
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: [hireex-data:/data]
+    # Reach Ollama on the host (HIREEX_LOCAL_LLM_BASE_URL defaults to
+    # http://host.docker.internal:11434 in the image).
+    extra_hosts: ["host.docker.internal:host-gateway"]
+
+volumes:
+  hireex-data:

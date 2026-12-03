@@ -115,6 +115,81 @@ async def test_backend_bearer_refuses_under_impersonation(
     await backend.aclose()
 
 
+_LOCAL_ROW = {
+    "backend": "ollama",
+    "llm_local_base_url": "http://localhost:11434",
+    "llm_local_model": "llama3.2",
+}
+
+
+def _recording_client(seen: list[str]) -> httpx.AsyncClient:
+    def _handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "OK"}}]})
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(_handler))
+
+
+def test_local_backend_constructor_refuses_under_impersonation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lookups: list[Any] = []
+    monkeypatch.setattr(
+        ormod, "load_user_settings", lambda *a, **k: lookups.append(a) or _LOCAL_ROW
+    )
+    with pytest.raises(LLMBlockedDuringImpersonationError):
+        _in_impersonated_context(
+            lambda: ormod.OpenRouterBackend(_settings(), user_id=uuid4())
+        )
+    assert lookups == []
+
+
+@pytest.mark.asyncio
+async def test_local_backend_refuses_each_call_under_impersonation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Local mode sends no key, yet every call still checks the marker."""
+    monkeypatch.setattr(ormod, "load_user_settings", lambda *a, **k: dict(_LOCAL_ROW))
+    seen: list[str] = []
+    backend = ormod.OpenRouterBackend(
+        _settings(), user_id=uuid4(), client=_recording_client(seen)
+    )
+    assert backend._local
+    assert await backend._auth_header() == {}
+
+    async def _call() -> str:
+        set_impersonation_actor("admin-1")
+        return await backend.complete_text_chain(prompt="hello")
+
+    with pytest.raises(LLMBlockedDuringImpersonationError):
+        await asyncio.create_task(_call(), context=contextvars.copy_context())
+    assert seen == []
+    await backend.aclose()
+
+
+@pytest.mark.asyncio
+async def test_local_model_check_refuses_under_impersonation() -> None:
+    from core.llm import local
+
+    seen: list[str] = []
+    client = _recording_client(seen)
+
+    async def _check() -> tuple[bool, str]:
+        set_impersonation_actor("admin-1")
+        return await local.check_local_model(
+            "http://localhost:11434", "llama3.2", client=client
+        )
+
+    with pytest.raises(LLMBlockedDuringImpersonationError):
+        await asyncio.create_task(_check(), context=contextvars.copy_context())
+    assert seen == []
+    assert await local.check_local_model(
+        "http://localhost:11434", "llama3.2", client=client
+    ) == (True, "llama3.2 answered.")
+    assert len(seen) == 1
+    await client.aclose()
+
+
 # --------------------------------------------------------------------------- #
 # API layer.
 # --------------------------------------------------------------------------- #
@@ -202,6 +277,27 @@ async def test_auto_profile_returns_403_while_impersonating(
     assert r.status_code == 403, r.text
     assert r.json()["detail"]["kind"] == _KIND
     assert no_backend == []
+
+
+@pytest.mark.asyncio
+async def test_local_model_test_route_returns_403_while_impersonating(
+    impersonating: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``POST /settings/llm/local/test`` runs a model: refused, no request sent."""
+    from core.llm import local
+
+    seen: list[str] = []
+    monkeypatch.setattr(local, "_client", lambda _timeout: _recording_client(seen))
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+        r = await c.post(
+            "/settings/llm/local/test",
+            json={"base_url": "http://localhost:11434", "model": "llama3.2"},
+        )
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["kind"] == _KIND
+    assert seen == []
 
 
 @pytest.mark.asyncio

@@ -1,7 +1,7 @@
 """MT-13: ``maintenance_runs`` audit table for the in-process scheduler.
 
 Revision ID: 2026_04_25_0009
-Revises:    2026_04_25_0006
+Revises:    2026_04_25_0005
 Create Date: 2026-04-25
 
 Ticket: ``dev/tickets/open/2026-04-25-mt-13-retention-and-caps-sweeper.md``.

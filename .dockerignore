@@ -60,7 +60,7 @@ credentials*
 
 # ─── Private runtime config ──────────────────────────────────────────────
 # The image ships only the *.example variants. Real configs get seeded from
-# the examples at build time (see Dockerfile.api) and/or mounted at runtime.
+# the examples at build time (see Dockerfile) and/or mounted at runtime.
 config/candidate_profile.toml
 config/search_queries.toml
 config/ats_companies.toml
@@ -108,7 +108,6 @@ target
 
 # ─── Docker itself ───────────────────────────────────────────────────────
 Dockerfile
-Dockerfile.api
 web/Dockerfile
 docker-compose.yml
 compose.public.yml

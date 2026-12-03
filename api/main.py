@@ -28,6 +28,7 @@ from fastapi.responses import JSONResponse
 from api import supervisor
 from api.deps.auth import get_current_user, require_admin
 from api.middleware.auth_trace import AuthTraceMiddleware
+from api.middleware.host_allowlist import HostAllowlistMiddleware
 from api.middleware.rate_limiter import (
     AuthRateLimitedError,
     RateLimiterMiddleware,
@@ -53,6 +54,8 @@ from api.routes import (
     rescore,
     score,
     settings,
+    settings_llm,
+    setup,
     stats,
     triage,
     unsubscribe,
@@ -187,6 +190,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # so the lifespan body stays under ruff's PLR0912 / PLR0915 caps; the
     # probe is intentionally non-blocking — see ``_run_resend_boot_probe``.
     await _run_resend_boot_probe(app, settings_now)
+
+    # Review n1: profile files written before the trait sanitiser may still
+    # hold trait sections on disk. Rewrite those (only those) once per boot;
+    # idempotent, counts-only logging, never blocks or fails boot.
+    from core.profile.disk_strip import strip_trait_sections_on_disk
+
+    await asyncio.to_thread(strip_trait_sections_on_disk)
 
     registry: supervisor.SupervisorRegistry | None = None
     watchdog_task: asyncio.Task[None] | None = None
@@ -357,11 +367,13 @@ def _register_auth_error_handlers(app: FastAPI) -> None:
         _request: Request,
         exc: LLMBlockedDuringImpersonationError,
     ) -> JSONResponse:
-        # A model call would run on the impersonated user's own key.
+        # A model call would run on the impersonated user's own key, or an
+        # admin tool would start model work on another user's key
+        # (``LLMBlockedForAdminToolError``, a subclass with its own kind).
         return JSONResponse(
             {
                 "detail": {
-                    "kind": "llm_blocked_during_impersonation",
+                    "kind": exc.kind,
                     "detail": str(exc),
                 }
             },
@@ -420,7 +432,7 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=_cors_origins(),
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=[
             "Authorization",
             "Content-Type",
@@ -438,6 +450,9 @@ def create_app() -> FastAPI:
             "x-auth-trace-id",
         ],
     )
+    # Review round 2: Host allowlist (DNS rebinding), added last so it runs
+    # outermost and a refused request reaches nothing else.
+    app.add_middleware(HostAllowlistMiddleware)
 
     # Public routers — no auth dep. ``/healthz`` is liveness;
     # ``/auth/login`` + ``/auth/callback`` bootstrap the session.
@@ -472,6 +487,8 @@ def create_app() -> FastAPI:
     auth_dep = [Depends(get_current_user)]
     app.include_router(jobs.router, dependencies=auth_dep)
     app.include_router(settings.router, dependencies=auth_dep)
+    app.include_router(settings_llm.router, dependencies=auth_dep)
+    app.include_router(setup.router, dependencies=auth_dep)
     app.include_router(prompts.router, dependencies=auth_dep)
     app.include_router(rescore.router, dependencies=auth_dep)
     app.include_router(score.router, dependencies=auth_dep)
@@ -503,6 +520,9 @@ def create_app() -> FastAPI:
         build_admin_router(),
         dependencies=[Depends(require_admin)],
     )
+    # ``/``: the bundled web build when present, else a pointer to
+    # ``/setup/status``. Last, so every API path keeps priority.
+    setup.mount_root(app)
     return app
 
 

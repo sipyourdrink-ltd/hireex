@@ -1,7 +1,7 @@
 """MT-09: Lemon Squeezy billing substrate (snapshots + webhook inbox).
 
 Revision ID: 2026_04_25_0008
-Revises:    2026_04_25_0006
+Revises:    2026_04_25_0005
 Create Date: 2026-04-25
 
 Wave 4-2 / MT-09 — optional self-serve billing for HireEx via a

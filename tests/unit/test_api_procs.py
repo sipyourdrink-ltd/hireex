@@ -26,6 +26,7 @@ from core.proc_manager import LogLine, ProcName, ProcStatus
 @dataclass
 class FakeManager:
     calls: list[tuple[str, str, Any]] = field(default_factory=list)
+    envs: list[dict[str, str] | None] = field(default_factory=list)
     running: dict[str, bool] = field(default_factory=dict)
     buf: dict[str, list[LogLine]] = field(default_factory=dict)
     subs: dict[str, list[asyncio.Queue[LogLine]]] = field(default_factory=dict)
@@ -55,8 +56,15 @@ class FakeManager:
         # T-505 because ``-x`` now stops the suite at this test.
         return [self._status("ingest"), self._status("score"), self._status("verify")]
 
-    def start(self, name: ProcName, args: list[str] | None = None) -> ProcStatus:
+    def start(
+        self,
+        name: ProcName,
+        args: list[str] | None = None,
+        *,
+        env: dict[str, str] | None = None,
+    ) -> ProcStatus:
         self.calls.append(("start", name, args))
+        self.envs.append(env)
         self.running[name] = True
         return self._status(name)
 
@@ -126,6 +134,7 @@ async def test_action_conflict_409(fake_mgr: FakeManager) -> None:
     def _boom(
         _name: ProcName,
         _args: list[str] | None = None,
+        **_kwargs: object,
     ) -> ProcStatus:
         raise RuntimeError("ingest already running (pid=1)")
 

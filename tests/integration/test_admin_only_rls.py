@@ -31,6 +31,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 
+from tests.integration.rls_helpers import act_as_app_user, seed_job_listing
+
 
 # ---------------------------------------------------------------------
 # DSN discovery — same pattern as test_rls_policies.py.
@@ -329,7 +331,7 @@ async def test_mt147_unstamped_session_returns_zero_rows(
                 "INSERT INTO job_scores (user_id, job_id, score_origin) "
                 "VALUES (:uid, :jid, 'native') RETURNING id",
             ),
-            {"uid": str(user_a), "jid": 9_500_000 + (user_a.int & 0xFFFF)},
+            {"uid": str(user_a), "jid": await seed_job_listing(conn, tag="mt147")},
         )
         row = res.first()
         seed_id = int(row[0]) if row else None
@@ -348,6 +350,7 @@ async def test_mt147_unstamped_session_returns_zero_rows(
     # to coerce NULL/empty/absent into "deny". Explicitly RESET both
     # vars first to simulate a brand-new pgbouncer-rotated connection.
     async with SessionMaker() as session:
+        await act_as_app_user(session, "job_scores")
         await session.execute(
             text("SELECT set_config('app.current_user_id', '', true)"),
         )
@@ -398,7 +401,7 @@ async def test_mt147_blank_user_id_with_admin_false_blocks_admin_branch(
                 "INSERT INTO job_scores (user_id, job_id, score_origin) "
                 "VALUES (:uid, :jid, 'native')",
             ),
-            {"uid": str(user_a), "jid": 9_600_000 + (user_a.int & 0xFFFF)},
+            {"uid": str(user_a), "jid": await seed_job_listing(conn, tag="mt147b")},
         )
 
     SessionMaker = sessionmaker(  # noqa: N806
@@ -407,6 +410,7 @@ async def test_mt147_blank_user_id_with_admin_false_blocks_admin_branch(
         expire_on_commit=False,
     )
     async with SessionMaker() as session:
+        await act_as_app_user(session, "job_scores")
         await _stamp(session, None, is_admin=False)
         rows = (
             await session.execute(

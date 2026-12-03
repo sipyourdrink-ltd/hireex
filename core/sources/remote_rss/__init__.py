@@ -1,6 +1,6 @@
-"""RemoteOK + WeWorkRemotely RSS adapter package.
+"""Remote OK adapter package.
 
-Both sources are remote-first feeds. Adapter classes live in
+Remote OK is a remote-first public JSON feed. The adapter class lives in
 ``adapter.py`` and register themselves at import time via
 ``@register_source``; canonical-dict mappers live in ``parsers.py``.
 """

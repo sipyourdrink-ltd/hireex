@@ -58,6 +58,72 @@ def _agent_audit_secret(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("AGENT_AUDIT_HMAC_SECRET", "test-only-agent-audit-secret")
 
 
+@pytest.fixture(autouse=True)
+def _operator_key_closed() -> Iterator[None]:
+    """Every test starts and ends with operator keys refused (API default)."""
+    from core.llm import operator_key
+
+    operator_key.reset()
+    yield
+    operator_key.reset()
+
+
+_ROBOTS_USERS = (
+    "core.sources.ats_direct.adapter",
+    "core.sources.remote_rss.adapter",
+    "core.agents.adapters._http",
+)
+
+
+@pytest.fixture(autouse=True)
+def _robots_allow_all(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Adapter tests mock board URLs only; robots.txt is allowed for them.
+
+    The robots.txt behaviour itself is tested in ``test_source_robots.py``
+    with the ``real_robots`` fixture, which keeps the real check.
+    """
+    import importlib
+
+    if "real_robots" in request.fixturenames:
+        yield
+        return
+
+    async def _allowed(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    patcher = pytest.MonkeyPatch()
+    for name in _ROBOTS_USERS:
+        patcher.setattr(importlib.import_module(name), "ensure_allowed", _allowed)
+    try:
+        yield
+    finally:
+        patcher.undo()
+
+
+@pytest.fixture
+def real_robots() -> Iterator[None]:
+    """Keep the real robots.txt check in adapters, with an empty cache."""
+    from core.sources import robots
+
+    robots.clear_cache()
+    yield
+    robots.clear_cache()
+
+
+@pytest.fixture
+def operator_cli() -> Iterator[None]:
+    """Run as an opted-in CLI/eval command that may use the operator key.
+
+    For tests of the user-less backend mechanics (fallback chain, call
+    metadata); user-facing paths never get this opt-in.
+    """
+    from core.llm import operator_key
+
+    operator_key.allow_for_cli()
+    yield
+    operator_key.reset()
+
+
 def _enable_billing(monkeypatch: pytest.MonkeyPatch, provider: str) -> None:
     """Switch ``HIREEX_BILLING__PROVIDER`` on for one test (default is ``none``)."""
     from core.billing.processors import registry
