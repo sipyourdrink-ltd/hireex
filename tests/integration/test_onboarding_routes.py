@@ -12,9 +12,10 @@ the gate now reads file state via ``/settings/personalization``. The
 ``onboarded`` field was also removed from the ``/settings/onboarding``
 schema — archetype is the only remaining knob on that route.
 
-The LLM is stubbed at import boundary; file IO is redirected to a
-``tmp_path`` layout so the tests do not touch the repo's real prompts /
-settings on the developer's machine.
+The LLM is stubbed at import boundary; prompt file IO is redirected to a
+``tmp_path`` layout so the tests do not touch the repo's real prompts.
+The per-user settings row (``core.settings_store``) is an in-memory row
+with the store's UPSERT contract (a ``None`` value keeps the stored one).
 """
 
 from __future__ import annotations
@@ -27,23 +28,31 @@ import pytest
 
 from api.main import app
 from api.routes import onboarding as onboarding_route, settings as settings_route
-from core import settings_store as settings_store_mod
 from core.profile import archetype_classifier
 from core.scoring_prompts import resolver as resolver_mod
-from core.settings_store import _DEFAULTS  # noqa: F401 — ensures module loads
+from core.settings_store import _DEFAULTS
 
 
 @pytest.fixture
-def redirect_settings(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> Path:
-    target = tmp_path / "user_settings.json"
-    monkeypatch.setattr(settings_store_mod, "_PATH", target)
-    monkeypatch.setattr(
-        settings_store_mod, "_EXAMPLE", tmp_path / "user_settings.example.json"
-    )
-    return target
+def redirect_settings(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Back the settings routes with one in-memory row.
+
+    Returns the list of raw dicts passed to ``save_user_settings``.
+    """
+    row: dict[str, Any] = {}
+    saves: list[dict[str, Any]] = []
+
+    def _load(_user_id: Any = None) -> dict[str, Any]:
+        return {**_DEFAULTS, **row}
+
+    def _save(_user_id: Any, data: dict[str, Any]) -> None:
+        saves.append(dict(data))
+        row.update({k: v for k, v in data.items() if v is not None})
+
+    for module in (settings_route, onboarding_route):
+        monkeypatch.setattr(module, "load_user_settings", _load)
+        monkeypatch.setattr(module, "save_user_settings", _save)
+    return saves
 
 
 @pytest.fixture
@@ -131,7 +140,7 @@ async def _client() -> httpx.AsyncClient:
 
 @pytest.mark.asyncio
 async def test_onboarding_defaults(
-    redirect_settings: Path,
+    redirect_settings: list[dict[str, Any]],
 ) -> None:
     """T-508: the response shape lost ``onboarded`` — only archetype remains."""
     async with await _client() as client:
@@ -141,7 +150,9 @@ async def test_onboarding_defaults(
 
 
 @pytest.mark.asyncio
-async def test_put_onboarding_persists(redirect_settings: Path) -> None:
+async def test_put_onboarding_persists(
+    redirect_settings: list[dict[str, Any]],
+) -> None:
     """PUT writes only the archetype; legacy ``onboarded`` payload is ignored."""
     async with await _client() as client:
         resp = await client.put(
@@ -151,9 +162,9 @@ async def test_put_onboarding_persists(redirect_settings: Path) -> None:
     assert resp.status_code == 200
     body = resp.json()
     assert body == {"archetype": "devops"}
-    assert redirect_settings.exists()
+    assert redirect_settings[-1]["archetype"] == "devops"
 
-    # Re-read to confirm disk persistence survives a fresh GET.
+    # Re-read to confirm the stored row survives a fresh GET.
     async with await _client() as client:
         resp2 = await client.get("/settings/onboarding")
     assert resp2.json() == body
@@ -161,7 +172,7 @@ async def test_put_onboarding_persists(redirect_settings: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_put_onboarding_coerces_unknown_to_none(
-    redirect_settings: Path,
+    redirect_settings: list[dict[str, Any]],
 ) -> None:
     async with await _client() as client:
         resp = await client.put(
@@ -176,7 +187,7 @@ async def test_put_onboarding_coerces_unknown_to_none(
 
 @pytest.mark.asyncio
 async def test_put_onboarding_never_writes_onboarded_flag(
-    redirect_settings: Path,
+    redirect_settings: list[dict[str, Any]],
 ) -> None:
     """T-508 DNB: PUT /settings/onboarding does not write ``onboarded``."""
     async with await _client() as client:
@@ -184,10 +195,10 @@ async def test_put_onboarding_never_writes_onboarded_flag(
             "/settings/onboarding",
             json={"archetype": "backend", "onboarded": True},
         )
-    # Inspect the raw JSON on disk — the onboarded flag must not appear
-    # in new writes.
-    raw = redirect_settings.read_text(encoding="utf-8")
-    assert "onboarded" not in raw
+    # Inspect what the route hands to the store — the onboarded flag
+    # must not appear in new writes.
+    assert redirect_settings
+    assert all("onboarded" not in saved for saved in redirect_settings)
 
 
 @pytest.mark.asyncio
@@ -212,7 +223,7 @@ async def test_onboarding_finish_route_removed() -> None:
 @pytest.mark.asyncio
 async def test_overrides_roundtrip(
     redirect_prompts: Path,
-    redirect_settings: Path,
+    redirect_settings: list[dict[str, Any]],
 ) -> None:
     async with await _client() as client:
         # Empty by default.
@@ -240,7 +251,7 @@ async def test_overrides_roundtrip(
 @pytest.mark.asyncio
 async def test_overrides_rejects_oversize(
     redirect_prompts: Path,
-    redirect_settings: Path,
+    redirect_settings: list[dict[str, Any]],
 ) -> None:
     huge = "x" * (13 * 1024)
     async with await _client() as client:
@@ -260,7 +271,7 @@ async def test_overrides_rejects_oversize(
 @pytest.mark.asyncio
 async def test_resolved_prompt_layers(
     redirect_prompts: Path,
-    redirect_settings: Path,
+    redirect_settings: list[dict[str, Any]],
 ) -> None:
     async with await _client() as client:
         await client.put(
