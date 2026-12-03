@@ -115,6 +115,10 @@ class _Result:
     def scalar_one_or_none(self) -> User | None:
         return self._found
 
+    def scalar_one(self) -> User:
+        assert self._found is not None
+        return self._found
+
 
 class _FakeSession:
     """Just enough of ``AsyncSession`` for the local-user path."""
@@ -168,6 +172,48 @@ async def test_local_single_user_needs_no_token(
     assert again.id == first.id
     assert len(session.users) == 1
     assert stamped == [(first.id, True), (first.id, True)]
+
+
+class _RacingSession(_FakeSession):
+    """Another request creates the owner between our select and our insert."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.winner = User(id=uuid4(), email="owner@localhost", is_admin=True)
+        self.selects = 0
+        self.rolled_back = False
+
+    async def execute(self, statement: Any) -> Any:
+        self.selects += 1
+        return _Result(None if self.selects == 1 else self.winner)
+
+    async def flush(self) -> None:
+        from sqlalchemy.exc import IntegrityError
+
+        raise IntegrityError("INSERT INTO users", {}, Exception("uq_users_email"))
+
+    async def rollback(self) -> None:
+        self.rolled_back = True
+
+
+@pytest.mark.asyncio
+async def test_concurrent_first_requests_share_the_owner(
+    lite_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _stamp(_session: Any, user_id: Any, *, is_admin: bool) -> None:
+        return None
+
+    monkeypatch.setattr(auth_deps, "set_session_user", _stamp)
+    session = _RacingSession()
+    user = await auth_deps.get_current_user(
+        request=None,  # type: ignore[arg-type]
+        session=session,  # type: ignore[arg-type]
+        settings=get_settings(),
+        authorization=None,
+    )
+    assert user is session.winner
+    assert session.rolled_back is True
+    assert session.selects == 2
 
 
 @pytest.mark.asyncio

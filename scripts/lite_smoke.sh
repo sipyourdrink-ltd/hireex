@@ -141,6 +141,25 @@ else
     body | grep -q '"setup_status":"/api/setup/status"' || fail "/ does not point to /api/setup/status"
     echo "no web export in this image: / is the JSON pointer"
 fi
+# The first API calls on a fresh volume arrive in parallel (a browser loads
+# several at once); each must answer 200 while the local user is created.
+python3 - "$BASE" <<'PY' || fail "parallel first API calls failed"
+import sys, urllib.request
+from concurrent.futures import ThreadPoolExecutor
+base = sys.argv[1]
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+paths = ["/api/sources", "/api/jobs", "/api/settings", "/api/setup/status"] * 2
+def get(path):
+    try:
+        return path, opener.open(base + path, timeout=30).status
+    except urllib.error.HTTPError as exc:
+        return path, exc.code
+with ThreadPoolExecutor(len(paths)) as pool:
+    results = list(pool.map(get, paths))
+bad = [r for r in results if r[1] != 200]
+print("parallel first API calls:", "all 200" if not bad else bad)
+sys.exit(1 if bad else 0)
+PY
 code=$(api "$BASE/api/healthz"); [ "$code" = 200 ] || fail "/api/healthz answered $code"
 body | grep -q '"status":"ok"' || fail "/api/healthz: $(body)"
 code=$(api "$BASE/api/setup/status"); [ "$code" = 200 ] || fail "/api/setup/status answered $code"

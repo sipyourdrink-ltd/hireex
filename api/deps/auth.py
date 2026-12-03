@@ -47,6 +47,7 @@ from typing import Annotated, Any
 
 from fastapi import Cookie, Depends, Header, HTTPException, Request, status
 from jose import JWTError, jwt
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
@@ -437,6 +438,9 @@ async def _local_single_user(session: AsyncSession, settings: Settings) -> User:
 
     The row is created on first use and is the admin of its own instance.
     The RLS context is stamped exactly as for a token-authenticated user.
+    When two first requests race (the web UI loads several API calls at
+    once on a fresh install), the one that loses the insert reads the row
+    the other created instead of failing.
     """
     email = settings.auth.local_user_email.strip().lower()
     user = (
@@ -445,7 +449,13 @@ async def _local_single_user(session: AsyncSession, settings: Settings) -> User:
     if user is None:
         user = User(email=email, display_name="Owner", is_admin=True)
         session.add(user)
-        await session.flush()
+        try:
+            await session.flush()
+        except IntegrityError:
+            await session.rollback()
+            user = (
+                await session.execute(select(User).where(User.email == email))
+            ).scalar_one()
     user.last_active_at = datetime.now(UTC)
     await session.commit()
     await session.refresh(user)
