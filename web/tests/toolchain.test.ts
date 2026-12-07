@@ -33,7 +33,23 @@ function runNode(script: string, args: string[]) {
   });
 }
 
-function indexHtml(): string {
+function indexHtml(locale: "en" | "ru" | "he" = "en"): string {
+  if (locale === "ru") {
+    return [
+      '<!DOCTYPE html><html lang="ru" dir="ltr"><head><title>Hireex — поиск работы</title></head><body>',
+      '<a href="#main-content">Перейти к содержимому</a>',
+      '<nav aria-label="Основная навигация"><a href="/ru">Сегодня</a></nav>',
+      "<span>Недоступно в этой сборке</span></body></html>",
+    ].join("");
+  }
+  if (locale === "he") {
+    return [
+      '<!DOCTYPE html><html lang="he" dir="rtl"><head><title>Hireex — חיפוש עבודה</title></head><body>',
+      '<a href="#main-content">דלג לתוכן</a>',
+      '<nav aria-label="ניווט ראשי"><a href="/he">היום</a></nav>',
+      "<span>לא זמין בגרסה הזו</span></body></html>",
+    ].join("");
+  }
   return [
     "<!DOCTYPE html><html><head><title>Hireex</title>",
     '<script>localStorage.getItem("hireex.theme")</script></head><body>',
@@ -147,8 +163,13 @@ describe("frontend toolchain", () => {
       expect.arrayContaining(["**/*.mts", "**/*.cts"]),
     );
 
-    expect(existsSync(join(webRoot, "app/layout.tsx"))).toBe(true);
-    expect(existsSync(join(webRoot, "app/page.tsx"))).toBe(true);
+    expect(existsSync(join(webRoot, "app/(en)/layout.tsx"))).toBe(true);
+    expect(existsSync(join(webRoot, "app/(en)/page.tsx"))).toBe(true);
+    expect(existsSync(join(webRoot, "app/(localized)/[lang]/layout.tsx"))).toBe(true);
+    expect(existsSync(join(webRoot, "app/(localized)/[lang]/page.tsx"))).toBe(true);
+    expect(existsSync(join(webRoot, "messages/en.json"))).toBe(true);
+    expect(existsSync(join(webRoot, "messages/ru.json"))).toBe(true);
+    expect(existsSync(join(webRoot, "messages/he.json"))).toBe(true);
     expect(existsSync(join(webRoot, "vitest.config.mts"))).toBe(true);
     expect(existsSync(join(webRoot, "AGENTS.md"))).toBe(true);
   });
@@ -194,7 +215,15 @@ describe("frontend toolchain", () => {
 
     const valid = makeTempDir();
     writeFileSync(join(valid, "index.html"), indexHtml());
+    writeFileSync(join(valid, "ru.html"), indexHtml("ru"));
+    writeFileSync(join(valid, "he.html"), indexHtml("he"));
     const passed = runNode(checkArtifact, [valid]);
     expect(passed.status).toBe(0);
+
+    const missingEditions = makeTempDir();
+    writeFileSync(join(missingEditions, "index.html"), indexHtml());
+    const incomplete = runNode(checkArtifact, [missingEditions]);
+    expect(incomplete.status).toBe(1);
+    expect(`${incomplete.stdout}${incomplete.stderr}`).toContain("ru.html");
   });
 });

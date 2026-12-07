@@ -9,6 +9,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import { stripLocalePrefix, type MessageKey } from "@/i18n";
+
 export { SHELL_STORAGE_KEYS } from "@/lib/shell-storage";
 
 export type Role = "owner" | "member";
@@ -29,26 +31,27 @@ export type NavigationId =
 export type NavigationItem = {
   id: NavigationId;
   href: string;
-  label: string;
+  labelKey: MessageKey;
   icon: LucideIcon;
   available: boolean;
-  unavailableReason?: string;
+  reasonKey?: MessageKey;
   adminOnly: boolean;
   shortcut: string;
 };
 
-const UNAVAILABLE = "Not available in this build";
+const UNAVAILABLE: MessageKey = "nav.unavailable";
 
 /**
  * Canonical routes in product order. Only a route that renders a real screen is
  * marked available; everything else stays a visible, disabled item carrying the
- * reason it cannot be opened instead of a link that would 404.
+ * reason it cannot be opened instead of a link that would 404. Labels are
+ * catalog keys so the shell renders them in the active locale.
  */
 export const NAVIGATION: readonly NavigationItem[] = [
   {
     id: "today",
     href: "/",
-    label: "Today",
+    labelKey: "nav.today",
     icon: CalendarDays,
     available: true,
     adminOnly: false,
@@ -57,60 +60,60 @@ export const NAVIGATION: readonly NavigationItem[] = [
   {
     id: "jobs",
     href: "/jobs",
-    label: "Jobs",
+    labelKey: "nav.jobs",
     icon: BriefcaseBusiness,
     available: false,
-    unavailableReason: UNAVAILABLE,
+    reasonKey: UNAVAILABLE,
     adminOnly: false,
     shortcut: "g j",
   },
   {
     id: "applications",
     href: "/applications",
-    label: "Applications",
+    labelKey: "nav.applications",
     icon: ClipboardList,
     available: false,
-    unavailableReason: UNAVAILABLE,
+    reasonKey: UNAVAILABLE,
     adminOnly: false,
     shortcut: "g a",
   },
   {
     id: "discovery",
     href: "/discovery",
-    label: "Discovery",
+    labelKey: "nav.discovery",
     icon: Compass,
     available: false,
-    unavailableReason: UNAVAILABLE,
+    reasonKey: UNAVAILABLE,
     adminOnly: false,
     shortcut: "g d",
   },
   {
     id: "insights",
     href: "/insights",
-    label: "Insights",
+    labelKey: "nav.insights",
     icon: ChartNoAxesColumn,
     available: false,
-    unavailableReason: UNAVAILABLE,
+    reasonKey: UNAVAILABLE,
     adminOnly: false,
     shortcut: "g i",
   },
   {
     id: "settings",
     href: "/settings",
-    label: "Settings",
+    labelKey: "nav.settings",
     icon: Settings,
     available: false,
-    unavailableReason: UNAVAILABLE,
+    reasonKey: UNAVAILABLE,
     adminOnly: false,
     shortcut: "g s",
   },
   {
     id: "admin",
     href: "/admin",
-    label: "Administration",
+    labelKey: "nav.admin",
     icon: ShieldCheck,
     available: false,
-    unavailableReason: UNAVAILABLE,
+    reasonKey: UNAVAILABLE,
     adminOnly: true,
     shortcut: "g m",
   },
@@ -130,7 +133,7 @@ export function navigationFor(user: ShellUser | null): NavigationItem[] {
 export type NavigationShortcut = {
   chord: string;
   href: string;
-  label: string;
+  labelKey: MessageKey;
 };
 
 /**
@@ -140,7 +143,7 @@ export type NavigationShortcut = {
 export function navigationShortcuts(user: ShellUser | null): NavigationShortcut[] {
   return navigationFor(user)
     .filter((item) => item.available)
-    .map((item) => ({ chord: item.shortcut, href: item.href, label: item.label }));
+    .map((item) => ({ chord: item.shortcut, href: item.href, labelKey: item.labelKey }));
 }
 
 /** Keyboard chords are labels, not authorization; single-token chords are safe. */
@@ -152,8 +155,9 @@ export function isActivePath(item: NavigationItem, pathname: string): boolean {
   if (!item.available) {
     return false;
   }
+  const path = stripLocalePrefix(pathname);
   if (item.href === "/") {
-    return pathname === "/";
+    return path === "/";
   }
-  return pathname === item.href || pathname.startsWith(`${item.href}/`);
+  return path === item.href || path.startsWith(`${item.href}/`);
 }

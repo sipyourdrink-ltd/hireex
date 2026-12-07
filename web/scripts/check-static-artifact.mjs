@@ -9,6 +9,22 @@ const REQUIRED_MARKERS = [
   "hireex.theme",
 ];
 
+const LOCALIZED_ARTIFACTS = [
+  {
+    name: "ru.html",
+    markers: [
+      'lang="ru"',
+      'dir="ltr"',
+      'aria-label="Основная навигация"',
+      "Недоступно в этой сборке",
+    ],
+  },
+  {
+    name: "he.html",
+    markers: ['lang="he"', 'dir="rtl"', 'aria-label="ניווט ראשי"', "לא זמין בגרסה הזו"],
+  },
+];
+
 function toDirectoryUrl(directory) {
   if (directory instanceof URL) {
     return directory.href.endsWith("/") ? directory : new URL(`${directory.href}/`);
@@ -18,7 +34,8 @@ function toDirectoryUrl(directory) {
 
 export function checkStaticArtifact(outDir) {
   const errors = [];
-  const indexUrl = new URL("index.html", toDirectoryUrl(outDir));
+  const directory = toDirectoryUrl(outDir);
+  const indexUrl = new URL("index.html", directory);
 
   if (!existsSync(indexUrl)) {
     return { ok: false, errors: [`missing index.html at ${indexUrl.pathname}`] };
@@ -31,6 +48,24 @@ export function checkStaticArtifact(outDir) {
   for (const marker of REQUIRED_MARKERS) {
     if (!html.includes(marker)) {
       errors.push(`index.html does not contain "${marker}"`);
+    }
+  }
+
+  for (const artifact of LOCALIZED_ARTIFACTS) {
+    const url = new URL(artifact.name, directory);
+    if (!existsSync(url)) {
+      errors.push(`missing ${artifact.name} at ${url.pathname}`);
+      continue;
+    }
+    if (statSync(url).size === 0) {
+      errors.push(`empty ${artifact.name} at ${url.pathname}`);
+      continue;
+    }
+    const localized = readFileSync(url, "utf8");
+    for (const marker of artifact.markers) {
+      if (!localized.includes(marker)) {
+        errors.push(`${artifact.name} does not contain "${marker}"`);
+      }
     }
   }
 

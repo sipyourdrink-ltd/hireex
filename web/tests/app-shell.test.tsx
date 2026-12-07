@@ -32,6 +32,7 @@ import {
   SHELL_STORAGE_KEYS,
   type ShellUser,
 } from "@/components/navigation";
+import { t } from "@/i18n";
 import { SHELL_STORAGE_KEYS as LIB_STORAGE_KEYS } from "@/lib/shell-storage";
 
 const webRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -136,7 +137,7 @@ describe("application shell", () => {
     const { unmount } = renderShell({ navigate, user: owner });
 
     const primary = screen.getByRole("navigation", { name: "Primary" });
-    const ordered = navigationFor(owner).map((item) => item.label);
+    const ordered = navigationFor(owner).map((item) => t("en", item.labelKey));
     expect(ordered).toEqual([
       "Today",
       "Jobs",
@@ -184,7 +185,7 @@ describe("application shell", () => {
     expect(localStorage.getItem(RAIL_STORAGE_KEY)).toBe("expanded");
 
     expect(navigationShortcuts(owner)).toEqual([
-      { chord: "g o", href: "/", label: "Today" },
+      { chord: "g o", href: "/", labelKey: "nav.today" },
     ]);
     expect(screen.getByRole("list", { name: "Keyboard shortcuts" })).toHaveTextContent(
       "G then O",
@@ -232,12 +233,12 @@ describe("application shell", () => {
       "insights",
       "settings",
     ]);
-    expect(navigationFor(owner).at(-1)?.label).toBe("Administration");
+    expect(navigationFor(owner).at(-1)?.labelKey).toBe("nav.admin");
     expect(navigationFor(owner).filter((item) => item.available).map((item) => item.href)).toEqual([
       "/",
     ]);
     for (const item of navigationFor(owner).filter((entry) => !entry.available)) {
-      expect(item.unavailableReason).toBeTruthy();
+      expect(item.reasonKey).toBeTruthy();
     }
 
     renderShell();
@@ -426,10 +427,13 @@ describe("application shell", () => {
     expect(document.documentElement.lang).toBe("he");
     expect(document.documentElement.dir).toBe("rtl");
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("he");
+    expect(document.cookie).toContain("hireex.locale=he");
+    expect(routerPush).toHaveBeenCalledWith("/he");
 
     await user.selectOptions(language, "ru");
     expect(document.documentElement.lang).toBe("ru");
     expect(document.documentElement.dir).toBe("ltr");
+    expect(routerPush).toHaveBeenCalledWith("/ru");
 
     await user.selectOptions(language, "he");
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("he");
@@ -441,6 +445,56 @@ describe("application shell", () => {
     );
     await waitFor(() => expect(document.documentElement.lang).toBe("he"));
     expect(document.documentElement.dir).toBe("rtl");
+  });
+
+  it("test_shell_renders_russian_and_hebrew_catalog_strings", () => {
+    const { unmount } = renderShell({ locale: "ru" });
+    const primary = screen.getByRole("navigation", { name: "Основная навигация" });
+    expect(within(primary).getByRole("link", { name: "Сегодня" })).toHaveAttribute(
+      "href",
+      "/ru",
+    );
+    expect(within(primary).getAllByText("Недоступно в этой сборке")).toHaveLength(6);
+    expect(screen.getByRole("link", { name: "Перейти к содержимому" })).toHaveAttribute(
+      "href",
+      "#main-content",
+    );
+    expect(screen.getByRole("group", { name: "Тема" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Тёмная" })).toHaveAttribute(
+      "title",
+      "Тёмная тема",
+    );
+    expect(screen.getByLabelText("Язык")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Уведомления недоступны" })).toHaveAttribute(
+      "title",
+      expect.stringContaining("следующей задаче"),
+    );
+    expect(screen.getByTestId("account-role")).toHaveTextContent(
+      "Владелец · Администратор",
+    );
+    expect(screen.getByTestId("account-role")).toHaveAttribute(
+      "title",
+      "Учётная запись: Владелец · Администратор",
+    );
+    expect(screen.getByRole("button", { name: "Свернуть навигацию" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Проверка");
+    expect(screen.getByRole("list", { name: "Сочетания клавиш" })).toHaveTextContent(
+      "затем",
+    );
+    unmount();
+
+    renderShell({ locale: "he" });
+    expect(document.documentElement.dir).toBe("rtl");
+    const hebrewNav = screen.getByRole("navigation", { name: "ניווט ראשי" });
+    expect(within(hebrewNav).getByRole("link", { name: "היום" })).toHaveAttribute(
+      "href",
+      "/he",
+    );
+    expect(within(hebrewNav).getAllByText("לא זמין בגרסה הזו")).toHaveLength(6);
+    expect(screen.getByRole("link", { name: "דלג לתוכן" })).toBeInTheDocument();
+    expect(screen.getByTestId("account-role")).toHaveTextContent("בעלים · מנהל");
+    expect(screen.getByRole("button", { name: "כיווץ הניווט" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("בבדיקה");
   });
 
   it("test_notifications_are_an_explicit_unconfigured_affordance", () => {
@@ -581,15 +635,35 @@ describe("application shell", () => {
   });
 
   it("test_layout_applies_theme_and_locale_before_paint", () => {
-    const layout = readFileSync(join(webRoot, "app/layout.tsx"), "utf8");
-    expect(layout).toContain("SHELL_STORAGE_KEYS.theme");
-    expect(layout).toContain("SHELL_STORAGE_KEYS.locale");
-    expect(layout.indexOf("SHELL_STORAGE_KEYS.theme")).toBeLessThan(layout.indexOf("<body"));
-    expect(layout).toContain("suppressHydrationWarning");
-    expect(layout).toContain("prefers-color-scheme: dark");
-    expect(layout).toContain('theme!=="light"');
-    expect(layout).toContain('theme!=="dark"');
-    expect(layout).toContain('theme!=="system"');
+    const bootstrap = readFileSync(join(webRoot, "lib/bootstrap.ts"), "utf8");
+    expect(bootstrap).toContain("SHELL_STORAGE_KEYS.theme");
+    expect(bootstrap).toContain("SHELL_STORAGE_KEYS.locale");
+    expect(bootstrap.indexOf("SHELL_STORAGE_KEYS.theme")).toBeLessThan(
+      bootstrap.indexOf("SHELL_STORAGE_KEYS.locale"),
+    );
+    expect(bootstrap).toContain("prefers-color-scheme: dark");
+    expect(bootstrap).toContain('theme!=="light"');
+    expect(bootstrap).toContain('theme!=="dark"');
+    expect(bootstrap).toContain('theme!=="system"');
+    expect(bootstrap).toContain('path==="/ru"');
+    expect(bootstrap).toContain('path==="/he"');
+    expect(bootstrap).toContain('locale==="he"?"rtl":"ltr"');
+
+    const englishLayout = readFileSync(join(webRoot, "app/(en)/layout.tsx"), "utf8");
+    expect(englishLayout).toContain("BOOTSTRAP_SCRIPT");
+    expect(englishLayout).toContain('lang="en"');
+    expect(englishLayout).toContain('dir="ltr"');
+    expect(englishLayout).toContain("suppressHydrationWarning");
+
+    const localizedLayout = readFileSync(
+      join(webRoot, "app/(localized)/[lang]/layout.tsx"),
+      "utf8",
+    );
+    expect(localizedLayout).toContain("generateStaticParams");
+    expect(localizedLayout).toContain('{ lang: "ru" }');
+    expect(localizedLayout).toContain('{ lang: "he" }');
+    expect(localizedLayout).toContain("direction(lang)");
+    expect(localizedLayout).toContain("lang={lang}");
   });
 });
 

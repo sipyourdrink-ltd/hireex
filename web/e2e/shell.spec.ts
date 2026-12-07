@@ -154,16 +154,22 @@ test("desktop 1400: rail persistence, role, health, theme, locale and screenshot
   });
 
   await page.getByLabel("Language").selectOption("he");
+  await expect(page).toHaveURL(/\/he$/);
   await expect(page.locator("html")).toHaveAttribute("lang", "he");
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
   const railIconTransform = await page
-    .getByRole("button", { name: /Collapse navigation|Expand navigation/ })
+    .getByRole("button", { name: /כיווץ הניווט|הרחבת הניווט/ })
     .locator("svg")
     .evaluate((element) => getComputedStyle(element).transform);
   expect(railIconTransform).toContain("-1");
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("lang", "he");
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await expect(page.getByRole("navigation", { name: "ניווט ראשי" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "היום" })).toHaveAttribute(
+    "href",
+    "/he",
+  );
   await screenshot(page, "shell-desktop-1400-rtl.png");
 
   expect(await axeViolations(page)).toEqual([]);
@@ -231,12 +237,15 @@ test("mobile 375: drawer focus trap, restore, scroll lock, backdrop and RTL dock
   await expect(dialog).toBeHidden();
 
   await page.getByLabel("Language").selectOption("he");
+  await expect(page).toHaveURL(/\/he$/);
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
-  await trigger.click();
-  await expect(dialog).toBeVisible();
+  const hebrewTrigger = page.getByRole("button", { name: "פתיחת הניווט" });
+  await hebrewTrigger.click();
+  const hebrewDialog = page.getByRole("dialog", { name: "ניווט" });
+  await expect(hebrewDialog).toBeVisible();
   await expect
     .poll(async () => {
-      const current = await dialog.boundingBox();
+      const current = await hebrewDialog.boundingBox();
       return Math.round((current?.x ?? 0) + (current?.width ?? 0));
     })
     .toBe(375);

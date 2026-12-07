@@ -34,6 +34,15 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import {
+  direction as directionFor,
+  localeCookie,
+  localeFromPath,
+  localePath,
+  t,
+  type Locale,
+  type MessageKey,
+} from "@/i18n";
 import { API_BASE } from "@/lib/api-base";
 import { SHELL_STORAGE_KEYS } from "@/lib/shell-storage";
 import {
@@ -45,11 +54,12 @@ import {
   type ShellUser,
 } from "@/components/navigation";
 
+export type { Locale } from "@/i18n";
+
 export const THEME_STORAGE_KEY = SHELL_STORAGE_KEYS.theme;
 export const RAIL_STORAGE_KEY = SHELL_STORAGE_KEYS.rail;
 export const LOCALE_STORAGE_KEY = SHELL_STORAGE_KEYS.locale;
 
-export type Locale = "en" | "ru" | "he";
 export type Theme = "light" | "dark" | "system";
 export type AccountStatus = "loading" | "ready" | "unavailable";
 
@@ -62,10 +72,10 @@ export type AppShellProps = {
   children: ReactNode;
 };
 
-const LOCALES: readonly { id: Locale; label: string }[] = [
-  { id: "en", label: "English" },
-  { id: "ru", label: "Русский" },
-  { id: "he", label: "עברית" },
+const LOCALES: readonly { id: Locale; labelKey: MessageKey }[] = [
+  { id: "en", labelKey: "locale.en" },
+  { id: "ru", labelKey: "locale.ru" },
+  { id: "he", labelKey: "locale.he" },
 ];
 
 const HEALTH_POLL_MS = 10_000;
@@ -73,16 +83,12 @@ const FETCH_TIMEOUT_MS = 8_000;
 
 type HealthState = "checking" | "ready" | "not-ready" | "offline";
 
-const HEALTH_COPY: Record<HealthState, { label: string; detail: string }> = {
-  checking: { label: "Checking", detail: "Waiting for the first readiness response" },
-  ready: { label: "Ready", detail: "The API answered that it is ready" },
-  "not-ready": { label: "Not ready", detail: "The API is reachable but reports it is not ready" },
-  offline: { label: "Offline", detail: "The API did not answer" },
+const HEALTH_COPY: Record<HealthState, { labelKey: MessageKey; detailKey: MessageKey }> = {
+  checking: { labelKey: "health.checking", detailKey: "health.checkingDetail" },
+  ready: { labelKey: "health.ready", detailKey: "health.readyDetail" },
+  "not-ready": { labelKey: "health.notReady", detailKey: "health.notReadyDetail" },
+  offline: { labelKey: "health.offline", detailKey: "health.offlineDetail" },
 };
-
-function directionFor(locale: Locale): "ltr" | "rtl" {
-  return locale === "he" ? "rtl" : "ltr";
-}
 
 function applyTheme(theme: Theme): void {
   if (typeof document === "undefined") {
@@ -169,7 +175,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
-function HealthIndicator() {
+function HealthIndicator({ locale }: { locale: Locale }) {
   const [state, setState] = useState<HealthState>("checking");
 
   useEffect(() => {
@@ -262,6 +268,8 @@ function HealthIndicator() {
   }, []);
 
   const copy = HEALTH_COPY[state];
+  const label = t(locale, copy.labelKey);
+  const detail = t(locale, copy.detailKey);
   const StatusIcon =
     state === "ready"
       ? CircleCheck
@@ -279,81 +287,102 @@ function HealthIndicator() {
       aria-live="polite"
       aria-atomic="true"
       aria-busy={state === "checking" ? "true" : undefined}
-      title={copy.detail}
+      title={detail}
     >
       <StatusIcon className={`size-4 shell-health-icon shell-health-icon--${state}`} aria-hidden />
-      <span className="shell-health-label">{copy.label}</span>
-      <span className="sr-only"> — {copy.detail}</span>
+      <span className="shell-health-label">{label}</span>
+      <span className="sr-only"> — {detail}</span>
     </div>
   );
 }
 
-function ThemeControl({ theme, onChoose }: { theme: Theme; onChoose: (theme: Theme) => void }) {
-  const options: { id: Theme; label: string; icon: typeof Sun }[] = [
-    { id: "light", label: "Light", icon: Sun },
-    { id: "dark", label: "Dark", icon: Moon },
-    { id: "system", label: "System", icon: Monitor },
+function ThemeControl({
+  locale,
+  theme,
+  onChoose,
+}: {
+  locale: Locale;
+  theme: Theme;
+  onChoose: (theme: Theme) => void;
+}) {
+  const options: {
+    id: Theme;
+    labelKey: MessageKey;
+    titleKey: MessageKey;
+    icon: typeof Sun;
+  }[] = [
+    { id: "light", labelKey: "theme.light", titleKey: "theme.lightTitle", icon: Sun },
+    { id: "dark", labelKey: "theme.dark", titleKey: "theme.darkTitle", icon: Moon },
+    { id: "system", labelKey: "theme.system", titleKey: "theme.systemTitle", icon: Monitor },
   ];
 
   return (
-    <div className="shell-theme" role="group" aria-label="Theme">
-      {options.map(({ id, label, icon: Icon }) => (
-        <button
-          key={id}
-          type="button"
-          className="control shell-theme-option"
-          aria-label={label}
-          aria-pressed={theme === id}
-          title={`${label} theme`}
-          onClick={() => onChoose(id)}
-        >
-          <Icon className="size-4" aria-hidden />
-          <span className="shell-theme-label">{label}</span>
-        </button>
-      ))}
+    <div className="shell-theme" role="group" aria-label={t(locale, "theme.group")}>
+      {options.map(({ id, labelKey, titleKey, icon: Icon }) => {
+        const label = t(locale, labelKey);
+        return (
+          <button
+            key={id}
+            type="button"
+            className="control shell-theme-option"
+            aria-label={label}
+            aria-pressed={theme === id}
+            title={t(locale, titleKey)}
+            onClick={() => onChoose(id)}
+          >
+            <Icon className="size-4" aria-hidden />
+            <span className="shell-theme-label">{label}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }
 
 function Navigation({
+  locale,
   items,
   pathname,
   onNavigate,
 }: {
+  locale: Locale;
   items: NavigationItem[];
   pathname: string;
   onNavigate: (href: string) => void;
 }) {
   return (
-    <nav aria-label="Primary" className="shell-nav">
+    <nav aria-label={t(locale, "nav.primary")} className="shell-nav">
       <ul className="shell-nav-list">
         {items.map((item) => {
           const Icon = item.icon;
+          const label = t(locale, item.labelKey);
           if (!item.available) {
+            const reason = t(locale, item.reasonKey ?? "nav.unavailable");
             return (
               <li key={item.id} className="shell-nav-item">
                 <span
                   className="shell-nav-link shell-nav-link--disabled"
                   aria-disabled="true"
-                  title={item.unavailableReason}
+                  title={reason}
                 >
                   <Icon className="shell-nav-icon" aria-hidden />
                   <span className="shell-nav-text">
-                    <span className="shell-nav-label">{item.label}</span>
-                    <span className="shell-nav-reason">{item.unavailableReason}</span>
+                    <span className="shell-nav-label">{label}</span>
+                    <span className="shell-nav-reason">{reason}</span>
                   </span>
                 </span>
               </li>
             );
           }
+          const href = localePath(locale, item.href);
           const active = isActivePath(item, pathname);
           return (
             <li key={item.id} className="shell-nav-item">
               <Link
                 className="shell-nav-link"
-                href={item.href}
+                href={href}
                 aria-current={active ? "page" : undefined}
-                title={item.label}
+                title={label}
                 onClick={(event) => {
                   if (
                     event.defaultPrevented ||
@@ -366,12 +395,12 @@ function Navigation({
                     return;
                   }
                   event.preventDefault();
-                  onNavigate(item.href);
+                  onNavigate(href);
                 }}
               >
                 <Icon className="shell-nav-icon" aria-hidden />
                 <span className="shell-nav-text">
-                  <span className="shell-nav-label">{item.label}</span>
+                  <span className="shell-nav-label">{label}</span>
                 </span>
               </Link>
             </li>
@@ -382,27 +411,34 @@ function Navigation({
   );
 }
 
-function ShortcutHelp({ shortcuts }: { shortcuts: { chord: string; label: string }[] }) {
+function ShortcutHelp({
+  locale,
+  shortcuts,
+}: {
+  locale: Locale;
+  shortcuts: { chord: string; labelKey: MessageKey }[];
+}) {
+  const then = t(locale, "shortcuts.then");
   return (
-    <ul className="shell-shortcuts" aria-label="Keyboard shortcuts">
+    <ul className="shell-shortcuts" aria-label={t(locale, "shortcuts.list")}>
       {shortcuts.map((shortcut) => {
         const tokens = shortcutTokens(shortcut.chord);
         return (
           <li key={shortcut.chord}>
             {tokens.length > 1 ? (
               <>
-                <kbd>{tokens[0].toUpperCase()}</kbd> then <kbd>{tokens[1].toUpperCase()}</kbd>
+                <kbd>{tokens[0].toUpperCase()}</kbd> {then} <kbd>{tokens[1].toUpperCase()}</kbd>
               </>
             ) : (
               <kbd>{tokens[0]?.toUpperCase() ?? ""}</kbd>
             )}
-            <span>{shortcut.label}</span>
+            <span>{t(locale, shortcut.labelKey)}</span>
           </li>
         );
       })}
       <li>
         <kbd>Ctrl/Cmd</kbd> + <kbd>B</kbd>
-        <span>Toggle navigation</span>
+        <span>{t(locale, "shortcuts.toggleNavigation")}</span>
       </li>
     </ul>
   );
@@ -438,11 +474,13 @@ export function AppShell({
     () => readStored(LOCALE_STORAGE_KEY, ["en", "ru", "he"] as const) ?? localeProp,
     [localeProp],
   );
-  const locale = useSyncExternalStore(
+  const preferredLocale = useSyncExternalStore(
     localeStore.subscribe,
     readLocale,
     useCallback(() => localeProp, [localeProp]),
   );
+  const pathLocale = localeFromPath(activePath);
+  const locale: Locale = pathLocale === "en" ? preferredLocale : pathLocale;
 
   const items = useMemo(() => navigationFor(user), [user]);
   const shortcuts = useMemo(() => navigationShortcuts(user), [user]);
@@ -489,8 +527,8 @@ export function AppShell({
   }, [theme]);
 
   useEffect(() => {
-    applyLocale(readStored(LOCALE_STORAGE_KEY, ["en", "ru", "he"] as const) ?? localeProp);
-  }, [locale, localeProp]);
+    applyLocale(locale);
+  }, [locale]);
 
   const toggleRail = useCallback(() => {
     railStore.set(collapsed ? "expanded" : "collapsed");
@@ -503,7 +541,16 @@ export function AppShell({
 
   const chooseLocale = (next: Locale) => {
     localeStore.set(next);
+    try {
+      document.cookie = localeCookie(next);
+    } catch {
+      // Cookies can be unavailable; the stored preference still applies.
+    }
     applyLocale(next);
+    const target = localePath(next, activePath);
+    if (target !== activePath) {
+      go(target);
+    }
   };
 
   useEffect(() => {
@@ -532,7 +579,7 @@ export function AppShell({
         const match = shortcuts.find((shortcut) => shortcut.chord === `g ${key}`);
         if (match) {
           event.preventDefault();
-          go(match.href);
+          go(localePath(locale, match.href));
         }
         return;
       }
@@ -554,16 +601,16 @@ export function AppShell({
         clearTimeout(chordTimer);
       }
     };
-  }, [go, shortcuts, toggleRail]);
+  }, [go, locale, shortcuts, toggleRail]);
 
   const accountLabel =
     user?.role === "owner"
-      ? "Owner · Administrator"
+      ? t(locale, "account.owner")
       : user?.role === "member"
-        ? "Member"
+        ? t(locale, "account.member")
         : accountStatus === "loading"
-          ? "Role loading"
-          : "Role unavailable";
+          ? t(locale, "account.loading")
+          : t(locale, "account.unavailable");
 
   const drawerNavigation = (href: string) => {
     setDrawerOpen(false);
@@ -573,7 +620,7 @@ export function AppShell({
   return (
     <div className="shell-root">
       <a className="shell-skip-link" href="#main-content">
-        Skip to content
+        {t(locale, "shell.skip")}
       </a>
       <header className="shell-header">
         <div className="shell-header-inner">
@@ -583,9 +630,9 @@ export function AppShell({
                 <button
                   type="button"
                   className="control shell-icon-button shell-mobile-only"
-                  aria-label="Open navigation"
+                  aria-label={t(locale, "shell.openNavigation")}
                   aria-haspopup="dialog"
-                  title="Open navigation"
+                  title={t(locale, "shell.openNavigation")}
                 >
                   <Menu className="size-4" aria-hidden />
                 </button>
@@ -606,34 +653,39 @@ export function AppShell({
                 }}
               >
                 <div className="shell-drawer-header">
-                  <DialogTitle>Navigation</DialogTitle>
+                  <DialogTitle>{t(locale, "nav.drawerTitle")}</DialogTitle>
                   <DialogDescription className="sr-only">
-                    Primary navigation. Press Escape to close and return to the menu button.
+                    {t(locale, "nav.drawerDescription")}
                   </DialogDescription>
                   <DialogClose asChild>
                     <button
                       type="button"
                       className="control shell-icon-button"
-                      aria-label="Close navigation"
-                      title="Close navigation"
+                      aria-label={t(locale, "shell.closeNavigation")}
+                      title={t(locale, "shell.closeNavigation")}
                     >
                       <X className="size-4" aria-hidden />
                     </button>
                   </DialogClose>
                 </div>
-                <Navigation items={items} pathname={activePath} onNavigate={drawerNavigation} />
-                <p className="shell-drawer-note">Unavailable items explain why they cannot open.</p>
+                <Navigation
+                  locale={locale}
+                  items={items}
+                  pathname={activePath}
+                  onNavigate={drawerNavigation}
+                />
+                <p className="shell-drawer-note">{t(locale, "nav.drawerNote")}</p>
               </DialogContent>
             </Dialog>
-            <Link className="shell-brand" href="/">
-              <span className="shell-brand-name">Hireex</span>
+            <Link className="shell-brand" href={localePath(locale, "/")}>
+              <span className="shell-brand-name">{t(locale, "app.name")}</span>
             </Link>
           </div>
           <div className="shell-header-actions">
-            <HealthIndicator />
-            <ThemeControl theme={theme} onChoose={chooseTheme} />
+            <HealthIndicator locale={locale} />
+            <ThemeControl locale={locale} theme={theme} onChoose={chooseTheme} />
             <label className="shell-language">
-              <span className="sr-only">Language</span>
+              <span className="sr-only">{t(locale, "shell.language")}</span>
               <select
                 className="control shell-language-select"
                 value={locale}
@@ -641,20 +693,20 @@ export function AppShell({
               >
                 {LOCALES.map((option) => (
                   <option key={option.id} value={option.id}>
-                    {option.label}
+                    {t(locale, option.labelKey)}
                   </option>
                 ))}
               </select>
             </label>
             <span id="notifications-unavailable" className="sr-only">
-              Email notifications are not configured yet and arrive in a later task.
+              {t(locale, "shell.notificationsDetail")}
             </span>
             <button
               type="button"
               className="control shell-icon-button"
-              aria-label="Notifications unavailable"
+              aria-label={t(locale, "shell.notifications")}
               aria-describedby="notifications-unavailable"
-              title="Notifications are not configured yet; email notifications arrive in a later task."
+              title={t(locale, "shell.notificationsTitle")}
               disabled
             >
               <Bell className="size-4" aria-hidden />
@@ -663,7 +715,7 @@ export function AppShell({
               className="shell-account"
               data-testid="account-role"
               data-role={user?.role ?? "unknown"}
-              title={`Account: ${accountLabel}`}
+              title={t(locale, "account.title", { label: accountLabel })}
             >
               <span className="shell-account-name">{accountLabel}</span>
             </div>
@@ -678,10 +730,16 @@ export function AppShell({
               ref={railToggleRef}
               type="button"
               className="control shell-icon-button"
-              aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
+              aria-label={t(
+                locale,
+                collapsed ? "shell.expandNavigation" : "shell.collapseNavigation",
+              )}
               aria-expanded={!collapsed}
               aria-controls="primary-rail-navigation"
-              title={collapsed ? "Expand navigation" : "Collapse navigation"}
+              title={t(
+                locale,
+                collapsed ? "shell.expandNavigation" : "shell.collapseNavigation",
+              )}
               onClick={toggleRail}
             >
               {collapsed ? (
@@ -692,10 +750,10 @@ export function AppShell({
             </button>
           </div>
           <div id="primary-rail-navigation" className="shell-rail-content">
-            <Navigation items={items} pathname={activePath} onNavigate={go} />
+            <Navigation locale={locale} items={items} pathname={activePath} onNavigate={go} />
           </div>
           <div className="shell-rail-footer">
-            <ShortcutHelp shortcuts={shortcuts} />
+            <ShortcutHelp locale={locale} shortcuts={shortcuts} />
           </div>
         </aside>
 

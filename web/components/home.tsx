@@ -8,6 +8,7 @@ import {
   type Role,
   type ShellUser,
 } from "@/components/navigation";
+import { t, type Locale } from "@/i18n";
 import { API_BASE } from "@/lib/api-base";
 
 type AccountState = {
@@ -18,7 +19,7 @@ type AccountState = {
 const INITIAL_ACCOUNT: AccountState = { user: null, status: "loading" };
 const ACCOUNT_TIMEOUT_MS = 8_000;
 
-export default function Home() {
+export default function Home({ locale }: { locale: Locale }) {
   const [account, setAccount] = useState<AccountState>(INITIAL_ACCOUNT);
 
   useEffect(() => {
@@ -57,62 +58,62 @@ export default function Home() {
   const items = useMemo(() => navigationFor(account.user), [account.user]);
   const available = items.filter((item) => item.available);
   const pending = items.filter((item) => !item.available);
-  const roleLabel =
+  const accountMessage =
     account.user?.role === "owner"
-      ? "Owner · Administrator"
+      ? t(locale, "account.owner")
       : account.user?.role === "member"
-        ? "Member"
+        ? t(locale, "account.member")
         : account.status === "loading"
-          ? "Loading the local account"
-          : "Account role unavailable";
+          ? t(locale, "home.accountLoading")
+          : t(locale, "home.accountUnavailable");
 
   return (
     <AppShell
-      locale="en"
+      locale={locale}
       user={account.user}
       accountStatus={account.status}
-      currentPath="/"
+      currentPath={locale === "en" ? "/" : `/${locale}`}
     >
       <section className="shell-page" aria-labelledby="today-heading">
         <div>
-          <h1 id="today-heading">Today</h1>
-          <p className="shell-lede">
-            This build contains the application shell. The navigation shows every canonical
-            destination, and the ones that do not render a screen yet are disabled with the
-            reason instead of pretending to work.
-          </p>
+          <h1 id="today-heading">{t(locale, "home.title")}</h1>
+          <p className="shell-lede">{t(locale, "home.lede")}</p>
         </div>
 
         <div className="shell-panel">
-          <h2>Shell status</h2>
+          <h2>{t(locale, "home.statusHeading")}</h2>
           <dl className="shell-facts">
             <div>
-              <dt>Local account</dt>
-              <dd>{roleLabel}</dd>
+              <dt>{t(locale, "home.localAccount")}</dt>
+              <dd>{accountMessage}</dd>
             </div>
             <div>
-              <dt>Available destinations</dt>
+              <dt>{t(locale, "home.availableDestinations")}</dt>
               <dd>
-                {available.length} of {items.length}
+                {t(locale, "home.destinationsRatio", {
+                  available: available.length,
+                  total: items.length,
+                })}
               </dd>
             </div>
             <div>
-              <dt>Readiness</dt>
-              <dd>Shown in the header from the API readiness endpoint</dd>
+              <dt>{t(locale, "home.readiness")}</dt>
+              <dd>{t(locale, "home.readinessValue")}</dd>
             </div>
           </dl>
         </div>
 
         <div className="shell-panel">
-          <h2>Not built yet</h2>
-          <p className="shell-lede">
-            These destinations stay visible so the shape of the product is clear, but
-            selecting them does nothing and says why.
+          <h2>{t(locale, "home.pendingHeading")}</h2>
+          <p className="shell-lede">{t(locale, "home.pendingLede")}</p>
+          <p className="shell-pending-summary">
+            {t(locale, "home.pendingCount", { count: pending.length })}
           </p>
           <ul className="shell-pending">
             {pending.map((item) => (
               <li key={item.id}>
-                <strong>{item.label}</strong> — {item.unavailableReason}
+                <strong>{t(locale, item.labelKey)}</strong> —{" "}
+                {t(locale, item.reasonKey ?? "nav.unavailable")}
               </li>
             ))}
           </ul>

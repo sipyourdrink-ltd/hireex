@@ -13,7 +13,7 @@ vi.mock("next/link", () => ({
   ),
 }));
 
-import Home from "@/app/page";
+import Home from "@/components/home";
 
 function accountResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -48,7 +48,7 @@ afterEach(() => {
 describe("home account boundary", () => {
   it("test_account_loading_state_is_explicit_and_admin_is_hidden", () => {
     installAccountFetch(() => new Promise<Response>(() => undefined));
-    render(<Home />);
+    render(<Home locale="en" />);
 
     expect(screen.getByTestId("account-role")).toHaveTextContent("Role loading");
     expect(screen.getByText("Loading the local account")).toBeInTheDocument();
@@ -58,7 +58,7 @@ describe("home account boundary", () => {
 
   it("test_owner_account_presents_administrator_and_seven_destinations", async () => {
     installAccountFetch(async () => accountResponse({ role: "owner" }));
-    render(<Home />);
+    render(<Home locale="en" />);
 
     await waitFor(() =>
       expect(screen.getByTestId("account-role")).toHaveTextContent("Owner · Administrator"),
@@ -69,7 +69,7 @@ describe("home account boundary", () => {
 
   it("test_member_account_cannot_see_administration", async () => {
     installAccountFetch(async () => accountResponse({ role: "member" }));
-    render(<Home />);
+    render(<Home locale="en" />);
 
     await waitFor(() => expect(screen.getByTestId("account-role")).toHaveTextContent("Member"));
     expect(screen.getByText("1 of 6")).toBeInTheDocument();
@@ -78,7 +78,7 @@ describe("home account boundary", () => {
 
   it("test_http_500_maps_to_an_unavailable_role", async () => {
     installAccountFetch(async () => accountResponse({ detail: "boom" }, 500));
-    render(<Home />);
+    render(<Home locale="en" />);
 
     await waitFor(() =>
       expect(screen.getByTestId("account-role")).toHaveTextContent("Role unavailable"),
@@ -90,7 +90,7 @@ describe("home account boundary", () => {
 
   it("test_missing_role_maps_to_unavailable", async () => {
     installAccountFetch(async () => accountResponse({ id: "user-1" }));
-    render(<Home />);
+    render(<Home locale="en" />);
 
     await waitFor(() =>
       expect(screen.getByTestId("account-role")).toHaveTextContent("Role unavailable"),
@@ -100,7 +100,7 @@ describe("home account boundary", () => {
 
   it("test_unknown_role_maps_to_unavailable", async () => {
     installAccountFetch(async () => accountResponse({ role: "superuser" }));
-    render(<Home />);
+    render(<Home locale="en" />);
 
     await waitFor(() =>
       expect(screen.getByTestId("account-role")).toHaveTextContent("Role unavailable"),
@@ -113,11 +113,40 @@ describe("home account boundary", () => {
     installAccountFetch(async () => {
       throw new DOMException("timed out", "TimeoutError");
     });
-    render(<Home />);
+    render(<Home locale="en" />);
 
     await waitFor(() =>
       expect(screen.getByTestId("account-role")).toHaveTextContent("Role unavailable"),
     );
     expect(screen.getByText("Account role unavailable")).toBeInTheDocument();
+  });
+});
+
+describe("localized home", () => {
+  it("test_russian_home_content_is_present_before_account_data", () => {
+    installAccountFetch(() => new Promise<Response>(() => undefined));
+    render(<Home locale="ru" />);
+
+    expect(screen.getByRole("heading", { level: 1, name: "Сегодня" })).toBeInTheDocument();
+    expect(screen.getByText("1 из 6")).toBeInTheDocument();
+    expect(screen.getByText("5 разделов пока не готовы")).toBeInTheDocument();
+    expect(screen.getByText("Загружается локальная учётная запись")).toBeInTheDocument();
+    expect(
+      screen.getByRole("navigation", { name: "Основная навигация" }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("Недоступно в этой сборке").length).toBeGreaterThan(0);
+    expect(document.documentElement.dir).toBe("ltr");
+  });
+
+  it("test_hebrew_home_uses_rtl_and_hebrew_counts", () => {
+    installAccountFetch(() => new Promise<Response>(() => undefined));
+    render(<Home locale="he" />);
+
+    expect(screen.getByRole("heading", { level: 1, name: "היום" })).toBeInTheDocument();
+    expect(screen.getByText("1 מתוך 6")).toBeInTheDocument();
+    expect(screen.getByText("5 יעדים עדיין לא מוכנים")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "ניווט ראשי" })).toBeInTheDocument();
+    expect(document.documentElement.dir).toBe("rtl");
+    expect(document.documentElement.lang).toBe("he");
   });
 });

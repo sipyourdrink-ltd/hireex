@@ -19,18 +19,30 @@ const TYPES = {
 
 function resolveFile(pathname) {
   const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
-  const target = new URL(relative, root);
-  if (!target.pathname.startsWith(root.pathname)) {
-    return null;
+  const candidates = [new URL(relative, root)];
+  if (!relative.includes(".")) {
+    candidates.push(new URL(`${relative}.html`, root));
   }
-  if (!existsSync(target)) {
-    return null;
+  for (const target of candidates) {
+    if (!target.pathname.startsWith(root.pathname)) {
+      continue;
+    }
+    if (!existsSync(target)) {
+      continue;
+    }
+    if (statSync(target).isDirectory()) {
+      const index = new URL(
+        "index.html",
+        target.href.endsWith("/") ? target : new URL(`${target.href}/`),
+      );
+      if (existsSync(index)) {
+        return index;
+      }
+      continue;
+    }
+    return target;
   }
-  if (statSync(target).isDirectory()) {
-    const index = new URL("index.html", target.href.endsWith("/") ? target : new URL(`${target.href}/`));
-    return existsSync(index) ? index : null;
-  }
-  return target;
+  return null;
 }
 
 const server = createServer((request, response) => {

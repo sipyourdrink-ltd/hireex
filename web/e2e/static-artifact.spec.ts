@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, test } from "@playwright/test";
@@ -12,5 +12,26 @@ test.describe("static export artifact", () => {
     expect(html).toContain("Skip to content");
     expect(html).toContain("hireex.theme");
     expect(html).toContain("Not available in this build");
+    expect(html).toContain('<html lang="en" dir="ltr">');
+  });
+
+  test("Russian and Hebrew editions are exported as first-class files", () => {
+    const ru = readFileSync(join(process.cwd(), "out", "ru.html"), "utf8");
+    expect(ru).toContain('<html lang="ru" dir="ltr">');
+    expect(ru).toContain('aria-label="Основная навигация"');
+    expect(ru).toContain("Перейти к содержимому");
+    expect(ru).toContain("Недоступно в этой сборке");
+    expect(ru).not.toContain("Skip to content");
+    expect(ru).not.toContain("Not available in this build");
+
+    const he = readFileSync(join(process.cwd(), "out", "he.html"), "utf8");
+    expect(he).toContain('<html lang="he" dir="rtl">');
+    expect(he).toContain('aria-label="ניווט ראשי"');
+    expect(he).toContain("דלג לתוכן");
+    expect(he).toContain("לא זמין בגרסה הזו");
+    expect(he).not.toContain("Skip to content");
+
+    expect(existsSync(join(process.cwd(), "out", "en.html"))).toBe(false);
+    expect(existsSync(join(process.cwd(), "out", "fr.html"))).toBe(false);
   });
 });
