@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import httpx
@@ -42,7 +43,7 @@ def _lite_app(database_url: str) -> object:
     return create_app(Settings(database_url=database_url), require_web=False)
 
 
-def _authenticated_app(database_url: str) -> object:
+def _authenticated_app(database_url: str, data_dir: Path) -> object:
     return create_app(
         Settings(
             database_url=database_url,
@@ -50,6 +51,7 @@ def _authenticated_app(database_url: str) -> object:
             allow_remote=True,
             allowed_hosts=("hireex.ai",),
             jwt_secret=AUTH_SECRET,
+            data_dir=data_dir,
         ),
         require_web=False,
     )
@@ -166,9 +168,9 @@ async def test_admin_guard_is_injectable(identity_database: str) -> None:
 
 
 async def test_authenticated_mode_rejects_missing_and_invalid_credentials(
-    identity_database: str,
+    identity_database: str, tmp_path: Path
 ) -> None:
-    app = _authenticated_app(identity_database)
+    app = _authenticated_app(identity_database, tmp_path / "data")
     transport = httpx.ASGITransport(app=app)
     port = make_url(identity_database).port
     assert port is not None

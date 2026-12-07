@@ -16,9 +16,9 @@ refused. No secret, connection string, API key, or CV text lives in this model.
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import json
+import logging
 import os
 import tempfile
 from collections.abc import Sequence
@@ -45,6 +45,8 @@ MIN_DEDUP_THRESHOLD = 0.97
 MAX_NAME_LENGTH = 200
 MAX_NAMES = 200
 MIRROR_FILE_NAME = "settings.json"
+
+logger = logging.getLogger("hireex.settings")
 
 Threshold = Annotated[
     float,
@@ -291,8 +293,15 @@ def _atomic_write_bytes(data_dir: Path, user_id: object, payload: bytes) -> None
         raise UnsafeSettingsPath("settings mirror must not be a symlink")
     descriptor, temporary = tempfile.mkstemp(dir=directory, prefix=".settings-", suffix=".tmp")
     try:
-        os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "wb") as handle:
+        handle = os.fdopen(descriptor, "wb")
+    except BaseException:
+        os.close(descriptor)
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(temporary)
+        raise
+    try:
+        with handle:
+            os.fchmod(handle.fileno(), 0o600)
             handle.write(payload)
             handle.flush()
             os.fsync(handle.fileno())
@@ -330,24 +339,17 @@ class SettingsStore:
 
     async def get(self, user_id: UUID) -> UserSettings:
         identifier = _validate_user_id(user_id)
-        async with session_scope(user_id=identifier) as session:
-            row = await session.get(UserSettingsRow, identifier)
-            if row is None:
-                return UserSettings()
-            return UserSettings.model_validate(row.document)
+        committed = await self._read_committed(identifier)
+        return committed if committed is not None else UserSettings()
 
     async def update(self, user_id: UUID, patch: SettingsPatch) -> UserSettings:
         identifier = _validate_user_id(user_id)
-        previous: bytes | None = None
-        previous_known = False
         try:
             async with session_scope(user_id=identifier) as session:
                 await session.execute(
                     text("SELECT pg_advisory_xact_lock(hashtext(:user_id))"),
                     {"user_id": str(identifier)},
                 )
-                previous = self._read_mirror(identifier)
-                previous_known = True
                 row = await session.get(UserSettingsRow, identifier)
                 current = (
                     UserSettings() if row is None else UserSettings.model_validate(row.document)
@@ -360,32 +362,39 @@ class SettingsStore:
                     set_={"document": document, "updated_at": func.now()},
                 )
                 await session.execute(statement)
-                await asyncio.to_thread(_atomic_write_json, self._data_dir, identifier, document)
+                _atomic_write_json(self._data_dir, identifier, document)
                 return updated
         except BaseException:
-            if previous_known:
-                self._restore_mirror(identifier, previous)
+            await self._restore_from_database(identifier)
             raise
 
-    def _read_mirror(self, user_id: UUID) -> bytes | None:
-        directory = _user_directory(self._data_dir, user_id)
-        target = directory / MIRROR_FILE_NAME
+    async def _read_committed(self, user_id: UUID) -> UserSettings | None:
+        async with session_scope(user_id=user_id) as session:
+            row = await session.get(UserSettingsRow, user_id)
+            if row is None:
+                return None
+            return UserSettings.model_validate(row.document)
+
+    async def _restore_from_database(self, user_id: UUID) -> None:
+        """Make the mirror match the currently committed row after any failure.
+
+        The failed transaction is already rolled back and its advisory lock
+        released, so a previous snapshot could be older than a newer committed
+        update. A fresh read chooses the current winner instead; a missing row
+        removes the mirror entirely.
+        """
+
+        try:
+            committed = await self._read_committed(user_id)
+            if committed is None:
+                self._remove_mirror(user_id)
+            else:
+                _atomic_write_json(self._data_dir, user_id, committed.model_dump(mode="json"))
+        except BaseException:
+            logger.warning("settings mirror restore failed; the database remains authoritative")
+
+    def _remove_mirror(self, user_id: UUID) -> None:
+        target = _user_directory(self._data_dir, user_id) / MIRROR_FILE_NAME
         if target.is_symlink():
             raise UnsafeSettingsPath("settings mirror must not be a symlink")
-        if not target.exists():
-            return None
-        if not target.is_file():
-            raise UnsafeSettingsPath("settings mirror must be a regular file")
-        return target.read_bytes()
-
-    def _restore_mirror(self, user_id: UUID, previous: bytes | None) -> None:
-        try:
-            if previous is None:
-                target = _user_directory(self._data_dir, user_id) / MIRROR_FILE_NAME
-                if target.is_symlink():
-                    raise UnsafeSettingsPath("settings mirror must not be a symlink")
-                target.unlink(missing_ok=True)
-            else:
-                _atomic_write_bytes(self._data_dir, user_id, previous)
-        except (OSError, UnsafeSettingsPath, ValueError):
-            pass
+        target.unlink(missing_ok=True)

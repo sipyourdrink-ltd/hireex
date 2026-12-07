@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -19,8 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
 import app.settings_store as settings_store_module
-from app.config import Settings
-from app.db import session_scope, set_current_user, upgrade_head
+from app.config import Settings, load_settings
+from app.db import Database, session_scope, set_current_user, upgrade_head
 from app.main import create_app
 from app.settings_store import SettingsPatch, SettingsStore, UnsafeSettingsPath, UserSettings
 from app.tables.settings import UserSettingsRow
@@ -45,6 +46,46 @@ SETTINGS_FIELDS = {
     "auto_pipeline",
     "onboarding",
 }
+
+_ORIGINAL_SESSION_SCOPE = settings_store_module.session_scope
+_thread_local = threading.local()
+
+
+def _thread_aware_session_scope(*, user_id: UUID) -> object:
+    database = getattr(_thread_local, "database", None)
+    if database is None:
+        return _ORIGINAL_SESSION_SCOPE(user_id=user_id)
+    return database.session_scope(user_id=user_id)
+
+
+def _update_in_thread(
+    store: SettingsStore,
+    user_id: UUID,
+    patch: SettingsPatch,
+    url: str,
+    results: list[UserSettings],
+    errors: list[BaseException],
+) -> threading.Thread:
+    def target() -> None:
+        database = Database(url)
+        _thread_local.database = database
+
+        async def run() -> None:
+            try:
+                results.append(await store.update(user_id, patch))
+            except BaseException as error:
+                errors.append(error)
+            finally:
+                await database.close()
+
+        try:
+            asyncio.run(run())
+        finally:
+            _thread_local.database = None
+
+    thread = threading.Thread(target=target, daemon=True)
+    thread.start()
+    return thread
 
 
 @pytest.fixture
@@ -252,6 +293,7 @@ async def test_user_settings_rows_are_rls_private(settings_database: str, tmp_pa
                 await connection.execute(
                     text(
                         "SELECT has_table_privilege(:role, 'user_settings', 'SELECT'), "
+                        "has_table_privilege(:role, 'user_settings', 'INSERT'), "
                         "has_table_privilege(:role, 'user_settings', 'UPDATE'), "
                         "has_table_privilege(:role, 'user_settings', 'DELETE')"
                     ),
@@ -262,7 +304,7 @@ async def test_user_settings_rows_are_rls_private(settings_database: str, tmp_pa
         await engine.dispose()
     assert rls == (True, True)
     assert policies == {("user_settings_self", "ALL")}
-    assert privileges == (True, True, True)
+    assert privileges == (True, True, True, True)
 
 
 async def test_mirror_write_failure_rolls_back_database(
@@ -284,7 +326,7 @@ async def test_mirror_write_failure_rolls_back_database(
     assert rows == 0
 
 
-async def test_database_commit_failure_restores_previous_mirror(
+async def test_database_commit_failure_restores_committed_state(
     settings_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     url = settings_database
@@ -295,9 +337,16 @@ async def test_database_commit_failure_restores_previous_mirror(
     mirror = _mirror_path(data_dir, user_id)
     before = mirror.read_bytes()
     real_scope = settings_store_module.session_scope
+    first_call = True
 
     @asynccontextmanager
     async def failing_scope(*, user_id: UUID) -> AsyncIterator[AsyncSession]:
+        nonlocal first_call
+        if not first_call:
+            async with real_scope(user_id=user_id) as session:
+                yield session
+            return
+        first_call = False
         engine = create_async_engine(url, poolclass=NullPool)
         try:
             async with AsyncSession(engine, expire_on_commit=False) as session:
@@ -406,9 +455,7 @@ async def test_api_settings_validation_and_setup_after_restart(
     data_dir = tmp_path / "users"
     settings = Settings(database_url=fresh_boot_database)
 
-    async def exercise(
-        app: object, *, expect_defaults: bool
-    ) -> tuple[dict[str, object], dict[str, object]]:
+    async def exercise_first(app: object) -> tuple[dict[str, object], dict[str, object]]:
         transport = httpx.ASGITransport(app=app)  # type: ignore[arg-type]
         async with app.router.lifespan_context(app):  # type: ignore[attr-defined]
             client = httpx.AsyncClient(transport=transport, base_url="http://localhost")
@@ -417,9 +464,8 @@ async def test_api_settings_validation_and_setup_after_restart(
                 assert first.status_code == 200
                 assert first.headers["cache-control"] == "no-store"
                 assert set(first.json()) == SETTINGS_FIELDS
-                if expect_defaults:
-                    assert first.json()["sources"] == ALL_SOURCES_OFF
-                    assert first.json()["dedup_threshold"] == pytest.approx(0.97)
+                assert first.json()["sources"] == ALL_SOURCES_OFF
+                assert first.json()["dedup_threshold"] == pytest.approx(0.97)
                 assert str(data_dir) not in first.text
 
                 sources = await client.get("/api/sources")
@@ -432,8 +478,7 @@ async def test_api_settings_validation_and_setup_after_restart(
                     "remoteok",
                 ]
                 assert all(row["available"] is True for row in sources.json())
-                if expect_defaults:
-                    assert all(row["enabled"] is False for row in sources.json())
+                assert all(row["enabled"] is False for row in sources.json())
 
                 for invalid in (
                     {"sources": {"monster": True}},
@@ -442,6 +487,7 @@ async def test_api_settings_validation_and_setup_after_restart(
                 ):
                     rejected = await client.put("/api/settings", json=invalid)
                     assert rejected.status_code == 422, invalid
+                    assert rejected.headers["cache-control"] == "no-store", invalid
                     assert isinstance(rejected.json()["detail"], list), invalid
                     assert str(data_dir) not in rejected.text
 
@@ -468,6 +514,7 @@ async def test_api_settings_validation_and_setup_after_restart(
                     "/api/settings", json={"onboarding": {"skipped_steps": ["profile"]}}
                 )
                 assert conflicting.status_code == 422
+                assert conflicting.headers["cache-control"] == "no-store"
                 assert conflicting.json()["detail"][0]["msg"].startswith(
                     "Value error, a step cannot be both"
                 )
@@ -487,14 +534,30 @@ async def test_api_settings_validation_and_setup_after_restart(
                 assert status["steps"][0]["status"] == "complete"
                 return body, status
 
-    first_body, first_status = await exercise(
-        create_app(settings, require_web=False, data_dir=data_dir), expect_defaults=True
+    first_body, first_status = await exercise_first(
+        create_app(settings, require_web=False, data_dir=data_dir)
     )
 
     restarted = create_app(settings, require_web=False, data_dir=data_dir)
-    second_body, second_status = await exercise(restarted, expect_defaults=False)
-    assert second_body == first_body
-    assert second_status == first_status
+    transport = httpx.ASGITransport(app=restarted)
+    async with restarted.router.lifespan_context(restarted):
+        client = httpx.AsyncClient(transport=transport, base_url="http://localhost")
+        async with client:
+            persisted = await client.get("/api/settings")
+            assert persisted.status_code == 200
+            assert persisted.json() == first_body
+            assert str(data_dir) not in persisted.text
+            persisted_sources = await client.get("/api/sources")
+            assert persisted_sources.status_code == 200
+            assert persisted_sources.json()[0]["enabled"] is True
+            persisted_setup = await client.get("/api/setup/status")
+            assert persisted_setup.status_code == 200
+            assert persisted_setup.json() == first_status
+
+            replayed = await client.put("/api/settings", json=first_body)
+            assert replayed.status_code == 200
+            assert replayed.json() == first_body
+            assert (await client.get("/api/settings")).json() == first_body
 
 
 async def test_api_settings_requires_identity_in_authenticated_mode(
@@ -507,6 +570,7 @@ async def test_api_settings_requires_identity_in_authenticated_mode(
             allow_remote=True,
             allowed_hosts=("hireex.ai",),
             jwt_secret="settings-identity-secret-" + "s" * 32,
+            data_dir=tmp_path / "users",
         ),
         require_web=False,
         data_dir=tmp_path / "users",
@@ -520,6 +584,65 @@ async def test_api_settings_requires_identity_in_authenticated_mode(
             assert (
                 await client.put("/api/settings", json={"sources": {"lever": True}})
             ).status_code == 401
+
+
+async def test_restore_failure_logs_without_exposing_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = SettingsStore(tmp_path / "users")
+    user_id = uuid4()
+
+    async def fail(_: SettingsStore, __: UUID) -> UserSettings | None:
+        raise OSError(f"denied {tmp_path} secret-value")
+
+    monkeypatch.setattr(SettingsStore, "_read_committed", fail)
+    with caplog.at_level(logging.WARNING, logger="hireex.settings"):
+        await store._restore_from_database(user_id)
+    assert "settings mirror restore failed" in caplog.text
+    assert str(tmp_path) not in caplog.text
+    assert "secret-value" not in caplog.text
+
+
+def test_settings_data_dir_is_explicit_and_conflict_is_rejected(tmp_path: Path) -> None:
+    secret = "settings-data-dir-secret-" + "s" * 32
+    with pytest.raises(ValueError, match="explicit data_dir"):
+        Settings(
+            local_single_user=False,
+            allow_remote=True,
+            allowed_hosts=("hireex.ai",),
+            jwt_secret=secret,
+        )
+
+    configured = Settings(
+        local_single_user=False,
+        allow_remote=True,
+        allowed_hosts=("hireex.ai",),
+        jwt_secret=secret,
+        data_dir=tmp_path / "configured",
+    )
+    assert configured.data_dir == tmp_path / "configured"
+    assert str(tmp_path) not in repr(configured)
+
+    loaded = load_settings(
+        {
+            "HIREEX_LOCAL_SINGLE_USER": "false",
+            "HIREEX_ALLOW_REMOTE": "true",
+            "HIREEX_ALLOWED_HOSTS": "hireex.ai",
+            "HIREEX_JWT_SECRET": secret,
+            "HIREEX_DATA_DIR": str(tmp_path / "loaded"),
+        }
+    )
+    assert loaded.data_dir == tmp_path / "loaded"
+
+    with pytest.raises(ValueError, match="blank"):
+        load_settings({"HIREEX_DATA_DIR": "   "})
+
+    app = create_app(configured, require_web=False)
+    assert app.state.settings_store.data_dir == tmp_path / "configured"
+    with pytest.raises(ValueError, match="conflicts with Settings.data_dir"):
+        create_app(configured, require_web=False, data_dir=tmp_path / "other")
+    same = create_app(configured, require_web=False, data_dir=tmp_path / "configured")
+    assert same.state.settings_store.data_dir == tmp_path / "configured"
 
 
 async def test_default_data_directory_is_this_repositorys_ignored_data(
@@ -546,6 +669,7 @@ async def test_setup_status_requires_identity_before_defaults(
         allow_remote=True,
         allowed_hosts=("hireex.ai",),
         jwt_secret="settings-setup-secret-" + "s" * 32,
+        data_dir=tmp_path / "users",
     )
     app = create_app(settings, require_web=False, data_dir=tmp_path / "users")
     transport = httpx.ASGITransport(app=app)
@@ -617,15 +741,18 @@ async def test_concurrent_updates_hold_a_per_user_lock_and_merge(
             assert release.wait(timeout=30), "first mirror write was never released"
         real_write(data_dir_arg, user, payload)
 
+    monkeypatch.setattr(settings_store_module, "session_scope", _thread_aware_session_scope)
     monkeypatch.setattr(settings_store_module, "_atomic_write_json", held_write)
 
-    first = asyncio.create_task(
-        store.update(
-            user_id,
-            SettingsPatch.model_validate(
-                {"sources": {"greenhouse": True}, "dedup_threshold": 0.98}
-            ),
-        )
+    results: list[UserSettings] = []
+    errors: list[BaseException] = []
+    first_thread = _update_in_thread(
+        store,
+        user_id,
+        SettingsPatch.model_validate({"sources": {"greenhouse": True}, "dedup_threshold": 0.98}),
+        url,
+        results,
+        errors,
     )
     assert await asyncio.to_thread(at_mirror.wait, 10.0)
     second = asyncio.create_task(
@@ -641,8 +768,14 @@ async def test_concurrent_updates_hold_a_per_user_lock_and_merge(
         lock_waited = False
     finally:
         release.set()
-    await asyncio.wait_for(asyncio.gather(first, second, return_exceptions=True), timeout=30)
+    await asyncio.wait_for(asyncio.to_thread(first_thread.join, 30), timeout=35)
+    first_result = await asyncio.wait_for(second, timeout=30)
     assert lock_waited, "second update never waited for the per-user advisory lock"
+    assert not errors
+    assert len(results) == 1
+    assert results[0].sources.greenhouse is True
+    assert results[0].dedup_threshold == pytest.approx(0.98)
+    assert first_result.sources.lever is True
 
     final = await store.get(user_id)
     assert final.sources.greenhouse is True
@@ -659,7 +792,77 @@ async def test_concurrent_updates_hold_a_per_user_lock_and_merge(
     ) == final.model_dump(mode="json")
 
 
-async def test_waiter_failure_restores_winner_mirror(
+async def test_three_party_restore_keeps_last_committed_mirror(
+    settings_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = settings_database
+    user_id = await _create_user()
+    data_dir = tmp_path / "users"
+    store = SettingsStore(data_dir)
+    winner = await store.update(
+        user_id, SettingsPatch.model_validate({"sources": {"remoteok": True}})
+    )
+    mirror = _mirror_path(data_dir, user_id)
+    assert json.loads(mirror.read_text(encoding="utf-8")) == winner.model_dump(mode="json")
+
+    real_write = settings_store_module._atomic_write_json
+
+    def failing_waiter_write(data_dir_arg: Path, user: object, payload: dict[str, object]) -> None:
+        sources = payload["sources"]
+        assert isinstance(sources, dict)
+        if sources["lever"]:
+            raise OSError("simulated waiter mirror failure")
+        real_write(data_dir_arg, user, payload)
+
+    real_restore = SettingsStore._restore_from_database
+    at_restore = threading.Event()
+    release_restore = threading.Event()
+
+    async def held_restore(self: SettingsStore, restore_user: UUID) -> None:
+        at_restore.set()
+        released = await asyncio.to_thread(release_restore.wait, 30)
+        assert released, "waiter restore was never released"
+        await real_restore(self, restore_user)
+
+    monkeypatch.setattr(settings_store_module, "session_scope", _thread_aware_session_scope)
+    monkeypatch.setattr(settings_store_module, "_atomic_write_json", failing_waiter_write)
+    monkeypatch.setattr(SettingsStore, "_restore_from_database", held_restore)
+
+    results: list[UserSettings] = []
+    errors: list[BaseException] = []
+    waiter_thread = _update_in_thread(
+        store,
+        user_id,
+        SettingsPatch.model_validate({"sources": {"lever": True}}),
+        url,
+        results,
+        errors,
+    )
+    assert await asyncio.to_thread(at_restore.wait, 10.0)
+
+    third = asyncio.create_task(
+        store.update(
+            user_id,
+            SettingsPatch.model_validate({"sources": {"ashby": True}, "dedup_threshold": 0.99}),
+        )
+    )
+    await asyncio.sleep(1.0)
+    release_restore.set()
+    await asyncio.wait_for(asyncio.to_thread(waiter_thread.join, 30), timeout=35)
+    await asyncio.wait_for(third, timeout=30)
+
+    assert len(errors) == 1
+    assert isinstance(errors[0], OSError)
+
+    final = await store.get(user_id)
+    assert final.sources.remoteok is True
+    assert final.sources.ashby is True
+    assert final.sources.lever is False
+    assert final.dedup_threshold == pytest.approx(0.99)
+    assert json.loads(mirror.read_text(encoding="utf-8")) == final.model_dump(mode="json")
+
+
+async def test_commit_failure_after_newer_commit_restores_last_committed_mirror(
     settings_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     url = settings_database
@@ -672,53 +875,46 @@ async def test_waiter_failure_restores_winner_mirror(
     mirror = _mirror_path(data_dir, user_id)
     assert json.loads(mirror.read_text(encoding="utf-8")) == seed.model_dump(mode="json")
 
-    real_write = settings_store_module._atomic_write_json
-    at_mirror = threading.Event()
-    release = threading.Event()
-    calls = {"count": 0}
+    real_scope = settings_store_module.session_scope
+    at_rollback = asyncio.Event()
+    release_failure = asyncio.Event()
+    first_call = True
 
-    def held_then_failing_write(
-        data_dir_arg: Path, user: object, payload: dict[str, object]
-    ) -> None:
-        calls["count"] += 1
-        if calls["count"] == 1:
-            at_mirror.set()
-            assert release.wait(timeout=30), "winner mirror write was never released"
-            real_write(data_dir_arg, user, payload)
+    @asynccontextmanager
+    async def failing_commit_scope(*, user_id: UUID) -> AsyncIterator[AsyncSession]:
+        nonlocal first_call
+        if not first_call:
+            async with real_scope(user_id=user_id) as session:
+                yield session
             return
-        raise OSError("simulated waiter mirror failure")
+        first_call = False
+        engine = create_async_engine(url, poolclass=NullPool)
+        try:
+            async with AsyncSession(engine, expire_on_commit=False) as session:
+                await session.begin()
+                await set_current_user(session, user_id)
+                yield session
+                await session.rollback()
+                at_rollback.set()
+                await release_failure.wait()
+                raise RuntimeError("simulated commit failure")
+        finally:
+            await engine.dispose()
 
-    monkeypatch.setattr(settings_store_module, "_atomic_write_json", held_then_failing_write)
+    monkeypatch.setattr(settings_store_module, "session_scope", failing_commit_scope)
 
-    winner = asyncio.create_task(
-        store.update(
-            user_id,
-            SettingsPatch.model_validate(
-                {"sources": {"greenhouse": True}, "dedup_threshold": 0.98}
-            ),
-        )
+    failed = asyncio.create_task(
+        store.update(user_id, SettingsPatch.model_validate({"sources": {"greenhouse": True}}))
     )
-    assert await asyncio.to_thread(at_mirror.wait, 10.0)
-    waiter = asyncio.create_task(
-        store.update(user_id, SettingsPatch.model_validate({"sources": {"lever": True}}))
-    )
-    lock_waited = True
-    try:
-        await _wait_for_advisory_lock_wait(url)
-    except AssertionError:
-        lock_waited = False
-    finally:
-        release.set()
-    winner_result, waiter_result = await asyncio.wait_for(
-        asyncio.gather(winner, waiter, return_exceptions=True), timeout=30
-    )
-    assert lock_waited
-    assert not isinstance(winner_result, BaseException)
-    assert isinstance(waiter_result, OSError)
+    await asyncio.wait_for(at_rollback.wait(), timeout=10)
+    newest = await store.update(user_id, SettingsPatch.model_validate({"sources": {"ashby": True}}))
+    release_failure.set()
+    with pytest.raises(RuntimeError, match="simulated commit failure"):
+        await asyncio.wait_for(failed, timeout=10)
 
-    final = await store.get(user_id)
-    assert final.sources.greenhouse is True
-    assert final.sources.remoteok is True
-    assert final.sources.lever is False
-    assert final.dedup_threshold == pytest.approx(0.98)
-    assert json.loads(mirror.read_text(encoding="utf-8")) == final.model_dump(mode="json")
+    committed = await store.get(user_id)
+    assert committed == newest
+    assert committed.sources.remoteok is True
+    assert committed.sources.ashby is True
+    assert committed.sources.greenhouse is False
+    assert json.loads(mirror.read_text(encoding="utf-8")) == committed.model_dump(mode="json")

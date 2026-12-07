@@ -43,6 +43,7 @@ def _invalid_settings(error: ValidationError) -> HTTPException:
     return HTTPException(
         status_code=422,
         detail=details,
+        headers={"Cache-Control": "no-store"},
     )
 
 

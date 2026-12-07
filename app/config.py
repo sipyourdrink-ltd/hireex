@@ -6,6 +6,13 @@ source, so tests and deployments control configuration exactly. Every invariant
 lives in :class:`Settings` itself, so direct construction is as safe as
 ``load_settings``. Secret and credential-bearing values stay out of ``repr`` and
 error messages.
+
+Deployment contract: ``HIREEX_DATA_DIR`` names the persistent directory for
+per-user settings mirror files. It is optional for Lite/development, where
+``create_app`` falls back to this repository's ignored ``data/users`` directory
+only when neither configuration nor an explicit argument supplies one. Remote
+authenticated deployments must set an explicit non-empty data directory; shared
+remote storage never uses the repository fallback.
 """
 
 from __future__ import annotations
@@ -14,6 +21,7 @@ import ipaddress
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from urllib.parse import urlsplit
 
 LOOPBACK_HOSTS: tuple[str, ...] = ("localhost", "127.0.0.1", "::1")
@@ -104,6 +112,18 @@ def _normalize_hosts(hosts: object) -> tuple[str, ...]:
     return tuple(normalized)
 
 
+def _normalize_data_dir(value: object) -> Path | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        if not value.strip():
+            raise ValueError("data_dir must not be blank")
+        return Path(value)
+    if isinstance(value, Path):
+        return value
+    raise ValueError("data_dir must be a path")
+
+
 def _validate_secret(secret: object) -> None:
     if secret is None:
         return
@@ -136,6 +156,7 @@ class Settings:
     allowed_hosts: tuple[str, ...] = LOOPBACK_HOSTS
     allow_remote: bool = False
     jwt_secret: str | None = field(default=None, repr=False)
+    data_dir: Path | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         _validate_url("database_url", self.database_url)
@@ -144,7 +165,10 @@ class Settings:
         if self.allow_remote and self.local_single_user:
             raise ValueError("remote access requires authenticated mode")
         _validate_secret(self.jwt_secret)
+        object.__setattr__(self, "data_dir", _normalize_data_dir(self.data_dir))
         self.validate_for_startup()
+        if self.allow_remote and self.data_dir is None:
+            raise ValueError("remote access requires an explicit data_dir")
         if not self.allow_remote:
             for host in self.allowed_hosts:
                 if not _is_loopback(host):
@@ -167,6 +191,9 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     """Build settings from an explicit mapping of environment-style strings."""
 
     hosts = env.get("HIREEX_ALLOWED_HOSTS")
+    raw_data_dir = env.get("HIREEX_DATA_DIR")
+    if raw_data_dir is not None and not raw_data_dir.strip():
+        raise ValueError("data_dir must not be blank")
     return Settings(
         database_url=env.get("HIREEX_DATABASE_URL", DEFAULT_DATABASE_URL),
         redis_url=env.get("HIREEX_REDIS_URL", DEFAULT_REDIS_URL),
@@ -174,4 +201,5 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         allowed_hosts=(_parse_allowed_hosts(hosts) if hosts is not None else LOOPBACK_HOSTS),
         allow_remote=_parse_bool(env, "HIREEX_ALLOW_REMOTE", False),
         jwt_secret=env.get("HIREEX_JWT_SECRET"),
+        data_dir=Path(raw_data_dir) if raw_data_dir is not None else None,
     )

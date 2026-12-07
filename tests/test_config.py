@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from app.config import (
@@ -12,7 +14,7 @@ from app.config import (
 VALID_SECRET = "n" * 40
 
 
-def test_runtime_modes_validate_exposure() -> None:
+def test_runtime_modes_validate_exposure(tmp_path) -> None:
     lite = load_settings({})
     assert lite.local_single_user is True
     assert lite.allow_remote is False
@@ -57,9 +59,11 @@ def test_runtime_modes_validate_exposure() -> None:
             "HIREEX_ALLOW_REMOTE": "true",
             "HIREEX_ALLOWED_HOSTS": "hireex.ai",
             "HIREEX_JWT_SECRET": VALID_SECRET,
+            "HIREEX_DATA_DIR": str(tmp_path / "data"),
         }
     )
     assert authenticated.local_single_user is False
+    assert authenticated.data_dir == tmp_path / "data"
     assert authenticated.allow_remote is True
     assert authenticated.validate_for_startup() is None
 
@@ -97,7 +101,7 @@ def test_jwt_secret_is_validated_without_being_altered() -> None:
         load_settings({"HIREEX_JWT_SECRET": "   "})
 
 
-def test_secrets_do_not_appear_in_repr_or_errors() -> None:
+def test_secrets_do_not_appear_in_repr_or_errors(tmp_path) -> None:
     jwt_secret = "jwt-secret-value-" + "j" * 32
     db_password = "db-password-value-" + "d" * 32
     authenticated = Settings(
@@ -106,10 +110,12 @@ def test_secrets_do_not_appear_in_repr_or_errors() -> None:
         allowed_hosts=("hireex.ai",),
         jwt_secret=jwt_secret,
         database_url=f"postgresql+asyncpg://hireex:{db_password}@db.internal/hireex",
+        data_dir=tmp_path / "data",
     )
     rendered = repr(authenticated)
     assert jwt_secret not in rendered
     assert db_password not in rendered
+    assert str(tmp_path) not in rendered
 
     with pytest.raises(ValueError) as url_error:
         load_settings({"HIREEX_DATABASE_URL": f"postgresql+asyncpg://hireex:{db_password}@/broken"})
@@ -147,11 +153,13 @@ def test_load_settings_parses_overrides_and_rejects_malformed_values() -> None:
             "HIREEX_ALLOW_REMOTE": "true",
             "HIREEX_ALLOWED_HOSTS": "hireex.ai, app.hireex.ai",
             "HIREEX_JWT_SECRET": VALID_SECRET,
+            "HIREEX_DATA_DIR": "/srv/hireex/data",
         }
     )
     assert settings.database_url == "postgresql+asyncpg://hireex@db.internal/hireex"
     assert settings.redis_url == "redis://redis.internal:6379/1"
     assert settings.allowed_hosts == ("hireex.ai", "app.hireex.ai")
+    assert settings.data_dir == Path("/srv/hireex/data")
 
     with pytest.raises(ValueError, match="HIREEX_ALLOW_REMOTE"):
         load_settings({"HIREEX_ALLOW_REMOTE": "sometimes"})

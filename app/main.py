@@ -16,7 +16,9 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import text
 from starlette.responses import Response
@@ -155,9 +157,12 @@ def create_app(
     is absent every authenticated-mode request is ``401``; when supplied it must
     be callable, otherwise construction fails immediately with ``TypeError``.
 
-    ``data_dir`` is the explicit root for per-user settings mirror files. It
-    defaults to this repository's ignored ``data/users`` directory; no other
-    ambient or historical location is ever used.
+    ``data_dir`` is the explicit root for per-user settings mirror files. An
+    explicit argument must agree with ``Settings.data_dir`` when both are set,
+    otherwise construction fails. When neither is set, Lite development falls
+    back to this repository's ignored ``data/users`` directory; remote mode
+    requires an explicit data directory in configuration and never uses that
+    fallback.
     """
 
     if verifier is not None and not callable(verifier):
@@ -169,9 +174,17 @@ def create_app(
     else:
         effective_web_dist = None
 
+    if (
+        data_dir is not None
+        and settings.data_dir is not None
+        and Path(data_dir).resolve() != settings.data_dir.resolve()
+    ):
+        raise ValueError("explicit data_dir conflicts with Settings.data_dir")
+
     readiness = Readiness(static_required=require_web)
+    effective_data_dir = data_dir if data_dir is not None else settings.data_dir
     settings_store = SettingsStore(
-        data_dir if data_dir is not None else default_settings_data_dir()
+        effective_data_dir if effective_data_dir is not None else default_settings_data_dir()
     )
 
     app = FastAPI(
@@ -194,6 +207,15 @@ def create_app(
     app.include_router(setup_router)
     app.include_router(account_router)
     app.include_router(settings_router)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, error: RequestValidationError) -> JSONResponse:
+        headers = {"Cache-Control": "no-store"} if request.url.path == "/api/settings" else None
+        return JSONResponse(
+            {"detail": jsonable_encoder(error.errors())},
+            status_code=422,
+            headers=headers,
+        )
 
     @app.get("/healthz")
     async def liveness() -> JSONResponse:
