@@ -66,6 +66,11 @@ export type Theme = "light" | "dark" | "system";
 export type AccountStatus = "loading" | "ready" | "unavailable";
 
 export type AppShellProps = {
+  /**
+   * Compatibility/display-only prop kept for the published component contract.
+   * It does not drive the active locale: AppShell derives the edition from the
+   * direct path (localeFromPath) and never applies a stored-root override.
+   */
   locale: Locale;
   user: ShellUser | null;
   accountStatus?: AccountStatus;
@@ -179,7 +184,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 function HealthIndicator({ locale }: { locale: Locale }) {
   const [state, setState] = useState<HealthState>("checking");
-  const [checkedAt, setCheckedAt] = useState<{ iso: string; copy: string } | null>(null);
+  const [checkedAt, setCheckedAt] = useState<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -203,14 +208,7 @@ function HealthIndicator({ locale }: { locale: Locale }) {
     };
 
     const markChecked = () => {
-      const stamp = Date.now();
-      setCheckedAt({
-        iso: new Date(stamp).toISOString(),
-        copy: t(locale, "health.checkedAt", {
-          relative: formatRelativeTime(locale, 0, "second"),
-          absolute: formatDate(locale, stamp),
-        }),
-      });
+      setCheckedAt(Date.now());
     };
 
     const check = async () => {
@@ -286,6 +284,14 @@ function HealthIndicator({ locale }: { locale: Locale }) {
   const copy = HEALTH_COPY[state];
   const label = t(locale, copy.labelKey);
   const detail = t(locale, copy.detailKey);
+  // The relative stamp must reflect this render, not a cached completion time.
+  // eslint-disable-next-line react-hooks/purity
+  const now = Date.now();
+  const relativeTime =
+    checkedAt === null
+      ? null
+      : formatRelativeTime(locale, Math.round((checkedAt - now) / 1000), "second");
+  const checkedIso = checkedAt === null ? null : new Date(checkedAt).toISOString();
   const StatusIcon =
     state === "ready"
       ? CircleCheck
@@ -307,9 +313,12 @@ function HealthIndicator({ locale }: { locale: Locale }) {
     >
       <StatusIcon className={`size-4 shell-health-icon shell-health-icon--${state}`} aria-hidden />
       <span className="shell-health-label">{label}</span>
-      {checkedAt ? (
+      {checkedAt !== null && relativeTime !== null && checkedIso !== null ? (
         <span className="shell-health-time">
-          · <time dateTime={checkedAt.iso}>{checkedAt.copy}</time>
+          ·{" "}
+          <time dateTime={checkedIso} title={formatDate(locale, checkedAt)}>
+            {t(locale, "health.checkedAt", { relative: relativeTime })}
+          </time>
         </span>
       ) : null}
       <span className="sr-only"> — {detail}</span>

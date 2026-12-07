@@ -65,8 +65,9 @@
   },
   "home.accountLoading": "Loading the local account",
   "home.accountUnavailable": "Account role unavailable",
-  "health.checkedAt": "Last checked {relative} · {absolute}",
+  "health.checkedAt": "Last checked {relative}",
   "notFound.title": "Page not found",
   "notFound.description": "The page you are looking for does not exist.",
-  "notFound.home": "Back to today"
+  "notFound.home": "Back to today",
+  "notFound.metaTitle": "Hireex — Page not found"
 }

@@ -2,6 +2,7 @@ import enCatalog from "./messages/en.json";
 import heCatalog from "./messages/he.json";
 import ruCatalog from "./messages/ru.json";
 import {
+  LOCALE_RUNTIME_SOURCE,
   localeCore,
   type Direction,
   type Locale,
@@ -10,8 +11,10 @@ import {
 
 export type { Direction, Locale, LocaleResolutionInput };
 
+export { LOCALE_RUNTIME_SOURCE };
 export const LOCALES = localeCore.LOCALES;
 export const isLocale = localeCore.isLocale;
+export const isEditionReadyPath = localeCore.isEditionReadyPath;
 export const stripLocalePrefix = localeCore.stripLocalePrefix;
 export const localeFromPath = localeCore.localeFromPath;
 export const negotiateLocale = localeCore.negotiateLocale;
@@ -39,7 +42,7 @@ export const PROPER_NOUN_KEYS: readonly MessageKey[] = [
   "locale.he",
 ];
 
-export const LOCALE_COOKIE = "hireex.locale";
+export const LOCALE_COOKIE = localeCore.LOCALE_COOKIE;
 const LOCALE_COOKIE_MAX_AGE_SECONDS = 31_536_000;
 
 const catalogs = {

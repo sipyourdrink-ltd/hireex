@@ -1,14 +1,23 @@
 import type { Metadata } from "next";
 
 import GlobalNotFound from "@/components/global-not-found";
+import { THEME_BOOTSTRAP_SCRIPT } from "@/lib/bootstrap";
 
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Hireex — Page not found",
   robots: { index: false, follow: false },
 };
 
 export default function GlobalNotFoundRoute() {
-  return <GlobalNotFound />;
+  return (
+    <html lang="en" dir="ltr" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOTSTRAP_SCRIPT }} />
+      </head>
+      <body>
+        <GlobalNotFound />
+      </body>
+    </html>
+  );
 }

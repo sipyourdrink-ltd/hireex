@@ -3,6 +3,13 @@ import { join } from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import {
+  LOCALE_RUNTIME_SOURCE,
+  localePath,
+  readLocaleCookie,
+  resolveLocale,
+} from "../lib/locale-core";
+
 const SHOT_DIR = join(process.cwd(), "test-results");
 const BASE_URL = process.env.PLAYWRIGHT_BASE_URL ?? "http://127.0.0.1:4173";
 
@@ -238,16 +245,108 @@ test("static server normalizes /ru/ and /he/ while preserving query and hash", a
   expect(heRedirect.headers()["location"]).toBe("/he");
 });
 
-test("not-found pages are localized for all three locales", async ({ page }) => {
+test("not-found pages hydrate localizations without errors over an English first byte", async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  const consoleErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") {
+      consoleErrors.push(message.text());
+    }
+  });
+
   const cases = [
-    { path: "/ru/does-not-exist", heading: "Страница не найдена" },
-    { path: "/he/does-not-exist", heading: "הדף לא נמצא" },
-    { path: "/does-not-exist", heading: "Page not found" },
+    {
+      path: "/ru/does-not-exist",
+      lang: "ru",
+      dir: "ltr",
+      heading: "Страница не найдена",
+      title: "Hireex — Страница не найдена",
+    },
+    {
+      path: "/he/does-not-exist",
+      lang: "he",
+      dir: "rtl",
+      heading: "הדף לא נמצא",
+      title: "Hireex — הדף לא נמצא",
+    },
+    {
+      path: "/does-not-exist",
+      lang: "en",
+      dir: "ltr",
+      heading: "Page not found",
+      title: "Hireex — Page not found",
+    },
   ] as const;
 
   for (const item of cases) {
+    const raw = await page.request.get(item.path);
+    expect(raw.status()).toBe(404);
+    const html = await raw.text();
+    expect(html, "a single static 404.html is honestly English first").toContain(
+      '<html lang="en"',
+    );
+    expect(html).toContain("Page not found");
+    expect(html).toContain("hireex.theme");
+    if (item.lang !== "en") {
+      expect(html).not.toContain(item.heading);
+    }
+
     const response = await page.goto(item.path);
     expect(response?.status()).toBe(404);
+    await expect(page.locator("html")).toHaveAttribute("lang", item.lang);
+    await expect(page.locator("html")).toHaveAttribute("dir", item.dir);
     await expect(page.getByRole("heading", { level: 1, name: item.heading })).toBeVisible();
+    await expect(page).toHaveTitle(item.title);
   }
+
+  expect(pageErrors).toEqual([]);
+  expect(
+    consoleErrors.filter((text) => /418|hydrat|Minified React error/i.test(text)),
+  ).toEqual([]);
+});
+
+test("stored Hebrew does not redirect a future non-edition route", async ({ context, page }) => {
+  await context.addInitScript(() => localStorage.setItem("hireex.locale", "he"));
+  await mockHttpBoundary(page);
+
+  const response = await page.goto("/jobs");
+  expect(response?.status()).toBe(404);
+  await expect(page).toHaveURL(/\/jobs$/);
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(page.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
+});
+
+test("inline bootstrap runtime stays in parity with the typed locale runtime", async ({
+  page,
+}) => {
+  const cases = [
+    { pathname: "/" },
+    { pathname: "/", stored: "he" },
+    { pathname: "/", cookie: "ru" },
+    { pathname: "/", acceptLanguage: "fr;q=1, he;q=0.6" },
+    { pathname: "/ru", stored: "en" },
+    { pathname: "/jobs", stored: "he" },
+    { pathname: "/", stored: "fr", acceptLanguage: "ru;q=0.4, he;q=0.8" },
+    { pathname: "/he/anything" },
+    { pathname: "/", acceptLanguage: "he;q=0" },
+  ];
+
+  const browser = await page.evaluate(
+    ({ source, inputs }) => {
+      const runtime = new Function(`return ${source}`)();
+      return {
+        resolved: inputs.map((input) => runtime.resolveLocale(input)),
+        path: runtime.localePath("ru", "/jobs?tab=1#top"),
+        cookie: runtime.readLocaleCookie("a=1; hireex.locale=he; b=2"),
+      };
+    },
+    { source: LOCALE_RUNTIME_SOURCE, inputs: cases },
+  );
+
+  expect(browser.resolved).toEqual(cases.map((input) => resolveLocale(input)));
+  expect(browser.path).toBe(localePath("ru", "/jobs?tab=1#top"));
+  expect(browser.cookie).toBe(readLocaleCookie("a=1; hireex.locale=he; b=2"));
 });

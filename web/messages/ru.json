@@ -67,8 +67,9 @@
   },
   "home.accountLoading": "Загружается локальная учётная запись",
   "home.accountUnavailable": "Роль учётной записи недоступна",
-  "health.checkedAt": "Последняя проверка: {relative} · {absolute}",
+  "health.checkedAt": "Последняя проверка: {relative}",
   "notFound.title": "Страница не найдена",
   "notFound.description": "Страницы по этому адресу нет.",
-  "notFound.home": "Вернуться на главную"
+  "notFound.home": "Вернуться на главную",
+  "notFound.metaTitle": "Hireex — Страница не найдена"
 }

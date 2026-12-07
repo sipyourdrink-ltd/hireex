@@ -8,6 +8,7 @@ import {
   formatDate,
   formatNumber,
   formatRelativeTime,
+  isEditionReadyPath,
   isLocale,
   localeCookie,
   localeFromPath,
@@ -187,6 +188,11 @@ describe("locale edition routing", () => {
     expect(localeFromPath("/ru/jobs")).toBe("ru");
     expect(localeFromPath("/he/settings?tab=a#top")).toBe("he");
     expect(localeFromPath("/fr")).toBe("en");
+
+    expect(isEditionReadyPath("/")).toBe(true);
+    expect(isEditionReadyPath("/?tab=1#top")).toBe(true);
+    expect(isEditionReadyPath("/jobs")).toBe(false);
+    expect(isEditionReadyPath("/ru")).toBe(false);
 
     expect(localePath("en", "/")).toBe("/");
     expect(localePath("en", "/ru")).toBe("/");

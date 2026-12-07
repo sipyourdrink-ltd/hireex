@@ -381,12 +381,15 @@ describe("application shell", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Ready");
     const timestamp = document.querySelector(".shell-health-time time");
     expect(timestamp).toHaveAttribute("dateTime");
-    expect(screen.getByRole("status")).toHaveTextContent("Last checked now");
-    expect(screen.getByRole("status")).toHaveTextContent(
-      new Intl.DateTimeFormat("en", { day: "numeric", month: "long", year: "numeric" }).format(
-        new Date(),
-      ),
+    expect(timestamp).toHaveAttribute(
+      "title",
+      new Intl.DateTimeFormat("en", {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      }).format(new Date()),
     );
+    expect(screen.getByRole("status")).toHaveTextContent("Last checked now");
   });
 
   it("test_health_timestamp_is_localized_for_hebrew", async () => {

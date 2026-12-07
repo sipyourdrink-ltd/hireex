@@ -42,7 +42,10 @@ test.describe("static export artifact", () => {
     expect(he).toContain('hrefLang="ru"');
 
     const notFound = readFileSync(join(process.cwd(), "out", "404.html"), "utf8");
+    expect(notFound).toContain('<html lang="en"');
     expect(notFound).toContain("Page not found");
+    expect(notFound).toContain("hireex.theme");
+    expect(notFound).not.toContain("Страница не найдена");
 
     expect(existsSync(join(process.cwd(), "out", "en.html"))).toBe(false);
     expect(existsSync(join(process.cwd(), "out", "fr.html"))).toBe(false);

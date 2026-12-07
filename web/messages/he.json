@@ -66,8 +66,9 @@
   },
   "home.accountLoading": "החשבון המקומי נטען",
   "home.accountUnavailable": "תפקיד החשבון אינו זמין",
-  "health.checkedAt": "בדיקה אחרונה: {relative} · {absolute}",
+  "health.checkedAt": "בדיקה אחרונה: {relative}",
   "notFound.title": "הדף לא נמצא",
   "notFound.description": "הדף שחיפשת אינו קיים.",
-  "notFound.home": "חזרה לדף הבית"
+  "notFound.home": "חזרה לדף הבית",
+  "notFound.metaTitle": "Hireex — הדף לא נמצא"
 }
