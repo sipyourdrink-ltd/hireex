@@ -1,0 +1,51 @@
+# Environment and secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+site/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Tool caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pyright/
+
+# Node and frontend
+node_modules/
+.pnpm-store/
+.next/
+out/
+web/out/
+web/.next/
+web/coverage/
+web/test-results/
+web/playwright-report/
+
+# Local runtime and data
+data/
+/data/
+*.sqlite3
+*.db
+*.log
+
+# Agent/workflow state
+.superpowers/
+
+# Editor and OS
+.DS_Store
+.idea/
+.vscode/
