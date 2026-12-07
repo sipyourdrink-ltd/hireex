@@ -24,6 +24,7 @@ from starlette.responses import Response
 from app.config import Settings
 from app.db import close_database, configure_database, configured_database, upgrade_head
 from app.middleware import HostAllowlistMiddleware
+from app.routes.account import router as account_router
 from app.routes.setup import SetupState
 from app.routes.setup import router as setup_router
 
@@ -168,9 +169,13 @@ def create_app(
     app.state.web_dist = effective_web_dist
     app.state.setup = setup_state
     app.state.owns_database = False
+    # Authenticated mode stays closed until the multi-user auth work installs a
+    # real credential verifier here; no bearer string is trusted on its own.
+    app.state.credential_verifier = None
 
     app.add_middleware(HostAllowlistMiddleware, allowed_hosts=settings.allowed_hosts)
     app.include_router(setup_router)
+    app.include_router(account_router)
 
     @app.get("/healthz")
     async def liveness() -> JSONResponse:
