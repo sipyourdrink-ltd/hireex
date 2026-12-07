@@ -652,8 +652,6 @@ async def extract_onboarding(
         draft.extraction_status = "ok"
         draft.recovery = []
         draft.paste_text = None
-        if candidate != previous_extracted:
-            draft.profile_pending_settings = False
     draft_store.save(user.id, draft)
     return _status(settings, draft)
 
@@ -679,8 +677,17 @@ async def commit_onboarding(
             if body.expected_profile_version is not None
             else current_profile.version
         )
+        rebase = False
     else:
-        base_version = loaded.profile_version
+        base_version = (
+            body.expected_profile_version
+            if body.expected_profile_version is not None
+            else loaded.profile_version
+        )
+        rebase = (
+            body.expected_profile_version is not None
+            and body.expected_profile_version != loaded.profile_version
+        )
     draft.profile_version = base_version
 
     candidate: CandidateProfile | None = draft.extracted
@@ -702,10 +709,10 @@ async def commit_onboarding(
                 headers={"Cache-Control": "no-store"},
             ) from error
 
-    same_candidate = (
-        candidate is not None
-        and draft.extracted is not None
-        and candidate == draft.extracted
+    pending_matches = (
+        draft.profile_pending_settings
+        and draft.profile_pending_candidate is not None
+        and draft.profile_pending_candidate == candidate
     )
 
     if body.sources is not None:
@@ -745,8 +752,6 @@ async def commit_onboarding(
         draft.extracted = candidate
         if candidate is not None:
             draft.recovery = []
-        if not (draft.profile_pending_settings and same_candidate):
-            draft.profile_pending_settings = False
         draft_store.save(user.id, draft)
         return _status(settings, draft, profile=candidate)
 
@@ -772,10 +777,9 @@ async def commit_onboarding(
 
     profile_snapshot: ProfileSnapshot | None = None
     if candidate is not None:
-        if draft.profile_pending_settings and same_candidate:
+        if pending_matches and not rebase:
             if current_profile.version != base_version:
                 draft.extracted = candidate
-                draft.profile_pending_settings = False
                 draft_store.save(user.id, draft)
                 raise _profile_conflict(
                     ProfileVersionConflict(base_version, current_profile.version)
@@ -788,13 +792,13 @@ async def commit_onboarding(
                 )
             except ProfileVersionConflict as error:
                 draft.extracted = candidate
-                draft.profile_pending_settings = False
                 draft_store.save(user.id, draft)
                 raise _profile_conflict(error) from None
             except ProfileLimitError as error:
                 raise _validation_error([_error("profile_too_large", str(error))]) from error
             draft.profile_version = profile_snapshot.version
             draft.profile_pending_settings = True
+            draft.profile_pending_candidate = candidate
             draft.extracted = candidate
     draft_store.save(user.id, draft)
 

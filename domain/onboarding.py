@@ -97,9 +97,11 @@ class OnboardingDraft(BaseModel):
     whole draft is removed by commit, reset, all-skip, or the 24 hour expiry.
 
     ``profile_version`` is the optimistic base version the visible review edits
-    were built on. ``profile_pending_settings`` records that the profile write
-    already succeeded but the settings write did not, so a retry can finish the
-    same commit without creating a duplicate profile version.
+    were built on. ``profile_pending_settings`` records that a profile write
+    already succeeded but the settings write did not; ``profile_pending_candidate``
+    is the exact candidate that was written, so a retry can finish the same commit
+    without creating a duplicate profile version while a changed candidate still
+    writes deliberately.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -109,6 +111,7 @@ class OnboardingDraft(BaseModel):
     extracted: CandidateProfile | None = None
     profile_version: int | None = Field(default=None, ge=0)
     profile_pending_settings: bool = False
+    profile_pending_candidate: CandidateProfile | None = None
     paste_text: str | None = Field(default=None, repr=False)
     completed_steps: list[OnboardingStep] = Field(default_factory=list)
     skipped_steps: list[OnboardingStep] = Field(default_factory=list)

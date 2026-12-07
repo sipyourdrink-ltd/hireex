@@ -713,7 +713,84 @@ async def test_settings_failure_keeps_pending_profile_and_retry_is_idempotent(
         assert (await client.get("/api/onboarding/draft")).json()["draft"] is None
 
 
-async def test_successful_reextraction_clears_stale_pending_profile_marker(
+async def test_pending_settings_rebase_after_external_edit_and_restart(
+    onboarding_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "users"
+    app = _lite_app(onboarding_database, data_dir)
+    app.state.onboarding_extractor = FakeExtractor(
+        result={"full_name": "Synthetic Candidate", "headline": "Extracted headline"}
+    )
+    payload = {
+        "profile": {
+            "full_name": "Synthetic Candidate",
+            "headline": "Reviewed candidate",
+            "role_titles": ["Backend Engineer"],
+        }
+    }
+
+    async with await _client(app) as client:
+        extracted = await client.post(
+            "/api/onboarding/extract",
+            json={
+                "files": [_file("cv.txt", b"Synthetic backend engineer profile.")],
+                "provider": "ollama",
+            },
+        )
+        assert extracted.status_code == 200
+        owner_id = await _account_id(client)
+
+        store = app.state.settings_store
+        original_update = store.update
+
+        async def failing_update(user_id: UUID, patch: object) -> object:
+            raise RuntimeError("synthetic settings outage")
+
+        monkeypatch.setattr(store, "update", failing_update)
+        failed = await client.post("/api/onboarding/commit", json=payload)
+        assert failed.status_code == 503
+        assert failed.json()["detail"]["error"] == "onboarding_settings_pending"
+        monkeypatch.setattr(store, "update", original_update)
+
+        profiles = ProfileStore(data_dir)
+        assert (await profiles.get(owner_id)).version == 1
+        external = await profiles.replace(
+            owner_id,
+            CandidateProfile(full_name="External Edit", headline="External headline"),
+        )
+        assert external.version == 2
+
+        blocked = await client.post("/api/onboarding/commit", json=payload)
+        assert blocked.status_code == 409
+        assert blocked.json()["detail"]["error"] == "profile_version_conflict"
+        still_pending = (await client.get("/api/onboarding/draft")).json()["draft"]
+        assert still_pending["profile_pending_settings"] is True
+        assert still_pending["profile_version"] == 1
+        assert still_pending["extracted"]["headline"] == "Reviewed candidate"
+
+    reopened_app = _lite_app(onboarding_database, data_dir)
+    async with await _client(reopened_app) as client:
+        durable = (await client.get("/api/onboarding/draft")).json()["draft"]
+        assert durable["profile_pending_settings"] is True
+
+        rebased = await client.post(
+            "/api/onboarding/commit",
+            json={**payload, "expected_profile_version": 2},
+        )
+        assert rebased.status_code == 200
+        assert rebased.json()["initialized"] is True
+        assert rebased.json()["profile_version"] == 3
+        assert rebased.json()["profile"]["headline"] == "Reviewed candidate"
+        assert (await client.get("/api/onboarding/draft")).json()["draft"] is None
+
+    saved = await ProfileStore(data_dir).get(owner_id)
+    assert saved.version == 3
+    assert saved.profile.headline == "Reviewed candidate"
+    assert saved.profile.role_titles == ["Backend Engineer"]
+    assert (await SettingsStore(data_dir).get(owner_id)).onboarding.initialized is True
+
+
+async def test_successful_reextraction_keeps_pending_marker_but_writes_new_candidate(
     onboarding_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     data_dir = tmp_path / "users"
@@ -760,7 +837,12 @@ async def test_successful_reextraction_clears_stale_pending_profile_marker(
             json={"text": "Second synthetic profile.", "provider": "ollama"},
         )
         assert second.status_code == 200
-        assert second.json()["draft"]["profile_pending_settings"] is False
+        assert second.json()["draft"]["profile_pending_settings"] is True
+        assert second.json()["draft"]["extracted"]["headline"] == "Second extraction"
+        assert (
+            second.json()["draft"]["profile_pending_candidate"]["headline"]
+            == "First extraction"
+        )
 
         committed = await client.post(
             "/api/onboarding/commit",
@@ -921,6 +1003,40 @@ async def test_two_users_cannot_restore_each_others_drafts(
         assert still_own.json()["draft"] is not None
         assert (data_dir / str(first) / "onboarding.json").is_file()
         assert not (data_dir / str(second) / "onboarding.json").exists()
+
+
+async def test_binary_pdf_payload_is_not_persisted_while_extraction_is_unresolved(
+    onboarding_database: str, tmp_path: Path
+) -> None:
+    marker = b"SYNTHETIC-PDF-BYTE-MARKER-4d8e"
+    data_dir = tmp_path / "users"
+    app = _lite_app(onboarding_database, data_dir)
+    app.state.onboarding_extractor = FakeExtractor(result={"full_name": "Unused"})
+
+    async with await _client(app) as client:
+        response = await client.post(
+            "/api/onboarding/extract",
+            json={
+                "files": [
+                    _file(
+                        "cv.pdf",
+                        b"%PDF-1.4\n" + marker + b"\n%%EOF\n",
+                    )
+                ],
+                "provider": "ollama",
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["draft"] is not None
+        assert "extraction_unavailable" in _error_codes(response)
+
+    encoded_marker = base64.b64encode(marker)
+    for path in data_dir.rglob("*"):
+        if not path.is_file():
+            continue
+        payload = path.read_bytes()
+        assert marker not in payload, path
+        assert encoded_marker not in payload, path
 
 
 async def test_extraction_sends_only_text_and_keeps_payload_out_of_logs_and_disk(
