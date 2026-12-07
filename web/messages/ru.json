@@ -66,5 +66,9 @@
     "other": "{count} раздела пока не готовы"
   },
   "home.accountLoading": "Загружается локальная учётная запись",
-  "home.accountUnavailable": "Роль учётной записи недоступна"
+  "home.accountUnavailable": "Роль учётной записи недоступна",
+  "health.checkedAt": "Последняя проверка: {relative} · {absolute}",
+  "notFound.title": "Страница не найдена",
+  "notFound.description": "Страницы по этому адресу нет.",
+  "notFound.home": "Вернуться на главную"
 }

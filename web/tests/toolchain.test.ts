@@ -217,6 +217,10 @@ describe("frontend toolchain", () => {
     writeFileSync(join(valid, "index.html"), indexHtml());
     writeFileSync(join(valid, "ru.html"), indexHtml("ru"));
     writeFileSync(join(valid, "he.html"), indexHtml("he"));
+    writeFileSync(
+      join(valid, "404.html"),
+      '<!DOCTYPE html><html lang="en"><head><title>Hireex — Page not found</title></head><body><h1>Page not found</h1></body></html>',
+    );
     const passed = runNode(checkArtifact, [valid]);
     expect(passed.status).toBe(0);
 

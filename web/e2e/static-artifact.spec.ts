@@ -13,6 +13,10 @@ test.describe("static export artifact", () => {
     expect(html).toContain("hireex.theme");
     expect(html).toContain("Not available in this build");
     expect(html).toContain('<html lang="en" dir="ltr">');
+    expect(html).toContain('rel="canonical"');
+    expect(html).toContain('hrefLang="en"');
+    expect(html).toContain('hrefLang="ru"');
+    expect(html).toContain('hrefLang="he"');
   });
 
   test("Russian and Hebrew editions are exported as first-class files", () => {
@@ -23,6 +27,8 @@ test.describe("static export artifact", () => {
     expect(ru).toContain("Недоступно в этой сборке");
     expect(ru).not.toContain("Skip to content");
     expect(ru).not.toContain("Not available in this build");
+    expect(ru).toContain('rel="canonical"');
+    expect(ru).toContain('hrefLang="he"');
 
     const he = readFileSync(join(process.cwd(), "out", "he.html"), "utf8");
     expect(he).toContain('<html lang="he" dir="rtl">');
@@ -32,6 +38,11 @@ test.describe("static export artifact", () => {
     expect(he).toContain("מועמדויות");
     expect(he).toContain("טרם נבנו");
     expect(he).not.toContain("Skip to content");
+    expect(he).toContain('rel="canonical"');
+    expect(he).toContain('hrefLang="ru"');
+
+    const notFound = readFileSync(join(process.cwd(), "out", "404.html"), "utf8");
+    expect(notFound).toContain("Page not found");
 
     expect(existsSync(join(process.cwd(), "out", "en.html"))).toBe(false);
     expect(existsSync(join(process.cwd(), "out", "fr.html"))).toBe(false);

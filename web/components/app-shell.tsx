@@ -36,6 +36,8 @@ import {
 } from "@/components/ui/dialog";
 import {
   direction as directionFor,
+  formatDate,
+  formatRelativeTime,
   localeCookie,
   localeFromPath,
   localePath,
@@ -177,6 +179,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 function HealthIndicator({ locale }: { locale: Locale }) {
   const [state, setState] = useState<HealthState>("checking");
+  const [checkedAt, setCheckedAt] = useState<{ iso: string; copy: string } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -197,6 +200,17 @@ function HealthIndicator({ locale }: { locale: Locale }) {
           void check();
         }, HEALTH_POLL_MS);
       }
+    };
+
+    const markChecked = () => {
+      const stamp = Date.now();
+      setCheckedAt({
+        iso: new Date(stamp).toISOString(),
+        copy: t(locale, "health.checkedAt", {
+          relative: formatRelativeTime(locale, 0, "second"),
+          absolute: formatDate(locale, stamp),
+        }),
+      });
     };
 
     const check = async () => {
@@ -229,6 +243,7 @@ function HealthIndicator({ locale }: { locale: Locale }) {
         }
         if (!cancelled) {
           setState(ready ? "ready" : "not-ready");
+          markChecked();
         }
       } catch (error) {
         if (cancelled) {
@@ -239,6 +254,7 @@ function HealthIndicator({ locale }: { locale: Locale }) {
           return;
         }
         setState("offline");
+        markChecked();
       } finally {
         clearTimeout(timeoutTimer);
         schedule();
@@ -265,7 +281,7 @@ function HealthIndicator({ locale }: { locale: Locale }) {
       controller?.abort();
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, []);
+  }, [locale]);
 
   const copy = HEALTH_COPY[state];
   const label = t(locale, copy.labelKey);
@@ -291,6 +307,11 @@ function HealthIndicator({ locale }: { locale: Locale }) {
     >
       <StatusIcon className={`size-4 shell-health-icon shell-health-icon--${state}`} aria-hidden />
       <span className="shell-health-label">{label}</span>
+      {checkedAt ? (
+        <span className="shell-health-time">
+          · <time dateTime={checkedAt.iso}>{checkedAt.copy}</time>
+        </span>
+      ) : null}
       <span className="sr-only"> — {detail}</span>
     </div>
   );
@@ -445,7 +466,6 @@ function ShortcutHelp({
 }
 
 export function AppShell({
-  locale: localeProp,
   user,
   accountStatus = "ready",
   currentPath,
@@ -470,17 +490,7 @@ export function AppShell({
     useCallback(() => "expanded" as const, []),
   );
   const collapsed = railState === "collapsed";
-  const readLocale = useCallback(
-    () => readStored(LOCALE_STORAGE_KEY, ["en", "ru", "he"] as const) ?? localeProp,
-    [localeProp],
-  );
-  const preferredLocale = useSyncExternalStore(
-    localeStore.subscribe,
-    readLocale,
-    useCallback(() => localeProp, [localeProp]),
-  );
-  const pathLocale = localeFromPath(activePath);
-  const locale: Locale = pathLocale === "en" ? preferredLocale : pathLocale;
+  const locale: Locale = localeFromPath(activePath);
 
   const items = useMemo(() => navigationFor(user), [user]);
   const shortcuts = useMemo(() => navigationShortcuts(user), [user]);
@@ -546,9 +556,11 @@ export function AppShell({
     } catch {
       // Cookies can be unavailable; the stored preference still applies.
     }
-    applyLocale(next);
-    const target = localePath(next, activePath);
-    if (target !== activePath) {
+    const search = typeof window === "undefined" ? "" : window.location.search;
+    const hash = typeof window === "undefined" ? "" : window.location.hash;
+    const current = `${activePath}${search}${hash}`;
+    const target = localePath(next, current);
+    if (target !== current) {
       go(target);
     }
   };

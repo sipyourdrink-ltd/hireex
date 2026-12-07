@@ -24,6 +24,10 @@ export async function generateMetadata({ params }: LocaleLayoutProps): Promise<M
   return {
     title: t(lang, "app.title"),
     description: t(lang, "app.description"),
+    alternates: {
+      canonical: `/${lang}`,
+      languages: { en: "/", ru: "/ru", he: "/he" },
+    },
   };
 }
 

@@ -1,16 +1,31 @@
 import enCatalog from "./messages/en.json";
 import heCatalog from "./messages/he.json";
 import ruCatalog from "./messages/ru.json";
+import {
+  localeCore,
+  type Direction,
+  type Locale,
+  type LocaleResolutionInput,
+} from "./lib/locale-core";
 
-export const LOCALES = ["en", "ru", "he"] as const;
-export type Locale = (typeof LOCALES)[number];
-export type Direction = "ltr" | "rtl";
+export type { Direction, Locale, LocaleResolutionInput };
+
+export const LOCALES = localeCore.LOCALES;
+export const isLocale = localeCore.isLocale;
+export const stripLocalePrefix = localeCore.stripLocalePrefix;
+export const localeFromPath = localeCore.localeFromPath;
+export const negotiateLocale = localeCore.negotiateLocale;
+export const readLocaleCookie = localeCore.readLocaleCookie;
+export const localePath = localeCore.localePath;
+export const resolveLocale = localeCore.resolveLocale;
 
 export type MessageKey = keyof typeof enCatalog;
 type PluralForms = Partial<Record<Intl.LDMLPluralRule, string>>;
 export type MessageValue = string | PluralForms;
 export type Catalog = Record<string, MessageValue>;
 export type MessageValues = Record<string, string | number>;
+
+type CatalogEntries = { [K in keyof typeof enCatalog]: MessageValue };
 
 /**
  * Native endonyms and the brand name are deliberately identical in every
@@ -27,17 +42,13 @@ export const PROPER_NOUN_KEYS: readonly MessageKey[] = [
 export const LOCALE_COOKIE = "hireex.locale";
 const LOCALE_COOKIE_MAX_AGE_SECONDS = 31_536_000;
 
-const catalogs: Record<Locale, Catalog> = {
-  en: enCatalog as Catalog,
-  ru: ruCatalog as Catalog,
-  he: heCatalog as Catalog,
-};
+const catalogs = {
+  en: enCatalog,
+  ru: ruCatalog,
+  he: heCatalog,
+} satisfies Record<Locale, CatalogEntries>;
 
 export { catalogs };
-
-export function isLocale(value: unknown): value is Locale {
-  return typeof value === "string" && (LOCALES as readonly string[]).includes(value);
-}
 
 function assertLocale(locale: string): asserts locale is Locale {
   if (!isLocale(locale)) {
@@ -54,7 +65,7 @@ export function t(locale: Locale, key: MessageKey, values: MessageValues = {}): 
   if (!isLocale(locale)) {
     throw new Error(`Unknown locale "${locale}" for translation "${key}"`);
   }
-  const value = catalogs[locale][key];
+  const value: MessageValue | undefined = catalogs[locale][key];
   if (value === undefined) {
     throw new Error(`Missing translation "${key}" for locale "${locale}"`);
   }
@@ -74,7 +85,10 @@ export function t(locale: Locale, key: MessageKey, values: MessageValues = {}): 
       `Missing "${category}" plural form for translation "${key}" in locale "${locale}"`,
     );
   }
-  return interpolate(template, key, locale, values);
+  return interpolate(template, key, locale, {
+    ...values,
+    count: formatNumber(locale, count),
+  });
 }
 
 function interpolate(
@@ -94,162 +108,9 @@ function interpolate(
   });
 }
 
-const LOCALE_PREFIX = /^\/(ru|he)(?=\/|$)/;
-
-/** Remove a `/ru` or `/he` edition prefix; English is prefix-free. */
-export function stripLocalePrefix(pathname: string): string {
-  const clean = (pathname.split(/[?#]/)[0] || "/");
-  if (!clean.startsWith("/")) {
-    return clean;
-  }
-  if (LOCALE_PREFIX.test(clean)) {
-    const rest = clean.slice(3);
-    return rest === "" ? "/" : rest;
-  }
-  return clean;
-}
-
-export function localeFromPath(pathname: string): Locale {
-  const clean = (pathname.split(/[?#]/)[0] || "/");
-  if (/^\/ru(?=\/|$)/.test(clean)) {
-    return "ru";
-  }
-  if (/^\/he(?=\/|$)/.test(clean)) {
-    return "he";
-  }
-  return "en";
-}
-
-/**
- * Build the edition path for a locale. The input must be an internal absolute
- * path; query strings and hashes are preserved. External URLs are rejected so a
- * negotiated path can never send someone off-site.
- */
-export function localePath(locale: Locale, path: string): string {
-  assertLocale(locale);
-  if (typeof path !== "string" || path.length === 0) {
-    throw new Error("localePath requires a non-empty internal path");
-  }
-  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(path) || path.startsWith("//")) {
-    throw new Error(`localePath rejects external URL "${path}"`);
-  }
-  if (!path.startsWith("/")) {
-    throw new Error(`localePath requires an internal absolute path, received "${path}"`);
-  }
-  const hashIndex = path.indexOf("#");
-  const hash = hashIndex >= 0 ? path.slice(hashIndex) : "";
-  const withoutHash = hashIndex >= 0 ? path.slice(0, hashIndex) : path;
-  const queryIndex = withoutHash.indexOf("?");
-  const query = queryIndex >= 0 ? withoutHash.slice(queryIndex) : "";
-  const pathname = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash;
-  const stripped = stripLocalePrefix(pathname) || "/";
-  if (locale === "en") {
-    return `${stripped}${query}${hash}`;
-  }
-  return `${stripped === "/" ? `/${locale}` : `/${locale}${stripped}`}${query}${hash}`;
-}
-
-/**
- * Accept-Language negotiation. Entries are ranked by q-value, unknown languages
- * are ignored, and q=0 excludes a language. Ties keep header order.
- */
-export function negotiateLocale(
-  header: string | null | undefined,
-  fallback: Locale = "en",
-): Locale {
-  assertLocale(fallback);
-  if (!header) {
-    return fallback;
-  }
-  const ranked: { locale: Locale | "*"; quality: number; index: number }[] = [];
-  header.split(",").forEach((part, index) => {
-    const [rawTag, ...params] = part.trim().split(";");
-    const tag = rawTag?.trim().toLowerCase();
-    if (!tag) {
-      return;
-    }
-    let quality = 1;
-    for (const param of params) {
-      const [name, rawValue] = param.trim().split("=");
-      if (name?.trim().toLowerCase() === "q") {
-        const parsed = Number.parseFloat(rawValue ?? "");
-        quality = Number.isFinite(parsed) ? Math.min(Math.max(parsed, 0), 1) : 0;
-      }
-    }
-    if (quality <= 0) {
-      return;
-    }
-    const primary = tag.split("-")[0];
-    const locale = primary === "*" ? "*" : isLocale(primary) ? primary : null;
-    if (locale !== null) {
-      ranked.push({ locale, quality, index });
-    }
-  });
-  ranked.sort((a, b) => b.quality - a.quality || a.index - b.index);
-  for (const entry of ranked) {
-    if (entry.locale !== "*") {
-      return entry.locale;
-    }
-  }
-  return fallback;
-}
-
-export function readLocaleCookie(header: string | null | undefined): Locale | null {
-  if (!header) {
-    return null;
-  }
-  for (const part of header.split(";")) {
-    const separator = part.indexOf("=");
-    if (separator < 0) {
-      continue;
-    }
-    if (part.slice(0, separator).trim() !== LOCALE_COOKIE) {
-      continue;
-    }
-    const value = part.slice(separator + 1).trim();
-    return isLocale(value) ? value : null;
-  }
-  return null;
-}
-
 export function localeCookie(locale: Locale): string {
   assertLocale(locale);
   return `${LOCALE_COOKIE}=${locale}; Path=/; Max-Age=${LOCALE_COOKIE_MAX_AGE_SECONDS}; SameSite=Lax`;
-}
-
-export type LocaleResolutionInput = {
-  pathname?: string | null;
-  stored?: string | null;
-  cookie?: string | null;
-  acceptLanguage?: string | null;
-  fallback?: Locale;
-};
-
-/**
- * Resolve the active edition. A direct `/ru` or `/he` path always wins; the
- * prefix-free English path falls back to the stored preference, then a cookie,
- * then Accept-Language.
- */
-export function resolveLocale({
-  pathname,
-  stored,
-  cookie,
-  acceptLanguage,
-  fallback = "en",
-}: LocaleResolutionInput): Locale {
-  assertLocale(fallback);
-  const path = pathname ?? "/";
-  const pathLocale = localeFromPath(path);
-  if (pathLocale !== "en") {
-    return pathLocale;
-  }
-  if (isLocale(stored)) {
-    return stored;
-  }
-  if (isLocale(cookie)) {
-    return cookie;
-  }
-  return negotiateLocale(acceptLanguage, fallback);
 }
 
 export function formatNumber(
@@ -268,7 +129,6 @@ export function formatDate(
     day: "numeric",
     month: "long",
     year: "numeric",
-    timeZone: "UTC",
   },
 ): string {
   assertLocale(locale);

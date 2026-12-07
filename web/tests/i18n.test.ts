@@ -112,6 +112,20 @@ describe("translation catalogs", () => {
     expect(t("en", "home.pendingCount", { count: 4 })).toBe(
       "4 destinations are not built yet",
     );
+    expect(t("ru", "home.pendingCount", { count: 1234 }).replace(/[\u00A0\u202F]/g, " ")).toBe(
+      "1 234 раздела пока не готовы",
+    );
+    expect(t("en", "home.pendingCount", { count: 1234 })).toBe(
+      "1,234 destinations are not built yet",
+    );
+    expect(t("he", "home.pendingCount", { count: 1234 })).toBe(
+      "1,234 יעדים עדיין לא מוכנים",
+    );
+
+    expect(t("en", "notFound.title")).toBe("Page not found");
+    expect(t("ru", "notFound.title")).toBe("Страница не найдена");
+    expect(t("he", "notFound.title")).toBe("הדף לא נמצא");
+    expect(t("he", "theme.systemTitle")).toBe("ערכת נושא מערכתית");
   });
 
   it("test_language_review_round_uses_reviewed_strings", () => {
@@ -187,6 +201,9 @@ describe("locale edition routing", () => {
     expect(() => localePath("ru", "https://evil.test/ru")).toThrow(/external/i);
     expect(() => localePath("ru", "//evil.test/ru")).toThrow(/external/i);
     expect(() => localePath("ru", "javascript:alert(1)")).toThrow(/external/i);
+    expect(() => localePath("ru", "/\\evil.test")).toThrow(/backslash|external/i);
+    expect(localePath("ru", "/jobs/remote-role")).toBe("/ru/jobs/remote-role");
+    expect(localePath("en", "/rules?next=%2Fjobs")).toBe("/rules?next=%2Fjobs");
     expect(() => localePath("ru", "relative/path")).toThrow(/internal|absolute/i);
     expect(() => localePath("fr" as Locale, "/")).toThrow(/fr/);
   });
@@ -243,9 +260,24 @@ describe("locale-aware Intl formatting", () => {
     expect(normalize(formatNumber("he", 1234.5))).toBe("1,234.5");
 
     const date = new Date(Date.UTC(2026, 11, 7));
-    expect(formatDate("en", date)).toBe("December 7, 2026");
-    expect(formatDate("ru", date)).toBe("7 декабря 2026 г.");
-    expect(formatDate("he", date)).toBe("7 בדצמבר 2026");
+    expect(
+      formatDate("en", date, { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }),
+    ).toBe("December 7, 2026");
+    expect(
+      formatDate("ru", date, { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }),
+    ).toBe("7 декабря 2026 г.");
+    expect(
+      formatDate("he", date, { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }),
+    ).toBe("7 בדצמבר 2026");
+
+    const localDate = new Date(2026, 11, 7, 12, 0, 0);
+    expect(formatDate("ru", localDate)).toBe(
+      new Intl.DateTimeFormat("ru", {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      }).format(localDate),
+    );
 
     expect(formatRelativeTime("en", -1, "day")).toBe("yesterday");
     expect(formatRelativeTime("ru", -1, "day")).toBe("вчера");

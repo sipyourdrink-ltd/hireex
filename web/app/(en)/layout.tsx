@@ -6,9 +6,15 @@ import { BOOTSTRAP_SCRIPT } from "@/lib/bootstrap";
 
 import "../globals.css";
 
+const LANGUAGES = { en: "/", ru: "/ru", he: "/he" } as const;
+
 export const metadata: Metadata = {
   title: t("en", "app.title"),
   description: t("en", "app.description"),
+  alternates: {
+    canonical: "/",
+    languages: LANGUAGES,
+  },
 };
 
 export default function EnglishRootLayout({ children }: Readonly<{ children: ReactNode }>) {

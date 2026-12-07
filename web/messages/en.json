@@ -64,5 +64,9 @@
     "other": "{count} destinations are not built yet"
   },
   "home.accountLoading": "Loading the local account",
-  "home.accountUnavailable": "Account role unavailable"
+  "home.accountUnavailable": "Account role unavailable",
+  "health.checkedAt": "Last checked {relative} · {absolute}",
+  "notFound.title": "Page not found",
+  "notFound.description": "The page you are looking for does not exist.",
+  "notFound.home": "Back to today"
 }

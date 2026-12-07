@@ -28,7 +28,7 @@
   "theme.system": "מערכתית",
   "theme.lightTitle": "ערכת נושא בהירה",
   "theme.darkTitle": "ערכת נושא כהה",
-  "theme.systemTitle": "ערכת נושא לפי המערכת",
+  "theme.systemTitle": "ערכת נושא מערכתית",
   "shell.language": "שפה",
   "health.checking": "בבדיקה",
   "health.checkingDetail": "ממתין לתשובת המוכנות הראשונה",
@@ -65,5 +65,9 @@
     "other": "{count} יעדים עדיין לא מוכנים"
   },
   "home.accountLoading": "החשבון המקומי נטען",
-  "home.accountUnavailable": "תפקיד החשבון אינו זמין"
+  "home.accountUnavailable": "תפקיד החשבון אינו זמין",
+  "health.checkedAt": "בדיקה אחרונה: {relative} · {absolute}",
+  "notFound.title": "הדף לא נמצא",
+  "notFound.description": "הדף שחיפשת אינו קיים.",
+  "notFound.home": "חזרה לדף הבית"
 }

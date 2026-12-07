@@ -51,6 +51,18 @@ export function checkStaticArtifact(outDir) {
     }
   }
 
+  const notFoundUrl = new URL("404.html", directory);
+  if (!existsSync(notFoundUrl)) {
+    errors.push(`missing 404.html at ${notFoundUrl.pathname}`);
+  } else {
+    const notFound = readFileSync(notFoundUrl, "utf8");
+    for (const marker of ["Page not found", "Hireex"]) {
+      if (!notFound.includes(marker)) {
+        errors.push(`404.html does not contain "${marker}"`);
+      }
+    }
+  }
+
   for (const artifact of LOCALIZED_ARTIFACTS) {
     const url = new URL(artifact.name, directory);
     if (!existsSync(url)) {

@@ -366,6 +366,42 @@ describe("application shell", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it("test_health_timestamp_only_appears_after_a_completed_check", async () => {
+    vi.useFakeTimers();
+    fetchMock.mockResolvedValue(readyResponse());
+    renderShell();
+
+    expect(screen.getByRole("status")).toHaveTextContent("Checking");
+    expect(screen.queryByText(/Last checked/)).not.toBeInTheDocument();
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("Ready");
+    const timestamp = document.querySelector(".shell-health-time time");
+    expect(timestamp).toHaveAttribute("dateTime");
+    expect(screen.getByRole("status")).toHaveTextContent("Last checked now");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      new Intl.DateTimeFormat("en", { day: "numeric", month: "long", year: "numeric" }).format(
+        new Date(),
+      ),
+    );
+  });
+
+  it("test_health_timestamp_is_localized_for_hebrew", async () => {
+    vi.useFakeTimers();
+    fetchMock.mockResolvedValue(readyResponse());
+    renderShell({ locale: "he", currentPath: "/he" });
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("בדיקה אחרונה");
+    expect(screen.getByRole("status")).toHaveTextContent("מוכן");
+  });
+
   it("test_health_reports_not_ready_and_offline_without_inventing_health", async () => {
     vi.useFakeTimers();
     fetchMock.mockResolvedValue(readyResponse(false));
@@ -385,6 +421,7 @@ describe("application shell", () => {
       await Promise.resolve();
     });
     expect(screen.getByRole("status")).toHaveTextContent("Offline");
+    expect(screen.getByRole("status")).toHaveTextContent("Last checked");
   });
 
   it("test_health_does_not_poll_a_hidden_tab_on_mount", async () => {
@@ -401,7 +438,7 @@ describe("application shell", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Checking");
   });
 
-  it("test_theme_and_locale_persist_and_update_document", async () => {
+  it("test_theme_and_locale_choices_persist_without_a_mixed_document", async () => {
     const user = userEvent.setup();
     const { unmount } = renderShell();
     expect(document.documentElement.classList.contains("dark")).toBe(false);
@@ -424,22 +461,21 @@ describe("application shell", () => {
 
     const language = screen.getByLabelText("Language");
     await user.selectOptions(language, "he");
-    expect(document.documentElement.lang).toBe("he");
-    expect(document.documentElement.dir).toBe("rtl");
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("he");
     expect(document.cookie).toContain("hireex.locale=he");
     expect(routerPush).toHaveBeenCalledWith("/he");
+    expect(document.documentElement.lang).toBe("en");
+    expect(document.documentElement.dir).toBe("ltr");
 
     await user.selectOptions(language, "ru");
-    expect(document.documentElement.lang).toBe("ru");
-    expect(document.documentElement.dir).toBe("ltr");
     expect(routerPush).toHaveBeenCalledWith("/ru");
+    expect(document.documentElement.lang).toBe("en");
 
-    await user.selectOptions(language, "he");
-    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("he");
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("ru");
     unmount();
+
     render(
-      <AppShell locale="en" user={owner} currentPath="/">
+      <AppShell locale="he" user={owner} currentPath="/he">
         <p>Shell content</p>
       </AppShell>,
     );
@@ -447,8 +483,19 @@ describe("application shell", () => {
     expect(document.documentElement.dir).toBe("rtl");
   });
 
+  it("test_shell_locale_comes_only_from_the_direct_edition", () => {
+    localStorage.setItem(LOCALE_STORAGE_KEY, "he");
+    renderShell({ locale: "en", currentPath: "/" });
+
+    expect(document.documentElement.lang).toBe("en");
+    expect(document.documentElement.dir).toBe("ltr");
+    expect(screen.getByRole("navigation", { name: "Primary" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "ניווט ראשי" })).not.toBeInTheDocument();
+    expect(screen.getByText("Shell content")).toBeInTheDocument();
+  });
+
   it("test_shell_renders_russian_and_hebrew_catalog_strings", () => {
-    const { unmount } = renderShell({ locale: "ru" });
+    const { unmount } = renderShell({ locale: "ru", currentPath: "/ru" });
     const primary = screen.getByRole("navigation", { name: "Основная навигация" });
     expect(within(primary).getByRole("link", { name: "Сегодня" })).toHaveAttribute(
       "href",
@@ -483,7 +530,7 @@ describe("application shell", () => {
     );
     unmount();
 
-    renderShell({ locale: "he" });
+    renderShell({ locale: "he", currentPath: "/he" });
     expect(document.documentElement.dir).toBe("rtl");
     const hebrewNav = screen.getByRole("navigation", { name: "ניווט ראשי" });
     expect(within(hebrewNav).getByRole("link", { name: "היום" })).toHaveAttribute(
@@ -598,13 +645,14 @@ describe("application shell", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("test_stored_preferences_are_reapplied_on_mount", async () => {
+  it("test_stored_theme_is_reapplied_but_locale_never_recolors_english_path", async () => {
     localStorage.setItem(THEME_STORAGE_KEY, "dark");
     localStorage.setItem(LOCALE_STORAGE_KEY, "he");
     const first = renderShell();
     await waitFor(() => expect(document.documentElement.classList.contains("dark")).toBe(true));
-    expect(document.documentElement.lang).toBe("he");
-    expect(document.documentElement.dir).toBe("rtl");
+    expect(document.documentElement.lang).toBe("en");
+    expect(document.documentElement.dir).toBe("ltr");
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("he");
     first.unmount();
 
     document.documentElement.className = "";
@@ -615,8 +663,8 @@ describe("application shell", () => {
     renderShell();
     await waitFor(() => expect(document.documentElement.classList.contains("dark")).toBe(true));
     expect(document.documentElement.dataset.theme).toBe("dark");
-    expect(document.documentElement.lang).toBe("he");
-    expect(document.documentElement.dir).toBe("rtl");
+    expect(document.documentElement.lang).toBe("en");
+    expect(document.documentElement.dir).toBe("ltr");
   });
 
   it("test_storage_keys_live_in_a_shared_module", () => {
@@ -635,20 +683,27 @@ describe("application shell", () => {
     expect(() => shortcutTokens("g")[1]?.toUpperCase()).not.toThrow();
   });
 
-  it("test_layout_applies_theme_and_locale_before_paint", () => {
+  it("test_bootstrap_source_and_root_layout_wiring", () => {
     const bootstrap = readFileSync(join(webRoot, "lib/bootstrap.ts"), "utf8");
     expect(bootstrap).toContain("SHELL_STORAGE_KEYS.theme");
     expect(bootstrap).toContain("SHELL_STORAGE_KEYS.locale");
-    expect(bootstrap.indexOf("SHELL_STORAGE_KEYS.theme")).toBeLessThan(
-      bootstrap.indexOf("SHELL_STORAGE_KEYS.locale"),
-    );
+    expect(bootstrap).toContain("LOCALE_RUNTIME_SOURCE");
+    expect(bootstrap).toContain("readLocaleCookie");
+    expect(bootstrap).toContain("resolveLocale");
+    expect(bootstrap).toContain("localeFromPath");
+    expect(bootstrap).toContain("localePath");
+    expect(bootstrap).toContain("navigator.languages");
+    expect(bootstrap).toContain("window.location.replace");
     expect(bootstrap).toContain("prefers-color-scheme: dark");
     expect(bootstrap).toContain('theme!=="light"');
     expect(bootstrap).toContain('theme!=="dark"');
     expect(bootstrap).toContain('theme!=="system"');
-    expect(bootstrap).toContain('path==="/ru"');
-    expect(bootstrap).toContain('path==="/he"');
-    expect(bootstrap).toContain('locale==="he"?"rtl":"ltr"');
+
+    const runtime = readFileSync(join(webRoot, "lib/locale-core.ts"), "utf8");
+    expect(runtime).toContain("LOCALE_RUNTIME_SOURCE");
+    expect(runtime).toContain("function readLocaleCookie");
+    expect(runtime).toContain("function resolveLocale");
+    expect(runtime).toContain("function negotiateLocale");
 
     const englishLayout = readFileSync(join(webRoot, "app/(en)/layout.tsx"), "utf8");
     expect(englishLayout).toContain("BOOTSTRAP_SCRIPT");

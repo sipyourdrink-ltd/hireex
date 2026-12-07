@@ -54,8 +54,24 @@ const server = createServer((request, response) => {
     response.end("Bad request");
     return;
   }
+  if (pathname === "/ru/" || pathname === "/he/") {
+    const locale = pathname.slice(1, 3);
+    const search = new URL(request.url ?? "/", "http://127.0.0.1").search;
+    response.writeHead(308, { location: `/${locale}${search}` });
+    response.end();
+    return;
+  }
   const file = resolveFile(pathname);
   if (!file) {
+    const notFound = new URL("404.html", root);
+    if (existsSync(notFound)) {
+      response.writeHead(404, {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+      });
+      createReadStream(notFound).pipe(response);
+      return;
+    }
     response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
     response.end("Not found");
     return;
