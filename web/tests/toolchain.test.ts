@@ -65,11 +65,32 @@ describe("frontend toolchain", () => {
       test: "vitest run",
       "test:e2e": "pnpm build:static && playwright test",
     });
-    expect(manifest.engines?.node).toBe(">=20.18.1");
+    expect(manifest.engines?.node).toBe(">=22");
 
     expect(existsSync(join(webRoot, "scripts/build-static.mjs"))).toBe(true);
     expect(existsSync(join(webRoot, "scripts/check-static-artifact.mjs"))).toBe(true);
     expect(existsSync(join(webRoot, "scripts/clean-out.mjs"))).toBe(true);
+  });
+
+  it("test_declared_node_engine_covers_cn_requirement", () => {
+    const manifest = JSON.parse(read("package.json")) as {
+      engines?: Record<string, string>;
+    };
+    const cnManifest = JSON.parse(read("node_modules/cn/package.json")) as {
+      engines?: Record<string, string>;
+    };
+    const minimum = (range: string | undefined, label: string): number => {
+      const match = /^>=\s*(\d+)/.exec(range ?? "");
+      expect(match, `${label} must declare a >=<major> Node range`).not.toBeNull();
+      return Number(match![1]);
+    };
+
+    const declared = minimum(manifest.engines?.node, "package.json engines.node");
+    const required = minimum(cnManifest.engines?.node, "cn engines.node");
+    expect(
+      declared,
+      `package.json declares Node >=${declared} but cn requires >=${required}`,
+    ).toBeGreaterThanOrEqual(required);
   });
 
   it("test_dependencies_are_pinned_and_lock_resolves_shadcn", () => {
