@@ -592,10 +592,14 @@ async def test_restore_failure_logs_without_exposing_paths(
     store = SettingsStore(tmp_path / "users")
     user_id = uuid4()
 
-    async def fail(_: SettingsStore, __: UUID) -> UserSettings | None:
-        raise OSError(f"denied {tmp_path} secret-value")
+    class FailingScope:
+        async def __aenter__(self) -> object:
+            raise OSError(f"denied {tmp_path} secret-value")
 
-    monkeypatch.setattr(SettingsStore, "_read_committed", fail)
+        async def __aexit__(self, *_: object) -> bool:
+            return False
+
+    monkeypatch.setattr(settings_store_module, "session_scope", lambda *, user_id: FailingScope())
     with caplog.at_level(logging.WARNING, logger="hireex.settings"):
         await store._restore_from_database(user_id)
     assert "settings mirror restore failed" in caplog.text
@@ -917,4 +921,83 @@ async def test_commit_failure_after_newer_commit_restores_last_committed_mirror(
     assert committed.sources.remoteok is True
     assert committed.sources.ashby is True
     assert committed.sources.greenhouse is False
+    assert json.loads(mirror.read_text(encoding="utf-8")) == committed.model_dump(mode="json")
+
+
+def _restore_in_thread(
+    store: SettingsStore, user_id: UUID, url: str, errors: list[BaseException]
+) -> threading.Thread:
+    def target() -> None:
+        database = Database(url)
+        _thread_local.database = database
+
+        async def run() -> None:
+            try:
+                await store._restore_from_database(user_id)
+            except BaseException as error:
+                errors.append(error)
+            finally:
+                await database.close()
+
+        try:
+            asyncio.run(run())
+        finally:
+            _thread_local.database = None
+
+    thread = threading.Thread(target=target, daemon=True)
+    thread.start()
+    return thread
+
+
+async def test_writer_blocks_while_restore_holds_lock_and_final_mirror_matches(
+    settings_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = settings_database
+    user_id = await _create_user()
+    data_dir = tmp_path / "users"
+    store = SettingsStore(data_dir)
+    seed = await store.update(
+        user_id, SettingsPatch.model_validate({"sources": {"remoteok": True}})
+    )
+    mirror = _mirror_path(data_dir, user_id)
+    assert json.loads(mirror.read_text(encoding="utf-8")) == seed.model_dump(mode="json")
+
+    real_write = settings_store_module._atomic_write_json
+    at_restore_mirror = threading.Event()
+    release_restore = threading.Event()
+    calls = {"count": 0}
+
+    def held_first_write(data_dir_arg: Path, user: object, payload: dict[str, object]) -> None:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            at_restore_mirror.set()
+            assert release_restore.wait(timeout=30), "restore mirror write was never released"
+        real_write(data_dir_arg, user, payload)
+
+    monkeypatch.setattr(settings_store_module, "session_scope", _thread_aware_session_scope)
+    monkeypatch.setattr(settings_store_module, "_atomic_write_json", held_first_write)
+
+    restore_errors: list[BaseException] = []
+    restore_thread = _restore_in_thread(store, user_id, url, restore_errors)
+    assert await asyncio.to_thread(at_restore_mirror.wait, 10.0)
+
+    writer = asyncio.create_task(
+        store.update(user_id, SettingsPatch.model_validate({"sources": {"ashby": True}}))
+    )
+    lock_waited = True
+    try:
+        await _wait_for_advisory_lock_wait(url, timeout=2.0)
+    except AssertionError:
+        lock_waited = False
+    assert not writer.done()
+    release_restore.set()
+    await asyncio.wait_for(asyncio.to_thread(restore_thread.join, 30), timeout=35)
+    updated = await asyncio.wait_for(writer, timeout=30)
+
+    assert lock_waited, "writer did not block while restore held the per-user lock"
+    assert not restore_errors
+    committed = await store.get(user_id)
+    assert committed == updated
+    assert committed.sources.remoteok is True
+    assert committed.sources.ashby is True
     assert json.loads(mirror.read_text(encoding="utf-8")) == committed.model_dump(mode="json")

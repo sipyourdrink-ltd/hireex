@@ -7,11 +7,14 @@ document: the patch is merged into the current document, the result is validated
 again, written to PostgreSQL inside a row-level-security-stamped transaction, and
 mirrored atomically to a per-user JSON file before that transaction commits.
 
-A failed mirror write rolls the transaction back. A failed commit restores the
-previous mirror bytes, so a file on disk never claims a value the database did
-not accept. Mirror paths are derived only from a validated UUID beneath the
-explicit data directory; symlinked components and non-UUID identifiers are
-refused. No secret, connection string, API key, or CV text lives in this model.
+A failed mirror write rolls the transaction back. After any failed update, a
+fresh transaction takes the same per-user advisory lock, reads the currently
+committed row, and rewrites the mirror from it (or removes the mirror when no row
+exists) while still holding that lock, so the file never claims a value older
+than the latest commit. Mirror paths are derived only from a validated UUID
+beneath the explicit data directory; symlinked components and non-UUID
+identifiers are refused. No secret, connection string, API key, or CV text lives
+in this model.
 """
 
 from __future__ import annotations
@@ -378,18 +381,24 @@ class SettingsStore:
     async def _restore_from_database(self, user_id: UUID) -> None:
         """Make the mirror match the currently committed row after any failure.
 
-        The failed transaction is already rolled back and its advisory lock
-        released, so a previous snapshot could be older than a newer committed
-        update. A fresh read chooses the current winner instead; a missing row
-        removes the mirror entirely.
+        The failed transaction is already rolled back. A fresh transaction takes
+        the same per-user advisory lock, reads the current committed row, and
+        writes or removes the mirror before releasing that lock, so a concurrent
+        writer cannot commit between the read and the mirror operation.
         """
 
         try:
-            committed = await self._read_committed(user_id)
-            if committed is None:
-                self._remove_mirror(user_id)
-            else:
-                _atomic_write_json(self._data_dir, user_id, committed.model_dump(mode="json"))
+            async with session_scope(user_id=user_id) as session:
+                await session.execute(
+                    text("SELECT pg_advisory_xact_lock(hashtext(:user_id))"),
+                    {"user_id": str(user_id)},
+                )
+                row = await session.get(UserSettingsRow, user_id)
+                if row is None:
+                    self._remove_mirror(user_id)
+                else:
+                    committed = UserSettings.model_validate(row.document)
+                    _atomic_write_json(self._data_dir, user_id, committed.model_dump(mode="json"))
         except BaseException:
             logger.warning("settings mirror restore failed; the database remains authoritative")
 
