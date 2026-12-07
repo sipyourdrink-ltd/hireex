@@ -103,7 +103,9 @@ test("Hebrew edition is RTL from the first response and survives a stored Englis
   const nav = page.getByRole("navigation", { name: "ניווט ראשי" });
   await expect(nav).toBeVisible();
   await expect(nav.getByRole("link", { name: "היום" })).toHaveAttribute("href", "/he");
-  await expect(nav.getByText("לא זמין בגרסה הזו").first()).toBeVisible();
+  await expect(nav.getByText("מועמדויות")).toBeVisible();
+  await expect(nav.getByText("לא זמין בבנייה הזו").first()).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "טרם נבנו" })).toBeVisible();
   await expect(page.getByTestId("account-role")).toHaveText("בעלים · מנהל");
   await expect(page.getByRole("button", { name: "כיווץ הניווט" })).toBeVisible();
   await expect(page.getByText("6 יעדים עדיין לא מוכנים")).toBeVisible();
@@ -136,6 +138,10 @@ test("Hebrew has no horizontal overflow at 320 and 375, drawer included", async 
     await trigger.click();
     const dialog = page.getByRole("dialog", { name: "ניווט" });
     await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText(
+      "לצד יעדים לא זמינים מופיעה הסיבה שאי אפשר לפתוח אותם.",
+    );
+    await expect(dialog).toContainText("לחץ Escape");
     await expect.poll(() => hasHorizontalOverflow(page)).toBe(false);
     const box = await dialog.boundingBox();
     expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);

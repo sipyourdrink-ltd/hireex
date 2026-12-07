@@ -145,6 +145,8 @@ describe("localized home", () => {
     expect(screen.getByRole("heading", { level: 1, name: "היום" })).toBeInTheDocument();
     expect(screen.getByText("1 מתוך 6")).toBeInTheDocument();
     expect(screen.getByText("5 יעדים עדיין לא מוכנים")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "טרם נבנו" })).toBeInTheDocument();
+    expect(screen.getByText(/מוצגים כמושבתים/)).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "ניווט ראשי" })).toBeInTheDocument();
     expect(document.documentElement.dir).toBe("rtl");
     expect(document.documentElement.lang).toBe("he");

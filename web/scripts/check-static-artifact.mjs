@@ -21,7 +21,7 @@ const LOCALIZED_ARTIFACTS = [
   },
   {
     name: "he.html",
-    markers: ['lang="he"', 'dir="rtl"', 'aria-label="ניווט ראשי"', "לא זמין בגרסה הזו"],
+    markers: ['lang="he"', 'dir="rtl"', 'aria-label="ניווט ראשי"', "לא זמין בבנייה הזו"],
   },
 ];
 

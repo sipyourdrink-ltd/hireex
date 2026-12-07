@@ -28,7 +28,9 @@ test.describe("static export artifact", () => {
     expect(he).toContain('<html lang="he" dir="rtl">');
     expect(he).toContain('aria-label="ניווט ראשי"');
     expect(he).toContain("דלג לתוכן");
-    expect(he).toContain("לא זמין בגרסה הזו");
+    expect(he).toContain("לא זמין בבנייה הזו");
+    expect(he).toContain("מועמדויות");
+    expect(he).toContain("טרם נבנו");
     expect(he).not.toContain("Skip to content");
 
     expect(existsSync(join(process.cwd(), "out", "en.html"))).toBe(false);

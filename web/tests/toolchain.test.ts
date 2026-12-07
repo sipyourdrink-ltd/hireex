@@ -47,7 +47,7 @@ function indexHtml(locale: "en" | "ru" | "he" = "en"): string {
       '<!DOCTYPE html><html lang="he" dir="rtl"><head><title>Hireex — חיפוש עבודה</title></head><body>',
       '<a href="#main-content">דלג לתוכן</a>',
       '<nav aria-label="ניווט ראשי"><a href="/he">היום</a></nav>',
-      "<span>לא זמין בגרסה הזו</span></body></html>",
+      "<span>לא זמין בבנייה הזו</span></body></html>",
     ].join("");
   }
   return [

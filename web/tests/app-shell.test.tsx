@@ -490,7 +490,8 @@ describe("application shell", () => {
       "href",
       "/he",
     );
-    expect(within(hebrewNav).getAllByText("לא זמין בגרסה הזו")).toHaveLength(6);
+    expect(within(hebrewNav).getAllByText("לא זמין בבנייה הזו")).toHaveLength(6);
+    expect(within(hebrewNav).getByText("מועמדויות")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "דלג לתוכן" })).toBeInTheDocument();
     expect(screen.getByTestId("account-role")).toHaveTextContent("בעלים · מנהל");
     expect(screen.getByRole("button", { name: "כיווץ הניווט" })).toBeInTheDocument();

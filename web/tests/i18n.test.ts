@@ -114,8 +114,29 @@ describe("translation catalogs", () => {
     );
   });
 
-  it("test_translation_runtime_interpolates_and_throws_without_english_fallback", () => {
-    expect(isLocale("en")).toBe(true);
+  it("test_language_review_round_uses_reviewed_strings", () => {
+    expect(t("he", "nav.applications")).toBe("מועמדויות");
+    expect(t("he", "nav.drawerDescription")).toBe(
+      "ניווט ראשי. לחץ Escape כדי לסגור ולחזור לכפתור התפריט.",
+    );
+    expect(t("he", "nav.drawerDescription")).not.toContain("לחצו");
+    expect(t("he", "nav.drawerNote")).toBe(
+      "לצד יעדים לא זמינים מופיעה הסיבה שאי אפשר לפתוח אותם.",
+    );
+    expect(t("he", "home.pendingHeading")).toBe("טרם נבנו");
+    expect(t("he", "nav.unavailable")).toBe("לא זמין בבנייה הזו");
+    expect(t("he", "home.lede")).toContain("מוצגים כמושבתים");
+    expect(t("he", "home.pendingLede")).toContain(
+      "כדי שיהיה ברור איך המוצר עתיד להיראות",
+    );
+    expect(t("he", "theme.system")).toBe("מערכתית");
+    expect(t("ru", "home.pendingLede")).toBe(
+      "Эти разделы остаются на виду, чтобы был понятен состав продукта, но выбрать их нельзя — рядом указана причина.",
+    );
+    expect(t("ru", "nav.discovery")).toBe("Поиск");
+  });
+
+  it("test_translation_runtime_interpolates_and_throws_without_english_fallback", () => {    expect(isLocale("en")).toBe(true);
     expect(isLocale("ru")).toBe(true);
     expect(isLocale("he")).toBe(true);
     expect(isLocale("fr")).toBe(false);
