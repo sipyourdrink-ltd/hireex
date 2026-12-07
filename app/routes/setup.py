@@ -1,9 +1,10 @@
 """First-run setup status.
 
-The route reports what the process actually knows at boot: no source has been
-selected, no model provider is configured, and no onboarding step is complete.
-Persistence and user-specific values arrive with the settings store; until then
-this state is explicit rather than invented.
+The route reports the caller's persisted settings: source choices, completed and
+skipped onboarding steps, and the selected model provider. Before readiness the
+database is not verified, so a fresh default snapshot is returned without
+touching it; once ready, the per-user settings store is the only source. The DTO
+is unchanged and every source starts disabled.
 """
 
 from __future__ import annotations
@@ -13,6 +14,9 @@ from typing import Literal
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
+
+from app.auth import identity
+from app.settings_store import SettingsStore, UserSettings
 
 AVAILABLE_SOURCES: tuple[tuple[str, str], ...] = (
     ("greenhouse", "Greenhouse"),
@@ -60,11 +64,7 @@ class SetupStatus(BaseModel):
 
 @dataclass
 class SetupState:
-    """What the process has configured so far.
-
-    Defaults describe a genuinely fresh installation; a later task replaces the
-    in-memory fields with the persistent per-user settings store.
-    """
+    """A snapshot view over persisted per-user settings."""
 
     enabled_sources: frozenset[str] = field(default_factory=frozenset)
     completed_steps: frozenset[str] = field(default_factory=frozenset)
@@ -116,12 +116,33 @@ class SetupState:
         )
 
 
+def setup_status_from_settings(settings: UserSettings, *, ready: bool) -> SetupStatus:
+    """Render the unchanged setup DTO from one user's persisted document."""
+
+    flags = settings.sources.model_dump()
+    state = SetupState(
+        enabled_sources=frozenset(name for name, enabled in flags.items() if enabled),
+        completed_steps=frozenset(settings.onboarding.completed_steps),
+        skipped_steps=frozenset(settings.onboarding.skipped_steps),
+        llm_provider=settings.onboarding.llm_provider,
+        llm_model=settings.onboarding.llm_model,
+        initialized=settings.onboarding.initialized,
+    )
+    return state.snapshot(ready=ready)
+
+
 router = APIRouter()
 
 
 @router.get("/api/setup/status", response_model=SetupStatus)
 async def setup_status(request: Request) -> SetupStatus:
-    state: SetupState = request.app.state.setup
     readiness = getattr(request.app.state, "readiness", None)
     ready = bool(getattr(readiness, "ready", False))
-    return state.snapshot(ready=ready)
+    settings = request.app.state.settings
+    if not ready and settings.local_single_user:
+        return SetupState().snapshot(ready=False)
+    user = await identity(request)
+    if not ready:
+        return SetupState().snapshot(ready=False)
+    store: SettingsStore = request.app.state.settings_store
+    return setup_status_from_settings(await store.get(user.id), ready=True)

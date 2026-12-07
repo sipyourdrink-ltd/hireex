@@ -26,8 +26,9 @@ from app.config import Settings
 from app.db import close_database, configure_database, configured_database, upgrade_head
 from app.middleware import HostAllowlistMiddleware
 from app.routes.account import router as account_router
-from app.routes.setup import SetupState
+from app.routes.settings import router as settings_router
 from app.routes.setup import router as setup_router
+from app.settings_store import SettingsStore, default_settings_data_dir
 
 logger = logging.getLogger("hireex.boot")
 
@@ -139,6 +140,7 @@ def create_app(
     web_dist: Path | None = None,
     require_web: bool = True,
     verifier: CredentialVerifier | None = None,
+    data_dir: Path | None = None,
 ) -> FastAPI:
     """Build the FastAPI application for validated settings.
 
@@ -152,6 +154,10 @@ def create_app(
     ``verifier`` is the explicit authenticated-mode credential verifier. When it
     is absent every authenticated-mode request is ``401``; when supplied it must
     be callable, otherwise construction fails immediately with ``TypeError``.
+
+    ``data_dir`` is the explicit root for per-user settings mirror files. It
+    defaults to this repository's ignored ``data/users`` directory; no other
+    ambient or historical location is ever used.
     """
 
     if verifier is not None and not callable(verifier):
@@ -164,7 +170,9 @@ def create_app(
         effective_web_dist = None
 
     readiness = Readiness(static_required=require_web)
-    setup_state = SetupState()
+    settings_store = SettingsStore(
+        data_dir if data_dir is not None else default_settings_data_dir()
+    )
 
     app = FastAPI(
         title="Hireex",
@@ -176,7 +184,7 @@ def create_app(
     app.state.settings = settings
     app.state.readiness = readiness
     app.state.web_dist = effective_web_dist
-    app.state.setup = setup_state
+    app.state.settings_store = settings_store
     app.state.owns_database = False
     # Authenticated mode stays closed until the multi-user auth work supplies a
     # real credential verifier; no bearer string is trusted on its own.
@@ -185,6 +193,7 @@ def create_app(
     app.add_middleware(HostAllowlistMiddleware, allowed_hosts=settings.allowed_hosts)
     app.include_router(setup_router)
     app.include_router(account_router)
+    app.include_router(settings_router)
 
     @app.get("/healthz")
     async def liveness() -> JSONResponse:

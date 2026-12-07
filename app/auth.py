@@ -99,8 +99,18 @@ async def identity(request: Request) -> User:
     :func:`identity` (or on :func:`require_admin`, whose default uses it) instead
     of opening its own session. The resolved :class:`User` is detached but fully
     loaded on return; see :func:`current_user` for that lifetime contract.
+
+    Authenticated mode without an installed verifier is rejected before any
+    session is opened: no credential could be checked, so answering ``401`` must
+    not depend on a configured or migrated database. Local mode still opens the
+    session because its owner row is the identity.
     """
 
+    settings: Settings = request.app.state.settings
+    if not settings.local_single_user and (
+        getattr(request.app.state, "credential_verifier", None) is None
+    ):
+        raise _unauthenticated()
     async with session_scope() as session:
         return await current_user(request, session)
 

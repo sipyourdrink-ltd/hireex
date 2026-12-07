@@ -1,0 +1,658 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+from alembic import command
+from alembic.config import Config
+from pydantic import ValidationError
+from sqlalchemy import func, select, text, update
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.pool import NullPool
+
+import app.settings_store as settings_store_module
+from app.config import Settings
+from app.db import session_scope, set_current_user, upgrade_head
+from app.main import create_app
+from app.settings_store import SettingsPatch, SettingsStore, UnsafeSettingsPath, UserSettings
+from app.tables.settings import UserSettingsRow
+from test_boot import boot_postgres as boot_postgres
+from test_boot import fresh_boot_database as fresh_boot_database
+from test_identity_db import APP_ROLE, _app_role_session, _create_user, _sqlstate
+from test_identity_db import identity_database as identity_database
+from test_identity_db import postgres_database as postgres_database
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+ALL_SOURCES_OFF = {
+    "greenhouse": False,
+    "lever": False,
+    "ashby": False,
+    "remoteok": False,
+}
+SETTINGS_FIELDS = {
+    "sources",
+    "dedup_threshold",
+    "followed_companies",
+    "followed_keywords",
+    "auto_pipeline",
+    "onboarding",
+}
+
+
+@pytest.fixture
+async def settings_database(identity_database: str) -> AsyncIterator[str]:
+    engine = create_async_engine(identity_database, poolclass=NullPool)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON user_settings TO {APP_ROLE}")
+            )
+    finally:
+        await engine.dispose()
+    yield identity_database
+
+
+def _mirror_path(data_dir: Path, user_id: UUID) -> Path:
+    return data_dir / str(user_id) / "settings.json"
+
+
+async def test_settings_are_private_validated_and_persistent(
+    settings_database: str, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "users"
+    first = await _create_user()
+    second = await _create_user()
+    store = SettingsStore(data_dir)
+
+    defaults = await store.get(first)
+    assert defaults.sources.model_dump() == ALL_SOURCES_OFF
+    assert defaults.dedup_threshold == pytest.approx(0.97)
+    assert defaults.followed_companies == []
+    assert defaults.followed_keywords == []
+    assert defaults.auto_pipeline is False
+    assert defaults.onboarding.initialized is False
+    assert defaults.onboarding.completed_steps == []
+    assert defaults.onboarding.skipped_steps == []
+    assert defaults.onboarding.llm_provider is None
+    assert defaults.onboarding.llm_model is None
+
+    patch = SettingsPatch.model_validate(
+        {
+            "sources": {"greenhouse": True, "remoteok": True},
+            "dedup_threshold": 0.983,
+            "followed_companies": ["Acme", "Globex"],
+            "followed_keywords": ["python", "remote"],
+            "auto_pipeline": True,
+            "onboarding": {
+                "initialized": True,
+                "completed_steps": ["profile"],
+                "skipped_steps": ["ai"],
+                "llm_provider": "ollama",
+                "llm_model": "llama3.2",
+            },
+        }
+    )
+    updated = await store.update(first, patch)
+    assert updated.sources.greenhouse is True
+    assert updated.sources.remoteok is True
+    assert updated.sources.lever is False
+    assert updated.dedup_threshold == pytest.approx(0.983)
+    assert updated.followed_companies == ["Acme", "Globex"]
+    assert updated.auto_pipeline is True
+    assert updated.onboarding.completed_steps == ["profile"]
+    assert updated.onboarding.skipped_steps == ["ai"]
+    assert updated.onboarding.llm_provider == "ollama"
+
+    assert await store.get(first) == updated
+    assert await store.get(second) == UserSettings()
+    assert (await store.get(second)).sources.model_dump() == ALL_SOURCES_OFF
+
+    recreated = SettingsStore(data_dir)
+    assert await recreated.get(first) == updated
+
+    mirror = _mirror_path(data_dir, first)
+    payload = json.loads(mirror.read_text(encoding="utf-8"))
+    assert payload["sources"]["greenhouse"] is True
+    assert payload["dedup_threshold"] == pytest.approx(0.983)
+    assert payload["onboarding"]["llm_model"] == "llama3.2"
+    assert mirror.stat().st_mode & 0o777 == 0o600
+    assert mirror.parent.stat().st_mode & 0o777 == 0o700
+
+    serialized = updated.model_dump_json()
+    assert str(data_dir) not in serialized
+    assert str(tmp_path) not in serialized
+    lowered = serialized.lower()
+    for forbidden in ("secret", "api_key", "database_url", "password", "token"):
+        assert forbidden not in lowered
+
+    cleared = await store.update(
+        first,
+        SettingsPatch.model_validate(
+            {
+                "sources": {"greenhouse": False},
+                "followed_companies": None,
+                "onboarding": {"llm_provider": None},
+            }
+        ),
+    )
+    assert cleared.sources.greenhouse is False
+    assert cleared.sources.remoteok is True
+    assert cleared.followed_companies == []
+    assert cleared.onboarding.llm_provider is None
+    assert cleared.onboarding.llm_model is None
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"unknown": True},
+        {"sources": {"monster": True}},
+        {"sources": {"greenhouse": "yes"}},
+        {"sources": {"greenhouse": 1}},
+        {"dedup_threshold": 0.9699},
+        {"dedup_threshold": 1.01},
+        {"dedup_threshold": float("nan")},
+        {"dedup_threshold": "0.98"},
+        {"followed_companies": [""]},
+        {"followed_companies": ["   "]},
+        {"followed_companies": ["x" * 201]},
+        {"followed_companies": ["ok", "bad\x00company"]},
+        {"followed_keywords": [""]},
+        {"auto_pipeline": "true"},
+        {"onboarding": {"llm_provider": "definitely-not-a-provider"}},
+        {"onboarding": {"completed_steps": ["bogus"]}},
+        {"onboarding": {"skipped_steps": ["profile", "profile"]}},
+        {"onboarding": {"llm_model": "bad model!!"}},
+        {"onboarding": {"unknown": 1}},
+    ],
+)
+def test_settings_patch_rejects_invalid_values(payload: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        SettingsPatch.model_validate(payload)
+
+
+def test_settings_patch_accepts_the_threshold_floor() -> None:
+    patch = SettingsPatch.model_validate({"dedup_threshold": 0.97})
+    assert patch.dedup_threshold == pytest.approx(0.97)
+
+
+async def test_user_settings_rows_are_rls_private(settings_database: str, tmp_path: Path) -> None:
+    url = settings_database
+    first = await _create_user()
+    second = await _create_user()
+    store = SettingsStore(tmp_path / "users")
+    await store.update(first, SettingsPatch.model_validate({"sources": {"lever": True}}))
+    await store.update(second, SettingsPatch.model_validate({"dedup_threshold": 0.99}))
+
+    async with _app_role_session(url, first) as session:
+        rows = (await session.scalars(select(UserSettingsRow))).all()
+        assert [row.user_id for row in rows] == [first]
+        changed = await session.execute(
+            update(UserSettingsRow)
+            .where(UserSettingsRow.user_id == first)
+            .values(document={**rows[0].document, "auto_pipeline": True})
+        )
+        assert changed.rowcount == 1
+
+    async with _app_role_session(url, second) as session:
+        rows = (await session.scalars(select(UserSettingsRow))).all()
+        assert [row.user_id for row in rows] == [second]
+        invisible = await session.execute(
+            update(UserSettingsRow)
+            .where(UserSettingsRow.user_id == first)
+            .values(document={"auto_pipeline": True})
+        )
+        assert invisible.rowcount == 0
+
+    with pytest.raises(DBAPIError) as cross_user_insert:
+        async with _app_role_session(url, second) as session:
+            session.add(UserSettingsRow(user_id=first, document={}))
+    assert _sqlstate(cross_user_insert.value) == "42501"
+
+    with pytest.raises(DBAPIError) as anonymous_insert:
+        async with _app_role_session(url) as session:
+            session.add(UserSettingsRow(user_id=second, document={}))
+    assert _sqlstate(anonymous_insert.value) == "42501"
+
+    assert (await store.get(first)).auto_pipeline is True
+    assert (await store.get(second)).auto_pipeline is False
+    assert (await store.get(second)).dedup_threshold == pytest.approx(0.99)
+
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            rls = (
+                await connection.execute(
+                    text(
+                        "SELECT c.relrowsecurity, c.relforcerowsecurity "
+                        "FROM pg_class AS c JOIN pg_namespace AS n ON n.oid = c.relnamespace "
+                        "WHERE n.nspname = 'public' AND c.relname = 'user_settings'"
+                    )
+                )
+            ).one()
+            policies = set(
+                (
+                    await connection.execute(
+                        text(
+                            "SELECT policyname, cmd FROM pg_policies "
+                            "WHERE schemaname = 'public' AND tablename = 'user_settings'"
+                        )
+                    )
+                ).all()
+            )
+            privileges = (
+                await connection.execute(
+                    text(
+                        "SELECT has_table_privilege(:role, 'user_settings', 'SELECT'), "
+                        "has_table_privilege(:role, 'user_settings', 'UPDATE'), "
+                        "has_table_privilege(:role, 'user_settings', 'DELETE')"
+                    ),
+                    {"role": APP_ROLE},
+                )
+            ).one()
+    finally:
+        await engine.dispose()
+    assert rls == (True, True)
+    assert policies == {("user_settings_self", "ALL")}
+    assert privileges == (True, True, True)
+
+
+async def test_mirror_write_failure_rolls_back_database(
+    settings_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user_id = await _create_user()
+    store = SettingsStore(tmp_path / "users")
+
+    def fail(*_: object, **__: object) -> None:
+        raise OSError("simulated disk failure")
+
+    monkeypatch.setattr(settings_store_module, "_atomic_write_json", fail)
+    with pytest.raises(OSError, match="simulated disk failure"):
+        await store.update(user_id, SettingsPatch.model_validate({"sources": {"ashby": True}}))
+
+    assert await store.get(user_id) == UserSettings()
+    async with session_scope() as session:
+        rows = await session.scalar(select(func.count()).select_from(UserSettingsRow))
+    assert rows == 0
+
+
+async def test_database_commit_failure_restores_previous_mirror(
+    settings_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = settings_database
+    user_id = await _create_user()
+    data_dir = tmp_path / "users"
+    store = SettingsStore(data_dir)
+    first = await store.update(user_id, SettingsPatch.model_validate({"dedup_threshold": 0.98}))
+    mirror = _mirror_path(data_dir, user_id)
+    before = mirror.read_bytes()
+    real_scope = settings_store_module.session_scope
+
+    @asynccontextmanager
+    async def failing_scope(*, user_id: UUID) -> AsyncIterator[AsyncSession]:
+        engine = create_async_engine(url, poolclass=NullPool)
+        try:
+            async with AsyncSession(engine, expire_on_commit=False) as session:
+                await session.begin()
+                await set_current_user(session, user_id)
+                yield session
+                await session.rollback()
+                raise RuntimeError("simulated database commit failure")
+        finally:
+            await engine.dispose()
+
+    monkeypatch.setattr(settings_store_module, "session_scope", failing_scope)
+    with pytest.raises(RuntimeError, match="simulated database commit failure"):
+        await store.update(user_id, SettingsPatch.model_validate({"dedup_threshold": 0.995}))
+
+    monkeypatch.setattr(settings_store_module, "session_scope", real_scope)
+    assert await store.get(user_id) == first
+    assert mirror.read_bytes() == before
+    assert json.loads(before.decode("utf-8"))["dedup_threshold"] == pytest.approx(0.98)
+
+
+async def test_mirror_refuses_symlinks_and_invalid_user_ids(
+    settings_database: str, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "users"
+    data_dir.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    user_id = await _create_user()
+    (data_dir / str(user_id)).symlink_to(outside, target_is_directory=True)
+
+    store = SettingsStore(data_dir)
+    with pytest.raises(UnsafeSettingsPath):
+        await store.update(user_id, SettingsPatch.model_validate({"sources": {"lever": True}}))
+    assert list(outside.iterdir()) == []
+    assert await store.get(user_id) == UserSettings()
+
+    with pytest.raises(UnsafeSettingsPath):
+        await store.get("../../etc/passwd")  # type: ignore[arg-type]
+
+    second = await _create_user()
+    second_directory = data_dir / str(second)
+    second_directory.mkdir()
+    (second_directory / "settings.json").symlink_to(outside / "stolen.json")
+    with pytest.raises(UnsafeSettingsPath):
+        await store.update(second, SettingsPatch.model_validate({"sources": {"lever": True}}))
+    assert not (outside / "stolen.json").exists()
+    assert await store.get(second) == UserSettings()
+
+    symlinked_root = tmp_path / "linked-users"
+    symlinked_root.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(UnsafeSettingsPath):
+        SettingsStore(symlinked_root)
+
+    dangling_root = tmp_path / "dangling-users"
+    dangling_root.symlink_to(tmp_path / "missing-target", target_is_directory=True)
+    with pytest.raises(UnsafeSettingsPath):
+        SettingsStore(dangling_root)
+
+
+async def test_user_settings_migration_is_reversible(settings_database: str) -> None:
+    url = settings_database
+
+    async def schema_state() -> tuple[str | None, set[str]]:
+        engine = create_async_engine(url, poolclass=NullPool)
+        try:
+            async with engine.connect() as connection:
+                revision = await connection.scalar(text("SELECT version_num FROM alembic_version"))
+                tables = set(
+                    (
+                        await connection.execute(
+                            text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+                        )
+                    ).scalars()
+                )
+        finally:
+            await engine.dispose()
+        return revision, tables
+
+    revision, tables = await schema_state()
+    assert revision == "0002_user_settings"
+    assert "user_settings" in tables
+
+    await asyncio.to_thread(_downgrade_to, url, "0001_identity")
+    revision, tables = await schema_state()
+    assert revision == "0001_identity"
+    assert "user_settings" not in tables
+    assert "users" in tables
+
+    await upgrade_head(url)
+    revision, tables = await schema_state()
+    assert revision == "0002_user_settings"
+    assert "user_settings" in tables
+
+
+def _downgrade_to(url: str, revision: str) -> None:
+    config = Config(str(PROJECT_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(PROJECT_ROOT / "migrations"))
+    config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
+    command.downgrade(config, revision)
+
+
+async def test_api_settings_validation_and_setup_after_restart(
+    fresh_boot_database: str, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "users"
+    settings = Settings(database_url=fresh_boot_database)
+
+    async def exercise(
+        app: object, *, expect_defaults: bool
+    ) -> tuple[dict[str, object], dict[str, object]]:
+        transport = httpx.ASGITransport(app=app)  # type: ignore[arg-type]
+        async with app.router.lifespan_context(app):  # type: ignore[attr-defined]
+            client = httpx.AsyncClient(transport=transport, base_url="http://localhost")
+            async with client:
+                first = await client.get("/api/settings")
+                assert first.status_code == 200
+                assert first.headers["cache-control"] == "no-store"
+                assert set(first.json()) == SETTINGS_FIELDS
+                if expect_defaults:
+                    assert first.json()["sources"] == ALL_SOURCES_OFF
+                    assert first.json()["dedup_threshold"] == pytest.approx(0.97)
+                assert str(data_dir) not in first.text
+
+                sources = await client.get("/api/sources")
+                assert sources.status_code == 200
+                assert sources.headers["cache-control"] == "no-store"
+                assert [row["id"] for row in sources.json()] == [
+                    "greenhouse",
+                    "lever",
+                    "ashby",
+                    "remoteok",
+                ]
+                assert all(row["available"] is True for row in sources.json())
+                if expect_defaults:
+                    assert all(row["enabled"] is False for row in sources.json())
+
+                for invalid in (
+                    {"sources": {"monster": True}},
+                    {"dedup_threshold": 0.5},
+                    {"unexpected": True},
+                ):
+                    rejected = await client.put("/api/settings", json=invalid)
+                    assert rejected.status_code == 422, invalid
+                    assert isinstance(rejected.json()["detail"], list), invalid
+                    assert str(data_dir) not in rejected.text
+
+                accepted = await client.put(
+                    "/api/settings",
+                    json={
+                        "sources": {"greenhouse": True},
+                        "dedup_threshold": 0.981,
+                        "followed_companies": ["Acme"],
+                        "onboarding": {
+                            "initialized": True,
+                            "completed_steps": ["profile"],
+                            "llm_provider": "ollama",
+                            "llm_model": "llama3.2",
+                        },
+                    },
+                )
+                assert accepted.status_code == 200
+                body = accepted.json()
+                assert body["sources"]["greenhouse"] is True
+                assert str(data_dir) not in accepted.text
+
+                conflicting = await client.put(
+                    "/api/settings", json={"onboarding": {"skipped_steps": ["profile"]}}
+                )
+                assert conflicting.status_code == 422
+                assert conflicting.json()["detail"][0]["msg"].startswith(
+                    "Value error, a step cannot be both"
+                )
+                assert str(data_dir) not in conflicting.text
+
+                setup = await client.get("/api/setup/status")
+                assert setup.status_code == 200
+                status = setup.json()
+                assert status["first_run"] is False
+                assert status["sources"][0] == {
+                    "id": "greenhouse",
+                    "label": "Greenhouse",
+                    "available": True,
+                    "enabled": True,
+                }
+                assert status["llm"]["provider"] == "ollama"
+                assert status["steps"][0]["status"] == "complete"
+                return body, status
+
+    first_body, first_status = await exercise(
+        create_app(settings, require_web=False, data_dir=data_dir), expect_defaults=True
+    )
+
+    restarted = create_app(settings, require_web=False, data_dir=data_dir)
+    second_body, second_status = await exercise(restarted, expect_defaults=False)
+    assert second_body == first_body
+    assert second_status == first_status
+
+
+async def test_api_settings_requires_identity_in_authenticated_mode(
+    fresh_boot_database: str, tmp_path: Path
+) -> None:
+    app = create_app(
+        Settings(
+            database_url=fresh_boot_database,
+            local_single_user=False,
+            allow_remote=True,
+            allowed_hosts=("hireex.ai",),
+            jwt_secret="settings-identity-secret-" + "s" * 32,
+        ),
+        require_web=False,
+        data_dir=tmp_path / "users",
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with app.router.lifespan_context(app):
+        client = httpx.AsyncClient(transport=transport, base_url="http://hireex.ai")
+        async with client:
+            assert (await client.get("/api/settings")).status_code == 401
+            assert (await client.get("/api/sources")).status_code == 401
+            assert (
+                await client.put("/api/settings", json={"sources": {"lever": True}})
+            ).status_code == 401
+
+
+async def test_default_data_directory_is_this_repositorys_ignored_data(
+    fresh_boot_database: str,
+) -> None:
+    app = create_app(Settings(database_url=fresh_boot_database), require_web=False)
+    assert app.state.settings_store.data_dir == PROJECT_ROOT / "data" / "users"
+    assert "data/" in (PROJECT_ROOT / ".gitignore").read_text(encoding="utf-8")
+
+
+async def test_store_get_for_unknown_user_returns_defaults(
+    settings_database: str, tmp_path: Path
+) -> None:
+    store = SettingsStore(tmp_path / "users")
+    assert await store.get(uuid4()) == UserSettings()
+
+
+async def test_setup_status_requires_identity_before_defaults(
+    fresh_boot_database: str, tmp_path: Path
+) -> None:
+    settings = Settings(
+        database_url=fresh_boot_database,
+        local_single_user=False,
+        allow_remote=True,
+        allowed_hosts=("hireex.ai",),
+        jwt_secret="settings-setup-secret-" + "s" * 32,
+    )
+    app = create_app(settings, require_web=False, data_dir=tmp_path / "users")
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://hireex.ai") as client:
+        pre_ready = await client.get("/api/setup/status")
+        assert pre_ready.status_code == 401
+        assert "first_run" not in pre_ready.text
+        assert pre_ready.headers["www-authenticate"] == "Bearer"
+
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=transport, base_url="http://hireex.ai") as client,
+    ):
+        after_ready = await client.get("/api/setup/status")
+        assert after_ready.status_code == 401
+        assert "first_run" not in after_ready.text
+
+    lite = create_app(
+        Settings(database_url=fresh_boot_database),
+        require_web=False,
+        data_dir=tmp_path / "lite-users",
+    )
+    lite_transport = httpx.ASGITransport(app=lite)
+    async with httpx.AsyncClient(transport=lite_transport, base_url="http://localhost") as client:
+        local = await client.get("/api/setup/status")
+    assert local.status_code == 200
+    assert local.json()["first_run"] is True
+    assert local.json()["ready"] is False
+    assert all(source["enabled"] is False for source in local.json()["sources"])
+
+
+async def _wait_for_advisory_lock_wait(url: str, *, timeout: float = 10.0) -> None:
+    deadline = asyncio.get_running_loop().time() + timeout
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        while asyncio.get_running_loop().time() < deadline:
+            async with engine.connect() as connection:
+                waiting = await connection.scalar(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE wait_event_type = 'Lock' "
+                        "AND query LIKE '%pg_advisory_xact_lock%'"
+                    )
+                )
+            if waiting:
+                return
+            await asyncio.sleep(0.05)
+    finally:
+        await engine.dispose()
+    raise AssertionError("second update never waited for the per-user advisory lock")
+
+
+async def test_concurrent_updates_hold_a_per_user_lock_and_merge(
+    settings_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = settings_database
+    user_id = await _create_user()
+    data_dir = tmp_path / "users"
+    store = SettingsStore(data_dir)
+    real_write = settings_store_module._atomic_write_json
+    at_mirror = __import__("threading").Event()
+    release = __import__("threading").Event()
+    calls = {"count": 0}
+
+    def held_write(data_dir_arg: Path, user: object, payload: dict[str, object]) -> None:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            at_mirror.set()
+            assert release.wait(timeout=30), "first mirror write was never released"
+        real_write(data_dir_arg, user, payload)
+
+    monkeypatch.setattr(settings_store_module, "_atomic_write_json", held_write)
+
+    first = asyncio.create_task(
+        store.update(
+            user_id,
+            SettingsPatch.model_validate(
+                {"sources": {"greenhouse": True}, "dedup_threshold": 0.98}
+            ),
+        )
+    )
+    assert await asyncio.to_thread(at_mirror.wait, 10.0)
+    second = asyncio.create_task(
+        store.update(
+            user_id,
+            SettingsPatch.model_validate({"sources": {"lever": True}, "auto_pipeline": True}),
+        )
+    )
+    lock_waited = True
+    try:
+        await _wait_for_advisory_lock_wait(url)
+    except AssertionError:
+        lock_waited = False
+    finally:
+        release.set()
+    await asyncio.wait_for(asyncio.gather(first, second, return_exceptions=True), timeout=30)
+    assert lock_waited, "second update never waited for the per-user advisory lock"
+
+    final = await store.get(user_id)
+    assert final.sources.greenhouse is True
+    assert final.sources.lever is True
+    assert final.dedup_threshold == pytest.approx(0.98)
+    assert final.auto_pipeline is True
+
+    async with session_scope() as session:
+        row = await session.get(UserSettingsRow, user_id)
+    assert row is not None
+    assert UserSettings.model_validate(row.document) == final
+    assert json.loads(
+        _mirror_path(data_dir, user_id).read_text(encoding="utf-8")
+    ) == final.model_dump(mode="json")
