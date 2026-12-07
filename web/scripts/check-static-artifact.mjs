@@ -2,7 +2,12 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const HEADING = "Hireex web toolchain";
+const REQUIRED_MARKERS = [
+  "<title>Hireex",
+  'aria-label="Primary"',
+  "Skip to content",
+  "hireex.theme",
+];
 
 function toDirectoryUrl(directory) {
   if (directory instanceof URL) {
@@ -11,7 +16,7 @@ function toDirectoryUrl(directory) {
   return pathToFileURL(`${resolve(directory)}/`);
 }
 
-export function checkStaticArtifact(outDir, apiBase = "/api") {
+export function checkStaticArtifact(outDir) {
   const errors = [];
   const indexUrl = new URL("index.html", toDirectoryUrl(outDir));
 
@@ -23,14 +28,10 @@ export function checkStaticArtifact(outDir, apiBase = "/api") {
   }
 
   const html = readFileSync(indexUrl, "utf8");
-  if (!html.includes(HEADING)) {
-    errors.push(`index.html does not contain "${HEADING}"`);
-  }
-
-  const escapedBase = apiBase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const apiPattern = new RegExp(`<code[^>]*>\\s*${escapedBase}\\s*</code>`);
-  if (!apiPattern.test(html)) {
-    errors.push(`index.html does not contain the ${apiBase} API base`);
+  for (const marker of REQUIRED_MARKERS) {
+    if (!html.includes(marker)) {
+      errors.push(`index.html does not contain "${marker}"`);
+    }
   }
 
   return { ok: errors.length === 0, errors, indexPath: indexUrl.pathname };

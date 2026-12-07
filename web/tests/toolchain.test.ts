@@ -33,12 +33,13 @@ function runNode(script: string, args: string[]) {
   });
 }
 
-function indexHtml(apiBase: string): string {
+function indexHtml(): string {
   return [
-    "<!DOCTYPE html><html><body><main>",
-    "<h1>Hireex web toolchain</h1>",
-    `<dl><div><dt>API base</dt><dd><code>${apiBase}</code></dd></div></dl>`,
-    "</main></body></html>",
+    "<!DOCTYPE html><html><head><title>Hireex</title>",
+    '<script>localStorage.getItem("hireex.theme")</script></head><body>',
+    '<a href="#main-content">Skip to content</a>',
+    '<nav aria-label="Primary"><a href="/">Today</a></nav>',
+    "</body></html>",
   ].join("");
 }
 
@@ -185,14 +186,14 @@ describe("frontend toolchain", () => {
     expect(missing.status).toBe(1);
     expect(`${missing.stdout}${missing.stderr}`).toContain("index.html");
 
-    const wrongBase = makeTempDir();
-    writeFileSync(join(wrongBase, "index.html"), indexHtml("/v1"));
-    const wrong = runNode(checkArtifact, [wrongBase]);
+    const wrongShell = makeTempDir();
+    writeFileSync(join(wrongShell, "index.html"), "<html><head><title>Hireex</title></head></html>");
+    const wrong = runNode(checkArtifact, [wrongShell]);
     expect(wrong.status).toBe(1);
-    expect(`${wrong.stdout}${wrong.stderr}`).toContain("/api");
+    expect(`${wrong.stdout}${wrong.stderr}`).toContain("aria-label=\"Primary\"");
 
     const valid = makeTempDir();
-    writeFileSync(join(valid, "index.html"), indexHtml("/api"));
+    writeFileSync(join(valid, "index.html"), indexHtml());
     const passed = runNode(checkArtifact, [valid]);
     expect(passed.status).toBe(0);
   });

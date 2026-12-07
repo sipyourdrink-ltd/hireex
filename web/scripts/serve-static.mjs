@@ -1,0 +1,53 @@
+import { createReadStream, existsSync, statSync } from "node:fs";
+import { createServer } from "node:http";
+import { extname } from "node:path";
+
+const root = new URL("../out/", import.meta.url);
+const port = Number(process.env.PORT ?? 4173);
+
+const TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".map": "application/json; charset=utf-8",
+};
+
+function resolveFile(pathname) {
+  const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+  const target = new URL(relative, root);
+  if (!target.pathname.startsWith(root.pathname)) {
+    return null;
+  }
+  if (!existsSync(target)) {
+    return null;
+  }
+  if (statSync(target).isDirectory()) {
+    const index = new URL("index.html", target.href.endsWith("/") ? target : new URL(`${target.href}/`));
+    return existsSync(index) ? index : null;
+  }
+  return target;
+}
+
+const server = createServer((request, response) => {
+  const pathname = decodeURIComponent(new URL(request.url ?? "/", "http://127.0.0.1").pathname);
+  const file = resolveFile(pathname);
+  if (!file) {
+    response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+    response.end("Not found");
+    return;
+  }
+  response.writeHead(200, {
+    "content-type": TYPES[extname(file.pathname)] ?? "application/octet-stream",
+    "cache-control": "no-store",
+  });
+  createReadStream(file).pipe(response);
+});
+
+server.listen(port, "127.0.0.1", () => {
+  console.log(`Serving static export on http://127.0.0.1:${port}`);
+});

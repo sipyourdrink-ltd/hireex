@@ -1,0 +1,490 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
+vi.mock("next/link", () => ({
+  default: ({ href, children, ...props }: { href: string; children: React.ReactNode }) => (
+    <a href={href} {...props}>
+      {children}
+    </a>
+  ),
+}));
+
+import {
+  AppShell,
+  LOCALE_STORAGE_KEY,
+  RAIL_STORAGE_KEY,
+  THEME_STORAGE_KEY,
+} from "@/components/app-shell";
+import {
+  navigationFor,
+  navigationShortcuts,
+  type ShellUser,
+} from "@/components/navigation";
+
+const webRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+const owner: ShellUser = { role: "owner" };
+const member: ShellUser = { role: "member" };
+
+function readyResponse(ready = true) {
+  return new Response(
+    JSON.stringify({
+      status: ready ? "ready" : "not_ready",
+      ready,
+      checks: { migrations: ready, database: ready, static: ready, static_required: true },
+    }),
+    {
+      status: ready ? 200 : 503,
+      headers: { "content-type": "application/json" },
+    },
+  );
+}
+
+function installFetch() {
+  const fetchMock = vi.fn(() => new Promise<Response>(() => undefined));
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function renderShell(
+  props: Partial<Omit<React.ComponentProps<typeof AppShell>, "children">> = {},
+  children: React.ReactNode = <p>Shell content</p>,
+) {
+  return render(
+    <AppShell locale="en" user={owner} currentPath="/" {...props}>
+      {children}
+    </AppShell>,
+  );
+}
+
+let fetchMock: ReturnType<typeof installFetch>;
+const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+
+beforeEach(() => {
+  localStorage.clear();
+  document.documentElement.className = "";
+  document.documentElement.removeAttribute("dir");
+  document.documentElement.lang = "en";
+  document.body.style.overflow = "";
+  fetchMock = installFetch();
+});
+
+const originalMatchMedia = window.matchMedia;
+
+function installBreakpointMedia(initial = false) {
+  let matches = initial;
+  const query = "(min-width: 768px)";
+  const listeners = new Set<(event: MediaQueryListEvent) => void>();
+  const mediaQueryList = {
+    get matches() {
+      return matches;
+    },
+    media: query,
+    onchange: null,
+    addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+      listeners.add(listener);
+    },
+    removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+      listeners.delete(listener);
+    },
+    addListener: () => undefined,
+    removeListener: () => undefined,
+    dispatchEvent: () => false,
+  } as unknown as MediaQueryList;
+  window.matchMedia = ((candidate: string) =>
+    candidate === query ? mediaQueryList : originalMatchMedia(candidate)) as typeof window.matchMedia;
+  return {
+    set(next: boolean) {
+      matches = next;
+      for (const listener of listeners) {
+        listener({ matches: next, media: query } as MediaQueryListEvent);
+      }
+    },
+  };
+}
+
+afterEach(() => {
+  window.matchMedia = originalMatchMedia;
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  if (originalVisibility) {
+    Object.defineProperty(document, "visibilityState", originalVisibility);
+  } else {
+    delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState;
+  }
+});
+
+describe("application shell", () => {
+  it("test_shell_keyboard_responsive_and_authorized", async () => {
+    const user = userEvent.setup();
+    const navigate = vi.fn();
+    const { unmount } = renderShell({ navigate, user: owner });
+
+    const primary = screen.getByRole("navigation", { name: "Primary" });
+    const ordered = navigationFor(owner).map((item) => item.label);
+    expect(ordered).toEqual([
+      "Today",
+      "Jobs",
+      "Applications",
+      "Discovery",
+      "Insights",
+      "Settings",
+      "Administration",
+    ]);
+    expect(
+      within(primary)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent?.replace(/\s+/g, " ").trim()),
+    ).toEqual(ordered.map((label) => expect.stringContaining(label)));
+
+    expect(within(primary).getByRole("link", { name: /Today/ })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(within(primary).getAllByRole("link")).toHaveLength(1);
+    expect(within(primary).getAllByText("Not available in this build")).toHaveLength(6);
+    expect(within(primary).getByText("Administration")).toBeInTheDocument();
+    expect(screen.getByTestId("account-role")).toHaveTextContent(
+      "Owner · Administrator",
+    );
+
+    const rail = screen.getByTestId("app-rail");
+    const collapse = screen.getByRole("button", { name: "Collapse navigation" });
+    expect(collapse).toHaveAttribute("aria-expanded", "true");
+    await user.click(collapse);
+    expect(rail).toHaveAttribute("data-collapsed", "true");
+    expect(localStorage.getItem(RAIL_STORAGE_KEY)).toBe("collapsed");
+    expect(
+      screen.getByRole("button", { name: "Expand navigation" }),
+    ).toHaveAttribute("aria-expanded", "false");
+
+    unmount();
+    const second = renderShell({ navigate, user: owner });
+    await waitFor(() =>
+      expect(screen.getByTestId("app-rail")).toHaveAttribute("data-collapsed", "true"),
+    );
+
+    fireEvent.keyDown(document, { key: "b", metaKey: true });
+    expect(screen.getByTestId("app-rail")).toHaveAttribute("data-collapsed", "false");
+    expect(localStorage.getItem(RAIL_STORAGE_KEY)).toBe("expanded");
+
+    expect(navigationShortcuts(owner)).toEqual([
+      { chord: "g o", href: "/", label: "Today" },
+    ]);
+    expect(screen.getByRole("list", { name: "Keyboard shortcuts" })).toHaveTextContent(
+      "G then O",
+    );
+    expect(screen.getByRole("list", { name: "Keyboard shortcuts" })).not.toHaveTextContent(
+      "G then J",
+    );
+
+    fireEvent.keyDown(document, { key: "g" });
+    fireEvent.keyDown(document, { key: "o" });
+    expect(navigate).toHaveBeenCalledWith("/");
+    navigate.mockClear();
+    fireEvent.keyDown(document, { key: "k", metaKey: true });
+    expect(navigate).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    second.unmount();
+    renderShell({ navigate, user: member });
+    expect(within(primaryOwnerless()).queryByText("Administration")).not.toBeInTheDocument();
+    expect(within(primaryOwnerless()).getAllByText("Not available in this build")).toHaveLength(
+      5,
+    );
+    expect(screen.getByTestId("account-role")).toHaveTextContent("Member");
+    expect(screen.getByTestId("account-role")).not.toHaveTextContent("Administrator");
+
+    expect(document.querySelectorAll("video, audio, iframe, object, embed")).toHaveLength(0);
+    expect(document.querySelectorAll("[autoplay]")).toHaveLength(0);
+  });
+
+  it("test_navigation_is_ordered_role_gated_and_only_real_routes_are_links", () => {
+    expect(navigationFor(owner).map((item) => item.id)).toEqual([
+      "today",
+      "jobs",
+      "applications",
+      "discovery",
+      "insights",
+      "settings",
+      "admin",
+    ]);
+    expect(navigationFor(member).map((item) => item.id)).toEqual([
+      "today",
+      "jobs",
+      "applications",
+      "discovery",
+      "insights",
+      "settings",
+    ]);
+    expect(navigationFor(owner).at(-1)?.label).toBe("Administration");
+    expect(navigationFor(owner).filter((item) => item.available).map((item) => item.href)).toEqual([
+      "/",
+    ]);
+    for (const item of navigationFor(owner).filter((entry) => !entry.available)) {
+      expect(item.unavailableReason).toBeTruthy();
+    }
+
+    renderShell();
+    const primary = screen.getByRole("navigation", { name: "Primary" });
+    const links = within(primary).getAllByRole("link");
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute("href", "/");
+    expect(links[0]).toHaveAttribute("aria-current", "page");
+    for (const disabled of primary.querySelectorAll('[aria-disabled="true"]')) {
+      expect(disabled.tagName).not.toBe("A");
+      expect(disabled.textContent).toContain("Not available in this build");
+    }
+  });
+
+  it("test_rail_collapse_persists_and_keyboard_toggle_is_input_safe", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderShell({}, <input aria-label="Search jobs" />);
+    const rail = screen.getByTestId("app-rail");
+    await waitFor(() => expect(rail).toHaveAttribute("data-collapsed", "false"));
+
+    await user.click(screen.getByRole("button", { name: "Collapse navigation" }));
+    expect(rail).toHaveAttribute("data-collapsed", "true");
+    expect(localStorage.getItem(RAIL_STORAGE_KEY)).toBe("collapsed");
+
+    unmount();
+    renderShell({}, <input aria-label="Search jobs" />);
+    await waitFor(() =>
+      expect(screen.getByTestId("app-rail")).toHaveAttribute("data-collapsed", "true"),
+    );
+
+    const input = screen.getByRole("textbox", { name: "Search jobs" });
+    await user.click(input);
+    await user.keyboard("{Meta>}b{/Meta}");
+    expect(screen.getByTestId("app-rail")).toHaveAttribute("data-collapsed", "true");
+
+    (document.activeElement as HTMLElement | null)?.blur();
+    await user.keyboard("{Meta>}b{/Meta}");
+    expect(screen.getByTestId("app-rail")).toHaveAttribute("data-collapsed", "false");
+    expect(localStorage.getItem(RAIL_STORAGE_KEY)).toBe("expanded");
+  });
+
+  it("test_mobile_drawer_traps_and_restores_focus_locks_scroll_and_closes", async () => {
+    const user = userEvent.setup();
+    const navigate = vi.fn();
+    renderShell({ navigate });
+    const trigger = screen.getByRole("button", { name: "Open navigation" });
+    trigger.focus();
+    await user.click(trigger);
+
+    const dialog = await screen.findByRole("dialog", { name: "Navigation" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(document.body.style.overflow).toBe("hidden");
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(dialog.getAttribute("data-side")).toBe("start");
+
+    await user.tab();
+    await user.tab();
+    await user.tab();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(trigger).toHaveFocus();
+    expect(document.body.style.overflow).not.toBe("hidden");
+
+    await user.click(trigger);
+    const reopened = await screen.findByRole("dialog", { name: "Navigation" });
+    await user.click(within(reopened).getByRole("link", { name: /Today/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(navigate).toHaveBeenCalledWith("/");
+    expect(document.body.style.overflow).not.toBe("hidden");
+
+    await user.click(trigger);
+    await screen.findByRole("dialog", { name: "Navigation" });
+    await user.click(screen.getByRole("button", { name: "Close navigation" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(trigger).toHaveFocus();
+
+    await user.click(trigger);
+    await screen.findByRole("dialog", { name: "Navigation" });
+    const overlay = document.querySelector('[data-slot="dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    fireEvent.pointerDown(overlay as Element, { pointerType: "mouse" });
+    fireEvent.click(overlay as Element);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(trigger).toHaveFocus();
+  });
+
+  it("test_health_is_polled_only_while_visible_and_is_never_optimistic", async () => {
+    vi.useFakeTimers();
+    let visibility: DocumentVisibilityState = "visible";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => visibility,
+    });
+    fetchMock.mockResolvedValue(readyResponse());
+
+    renderShell();
+    const health = screen.getByRole("status");
+    expect(health).toHaveTextContent("Checking");
+    expect(health).not.toHaveTextContent("Ready");
+    expect(fetchMock).toHaveBeenCalledWith("/api/healthz", expect.objectContaining({ cache: "no-store" }));
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(health).toHaveTextContent("Ready");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    visibility = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    visibility = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("test_health_reports_not_ready_and_offline_without_inventing_health", async () => {
+    vi.useFakeTimers();
+    fetchMock.mockResolvedValue(readyResponse(false));
+    const { unmount } = renderShell();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("Not ready");
+    expect(screen.getByRole("status")).not.toHaveTextContent("Ready");
+
+    unmount();
+    fetchMock.mockRejectedValueOnce(new TypeError("network down"));
+    renderShell();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("Offline");
+  });
+
+  it("test_health_does_not_poll_a_hidden_tab_on_mount", async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "hidden" as DocumentVisibilityState,
+    });
+    renderShell();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent("Checking");
+  });
+
+  it("test_theme_and_locale_persist_and_update_document", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderShell();
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: "Dark" }));
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
+    expect(screen.getByRole("button", { name: "Dark" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Light" }));
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
+    expect(screen.getByRole("button", { name: "Light" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    const language = screen.getByLabelText("Language");
+    await user.selectOptions(language, "he");
+    expect(document.documentElement.lang).toBe("he");
+    expect(document.documentElement.dir).toBe("rtl");
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("he");
+
+    await user.selectOptions(language, "ru");
+    expect(document.documentElement.lang).toBe("ru");
+    expect(document.documentElement.dir).toBe("ltr");
+
+    await user.selectOptions(language, "he");
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("he");
+    unmount();
+    render(
+      <AppShell locale="en" user={owner} currentPath="/">
+        <p>Shell content</p>
+      </AppShell>,
+    );
+    await waitFor(() => expect(document.documentElement.lang).toBe("he"));
+    expect(document.documentElement.dir).toBe("rtl");
+  });
+
+  it("test_notifications_are_an_explicit_unconfigured_affordance", () => {
+    renderShell();
+    const notifications = screen.getByRole("button", { name: "Notifications unavailable" });
+    expect(notifications).toBeDisabled();
+    expect(notifications).toHaveAttribute("title", expect.stringContaining("later task"));
+    expect(notifications).not.toHaveTextContent(/\d/);
+    expect(document.querySelector("[data-notification-count]")).toBeNull();
+  });
+
+  it("test_desktop_breakpoint_closes_an_open_mobile_drawer", async () => {
+    const breakpoint = installBreakpointMedia(false);
+    const user = userEvent.setup();
+    renderShell();
+
+    const trigger = screen.getByRole("button", { name: "Open navigation" });
+    await user.click(trigger);
+    expect(await screen.findByRole("dialog", { name: "Navigation" })).toBeInTheDocument();
+    expect(document.body.style.overflow).toBe("hidden");
+    expect(localStorage.getItem(RAIL_STORAGE_KEY)).toBeNull();
+
+    await act(async () => {
+      breakpoint.set(true);
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(document.body.style.overflow).not.toBe("hidden");
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBeNull();
+
+    await act(async () => {
+      breakpoint.set(false);
+    });
+    await user.click(trigger);
+    expect(await screen.findByRole("dialog", { name: "Navigation" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("test_layout_applies_theme_and_locale_before_paint", () => {
+    const layout = readFileSync(join(webRoot, "app/layout.tsx"), "utf8");
+    expect(layout).toContain("SHELL_STORAGE_KEYS.theme");
+    expect(layout).toContain("SHELL_STORAGE_KEYS.locale");
+    expect(layout.indexOf("SHELL_STORAGE_KEYS.theme")).toBeLessThan(layout.indexOf("<body"));
+    expect(layout).toContain("suppressHydrationWarning");
+    expect(layout).toContain("prefers-color-scheme: dark");
+  });
+});
+
+function primaryOwnerless() {
+  return screen.getByRole("navigation", { name: "Primary" });
+}

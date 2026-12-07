@@ -1,0 +1,332 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+
+const SHOT_DIR = join(process.cwd(), "test-results");
+const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
+
+type HealthFixture = { ready: boolean } | "offline";
+
+async function mockHttpBoundary(
+  page: Page,
+  health: HealthFixture = { ready: true },
+  role: "owner" | "member" = "owner",
+) {
+  await page.route("**/api/account", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        id: "00000000-0000-4000-8000-000000000001",
+        role,
+        auth_mode: "local",
+        created_at: "2026-12-07T00:00:00Z",
+      }),
+    }),
+  );
+  await page.route("**/api/healthz", (route) => {
+    if (health === "offline") {
+      return route.abort("failed");
+    }
+    const ready = health.ready;
+    return route.fulfill({
+      status: ready ? 200 : 503,
+      contentType: "application/json",
+      body: JSON.stringify({
+        status: ready ? "ready" : "not_ready",
+        ready,
+        checks: { migrations: ready, database: ready, static: ready, static_required: true },
+      }),
+    });
+  });
+}
+
+async function open(page: Page, health?: HealthFixture, role?: "owner" | "member") {
+  await mockHttpBoundary(page, health, role);
+  await page.goto("/");
+  await expect(page.getByTestId("account-role")).toContainText(/Owner|Member/);
+}
+
+async function screenshot(page: Page, name: string) {
+  mkdirSync(SHOT_DIR, { recursive: true });
+  await page.screenshot({ path: join(SHOT_DIR, name), fullPage: true });
+}
+
+async function railWidth(page: Page) {
+  const box = await page.getByTestId("app-rail").boundingBox();
+  return box?.width ?? 0;
+}
+
+async function axeViolations(page: Page) {
+  const result = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  return result.violations.map((violation) => ({
+    id: violation.id,
+    impact: violation.impact,
+    nodes: violation.nodes.map((node) => node.target.join(" ")),
+  }));
+}
+
+test("desktop 1400: rail persistence, role, health, theme, locale and screenshots", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await open(page);
+
+  expect(
+    await page.getByRole("banner").evaluate((element) => getComputedStyle(element).position),
+  ).toBe("sticky");
+  const rail = page.getByTestId("app-rail");
+  await expect(rail).toBeVisible();
+  expect(await railWidth(page)).toBeCloseTo(240, 0);
+  await expect(page.getByRole("button", { name: "Open navigation" })).toBeHidden();
+  await expect(page.getByTestId("account-role")).toContainText("Owner · Administrator");
+  await expect(page.getByRole("status")).toContainText("Ready");
+  const primary = page.getByRole("navigation", { name: "Primary" });
+  const today = primary.getByRole("link", { name: "Today" });
+  await expect(today).toHaveAttribute("aria-current", "page");
+  await expect(primary.getByText("Not available in this build").first()).toBeVisible();
+
+  await screenshot(page, "shell-desktop-1400-light.png");
+
+  await page.getByRole("button", { name: "Collapse navigation" }).click();
+  await expect(rail).toHaveAttribute("data-collapsed", "true");
+  await expect.poll(async () => Math.round(await railWidth(page))).toBe(56);
+  await screenshot(page, "shell-desktop-1400-collapsed.png");
+
+  await page.reload();
+  await expect(rail).toHaveAttribute("data-collapsed", "true");
+  await expect.poll(async () => Math.round(await railWidth(page))).toBe(56);
+  await page.keyboard.press("Control+b");
+  await expect(rail).toHaveAttribute("data-collapsed", "false");
+  await expect.poll(async () => Math.round(await railWidth(page))).toBe(240);
+  await expect(page.getByRole("list", { name: "Keyboard shortcuts" })).toContainText(
+    "G then O",
+  );
+
+  await page.getByRole("button", { name: "Dark", exact: true }).click();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await screenshot(page, "shell-desktop-1400-dark.png");
+
+  await page.reload({ waitUntil: "domcontentloaded" });
+  expect(
+    await page.evaluate(() => document.documentElement.classList.contains("dark")),
+  ).toBe(true);
+
+  await page.getByRole("button", { name: "Light", exact: true }).click();
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
+  await page.evaluate(() => {
+    document.documentElement.style.filter = "grayscale(1)";
+  });
+  await screenshot(page, "shell-desktop-1400-grayscale.png");
+  await page.evaluate(() => {
+    document.documentElement.style.filter = "";
+  });
+
+  await page.getByLabel("Language").selectOption("he");
+  await expect(page.locator("html")).toHaveAttribute("lang", "he");
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("lang", "he");
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await screenshot(page, "shell-desktop-1400-rtl.png");
+
+  expect(await axeViolations(page)).toEqual([]);
+});
+
+test("role gating: a member never sees administration", async ({ page }) => {
+  await open(page, undefined, "member");
+  const primary = page.getByRole("navigation", { name: "Primary" });
+  await expect(page.getByTestId("account-role")).toHaveText("Member");
+  await expect(primary.getByText("Administration")).toHaveCount(0);
+  await expect(primary.getByText("Not available in this build")).toHaveCount(5);
+});
+
+test("mobile 375: drawer focus trap, restore, scroll lock, backdrop and RTL docking", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await open(page);
+
+  await expect(page.getByTestId("app-rail")).toBeHidden();
+  const trigger = page.getByRole("button", { name: "Open navigation" });
+  await expect(trigger).toBeVisible();
+  await screenshot(page, "shell-mobile-375.png");
+
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "Navigation" });
+  await expect(dialog).toBeVisible();
+  await expect
+    .poll(async () => Math.round((await dialog.boundingBox())?.x ?? -1))
+    .toBe(0);
+  const box = await dialog.boundingBox();
+  expect(box?.width).toBeLessThanOrEqual(327);
+  expect(
+    await page.evaluate(
+      () => document.activeElement?.closest('[role="dialog"]') !== null,
+    ),
+  ).toBe(true);
+  expect(await page.evaluate(() => document.body.style.overflow)).toBe("hidden");
+  await screenshot(page, "shell-mobile-375-drawer.png");
+
+  for (let index = 0; index < 6; index += 1) {
+    await page.keyboard.press("Tab");
+    expect(
+      await page.evaluate(
+        () => document.activeElement?.closest('[role="dialog"]') !== null,
+      ),
+    ).toBe(true);
+  }
+
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+  expect(await page.evaluate(() => document.body.style.overflow)).not.toBe("hidden");
+
+  await trigger.click();
+  await expect(dialog).toBeVisible();
+  await page.locator('[data-slot="dialog-overlay"]').click({ position: { x: 360, y: 300 } });
+  await expect(dialog).toBeHidden();
+
+  await trigger.click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("link", { name: "Today" }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.getByLabel("Language").selectOption("he");
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await trigger.click();
+  await expect(dialog).toBeVisible();
+  await expect
+    .poll(async () => {
+      const current = await dialog.boundingBox();
+      return Math.round((current?.x ?? 0) + (current?.width ?? 0));
+    })
+    .toBe(375);
+  await screenshot(page, "shell-mobile-375-drawer-rtl.png");
+  await page.keyboard.press("Escape");
+});
+
+test("resizing from 375 to desktop closes the open drawer and unlocks scroll", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await open(page);
+  await page.getByRole("button", { name: "Open navigation" }).click();
+  const dialog = page.getByRole("dialog", { name: "Navigation" });
+  await expect(dialog).toBeVisible();
+  expect(await page.evaluate(() => document.body.style.overflow)).toBe("hidden");
+
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await expect(dialog).toBeHidden();
+  expect(await page.evaluate(() => document.body.style.overflow)).not.toBe("hidden");
+  await expect(page.getByTestId("app-rail")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open navigation" })).toBeHidden();
+});
+
+test("mobile 320: no horizontal overflow and the drawer fits", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await open(page);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+    ),
+  ).toBe(true);
+
+  await page.getByRole("button", { name: "Open navigation" }).click();
+  const dialog = page.getByRole("dialog", { name: "Navigation" });
+  await expect(dialog).toBeVisible();
+  await expect
+    .poll(async () => Math.round((await dialog.boundingBox())?.x ?? -1))
+    .toBe(0);
+  const box = await dialog.boundingBox();
+  expect(box?.width).toBeLessThanOrEqual(272);
+  await screenshot(page, "shell-mobile-320-drawer.png");
+  await page.keyboard.press("Escape");
+  await screenshot(page, "shell-mobile-320.png");
+});
+
+test("keyboard only: tab to the menu, open, trap, escape and restore focus", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await open(page);
+
+  await page.keyboard.press("Tab");
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe(
+    "Skip to content",
+  );
+  await page.keyboard.press("Tab");
+  const trigger = page.getByRole("button", { name: "Open navigation" });
+  await expect(trigger).toBeFocused();
+  const outline = await trigger.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { width: style.outlineWidth, style: style.outlineStyle };
+  });
+  expect(outline.style).not.toBe("none");
+  expect(outline.width).not.toBe("0px");
+
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Navigation" });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
+
+test("health fake boundary: not-ready and offline are reported honestly", async ({ page }) => {
+  await open(page, { ready: false });
+  await expect(page.getByRole("status")).toContainText("Not ready");
+  await expect(page.getByRole("status")).not.toHaveText(/^Ready/);
+
+  await page.unroute("**/api/healthz");
+  await page.route("**/api/healthz", (route) => route.abort("failed"));
+  await page.reload();
+  await expect(page.getByRole("status")).toContainText("Offline");
+});
+
+test("reduced motion removes drawer and loading transitions", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page, { ready: false });
+  await page.getByRole("button", { name: "Open navigation" }).click();
+  const dialog = page.getByRole("dialog", { name: "Navigation" });
+  await expect(dialog).toBeVisible();
+  const durations = await dialog.evaluate((element) =>
+    getComputedStyle(element)
+      .transitionDuration.split(",")
+      .map((value) => value.trim()),
+  );
+  for (const duration of durations) {
+    const seconds = duration.endsWith("ms")
+      ? Number.parseFloat(duration) / 1000
+      : Number.parseFloat(duration);
+    expect(seconds).toBeLessThanOrEqual(0.001);
+  }
+  const spinner = await page
+    .locator('[data-health-state="not-ready"] svg')
+    .evaluate((element) => getComputedStyle(element).animationDuration);
+  expect(spinner.endsWith("ms") ? Number.parseFloat(spinner) / 1000 : Number.parseFloat(spinner))
+    .toBeLessThanOrEqual(0.001);
+});
+
+test("axe WCAG A/AA on desktop light and mobile drawer", async ({ page }) => {
+  await open(page);
+  expect(await axeViolations(page)).toEqual([]);
+
+  await page.getByRole("button", { name: "Dark", exact: true }).click();
+  expect(await axeViolations(page)).toEqual([]);
+
+  await page.getByRole("button", { name: "Light", exact: true }).click();
+  await page.waitForTimeout(300);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.getByRole("button", { name: "Open navigation" }).click();
+  await expect(page.getByRole("dialog", { name: "Navigation" })).toBeVisible();
+  await page.waitForTimeout(250);
+  expect(await axeViolations(page)).toEqual([]);
+});
+
+test("no autoplay or embedded media exists in the shell", async ({ page }) => {
+  await open(page);
+  expect(await page.locator("video, audio, iframe, object, embed, [autoplay]").count()).toBe(0);
+});
