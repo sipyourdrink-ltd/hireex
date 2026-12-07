@@ -79,7 +79,7 @@
 
   --state-disabled-surface: oklch(0.95 0.004 220);
   --state-disabled-foreground: oklch(0.5 0.01 220);
-  --state-disabled-border: oklch(0.8 0.006 220);
+  --state-disabled-border: var(--input);
 
   --state-loading-surface: oklch(0.965 0.002 220);
   --state-loading-foreground: oklch(0.47 0.015 220);
@@ -148,7 +148,7 @@
 
   --state-disabled-surface: oklch(0.23 0.006 240);
   --state-disabled-foreground: oklch(0.62 0.008 220);
-  --state-disabled-border: oklch(0.4 0.008 240);
+  --state-disabled-border: var(--input);
 
   --state-loading-surface: oklch(0.26 0.008 240);
   --state-loading-foreground: oklch(0.78 0.01 220);

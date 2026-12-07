@@ -276,6 +276,7 @@ const BOUNDARY_PAIRS: [string, string][] = [
   ["border", "card"],
   ["state-error-border", "state-error-surface"],
   ["state-success-border", "state-success-surface"],
+  ["state-disabled-border", "state-disabled-surface"],
   ["sidebar-border", "sidebar"],
 ];
 
