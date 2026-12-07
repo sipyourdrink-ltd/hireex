@@ -179,6 +179,8 @@ def create_app(
 
     @app.get("/")
     async def root() -> Response:
+        if not require_web:
+            return JSONResponse({"detail": "Not Found"}, status_code=404)
         if not readiness.ready:
             return JSONResponse(
                 {

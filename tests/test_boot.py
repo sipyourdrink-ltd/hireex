@@ -411,6 +411,29 @@ async def test_api_only_mode_needs_no_static_export(fresh_boot_database: str) ->
         assert root.status_code == 404
 
 
+async def test_api_only_mode_never_serves_explicit_static_export(
+    fresh_boot_database: str,
+    tmp_path: Path,
+) -> None:
+    dist = _make_web_dist(tmp_path)
+    app = create_app(
+        Settings(database_url=fresh_boot_database),
+        web_dist=dist,
+        require_web=False,
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with (
+        httpx.AsyncClient(transport=transport, base_url="http://localhost") as client,
+        app.router.lifespan_context(app),
+    ):
+        readiness = await client.get("/api/healthz")
+        assert readiness.status_code == 200
+        assert readiness.json()["checks"]["static_required"] is False
+        root = await client.get("/")
+        assert root.status_code == 404
+        assert UI_MARKER not in root.text
+
+
 async def test_lifespan_releases_database_between_apps(fresh_boot_database: str) -> None:
     settings = Settings(database_url=fresh_boot_database)
     for _ in range(2):
