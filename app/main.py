@@ -1,0 +1,196 @@
+"""Application factory, lifespan, liveness, readiness, and UI gating.
+
+Boot performs exactly two kinds of verification: it applies pending database
+migrations and confirms the database answers with the identity schema present,
+and it confirms a required static export is usable. Until both succeed, the
+readiness endpoint and the UI root report ``503``; nothing is served that would
+look like a working product. Startup opens no socket other than the configured
+PostgreSQL connection.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.responses import FileResponse, JSONResponse
+from sqlalchemy import text
+from starlette.responses import Response
+
+from app.config import Settings
+from app.db import close_database, configure_database, configured_database, upgrade_head
+from app.middleware import HostAllowlistMiddleware
+from app.routes.setup import SetupState
+from app.routes.setup import router as setup_router
+
+logger = logging.getLogger("hireex.boot")
+
+_PACKAGE_WEB_DIST = Path(__file__).resolve().parent / "web-dist"
+_REPO_WEB_DIST = Path(__file__).resolve().parents[1] / "web" / "out"
+
+
+@dataclass
+class Readiness:
+    """Component-level boot truth shared by the health route and the UI gate."""
+
+    static_required: bool
+    migrations: bool = False
+    database: bool = False
+    static_verified: bool = False
+    errors: list[str] = field(default_factory=list)
+
+    @property
+    def ready(self) -> bool:
+        static_ok = self.static_verified or not self.static_required
+        return self.migrations and self.database and static_ok
+
+    def checks(self) -> dict[str, bool]:
+        return {
+            "migrations": self.migrations,
+            "database": self.database,
+            "static": self.static_verified or not self.static_required,
+            "static_required": self.static_required,
+        }
+
+
+def default_web_dist() -> Path:
+    """Locate the new repository's export, never a historical asset tree."""
+
+    if _PACKAGE_WEB_DIST.is_dir():
+        return _PACKAGE_WEB_DIST
+    return _REPO_WEB_DIST
+
+
+def _static_export_usable(web_dist: Path | None) -> bool:
+    if web_dist is None:
+        return False
+    index = web_dist / "index.html"
+    try:
+        return index.is_file() and index.stat().st_size > 0
+    except OSError:
+        return False
+
+
+async def _verify_database(readiness: Readiness, database_url: str) -> bool:
+    """Run migrations, then prove the connection answers with the schema present.
+
+    Returns whether this lifespan now owns the process-wide database.
+    """
+
+    try:
+        configure_database(database_url)
+    except RuntimeError:
+        readiness.errors.append("database is already configured")
+        return False
+
+    try:
+        await upgrade_head(database_url)
+        readiness.migrations = True
+        async with configured_database().session_scope() as session:
+            await session.execute(text("SELECT 1"))
+            present = await session.scalar(text("SELECT to_regclass('public.users') IS NOT NULL"))
+        readiness.database = bool(present)
+        if not present:
+            readiness.errors.append("identity schema is missing after migration")
+    except Exception:
+        readiness.errors.append("database startup verification failed")
+        logger.warning("database startup verification failed", exc_info=True)
+    return True
+
+
+def _lifespan(
+    settings: Settings,
+    readiness: Readiness,
+    web_dist: Path | None,
+) -> object:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        if readiness.static_required:
+            readiness.static_verified = _static_export_usable(web_dist)
+            if not readiness.static_verified:
+                readiness.errors.append("static export is missing or empty")
+
+        owns_database = await _verify_database(readiness, settings.database_url)
+        app.state.owns_database = owns_database
+        try:
+            yield
+        finally:
+            if owns_database:
+                await close_database()
+
+    return lifespan
+
+
+def create_app(
+    settings: Settings,
+    *,
+    web_dist: Path | None = None,
+    require_web: bool = True,
+) -> FastAPI:
+    """Build the FastAPI application for validated settings.
+
+    ``require_web=False`` is the explicit API-only mode: readiness then depends
+    on the database alone and the UI root answers ``404``. With the default
+    ``require_web=True`` the export is mandatory, and when ``web_dist`` is not
+    given the factory points at this repository's ``web/out`` or an installed
+    ``app/web-dist`` package directory.
+    """
+
+    effective_web_dist = web_dist
+    if effective_web_dist is None and require_web:
+        effective_web_dist = default_web_dist()
+
+    readiness = Readiness(static_required=require_web)
+    setup_state = SetupState()
+
+    app = FastAPI(
+        title="Hireex",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=_lifespan(settings, readiness, effective_web_dist),  # type: ignore[arg-type]
+    )
+    app.state.settings = settings
+    app.state.readiness = readiness
+    app.state.web_dist = effective_web_dist
+    app.state.setup = setup_state
+    app.state.owns_database = False
+
+    app.add_middleware(HostAllowlistMiddleware, allowed_hosts=settings.allowed_hosts)
+    app.include_router(setup_router)
+
+    @app.get("/healthz")
+    async def liveness() -> JSONResponse:
+        return JSONResponse({"status": "ok", "service": "hireex"})
+
+    @app.get("/api/healthz")
+    async def readiness_check() -> JSONResponse:
+        ready = readiness.ready
+        payload = {
+            "status": "ready" if ready else "not_ready",
+            "ready": ready,
+            "checks": readiness.checks(),
+        }
+        return JSONResponse(payload, status_code=200 if ready else 503)
+
+    @app.get("/")
+    async def root() -> Response:
+        if not readiness.ready:
+            return JSONResponse(
+                {
+                    "status": "not_ready",
+                    "ready": False,
+                    "detail": "Hireex is starting and cannot serve the interface yet",
+                },
+                status_code=503,
+            )
+        index = effective_web_dist / "index.html" if effective_web_dist else None
+        if index is not None and index.is_file():
+            return FileResponse(index, media_type="text/html")
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+
+    return app
