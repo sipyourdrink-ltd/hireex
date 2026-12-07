@@ -9,17 +9,13 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+export { SHELL_STORAGE_KEYS } from "@/lib/shell-storage";
+
 export type Role = "owner" | "member";
 
 export type ShellUser = {
   role: Role;
 };
-
-export const SHELL_STORAGE_KEYS = {
-  theme: "hireex.theme",
-  rail: "hireex.rail",
-  locale: "hireex.locale",
-} as const;
 
 export type NavigationId =
   | "today"
@@ -120,7 +116,10 @@ export const NAVIGATION: readonly NavigationItem[] = [
   },
 ];
 
-/** Navigation in product order, with administrator items withheld from members. */
+/**
+ * Navigation in product order, with administrator items withheld from members.
+ * This is presentation only: the server remains the authorization authority.
+ */
 export function navigationFor(user: ShellUser | null): NavigationItem[] {
   if (!user) {
     return NAVIGATION.filter((item) => !item.adminOnly);
@@ -142,6 +141,11 @@ export function navigationShortcuts(user: ShellUser | null): NavigationShortcut[
   return navigationFor(user)
     .filter((item) => item.available)
     .map((item) => ({ chord: item.shortcut, href: item.href, label: item.label }));
+}
+
+/** Keyboard chords are labels, not authorization; single-token chords are safe. */
+export function shortcutTokens(chord: string): string[] {
+  return chord.trim().split(/\s+/).filter(Boolean);
 }
 
 export function isActivePath(item: NavigationItem, pathname: string): boolean {

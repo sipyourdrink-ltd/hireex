@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -23,7 +24,7 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 
 import {
   Dialog,
@@ -34,11 +35,12 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { API_BASE } from "@/lib/api-base";
+import { SHELL_STORAGE_KEYS } from "@/lib/shell-storage";
 import {
   isActivePath,
   navigationFor,
   navigationShortcuts,
-  SHELL_STORAGE_KEYS,
+  shortcutTokens,
   type NavigationItem,
   type ShellUser,
 } from "@/components/navigation";
@@ -67,6 +69,7 @@ const LOCALES: readonly { id: Locale; label: string }[] = [
 ];
 
 const HEALTH_POLL_MS = 10_000;
+const FETCH_TIMEOUT_MS = 8_000;
 
 type HealthState = "checking" | "ready" | "not-ready" | "offline";
 
@@ -195,11 +198,17 @@ function HealthIndicator() {
         return;
       }
       controller?.abort();
-      controller = new AbortController();
+      const requestController = new AbortController();
+      controller = requestController;
+      let timedOut = false;
+      const timeoutTimer = setTimeout(() => {
+        timedOut = true;
+        requestController.abort();
+      }, FETCH_TIMEOUT_MS);
       try {
         const response = await fetch(`${API_BASE}/healthz`, {
           cache: "no-store",
-          signal: controller.signal,
+          signal: requestController.signal,
         });
         let ready = false;
         try {
@@ -216,11 +225,16 @@ function HealthIndicator() {
           setState(ready ? "ready" : "not-ready");
         }
       } catch (error) {
-        if (cancelled || (error instanceof DOMException && error.name === "AbortError")) {
+        if (cancelled) {
+          return;
+        }
+        const name = error instanceof Error ? error.name : "";
+        if (!timedOut && name === "AbortError") {
           return;
         }
         setState("offline");
       } finally {
+        clearTimeout(timeoutTimer);
         schedule();
       }
     };
@@ -335,12 +349,22 @@ function Navigation({
           const active = isActivePath(item, pathname);
           return (
             <li key={item.id} className="shell-nav-item">
-              <a
+              <Link
                 className="shell-nav-link"
                 href={item.href}
                 aria-current={active ? "page" : undefined}
                 title={item.label}
                 onClick={(event) => {
+                  if (
+                    event.defaultPrevented ||
+                    event.button !== 0 ||
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    event.shiftKey ||
+                    event.altKey
+                  ) {
+                    return;
+                  }
                   event.preventDefault();
                   onNavigate(item.href);
                 }}
@@ -349,7 +373,7 @@ function Navigation({
                 <span className="shell-nav-text">
                   <span className="shell-nav-label">{item.label}</span>
                 </span>
-              </a>
+              </Link>
             </li>
           );
         })}
@@ -362,10 +386,16 @@ function ShortcutHelp({ shortcuts }: { shortcuts: { chord: string; label: string
   return (
     <ul className="shell-shortcuts" aria-label="Keyboard shortcuts">
       {shortcuts.map((shortcut) => {
-        const [first, second] = shortcut.chord.split(" ");
+        const tokens = shortcutTokens(shortcut.chord);
         return (
           <li key={shortcut.chord}>
-            <kbd>{first.toUpperCase()}</kbd> then <kbd>{second.toUpperCase()}</kbd>
+            {tokens.length > 1 ? (
+              <>
+                <kbd>{tokens[0].toUpperCase()}</kbd> then <kbd>{tokens[1].toUpperCase()}</kbd>
+              </>
+            ) : (
+              <kbd>{tokens[0]?.toUpperCase() ?? ""}</kbd>
+            )}
             <span>{shortcut.label}</span>
           </li>
         );
@@ -378,10 +408,6 @@ function ShortcutHelp({ shortcuts }: { shortcuts: { chord: string; label: string
   );
 }
 
-const handleBrowserNavigation = (href: string) => {
-  window.location.assign(href);
-};
-
 export function AppShell({
   locale: localeProp,
   user,
@@ -391,8 +417,12 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const pathname = usePathname();
+  const router = useRouter();
   const activePath = currentPath ?? pathname ?? "/";
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const drawerOpenRef = useRef(false);
+  const railToggleRef = useRef<HTMLButtonElement>(null);
+  const focusRailOnClose = useRef(false);
   const theme = useSyncExternalStore(
     themeStore.subscribe,
     themeStore.get,
@@ -418,9 +448,13 @@ export function AppShell({
   const shortcuts = useMemo(() => navigationShortcuts(user), [user]);
   const go = useCallback(
     (href: string) => {
-      (navigate ?? handleBrowserNavigation)(href);
+      if (navigate) {
+        navigate(href);
+        return;
+      }
+      router.push(href);
     },
-    [navigate],
+    [navigate, router],
   );
 
   useEffect(() => {
@@ -435,9 +469,14 @@ export function AppShell({
   }, [theme]);
 
   useEffect(() => {
+    drawerOpenRef.current = drawerOpen;
+  }, [drawerOpen]);
+
+  useEffect(() => {
     const desktop = window.matchMedia("(min-width: 768px)");
     const onChange = (event: MediaQueryListEvent) => {
-      if (event.matches) {
+      if (event.matches && drawerOpenRef.current) {
+        focusRailOnClose.current = true;
         setDrawerOpen(false);
       }
     };
@@ -446,15 +485,12 @@ export function AppShell({
   }, []);
 
   useEffect(() => {
-    if (!drawerOpen) {
-      return;
-    }
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = previous;
-    };
-  }, [drawerOpen]);
+    applyTheme(readStored(THEME_STORAGE_KEY, ["light", "dark", "system"] as const) ?? "system");
+  }, [theme]);
+
+  useEffect(() => {
+    applyLocale(readStored(LOCALE_STORAGE_KEY, ["en", "ru", "he"] as const) ?? localeProp);
+  }, [locale, localeProp]);
 
   const toggleRail = useCallback(() => {
     railStore.set(collapsed ? "expanded" : "collapsed");
@@ -538,7 +574,8 @@ export function AppShell({
     <div className="shell-root">
       <a className="shell-skip-link" href="#main-content">
         Skip to content
-      </a>      <header className="shell-header">
+      </a>
+      <header className="shell-header">
         <div className="shell-header-inner">
           <div className="shell-header-start">
             <Dialog open={drawerOpen} onOpenChange={setDrawerOpen}>
@@ -555,9 +592,18 @@ export function AppShell({
               </DialogTrigger>
               <DialogContent
                 className="drawer-panel"
+                overlayClassName="drawer-overlay"
                 showCloseButton={false}
                 aria-modal="true"
                 data-side="start"
+                onCloseAutoFocus={(event) => {
+                  if (!focusRailOnClose.current) {
+                    return;
+                  }
+                  focusRailOnClose.current = false;
+                  event.preventDefault();
+                  railToggleRef.current?.focus();
+                }}
               >
                 <div className="shell-drawer-header">
                   <DialogTitle>Navigation</DialogTitle>
@@ -590,7 +636,6 @@ export function AppShell({
               <span className="sr-only">Language</span>
               <select
                 className="control shell-language-select"
-                aria-label="Language"
                 value={locale}
                 onChange={(event) => chooseLocale(event.target.value as Locale)}
               >
@@ -601,10 +646,14 @@ export function AppShell({
                 ))}
               </select>
             </label>
+            <span id="notifications-unavailable" className="sr-only">
+              Email notifications are not configured yet and arrive in a later task.
+            </span>
             <button
               type="button"
               className="control shell-icon-button"
               aria-label="Notifications unavailable"
+              aria-describedby="notifications-unavailable"
               title="Notifications are not configured yet; email notifications arrive in a later task."
               disabled
             >
@@ -626,6 +675,7 @@ export function AppShell({
         <aside className="app-rail shell-desktop-only" data-testid="app-rail" data-collapsed={collapsed}>
           <div className="shell-rail-header">
             <button
+              ref={railToggleRef}
               type="button"
               className="control shell-icon-button"
               aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
@@ -635,9 +685,9 @@ export function AppShell({
               onClick={toggleRail}
             >
               {collapsed ? (
-                <PanelLeftOpen className="size-4" aria-hidden />
+                <PanelLeftOpen className="size-4 shell-rail-direction-icon" aria-hidden />
               ) : (
-                <PanelLeftClose className="size-4" aria-hidden />
+                <PanelLeftClose className="size-4 shell-rail-direction-icon" aria-hidden />
               )}
             </button>
           </div>

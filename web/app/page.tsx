@@ -16,12 +16,18 @@ type AccountState = {
 };
 
 const INITIAL_ACCOUNT: AccountState = { user: null, status: "loading" };
+const ACCOUNT_TIMEOUT_MS = 8_000;
 
 export default function Home() {
   const [account, setAccount] = useState<AccountState>(INITIAL_ACCOUNT);
 
   useEffect(() => {
     const controller = new AbortController();
+    let timedOut = false;
+    const timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, ACCOUNT_TIMEOUT_MS);
     fetch(`${API_BASE}/account`, { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) {
@@ -35,12 +41,17 @@ export default function Home() {
         setAccount({ user: { role: role as Role }, status: "ready" });
       })
       .catch((error: unknown) => {
-        if (error instanceof DOMException && error.name === "AbortError") {
+        const name = error instanceof Error ? error.name : "";
+        if (!timedOut && name === "AbortError") {
           return;
         }
         setAccount({ user: null, status: "unavailable" });
-      });
-    return () => controller.abort();
+      })
+      .finally(() => clearTimeout(timeoutTimer));
+    return () => {
+      clearTimeout(timeoutTimer);
+      controller.abort();
+    };
   }, []);
 
   const items = useMemo(() => navigationFor(account.user), [account.user]);

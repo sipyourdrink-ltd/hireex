@@ -100,6 +100,7 @@
   --state-focus-ring: var(--ring);
 
   --shadow-raised: 0 4px 12px oklch(0 0 0 / 0.18);
+  --loading-animation: loading-spin 900ms linear infinite;
 }
 
 .dark {
@@ -368,7 +369,14 @@
     border: 2px solid currentColor;
     border-right-color: transparent;
     clip-path: circle(50%);
-    animation: loading-spin 900ms linear infinite;
+  }
+
+  .control.loading::before,
+  .control[aria-busy="true"]::before,
+  button.loading::before,
+  button[aria-busy="true"]::before,
+  .shell-health[aria-busy="true"] .shell-health-icon {
+    animation: var(--loading-animation);
   }
 
   .empty-state {
@@ -430,7 +438,8 @@
   .control.loading::before,
   .control[aria-busy="true"]::before,
   button.loading::before,
-  button[aria-busy="true"]::before {
+  button[aria-busy="true"]::before,
+  .shell-health[aria-busy="true"] .shell-health-icon {
     animation: none !important;
   }
 }
@@ -452,7 +461,8 @@
   .shell-skip-link {
     position: fixed;
     inset-inline-start: var(--space-3);
-    top: calc(-1 * var(--space-8));
+    inset-block-start: 0;
+    transform: translateY(-150%);
     z-index: 100;
     padding: var(--space-2) var(--space-3);
     border: 1px solid var(--ring);
@@ -465,7 +475,8 @@
   }
 
   .shell-skip-link:focus-visible {
-    top: var(--space-3);
+    transform: translateY(0);
+    margin-block-start: var(--space-3);
   }
 
   .shell-header {
@@ -478,7 +489,7 @@
 
   .shell-header-inner {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     gap: var(--space-2);
     min-height: 56px;
@@ -510,11 +521,16 @@
 
   .shell-header-actions {
     display: flex;
-    flex-wrap: wrap;
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
     align-items: center;
     justify-content: flex-end;
     gap: var(--space-1);
+    min-inline-size: 0;
     margin-inline-start: auto;
+    overflow-x: auto;
+    padding-block: 2px;
+    scrollbar-width: thin;
   }
 
   .shell-icon-button {
@@ -610,13 +626,15 @@
   }
 
   .app-rail {
+    display: flex;
     flex: 0 0 240px;
+    flex-direction: column;
     inline-size: 240px;
     align-self: flex-start;
     position: sticky;
     top: 56px;
     block-size: calc(100dvh - 56px);
-    overflow-y: auto;
+    overflow: hidden;
     border-inline-end: 1px solid var(--sidebar-border);
     background: var(--sidebar);
     color: var(--sidebar-foreground);
@@ -630,14 +648,17 @@
     inline-size: 56px;
   }
 
-  .app-rail[data-collapsed="true"] .shell-nav-text,
-  .app-rail[data-collapsed="true"] .shell-rail-footer {
+  .app-rail[data-collapsed="true"] .shell-nav-text {
     position: absolute;
     inline-size: 1px;
     block-size: 1px;
     overflow: hidden;
     white-space: nowrap;
     clip-path: inset(50%);
+  }
+
+  .app-rail[data-collapsed="true"] .shell-shortcuts {
+    display: none;
   }
 
   .shell-rail-header {
@@ -651,6 +672,9 @@
   }
 
   .shell-rail-content {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    overflow-y: auto;
     padding-inline: var(--space-2);
   }
 
@@ -733,6 +757,7 @@
   }
 
   .shell-rail-footer {
+    margin-block-start: auto;
     padding: var(--space-2);
   }
 
@@ -866,6 +891,13 @@
   }
 }
 
+@media (pointer: coarse) {
+  .shell-theme-option.control {
+    min-block-size: var(--tap-target);
+    min-inline-size: var(--tap-target);
+  }
+}
+
 @media (max-width: 1100px) {
   .shell-theme-label {
     position: absolute;
@@ -885,9 +917,8 @@
 
 @media (max-width: 767px) {
   .shell-header-actions {
-    inline-size: 100%;
     justify-content: flex-start;
-    margin-inline-start: 0;
+    margin-inline-start: var(--space-2);
   }
 
   .shell-main {
@@ -921,7 +952,7 @@
  * Kept unlayered so it wins over Tailwind's utilities layer; the logical start
  * inset is what docks it to the right edge when the document runs RTL.
  */
-div[data-slot="dialog-overlay"] {
+div[data-slot="dialog-overlay"].drawer-overlay {
   background: oklch(0 0 0 / 0.42);
 }
 
@@ -960,4 +991,8 @@ div[data-slot="dialog-overlay"] {
   [dir="rtl"] [data-slot="dialog-content"].drawer-panel[data-state="open"] {
     transform: translateX(100%);
   }
+}
+
+[dir="rtl"] .shell-rail-direction-icon {
+  transform: scaleX(-1);
 }

@@ -34,7 +34,14 @@ function resolveFile(pathname) {
 }
 
 const server = createServer((request, response) => {
-  const pathname = decodeURIComponent(new URL(request.url ?? "/", "http://127.0.0.1").pathname);
+  let pathname;
+  try {
+    pathname = decodeURIComponent(new URL(request.url ?? "/", "http://127.0.0.1").pathname);
+  } catch {
+    response.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
+    response.end("Bad request");
+    return;
+  }
   const file = resolveFile(pathname);
   if (!file) {
     response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });

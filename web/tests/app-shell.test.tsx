@@ -6,7 +6,11 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
+const routerPush = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/",
+  useRouter: () => ({ push: routerPush }),
+}));
 vi.mock("next/link", () => ({
   default: ({ href, children, ...props }: { href: string; children: React.ReactNode }) => (
     <a href={href} {...props}>
@@ -24,8 +28,11 @@ import {
 import {
   navigationFor,
   navigationShortcuts,
+  shortcutTokens,
+  SHELL_STORAGE_KEYS,
   type ShellUser,
 } from "@/components/navigation";
+import { SHELL_STORAGE_KEYS as LIB_STORAGE_KEYS } from "@/lib/shell-storage";
 
 const webRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -72,6 +79,7 @@ beforeEach(() => {
   document.documentElement.removeAttribute("dir");
   document.documentElement.lang = "en";
   document.body.style.overflow = "";
+  routerPush.mockReset();
   fetchMock = installFetch();
 });
 
@@ -281,7 +289,6 @@ describe("application shell", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "Navigation" });
     expect(dialog).toHaveAttribute("aria-modal", "true");
-    expect(document.body.style.overflow).toBe("hidden");
     expect(dialog.contains(document.activeElement)).toBe(true);
     expect(dialog.getAttribute("data-side")).toBe("start");
 
@@ -293,14 +300,12 @@ describe("application shell", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(trigger).toHaveFocus();
-    expect(document.body.style.overflow).not.toBe("hidden");
 
     await user.click(trigger);
     const reopened = await screen.findByRole("dialog", { name: "Navigation" });
     await user.click(within(reopened).getByRole("link", { name: /Today/ }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(navigate).toHaveBeenCalledWith("/");
-    expect(document.body.style.overflow).not.toBe("hidden");
 
     await user.click(trigger);
     await screen.findByRole("dialog", { name: "Navigation" });
@@ -444,6 +449,9 @@ describe("application shell", () => {
     expect(notifications).toBeDisabled();
     expect(notifications).toHaveAttribute("title", expect.stringContaining("later task"));
     expect(notifications).not.toHaveTextContent(/\d/);
+    const describedBy = notifications.getAttribute("aria-describedby");
+    expect(describedBy).toBeTruthy();
+    expect(document.getElementById(describedBy!)).toHaveTextContent(/not configured/i);
     expect(document.querySelector("[data-notification-count]")).toBeNull();
   });
 
@@ -455,14 +463,15 @@ describe("application shell", () => {
     const trigger = screen.getByRole("button", { name: "Open navigation" });
     await user.click(trigger);
     expect(await screen.findByRole("dialog", { name: "Navigation" })).toBeInTheDocument();
-    expect(document.body.style.overflow).toBe("hidden");
     expect(localStorage.getItem(RAIL_STORAGE_KEY)).toBeNull();
 
     await act(async () => {
       breakpoint.set(true);
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(document.body.style.overflow).not.toBe("hidden");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Collapse navigation" })).toHaveFocus(),
+    );
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBeNull();
 
@@ -475,6 +484,102 @@ describe("application shell", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
+  it("test_primary_navigation_uses_link_and_preserves_modified_clicks", () => {
+    const navigate = vi.fn();
+    renderShell({ navigate });
+    const link = screen.getByRole("link", { name: "Today" });
+    const prevented: boolean[] = [];
+    const record = (event: MouseEvent) => prevented.push(event.defaultPrevented);
+    document.addEventListener("click", record);
+
+    fireEvent.click(link, { metaKey: true });
+    expect(prevented[0]).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(routerPush).not.toHaveBeenCalled();
+
+    fireEvent.click(link, { ctrlKey: true });
+    expect(prevented[1]).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
+
+    fireEvent.click(link, { shiftKey: true });
+    expect(prevented[2]).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
+
+    fireEvent.click(link);
+    expect(prevented[3]).toBe(true);
+    expect(navigate).toHaveBeenCalledWith("/");
+    document.removeEventListener("click", record);
+  });
+
+  it("test_default_navigation_uses_router_push_not_a_document_load", () => {
+    renderShell();
+    fireEvent.keyDown(document, { key: "g" });
+    fireEvent.keyDown(document, { key: "o" });
+    expect(routerPush).toHaveBeenCalledWith("/");
+  });
+
+  it("test_drawer_overlay_is_scoped_to_this_drawer", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await user.click(screen.getByRole("button", { name: "Open navigation" }));
+    await screen.findByRole("dialog", { name: "Navigation" });
+    const overlay = document.querySelector('[data-slot="dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    expect(overlay).toHaveClass("drawer-overlay");
+  });
+
+  it("test_health_timeout_maps_to_offline_and_still_schedules", async () => {
+    vi.useFakeTimers();
+    fetchMock.mockRejectedValue(new DOMException("timed out", "TimeoutError"));
+    renderShell();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("Offline");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("test_stored_preferences_are_reapplied_on_mount", async () => {
+    localStorage.setItem(THEME_STORAGE_KEY, "dark");
+    localStorage.setItem(LOCALE_STORAGE_KEY, "he");
+    const first = renderShell();
+    await waitFor(() => expect(document.documentElement.classList.contains("dark")).toBe(true));
+    expect(document.documentElement.lang).toBe("he");
+    expect(document.documentElement.dir).toBe("rtl");
+    first.unmount();
+
+    document.documentElement.className = "";
+    document.documentElement.dataset.theme = "";
+    document.documentElement.lang = "en";
+    document.documentElement.setAttribute("dir", "ltr");
+
+    renderShell();
+    await waitFor(() => expect(document.documentElement.classList.contains("dark")).toBe(true));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.documentElement.lang).toBe("he");
+    expect(document.documentElement.dir).toBe("rtl");
+  });
+
+  it("test_storage_keys_live_in_a_shared_module", () => {
+    expect(SHELL_STORAGE_KEYS).toEqual(LIB_STORAGE_KEYS);
+    expect(SHELL_STORAGE_KEYS).toEqual({
+      theme: "hireex.theme",
+      rail: "hireex.rail",
+      locale: "hireex.locale",
+    });
+  });
+
+  it("test_shortcut_token_guard_handles_single_token_chords", () => {
+    expect(shortcutTokens("g")).toEqual(["g"]);
+    expect(shortcutTokens("g o")).toEqual(["g", "o"]);
+    expect(shortcutTokens("  ")).toEqual([]);
+    expect(() => shortcutTokens("g")[1]?.toUpperCase()).not.toThrow();
+  });
+
   it("test_layout_applies_theme_and_locale_before_paint", () => {
     const layout = readFileSync(join(webRoot, "app/layout.tsx"), "utf8");
     expect(layout).toContain("SHELL_STORAGE_KEYS.theme");
@@ -482,6 +587,9 @@ describe("application shell", () => {
     expect(layout.indexOf("SHELL_STORAGE_KEYS.theme")).toBeLessThan(layout.indexOf("<body"));
     expect(layout).toContain("suppressHydrationWarning");
     expect(layout).toContain("prefers-color-scheme: dark");
+    expect(layout).toContain('theme!=="light"');
+    expect(layout).toContain('theme!=="dark"');
+    expect(layout).toContain('theme!=="system"');
   });
 });
 

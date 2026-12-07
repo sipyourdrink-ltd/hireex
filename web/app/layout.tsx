@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
-import { SHELL_STORAGE_KEYS } from "@/components/navigation";
+import { SHELL_STORAGE_KEYS } from "@/lib/shell-storage";
 
 import "./globals.css";
 
@@ -13,6 +13,7 @@ export const metadata: Metadata = {
 const bootstrap = `(function(){try{
 var root=document.documentElement;
 var theme=localStorage.getItem("${SHELL_STORAGE_KEYS.theme}")||"system";
+if(theme!=="light"&&theme!=="dark"&&theme!=="system"){theme="system";}
 var dark=theme==="dark"||(theme==="system"&&window.matchMedia("(prefers-color-scheme: dark)").matches);
 root.classList.toggle("dark",dark);
 root.setAttribute("data-theme",theme);
