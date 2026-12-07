@@ -78,16 +78,22 @@ def _static_export_usable(web_dist: Path | None) -> bool:
 async def _verify_database(readiness: Readiness, database_url: str) -> bool:
     """Run migrations, then prove the connection answers with the schema present.
 
-    Returns whether this lifespan now owns the process-wide database.
+    Returns whether this lifespan now owns the process-wide database. Driver
+    construction, connection, and migration failures all leave readiness false
+    and never escape the lifespan; only an existing configured database is the
+    special case that is reported without taking ownership.
     """
 
+    owns_database = False
     try:
-        configure_database(database_url)
-    except RuntimeError:
-        readiness.errors.append("database is already configured")
-        return False
-
-    try:
+        try:
+            configure_database(database_url)
+        except RuntimeError as exc:
+            if "already configured" in str(exc):
+                readiness.errors.append("database is already configured")
+                return False
+            raise
+        owns_database = True
         await upgrade_head(database_url)
         readiness.migrations = True
         async with configured_database().session_scope() as session:
@@ -99,7 +105,7 @@ async def _verify_database(readiness: Readiness, database_url: str) -> bool:
     except Exception:
         readiness.errors.append("database startup verification failed")
         logger.warning("database startup verification failed", exc_info=True)
-    return True
+    return owns_database
 
 
 def _lifespan(
@@ -133,16 +139,19 @@ def create_app(
 ) -> FastAPI:
     """Build the FastAPI application for validated settings.
 
-    ``require_web=False`` is the explicit API-only mode: readiness then depends
-    on the database alone and the UI root answers ``404``. With the default
+    ``require_web=False`` is the explicit API-only mode: readiness depends on
+    the database alone, no static export is retained or served, and the UI root
+    answers ``404`` even if a ``web_dist`` path was supplied. With the default
     ``require_web=True`` the export is mandatory, and when ``web_dist`` is not
     given the factory points at this repository's ``web/out`` or an installed
     ``app/web-dist`` package directory.
     """
 
-    effective_web_dist = web_dist
-    if effective_web_dist is None and require_web:
-        effective_web_dist = default_web_dist()
+    effective_web_dist: Path | None
+    if require_web:
+        effective_web_dist = web_dist if web_dist is not None else default_web_dist()
+    else:
+        effective_web_dist = None
 
     readiness = Readiness(static_required=require_web)
     setup_state = SetupState()

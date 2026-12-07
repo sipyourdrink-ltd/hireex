@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import secrets
 import shutil
@@ -384,6 +385,42 @@ async def test_readiness_requires_migrations_before_serving(
         assert UI_MARKER not in root.text
 
 
+async def test_startup_survives_uninstalled_database_driver(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    dist = _make_web_dist(tmp_path)
+    secret = "db-password-value-" + "d" * 32
+    settings = Settings(
+        database_url=(f"postgresql+psycopg://hireex:{secret}@127.0.0.1:1/hireex_boot_test")
+    )
+    app = create_app(settings, web_dist=dist)
+    transport = httpx.ASGITransport(app=app)
+    with caplog.at_level(logging.WARNING, logger="hireex.boot"):
+        async with (
+            httpx.AsyncClient(transport=transport, base_url="http://localhost") as client,
+            app.router.lifespan_context(app),
+        ):
+            readiness = await client.get("/api/healthz")
+            assert readiness.status_code == 503
+            checks = readiness.json()["checks"]
+            assert checks["migrations"] is False
+            assert checks["database"] is False
+            assert checks["static"] is True
+            root = await client.get("/")
+            assert root.status_code == 503
+            assert UI_MARKER not in root.text
+            assert secret not in readiness.text
+            assert "psycopg" not in readiness.text.lower()
+
+    errors = " ".join(app.state.readiness.errors)
+    assert errors
+    assert secret not in errors
+    assert "hireex:" not in errors
+    assert secret not in caplog.text
+    assert "hireex:" not in caplog.text
+
+
 async def test_readiness_requires_verified_static_export(
     fresh_boot_database: str,
     tmp_path: Path,
@@ -409,6 +446,7 @@ async def test_readiness_requires_verified_static_export(
 
 async def test_api_only_mode_needs_no_static_export(fresh_boot_database: str) -> None:
     app = create_app(Settings(database_url=fresh_boot_database), require_web=False)
+    assert app.state.web_dist is None
     transport = httpx.ASGITransport(app=app)
     async with (
         httpx.AsyncClient(transport=transport, base_url="http://localhost") as client,
@@ -431,6 +469,7 @@ async def test_api_only_mode_never_serves_explicit_static_export(
         web_dist=dist,
         require_web=False,
     )
+    assert app.state.web_dist is None
     transport = httpx.ASGITransport(app=app)
     async with (
         httpx.AsyncClient(transport=transport, base_url="http://localhost") as client,
