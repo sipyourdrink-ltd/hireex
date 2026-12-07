@@ -117,6 +117,7 @@ class OnboardingDraft(BaseModel):
     skipped_steps: list[OnboardingStep] = Field(default_factory=list)
     llm_provider: OnboardingProvider | None = None
     llm_model: str | None = None
+    provider_selected: bool = False
     sources: dict[str, bool] = Field(default_factory=dict)
     extraction_status: ExtractionStatus = "none"
     errors: list[OnboardingError] = Field(default_factory=list)
@@ -135,7 +136,10 @@ class OnboardingDraft(BaseModel):
 
     def is_expired(self, now: datetime) -> bool:
         moment = now if now.tzinfo is not None else now.replace(tzinfo=UTC)
-        return self.expires_at <= moment
+        expires = self.expires_at
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=UTC)
+        return expires <= moment
 
     def to_json(self) -> bytes:
         return json.dumps(

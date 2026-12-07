@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import logging
 import time
 from collections.abc import AsyncIterator, Mapping
@@ -18,7 +19,7 @@ from starlette.requests import Request
 
 from app.config import Settings
 from app.main import create_app
-from app.profile_store import ProfileStore
+from app.profile_store import ProfileLimitError, ProfileStore
 from app.routes.onboarding import (
     MAX_ENCODED_FILE_BYTES,
     MAX_FILE_BYTES,
@@ -75,6 +76,40 @@ class FakeExtractor:
         if self.error is not None:
             raise self.error
         return self.result
+
+
+class PausingExtractor:
+    """Extractor that holds the request at the model boundary until released."""
+
+    def __init__(self, result: Mapping[str, object]) -> None:
+        self.result = result
+        self.calls = 0
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def extract(self, request: ExtractionRequest) -> Mapping[str, object]:
+        self.calls += 1
+        self.started.set()
+        await self.release.wait()
+        return self.result
+
+
+class HangingRefresh:
+    """Embedding hook that reports cancellation instead of blocking forever."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.cancelled = False
+        self.started = asyncio.Event()
+
+    async def __call__(self, user_id: UUID, profile: object) -> None:
+        self.calls += 1
+        self.started.set()
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
 
 
 class HangingExtractor:
@@ -379,6 +414,348 @@ async def test_commit_persists_profile_settings_and_survives_embedding_failure(
     assert settings.sources.greenhouse is True
     assert settings.onboarding.llm_provider == "ollama"
     assert settings.onboarding.llm_model == "llama3"
+
+
+async def test_overlapping_extract_and_partial_commit_do_not_lose_edits(
+    onboarding_database: str, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "users"
+    app = _lite_app(onboarding_database, data_dir)
+    extractor = PausingExtractor(
+        {"full_name": "Synthetic Candidate", "headline": "Extraction headline"}
+    )
+    app.state.onboarding_extractor = extractor
+    edited = {
+        "full_name": "Synthetic Candidate",
+        "headline": "User review edit",
+        "role_titles": ["Backend Engineer"],
+    }
+
+    async with await _client(app) as client:
+        owner_id = await _account_id(client)
+        extract_task = asyncio.create_task(
+            client.post(
+                "/api/onboarding/extract",
+                json={
+                    "files": [_file("cv.txt", b"Synthetic backend engineer profile.")],
+                    "provider": "ollama",
+                },
+            )
+        )
+        await asyncio.wait_for(extractor.started.wait(), timeout=5)
+
+        commit_task = asyncio.create_task(
+            client.post(
+                "/api/onboarding/commit",
+                json={"profile": edited, "complete": False},
+            )
+        )
+        await asyncio.sleep(0.05)
+        assert commit_task.done() is False
+
+        extractor.release.set()
+        extracted, saved = await asyncio.gather(extract_task, commit_task)
+        assert extracted.status_code == 200
+        assert saved.status_code == 200
+
+        draft = await client.get("/api/onboarding/draft")
+        assert draft.json()["draft"] is not None
+        assert draft.json()["draft"]["extracted"]["headline"] == "User review edit"
+        assert draft.json()["draft"]["extracted"]["role_titles"] == ["Backend Engineer"]
+
+        finalized = await client.post("/api/onboarding/commit", json={"profile": edited})
+        assert finalized.status_code == 200
+        assert (await client.get("/api/onboarding/draft")).json()["draft"] is None
+
+    saved_profile = await ProfileStore(data_dir).get(owner_id)
+    assert saved_profile.profile.headline == "User review edit"
+
+
+async def test_double_submit_does_not_duplicate_profile_versions(
+    onboarding_database: str, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "users"
+    app = _lite_app(onboarding_database, data_dir)
+    payload = {
+        "profile": {
+            "full_name": "Synthetic Candidate",
+            "headline": "Submitted twice",
+            "role_titles": ["Backend Engineer"],
+        }
+    }
+
+    async with await _client(app) as client:
+        owner_id = await _account_id(client)
+        first, second = await asyncio.gather(
+            client.post("/api/onboarding/commit", json=payload),
+            client.post("/api/onboarding/commit", json=payload),
+        )
+        assert first.status_code == 200
+        assert second.status_code == 200
+        assert first.json()["profile_version"] == 1
+        assert second.json()["profile_version"] == 1
+        assert (await client.get("/api/onboarding/draft")).json()["draft"] is None
+
+    saved = await ProfileStore(data_dir).get(owner_id)
+    assert saved.version == 1
+    assert saved.profile.headline == "Submitted twice"
+    assert (await SettingsStore(data_dir).get(owner_id)).onboarding.initialized is True
+
+
+async def test_oversized_escaped_paste_returns_422_and_preserves_previous_draft(
+    onboarding_database: str, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "users"
+    app = _lite_app(onboarding_database, data_dir)
+    app.state.onboarding_extractor = FakeExtractor()
+
+    async with await _client(app) as client:
+        extracted = await client.post(
+            "/api/onboarding/extract",
+            json={
+                "files": [_file("cv.txt", b"Synthetic existing profile.")],
+                "provider": "ollama",
+            },
+        )
+        assert extracted.status_code == 200
+        before = (await client.get("/api/onboarding/draft")).json()["draft"]
+
+        expanded = "\x01" * (4 * 1024 * 1024)
+        oversized = await client.post(
+            "/api/onboarding/extract", json={"text": expanded, "provider": "none"}
+        )
+        assert oversized.status_code == 422
+        assert oversized.json()["detail"]["error"] == "draft_too_large"
+
+        after = (await client.get("/api/onboarding/draft")).json()["draft"]
+        assert after == before
+
+
+async def test_onboarding_validation_errors_are_no_store(
+    onboarding_database: str, tmp_path: Path
+) -> None:
+    app = _lite_app(onboarding_database, tmp_path / "users")
+    async with await _client(app) as client:
+        response = await client.post(
+            "/api/onboarding/extract", json={"files": "not-a-list"}
+        )
+    assert response.status_code == 422
+    assert response.headers["cache-control"] == CACHE_HEADERS
+
+
+async def test_mixed_pdf_and_text_reports_binary_extraction_unavailable(
+    onboarding_database: str, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "users"
+    app = _lite_app(onboarding_database, data_dir)
+    app.state.onboarding_extractor = FakeExtractor(
+        result={"full_name": "Synthetic Candidate", "headline": "From text"}
+    )
+
+    async with await _client(app) as client:
+        response = await client.post(
+            "/api/onboarding/extract",
+            json={
+                "files": [
+                    _file("cv.pdf", b"%PDF-1.4\nSynthetic binary\n%%EOF\n"),
+                    _file("cv.txt", b"Synthetic text profile."),
+                ],
+                "provider": "ollama",
+            },
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["draft"]["extraction_status"] == "ok"
+    assert body["draft"]["extracted"]["headline"] == "From text"
+    binary_errors = [
+        item for item in body["draft"]["errors"] if item["code"] == "extraction_unavailable"
+    ]
+    assert len(binary_errors) == 1
+    assert binary_errors[0]["file"] == "cv.pdf"
+
+
+async def test_implicit_default_provider_does_not_complete_ai_step(
+    onboarding_database: str, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "users"
+    app = _lite_app(onboarding_database, data_dir)
+    extractor = FakeExtractor()
+    app.state.onboarding_extractor = extractor
+
+    async with await _client(app) as client:
+        extracted = await client.post(
+            "/api/onboarding/extract",
+            json={"files": [_file("cv.txt", b"Synthetic text profile.")]},
+        )
+        assert extracted.status_code == 200
+        assert extractor.calls == []
+        draft = extracted.json()["draft"]
+        assert draft["llm_provider"] is None
+        assert draft["provider_selected"] is False
+
+        committed = await client.post(
+            "/api/onboarding/commit",
+            json={
+                "profile": {
+                    "full_name": "Synthetic Candidate",
+                    "headline": "Manual without AI choice",
+                }
+            },
+        )
+        assert committed.status_code == 200
+        owner_id = await _account_id(client)
+
+    settings = await SettingsStore(data_dir).get(owner_id)
+    assert settings.onboarding.completed_steps == ["profile"]
+    assert settings.onboarding.llm_provider is None
+    assert settings.onboarding.llm_model is None
+    assert settings.onboarding.initialized is True
+
+
+async def test_naive_or_corrupt_expiry_clears_draft_instead_of_failing(
+    onboarding_database: str, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "users"
+    app = _lite_app(onboarding_database, data_dir)
+
+    async with await _client(app) as client:
+        owner_id = await _account_id(client)
+        draft_path = data_dir / str(owner_id) / "onboarding.json"
+        draft_path.parent.mkdir(parents=True, exist_ok=True)
+        draft_path.write_text(
+            json.dumps({"expires_at": "2020-01-01T00:00:00"}), encoding="utf-8"
+        )
+
+        naive = await client.get("/api/onboarding/draft")
+        assert naive.status_code == 200
+        assert naive.json()["draft"] is None
+        assert not draft_path.exists()
+
+        draft_path.write_text(
+            json.dumps({"expires_at": "not-a-date"}), encoding="utf-8"
+        )
+        corrupt = await client.get("/api/onboarding/draft")
+        assert corrupt.status_code == 200
+        assert corrupt.json()["draft"] is None
+        assert not draft_path.exists()
+
+
+async def test_profile_limit_error_preserves_review_edit_in_draft(
+    onboarding_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "users"
+    app = _lite_app(onboarding_database, data_dir)
+    app.state.onboarding_extractor = FakeExtractor(
+        result={"full_name": "Synthetic Candidate", "headline": "Extracted headline"}
+    )
+
+    async with await _client(app) as client:
+        owner_id = await _account_id(client)
+        extracted = await client.post(
+            "/api/onboarding/extract",
+            json={
+                "files": [_file("cv.txt", b"Synthetic profile.")],
+                "provider": "ollama",
+            },
+        )
+        assert extracted.status_code == 200
+
+        async def fail_replace(
+            user_id: UUID, profile: object, expected_version: int | None = None
+        ) -> object:
+            raise ProfileLimitError("synthetic profile too large")
+
+        monkeypatch.setattr(app.state.profile_store, "replace", fail_replace)
+        rejected = await client.post(
+            "/api/onboarding/commit",
+            json={
+                "profile": {
+                    "full_name": "Synthetic Candidate",
+                    "headline": "Review edit kept after limit error",
+                    "role_titles": ["Backend Engineer"],
+                }
+            },
+        )
+        assert rejected.status_code == 422
+        assert rejected.json()["detail"]["errors"][0]["code"] == "profile_too_large"
+
+        preserved = await client.get("/api/onboarding/draft")
+        assert preserved.json()["draft"]["extracted"]["headline"] == (
+            "Review edit kept after limit error"
+        )
+        assert preserved.json()["draft"]["extracted"]["role_titles"] == [
+            "Backend Engineer"
+        ]
+
+    assert (await ProfileStore(data_dir).get(owner_id)).version == 0
+
+
+async def test_settings_failure_without_profile_writing_does_not_claim_profile_saved(
+    onboarding_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "users"
+    app = _lite_app(onboarding_database, data_dir)
+
+    async with await _client(app) as client:
+        owner_id = await _account_id(client)
+        store = app.state.settings_store
+
+        async def failing_update(user_id: UUID, patch: object) -> object:
+            raise RuntimeError("synthetic settings outage")
+
+        monkeypatch.setattr(store, "update", failing_update)
+        failed = await client.post(
+            "/api/onboarding/commit", json={"sources": {"greenhouse": True}}
+        )
+        assert failed.status_code == 503
+        detail = failed.json()["detail"]
+        assert detail["error"] == "onboarding_settings_pending"
+        assert "No profile data was written" in detail["detail"]
+        assert "Profile data is saved" not in detail["detail"]
+
+    assert (await ProfileStore(data_dir).get(owner_id)).version == 0
+
+
+async def test_embedding_refresh_is_bounded_and_commit_remains_durable(
+    onboarding_database: str, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "users"
+    app = _lite_app(onboarding_database, data_dir)
+    refresh = HangingRefresh()
+    app.state.onboarding_embedding_refresh = refresh
+    app.state.onboarding_embedding_timeout = 0.05
+
+    async with await _client(app) as client:
+        started = time.monotonic()
+        response = await asyncio.wait_for(
+            client.post(
+                "/api/onboarding/commit",
+                json={
+                    "profile": {
+                        "full_name": "Synthetic Candidate",
+                        "headline": "Committed despite a hanging embedding hook",
+                    }
+                },
+            ),
+            timeout=5,
+        )
+        elapsed = time.monotonic() - started
+        owner_id = await _account_id(client)
+
+    assert elapsed < 5
+    assert response.status_code == 200
+    assert response.json()["initialized"] is True
+    assert response.json()["profile_version"] == 1
+    assert refresh.started.is_set()
+    assert refresh.calls == 1
+    assert refresh.cancelled is True
+
+    profile = await ProfileStore(data_dir).get(owner_id)
+    assert profile.version == 1
+    assert profile.profile.headline == "Committed despite a hanging embedding hook"
+    assert (await SettingsStore(data_dir).get(owner_id)).onboarding.initialized is True
+    assert not (data_dir / str(owner_id) / "onboarding.json").exists()
 
 
 async def test_commit_defaults_to_finalize_and_supports_manual_path(
@@ -691,6 +1068,7 @@ async def test_settings_failure_keeps_pending_profile_and_retry_is_idempotent(
         failed = await client.post("/api/onboarding/commit", json=payload)
         assert failed.status_code == 503
         assert failed.json()["detail"]["error"] == "onboarding_settings_pending"
+        assert "Profile data is saved" in failed.json()["detail"]["detail"]
 
         profiles = ProfileStore(data_dir)
         after_failure = await profiles.get(owner_id)
