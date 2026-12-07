@@ -181,6 +181,42 @@ function pairRatio(foreground: string, background: string, vars: Map<string, str
   return contrast(resolve(`var(--${foreground})`, vars), resolve(`var(--${background})`, vars));
 }
 
+function tokenColor(token: string, vars: Map<string, string>): string {
+  return resolve(`var(--${token})`, vars);
+}
+
+function hslSaturation([r, g, b]: Rgb): number {
+  const high = Math.max(r, g, b);
+  const low = Math.min(r, g, b);
+  if (high === low) return 0;
+  const lightness = (high + low) / 2;
+  return (high - low) / (1 - Math.abs(2 * lightness - 1));
+}
+
+function shadowValues(source: string): string[] {
+  const clean = source.replace(/\/\*[\s\S]*?\*\//g, "");
+  const values: string[] = [];
+  for (const match of clean.matchAll(/(?:box-shadow|--shadow-[a-z-]+)\s*:\s*([^;]+);/g)) {
+    values.push(match[1].trim());
+  }
+  return values;
+}
+
+function isGlowShadow(value: string): boolean {
+  const layers = value.split(/,(?![^(]*\))/);
+  return layers.some((layer) => {
+    const colorMatch = /(?:oklch|oklab|rgb|hsl)\([^)]*\)|#[0-9a-f]{3,8}/i.exec(layer);
+    if (!colorMatch) return false;
+    const rgb = parseColor(colorMatch[0]);
+    if (!rgb || hslSaturation(rgb) <= 0.2) return false;
+    const lengths = layer.replace(colorMatch[0], " ").match(/-?\d*\.?\d+(?:px|rem|em)?/g) ?? [];
+    const blurToken = lengths[2];
+    if (!blurToken) return false;
+    const blur = Number.parseFloat(blurToken) * (blurToken.endsWith("em") ? 16 : 1);
+    return blur >= 20;
+  });
+}
+
 const SHADCN_COLOR_TOKENS = [
   "background",
   "foreground",
@@ -217,6 +253,7 @@ const SHADCN_COLOR_TOKENS = [
 
 const CUSTOM_COLOR_TOKENS = [
   "destructive-foreground",
+  "divider",
   "placeholder-foreground",
   "state-hover-surface",
   "state-hover-foreground",
@@ -277,11 +314,15 @@ const BOUNDARY_PAIRS: [string, string][] = [
   ["state-error-border", "state-error-surface"],
   ["state-success-border", "state-success-surface"],
   ["state-disabled-border", "state-disabled-surface"],
+  ["chart-5", "background"],
+  ["chart-4", "card"],
+  ["chart-5", "card"],
   ["sidebar-border", "sidebar"],
 ];
 
 const lightVars = varsFor(":root");
 const darkVars = varsFor(".dark");
+const themeVars = varsFor("@theme inline");
 
 describe("design tokens", () => {
   it("test_every_state_has_visible_styles", () => {
@@ -291,10 +332,18 @@ describe("design tokens", () => {
     expect(hasDecl(base, "background") || hasDecl(base, "background-color")).toBe(true);
     expect(hasDecl(base, "border") || hasDecl(base, "border-width")).toBe(true);
 
-    const hover = ruleWith(/\.control:hover/);
+    const hover = ruleWith(/^\.control.*:hover$/);
     expect(hover, "hover needs a visible rule").toBeDefined();
     expect(hasDecl(hover, "background") || hasDecl(hover, "background-color")).toBe(true);
     expect(declaration(hover, "opacity")).toBeUndefined();
+    for (const excluded of [".loading", ".success", ".error", ":disabled", "[aria-disabled"]) {
+      expect(hover!.selector, `hover must exclude ${excluded}`).toContain(excluded);
+    }
+    expect(hover!.selector).toContain(":not(");
+    expect(
+      rules.filter((rule) => /\.control:hover$/.test(rule.selector)),
+      "no unguarded .control:hover rule may exist",
+    ).toEqual([]);
 
     const focus = ruleWith(/\.control:focus-visible/);
     expect(focus, "focus-visible needs a visible rule").toBeDefined();
@@ -307,18 +356,36 @@ describe("design tokens", () => {
     expect(active, "active needs a visible rule").toBeDefined();
     expect(hasDecl(active, "background") || hasDecl(active, "background-color")).toBe(true);
 
-    const disabled = ruleWith(/\.control:disabled|\[aria-disabled="true"\]/);
+    const disabled = ruleWith(/^\.control:disabled\s*,/);
     expect(disabled, "disabled needs a visible rule").toBeDefined();
     expect(
       hasDecl(disabled, "background") ||
         hasDecl(disabled, "background-color") ||
         hasDecl(disabled, "color"),
     ).toBe(true);
+    expect(
+      declaration(disabled, "border-style"),
+      "disabled must differ by border style, not only colour",
+    ).toBe("dashed");
 
     const loading = rulesMatching(/\.loading|\[aria-busy="true"\]/).find((rule) =>
       rule.declarations.some((entry) => entry.property === "animation"),
     );
     expect(loading, "loading needs an animated rule scoped to a loading state").toBeDefined();
+    const spinnerRules = rules.filter(
+      (rule) =>
+        rule.selector.includes("::before") &&
+        rule.declarations.some((entry) => entry.property === "content"),
+    );
+    expect(spinnerRules.length).toBeGreaterThan(0);
+    for (const rule of spinnerRules) {
+      for (const part of rule.selector.split(",")) {
+        expect(
+          part.trim(),
+          "busy spinner may only attach to .control or button",
+        ).toMatch(/^(\.control|button)/);
+      }
+    }
 
     for (const [name, pattern] of [
       ["empty", /\.empty-state/],
@@ -422,10 +489,13 @@ describe("design tokens", () => {
   });
 
   it("test_no_gradient_glow_or_idle_animation", () => {
-    expect(css).not.toMatch(/(linear|radial|conic)-gradient/i);
-    expect(css).not.toMatch(/text-shadow/i);
-    expect(css).not.toMatch(/box-shadow/i);
-    expect(css).not.toMatch(/filter:\s*[^;]*(blur|drop-shadow)/i);
+    const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(withoutComments).not.toMatch(/(linear|radial|conic)-gradient/i);
+    expect(withoutComments).not.toMatch(/text-shadow/i);
+    expect(withoutComments).not.toMatch(/filter:\s*[^;]*(blur|drop-shadow)/i);
+    for (const value of shadowValues(css)) {
+      expect(isGlowShadow(value), `glow-shaped shadow is banned: ${value}`).toBe(false);
+    }
 
     const animated = rules.filter((rule) =>
       rule.declarations.some(
@@ -476,9 +546,22 @@ describe("design tokens", () => {
     expect(steps.has("4px")).toBe(true);
     expect(steps.has("8px")).toBe(true);
 
-    const comfortable = Number.parseInt(lightVars.get("control-height") ?? "", 10);
-    expect(comfortable).toBeGreaterThanOrEqual(40);
+    const base = ruleWith(/^\.control$/);
+    expect(
+      base?.declarations.some((entry) => entry.value.includes("var(--tap-target)")),
+      ".control must consume --tap-target",
+    ).toBe(true);
+
+    const comfortableHeight = Number.parseInt(lightVars.get("control-height") ?? "", 10);
+    expect(comfortableHeight).toBeGreaterThanOrEqual(40);
     expect(lightVars.get("row-gap")).toBe("8px");
+
+    const comfortable = rules.find(
+      (rule) => rule.selector === '[data-density="comfortable"]' && rule.conditions.length === 0,
+    );
+    expect(comfortable, 'an explicit [data-density="comfortable"] block is required').toBeDefined();
+    expect(declaration(comfortable, "--control-height")).toBe("40px");
+    expect(declaration(comfortable, "--row-gap")).toBe("8px");
 
     const compact = rules.find(
       (rule) => rule.selector === '[data-density="compact"]' && rule.conditions.length === 0,
@@ -486,7 +569,7 @@ describe("design tokens", () => {
     expect(compact, 'a [data-density="compact"] block is required').toBeDefined();
     const compactHeight = Number.parseInt(declaration(compact, "--control-height") ?? "", 10);
     expect(compactHeight).toBeGreaterThan(0);
-    expect(compactHeight).toBeLessThan(comfortable);
+    expect(compactHeight).toBeLessThan(comfortableHeight);
     expect(declaration(compact, "--row-gap")).toBe("4px");
 
     const coarse = rules.filter((rule) =>
@@ -500,16 +583,100 @@ describe("design tokens", () => {
     expect(coarseHeight, "coarse pointers need a 44px touch target").toBeGreaterThanOrEqual(44);
   });
 
-  it("test_system_font_is_non_circular", () => {
-    const sans = lightVars.get("font-sans");
-    expect(sans, "--font-sans must be defined").toBeDefined();
-    expect(sans).toContain("system-ui");
-    expect(sans).not.toContain("var(");
+  it("test_system_font_has_one_literal_source", () => {
+    const source = lightVars.get("app-font-sans");
+    expect(source, "--app-font-sans must be the literal source").toBeDefined();
+    expect(source).toContain("system-ui");
+    expect(source).not.toContain("var(");
 
-    const heading = lightVars.get("font-heading");
-    if (heading) {
-      expect([sans, "var(--font-sans)"]).toContain(heading);
+    expect(lightVars.get("font-sans")).toBe("var(--app-font-sans)");
+    expect(lightVars.get("font-heading")).toBe("var(--app-font-sans)");
+    expect(themeVars.get("font-sans")).toBe("var(--app-font-sans)");
+    expect(themeVars.get("font-heading")).toBe("var(--app-font-sans)");
+  });
+
+  it("test_elevation_is_allowed_but_glow_is_rejected", () => {
+    expect(lightVars.get("shadow-raised"), "light elevation token").toBeDefined();
+    expect(darkVars.get("shadow-raised"), "dark elevation token").toBeDefined();
+    expect(isGlowShadow("0 1px 3px oklch(0 0 0 / 0.2)"), "normal elevation is allowed").toBe(false);
+    expect(isGlowShadow("0 0 24px oklch(0.6 0.2 200)"), "a chromatic halo is glow").toBe(true);
+    for (const value of shadowValues(css)) {
+      expect(isGlowShadow(value), `glow-shaped shadow is banned: ${value}`).toBe(false);
     }
+  });
+
+  it("test_theme_mappings_are_bijective", () => {
+    const semantic = new Set<string>([...SHADCN_COLOR_TOKENS, ...CUSTOM_COLOR_TOKENS]);
+    const colorMappings = new Map<string, string>();
+    for (const [name, value] of themeVars) {
+      if (name.startsWith("color-")) colorMappings.set(name.slice("color-".length), value);
+    }
+
+    for (const token of semantic) {
+      expect(colorMappings.has(token), `@theme is missing --color-${token}`).toBe(true);
+      const value = colorMappings.get(token)!;
+      const alias = /^var\(--([\w-]+)\)$/.exec(value.trim());
+      expect(alias, `--color-${token} must alias a token, got ${value}`).not.toBeNull();
+      const target = alias![1];
+      expect(lightVars.has(target), `--color-${token} -> --${target} missing in light`).toBe(true);
+      expect(darkVars.has(target), `--color-${token} -> --${target} missing in dark`).toBe(true);
+    }
+
+    for (const token of colorMappings.keys()) {
+      expect(semantic.has(token), `--color-${token} maps no semantic token`).toBe(true);
+    }
+
+    for (const fontKey of ["font-sans", "font-heading"]) {
+      expect(themeVars.get(fontKey), `@theme is missing --${fontKey}`).toBe("var(--app-font-sans)");
+    }
+  });
+
+  it("test_chart_ramp_has_non_text_contrast_and_separation", () => {
+    for (const [theme, vars] of [
+      ["light", lightVars],
+      ["dark", darkVars],
+    ] as const) {
+      const charts = ["chart-1", "chart-2", "chart-3", "chart-4", "chart-5"];
+      for (const token of charts) {
+        const ratio = pairRatio(token, "background", vars);
+        expect(
+          ratio,
+          `${theme} --${token} on --background is ${ratio.toFixed(2)}:1, needs 3:1`,
+        ).toBeGreaterThanOrEqual(3);
+      }
+      for (const token of charts) {
+        const ratio = pairRatio(token, "card", vars);
+        expect(
+          ratio,
+          `${theme} --${token} on --card is ${ratio.toFixed(2)}:1, needs 3:1`,
+        ).toBeGreaterThanOrEqual(3);
+      }
+      for (let index = 0; index < charts.length - 1; index += 1) {
+        const ratio = contrast(
+          tokenColor(charts[index], vars),
+          tokenColor(charts[index + 1], vars),
+        );
+        expect(
+          ratio,
+          `${theme} ${charts[index]} vs ${charts[index + 1]} is ${ratio.toFixed(2)}:1, needs 1.3:1`,
+        ).toBeGreaterThanOrEqual(1.3);
+      }
+    }
+  });
+
+  it("test_invalid_input_keeps_normal_text_and_divider_is_decorative", () => {
+    const invalid = ruleWith(/^\[aria-invalid="true"\]$/);
+    expect(invalid, "[aria-invalid] needs its own rule").toBeDefined();
+    expect(declaration(invalid, "color")).toBe("var(--foreground)");
+    expect(declaration(invalid, "background")).toBe("var(--background)");
+    expect(declaration(invalid, "border-color")).toBe("var(--state-error-border)");
+
+    const error = ruleWith(/^\.error$/);
+    expect(declaration(error, "color")).toBe("var(--state-error-foreground)");
+    expect(declaration(error, "background")).toBe("var(--state-error-surface)");
+
+    const universal = ruleWith(/^\*$/);
+    expect(declaration(universal, "border-color")).toBe("var(--divider)");
   });
 
   it("test_cn_merges_classes_and_conditionals", () => {

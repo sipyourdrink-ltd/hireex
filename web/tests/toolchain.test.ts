@@ -72,6 +72,10 @@ describe("frontend toolchain", () => {
     expect(existsSync(join(webRoot, "scripts/clean-out.mjs"))).toBe(true);
   });
 
+  it("test_node_version_file_matches_engine", () => {
+    expect(read(".nvmrc").trim()).toBe("22");
+  });
+
   it("test_declared_node_engine_covers_cn_requirement", () => {
     const manifest = JSON.parse(read("package.json")) as {
       engines?: Record<string, string>;
