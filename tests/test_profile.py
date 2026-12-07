@@ -1405,6 +1405,8 @@ async def test_api_profile_requires_identity(profile_database: str, tmp_path: Pa
         assert (
             await client.post("/api/profile", json={"toml": 'headline = "x"', "dry_run": False})
         ).status_code == 401
+        assert (await client.delete("/api/settings/profile/backup")).status_code == 401
+        assert (await client.put("/api/settings/profile/backup")).status_code == 401
 
 
 async def test_profile_diff_is_meaningful() -> None:
@@ -1524,6 +1526,101 @@ async def test_profile_concurrent_updates_hold_advisory_lock(
     assert final.profile.headline == "First"
     assert final.profile.locations == ["Haifa"]
     assert final.version == 2
+
+
+def _restore_backup_in_thread(
+    store: ProfileStore,
+    user_id: UUID,
+    saved: str,
+    url: str,
+    errors: list[BaseException],
+) -> threading.Thread:
+    def target() -> None:
+        database = Database(url)
+        _thread_local.database = database
+
+        async def run() -> None:
+            try:
+                await store._restore_backup(user_id, saved)
+            except BaseException as error:
+                errors.append(error)
+            finally:
+                await database.close()
+
+        try:
+            asyncio.run(run())
+        finally:
+            _thread_local.database = None
+
+    thread = threading.Thread(target=target, daemon=True)
+    thread.start()
+    return thread
+
+
+async def test_backup_restore_holds_lock_and_writer_sees_consistent_state(
+    profile_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = profile_database
+    user_id = await _create_user()
+    data_dir = tmp_path / "users"
+    store = ProfileStore(data_dir)
+    first = await store.update(
+        user_id, ProfilePatch.model_validate({"headline": "First"}), expected_version=0
+    )
+    second = await store.update(
+        user_id,
+        ProfilePatch.model_validate({"headline": "Second"}),
+        expected_version=first.version,
+    )
+    assert second.version == 2
+    backup = _backup_path(data_dir, user_id)
+    mirror = _toml_path(data_dir, user_id)
+    saved_backup = backup.read_text(encoding="utf-8")
+    assert tomllib.loads(saved_backup)["version"] == 1
+
+    real_write = profile_store_module._atomic_write_backup
+    at_restore = threading.Event()
+    release_restore = threading.Event()
+    calls = {"count": 0}
+
+    def held_restore_write(*args: object, **kwargs: object) -> None:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            at_restore.set()
+            assert release_restore.wait(timeout=30), "backup restore was never released"
+        real_write(*args, **kwargs)
+
+    monkeypatch.setattr(profile_store_module, "session_scope", _thread_aware_session_scope)
+    monkeypatch.setattr(profile_store_module, "_atomic_write_backup", held_restore_write)
+
+    restore_errors: list[BaseException] = []
+    restore_thread = _restore_backup_in_thread(store, user_id, saved_backup, url, restore_errors)
+    assert await asyncio.to_thread(at_restore.wait, 10.0)
+    writer = asyncio.create_task(
+        store.update(
+            user_id,
+            ProfilePatch.model_validate({"headline": "Writer"}),
+            expected_version=second.version,
+        )
+    )
+    waited = await _advisory_lock_waited(url)
+    assert waited, "writer did not block while backup restore held the per-user lock"
+    assert not writer.done()
+    release_restore.set()
+    await asyncio.wait_for(asyncio.to_thread(restore_thread.join, 30), timeout=35)
+    updated = await asyncio.wait_for(writer, timeout=30)
+
+    assert not restore_errors
+    assert updated.version == 3
+    committed = await store.get(user_id)
+    assert committed.version == 3
+    assert committed.profile.headline == "Writer"
+    mirror_document = tomllib.loads(mirror.read_text(encoding="utf-8"))
+    backup_document = tomllib.loads(backup.read_text(encoding="utf-8"))
+    assert mirror_document["version"] == 3
+    assert mirror_document["headline"] == "Writer"
+    assert backup_document["version"] == 2
+    assert backup_document["headline"] == "Second"
 
 
 async def _advisory_lock_waited(url: str, *, timeout: float = 10.0) -> bool:

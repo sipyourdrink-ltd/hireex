@@ -252,7 +252,7 @@ class ProfileStore:
                 await session.execute(statement)
                 return enabled
         except BaseException:
-            self._restore_backup(identifier, saved_backup)
+            await self._restore_backup(identifier, saved_backup)
             await self._restore_from_database(identifier)
             raise
 
@@ -404,12 +404,17 @@ class ProfileStore:
         except FileNotFoundError:
             return None
 
-    def _restore_backup(self, user_id: UUID, saved: str | None) -> None:
+    async def _restore_backup(self, user_id: UUID, saved: str | None) -> None:
         try:
-            if saved is None:
-                remove_file(self._data_dir, user_id, BACKUP_FILE_NAME)
-            else:
-                _atomic_write_backup(self._data_dir, user_id, saved)
+            async with session_scope(user_id=user_id) as session:
+                await session.execute(
+                    text("SELECT pg_advisory_xact_lock(hashtext(:user_id))"),
+                    {"user_id": str(user_id)},
+                )
+                if saved is None:
+                    remove_file(self._data_dir, user_id, BACKUP_FILE_NAME)
+                else:
+                    _atomic_write_backup(self._data_dir, user_id, saved)
         except BaseException:
             logger.warning("profile backup restore failed; the database remains authoritative")
 

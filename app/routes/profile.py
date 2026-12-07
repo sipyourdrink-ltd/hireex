@@ -3,9 +3,11 @@
 Every route resolves identity first and delegates to the per-user profile store.
 Responses contain only the sanitized typed profile, its version, or a diff; no
 data-directory path, raw private value, or parser echo is ever returned. Import
-is a dry run unless the caller explicitly sets ``dry_run`` to false, and a
-committed import must carry the version it was based on or it is rejected with
-``409`` instead of overwriting a newer correction.
+is a dry run unless the caller explicitly sets ``dry_run`` to false. A committed
+import uses the body's ``expected_version`` when supplied; otherwise it uses the
+TOML ``version = N`` value when present. If both are absent the commit is
+unconditional by design. A supplied or TOML-derived version that is stale is
+rejected with ``409`` instead of overwriting a newer correction.
 """
 
 from __future__ import annotations
