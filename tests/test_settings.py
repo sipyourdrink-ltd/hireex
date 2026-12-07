@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -605,8 +606,8 @@ async def test_concurrent_updates_hold_a_per_user_lock_and_merge(
     data_dir = tmp_path / "users"
     store = SettingsStore(data_dir)
     real_write = settings_store_module._atomic_write_json
-    at_mirror = __import__("threading").Event()
-    release = __import__("threading").Event()
+    at_mirror = threading.Event()
+    release = threading.Event()
     calls = {"count": 0}
 
     def held_write(data_dir_arg: Path, user: object, payload: dict[str, object]) -> None:
@@ -656,3 +657,68 @@ async def test_concurrent_updates_hold_a_per_user_lock_and_merge(
     assert json.loads(
         _mirror_path(data_dir, user_id).read_text(encoding="utf-8")
     ) == final.model_dump(mode="json")
+
+
+async def test_waiter_failure_restores_winner_mirror(
+    settings_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = settings_database
+    user_id = await _create_user()
+    data_dir = tmp_path / "users"
+    store = SettingsStore(data_dir)
+    seed = await store.update(
+        user_id, SettingsPatch.model_validate({"sources": {"remoteok": True}})
+    )
+    mirror = _mirror_path(data_dir, user_id)
+    assert json.loads(mirror.read_text(encoding="utf-8")) == seed.model_dump(mode="json")
+
+    real_write = settings_store_module._atomic_write_json
+    at_mirror = threading.Event()
+    release = threading.Event()
+    calls = {"count": 0}
+
+    def held_then_failing_write(
+        data_dir_arg: Path, user: object, payload: dict[str, object]
+    ) -> None:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            at_mirror.set()
+            assert release.wait(timeout=30), "winner mirror write was never released"
+            real_write(data_dir_arg, user, payload)
+            return
+        raise OSError("simulated waiter mirror failure")
+
+    monkeypatch.setattr(settings_store_module, "_atomic_write_json", held_then_failing_write)
+
+    winner = asyncio.create_task(
+        store.update(
+            user_id,
+            SettingsPatch.model_validate(
+                {"sources": {"greenhouse": True}, "dedup_threshold": 0.98}
+            ),
+        )
+    )
+    assert await asyncio.to_thread(at_mirror.wait, 10.0)
+    waiter = asyncio.create_task(
+        store.update(user_id, SettingsPatch.model_validate({"sources": {"lever": True}}))
+    )
+    lock_waited = True
+    try:
+        await _wait_for_advisory_lock_wait(url)
+    except AssertionError:
+        lock_waited = False
+    finally:
+        release.set()
+    winner_result, waiter_result = await asyncio.wait_for(
+        asyncio.gather(winner, waiter, return_exceptions=True), timeout=30
+    )
+    assert lock_waited
+    assert not isinstance(winner_result, BaseException)
+    assert isinstance(waiter_result, OSError)
+
+    final = await store.get(user_id)
+    assert final.sources.greenhouse is True
+    assert final.sources.remoteok is True
+    assert final.sources.lever is False
+    assert final.dedup_threshold == pytest.approx(0.98)
+    assert json.loads(mirror.read_text(encoding="utf-8")) == final.model_dump(mode="json")

@@ -341,13 +341,13 @@ class SettingsStore:
         previous: bytes | None = None
         previous_known = False
         try:
-            previous = self._read_mirror(identifier)
-            previous_known = True
             async with session_scope(user_id=identifier) as session:
                 await session.execute(
                     text("SELECT pg_advisory_xact_lock(hashtext(:user_id))"),
                     {"user_id": str(identifier)},
                 )
+                previous = self._read_mirror(identifier)
+                previous_known = True
                 row = await session.get(UserSettingsRow, identifier)
                 current = (
                     UserSettings() if row is None else UserSettings.model_validate(row.document)
