@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import text
 from starlette.responses import Response
 
+from app.auth import CredentialVerifier
 from app.config import Settings
 from app.db import close_database, configure_database, configured_database, upgrade_head
 from app.middleware import HostAllowlistMiddleware
@@ -137,6 +138,7 @@ def create_app(
     *,
     web_dist: Path | None = None,
     require_web: bool = True,
+    verifier: CredentialVerifier | None = None,
 ) -> FastAPI:
     """Build the FastAPI application for validated settings.
 
@@ -146,7 +148,14 @@ def create_app(
     ``require_web=True`` the export is mandatory, and when ``web_dist`` is not
     given the factory points at this repository's ``web/out`` or an installed
     ``app/web-dist`` package directory.
+
+    ``verifier`` is the explicit authenticated-mode credential verifier. When it
+    is absent every authenticated-mode request is ``401``; when supplied it must
+    be callable, otherwise construction fails immediately with ``TypeError``.
     """
+
+    if verifier is not None and not callable(verifier):
+        raise TypeError("credential verifier must be callable")
 
     effective_web_dist: Path | None
     if require_web:
@@ -169,9 +178,9 @@ def create_app(
     app.state.web_dist = effective_web_dist
     app.state.setup = setup_state
     app.state.owns_database = False
-    # Authenticated mode stays closed until the multi-user auth work installs a
-    # real credential verifier here; no bearer string is trusted on its own.
-    app.state.credential_verifier = None
+    # Authenticated mode stays closed until the multi-user auth work supplies a
+    # real credential verifier; no bearer string is trusted on its own.
+    app.state.credential_verifier = verifier
 
     app.add_middleware(HostAllowlistMiddleware, allowed_hosts=settings.allowed_hosts)
     app.include_router(setup_router)

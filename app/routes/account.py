@@ -10,12 +10,11 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel
 
-from app.auth import AuthMode, auth_mode, current_user
+from app.auth import AuthMode, auth_mode, identity
 from app.config import Settings
-from app.db import session_scope
 from app.tables.identity import User
 
 Role = Literal["owner", "member"]
@@ -41,8 +40,11 @@ router = APIRouter()
 
 
 @router.get("/api/account", response_model=Account)
-async def account(request: Request) -> Account:
+async def account(
+    request: Request,
+    response: Response,
+    user: User = Depends(identity),
+) -> Account:
     settings: Settings = request.app.state.settings
-    async with session_scope() as session:
-        user = await current_user(request, session)
-        return Account.from_user(user, auth_mode(settings))
+    response.headers["Cache-Control"] = "no-store"
+    return Account.from_user(user, auth_mode(settings))
