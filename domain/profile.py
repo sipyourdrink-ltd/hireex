@@ -306,9 +306,8 @@ class CandidateProfile(BaseModel):
     @classmethod
     def _work_modes_are_known(cls, value: object) -> object:
         modes = _validate_text_list(value)  # type: ignore[arg-type]
-        unknown = [mode for mode in modes if mode not in WORK_MODES]
-        if unknown:
-            raise ValueError(f"unknown work mode: {unknown[0]}")
+        if any(mode not in WORK_MODES for mode in modes):
+            raise ValueError("work_modes must contain only remote, hybrid, or onsite")
         return modes
 
 
@@ -404,9 +403,8 @@ class ProfilePatch(BaseModel):
         if value is None:
             return None
         modes = _validate_text_list(value)  # type: ignore[arg-type]
-        unknown = [mode for mode in modes if mode not in WORK_MODES]
-        if unknown:
-            raise ValueError(f"unknown work mode: {unknown[0]}")
+        if any(mode not in WORK_MODES for mode in modes):
+            raise ValueError("work_modes must contain only remote, hybrid, or onsite")
         return modes
 
 

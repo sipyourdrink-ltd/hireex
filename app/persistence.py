@@ -103,7 +103,15 @@ def atomic_write_bytes(
 
 def remove_file(data_dir: Path, user_id: object, file_name: str) -> None:
     name = _validate_file_name(file_name)
-    target = user_directory(data_dir, user_id) / name
+    directory = user_directory(data_dir, user_id)
+    if not directory.exists():
+        return
+    target = directory / name
     if target.is_symlink():
         raise UnsafeDataPath("persistent file must not be a symlink")
     target.unlink(missing_ok=True)
+    directory_descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(directory_descriptor)
+    finally:
+        os.close(directory_descriptor)

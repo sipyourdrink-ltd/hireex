@@ -217,7 +217,9 @@ def create_app(
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, error: RequestValidationError) -> JSONResponse:
         headers = (
-            {"Cache-Control": "no-store"} if request.url.path.startswith("/api/settings") else None
+            {"Cache-Control": "no-store"}
+            if request.url.path.startswith("/api/settings") or request.url.path == "/api/profile"
+            else None
         )
         details = [
             {

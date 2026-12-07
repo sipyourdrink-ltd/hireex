@@ -3,11 +3,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import threading
 import tomllib
 from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -22,6 +23,7 @@ import app.profile_store as profile_store_module
 from app.config import Settings
 from app.db import Database, session_scope, upgrade_head
 from app.main import create_app
+from app.persistence import atomic_write_bytes, remove_file
 from app.profile_store import (
     ProfileLimitError,
     ProfileStore,
@@ -578,6 +580,8 @@ async def test_dry_run_and_first_write_create_no_backup(
     assert not _backup_path(data_dir, user_id).exists()
     assert not _toml_path(data_dir, user_id).exists()
 
+    assert await store.set_backup_enabled(user_id, True) is True
+    assert not _backup_path(data_dir, user_id).exists()
     first = await store.update(
         user_id, ProfilePatch.model_validate({"headline": "First"}), expected_version=0
     )
@@ -671,6 +675,251 @@ async def test_failed_update_keeps_committed_mirror_and_valid_backup(
     assert tomllib.loads(backup.read_text(encoding="utf-8"))["version"] == 1
 
 
+async def test_raw_import_parse_guardrails_return_422(
+    profile_database: str, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "users"
+    app = create_app(Settings(database_url=profile_database), require_web=False, data_dir=data_dir)
+    transport = httpx.ASGITransport(app=app)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=transport, base_url="http://localhost") as client,
+    ):
+        huge_integer = "value = " + "9" * 5000
+        deep_array = "value = " + "[" * 5000 + "]" * 5000
+        deep_inline = "value = " + "{a = " * 40 + "1" + "}" * 40
+        for document in (huge_integer, deep_array, deep_inline):
+            guarded = await client.post("/api/profile", json={"toml": document})
+            assert guarded.status_code == 422, document[:40]
+            assert guarded.headers["cache-control"] == "no-store"
+            assert "9" * 20 not in guarded.text
+            assert "Traceback" not in guarded.text
+
+        malformed_version = await client.post(
+            "/api/profile",
+            json={
+                "toml": 'version = "secret-version-value"\nheadline = "x"',
+                "dry_run": False,
+            },
+        )
+        assert malformed_version.status_code == 422
+        assert malformed_version.headers["cache-control"] == "no-store"
+        assert "secret-version-value" not in malformed_version.text
+
+        invalid_shape = await client.post(
+            "/api/profile", json={"toml": 'headline = "x"', "unexpected": True}
+        )
+        assert invalid_shape.status_code == 422
+        assert invalid_shape.headers["cache-control"] == "no-store"
+
+
+async def test_export_limit_errors_return_422(
+    profile_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "users"
+    app = create_app(Settings(database_url=profile_database), require_web=False, data_dir=data_dir)
+
+    async def over_limit(self: ProfileStore, user_id: UUID) -> tuple[str, int]:
+        raise ProfileLimitError("serialized profile exceeds 64 KiB")
+
+    monkeypatch.setattr(ProfileStore, "export_toml", over_limit)
+    transport = httpx.ASGITransport(app=app)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=transport, base_url="http://localhost") as client,
+    ):
+        raw = await client.get("/api/profile")
+        assert raw.status_code == 422
+        assert raw.headers["cache-control"] == "no-store"
+        typed = await client.post("/api/settings/profile/export")
+        assert typed.status_code == 422
+        assert typed.headers["cache-control"] == "no-store"
+
+
+async def test_import_uses_toml_version_as_expected_version_on_commit(
+    profile_database: str, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "users"
+    app = create_app(Settings(database_url=profile_database), require_web=False, data_dir=data_dir)
+    transport = httpx.ASGITransport(app=app)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=transport, base_url="http://localhost") as client,
+    ):
+        first = await client.put(
+            "/api/settings/profile",
+            json={"headline": "Version one", "expected_version": 0},
+        )
+        assert first.json()["version"] == 1
+        second = await client.put(
+            "/api/settings/profile",
+            json={"headline": "Version two", "expected_version": 1},
+        )
+        assert second.json()["version"] == 2
+
+        stale = await client.post(
+            "/api/profile",
+            json={"toml": 'version = 1\nheadline = "Stale from TOML"', "dry_run": False},
+        )
+        assert stale.status_code == 409
+        assert stale.json()["detail"]["expected_version"] == 1
+        assert stale.json()["detail"]["current_version"] == 2
+        assert (await client.get("/api/settings/profile")).json()["profile"][
+            "headline"
+        ] == "Version two"
+
+        overridden = await client.post(
+            "/api/profile",
+            json={
+                "toml": 'version = 1\nheadline = "Explicit body wins"',
+                "dry_run": False,
+                "expected_version": 2,
+            },
+        )
+        assert overridden.status_code == 200
+        assert overridden.json()["version"] == 3
+        assert overridden.json()["profile"]["headline"] == "Explicit body wins"
+
+
+async def test_mirror_failure_does_not_replace_previous_backup(
+    profile_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user_id = await _create_user()
+    data_dir = tmp_path / "users"
+    store = ProfileStore(data_dir)
+    first = await store.update(
+        user_id, ProfilePatch.model_validate({"headline": "First"}), expected_version=0
+    )
+    second = await store.update(
+        user_id,
+        ProfilePatch.model_validate({"headline": "Second"}),
+        expected_version=first.version,
+    )
+    assert second.version == 2
+    mirror = _toml_path(data_dir, user_id)
+    backup = _backup_path(data_dir, user_id)
+    mirror_bytes = mirror.read_bytes()
+    backup_bytes = backup.read_bytes()
+
+    def fail(*_: object, **__: object) -> None:
+        raise OSError("simulated new mirror failure")
+
+    monkeypatch.setattr(profile_store_module, "_atomic_write_toml", fail)
+    with pytest.raises(OSError, match="simulated new mirror failure"):
+        await store.update(
+            user_id,
+            ProfilePatch.model_validate({"headline": "Rejected"}),
+            expected_version=second.version,
+        )
+
+    current = await store.get(user_id)
+    assert current.version == 2
+    assert current.profile.headline == "Second"
+    assert mirror.read_bytes() == mirror_bytes
+    assert backup.read_bytes() == backup_bytes
+    assert tomllib.loads(backup.read_text(encoding="utf-8"))["version"] == 1
+
+
+async def test_backup_opt_out_and_reenable_via_routes(
+    profile_database: str, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "users"
+    app = create_app(Settings(database_url=profile_database), require_web=False, data_dir=data_dir)
+    transport = httpx.ASGITransport(app=app)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=transport, base_url="http://localhost") as client,
+    ):
+        first = await client.put(
+            "/api/settings/profile",
+            json={
+                "full_name": "Synthetic Candidate",
+                "headline": "Backed up role",
+                "salary": {"minimum": 100000, "currency": "USD"},
+                "expected_version": 0,
+            },
+        )
+        assert first.json()["version"] == 1
+        second = await client.put(
+            "/api/settings/profile",
+            json={"salary": {"minimum": 120000}, "expected_version": 1},
+        )
+        assert second.json()["version"] == 2
+
+        user_directory = next(path for path in data_dir.iterdir() if path.is_dir())
+        backup = user_directory / "profile.bak.toml"
+        mirror = user_directory / "profile.toml"
+        assert backup.exists()
+        assert tomllib.loads(backup.read_text(encoding="utf-8"))["version"] == 1
+        mirror_bytes = mirror.read_bytes()
+
+        disabled = await client.delete("/api/settings/profile/backup")
+        assert disabled.status_code == 200
+        assert disabled.json() == {"backup_enabled": False}
+        assert not backup.exists()
+        assert mirror.read_bytes() == mirror_bytes
+        user_id = UUID(user_directory.name)
+        async with session_scope() as session:
+            row = await session.get(UserProfileRow, user_id)
+        assert row is not None
+        assert row.backup_enabled is False
+        assert row.version == 2
+
+        typed = await client.get("/api/settings/profile")
+        assert set(typed.json()) == {"profile", "version"}
+        assert typed.json()["version"] == 2
+
+        cleared = await client.put(
+            "/api/settings/profile",
+            json={"full_name": None, "salary": None, "expected_version": 2},
+        )
+        assert cleared.status_code == 200
+        assert cleared.json()["version"] == 3
+        assert not backup.exists()
+        assert "full_name" not in tomllib.loads(mirror.read_text(encoding="utf-8"))
+        assert "salary" not in tomllib.loads(mirror.read_text(encoding="utf-8"))
+
+        enabled = await client.put("/api/settings/profile/backup")
+        assert enabled.status_code == 200
+        assert enabled.json() == {"backup_enabled": True}
+        assert backup.exists()
+        async with session_scope() as session:
+            row = await session.get(UserProfileRow, user_id)
+        assert row is not None
+        assert row.backup_enabled is True
+        assert row.version == 3
+        backup_document = tomllib.loads(backup.read_text(encoding="utf-8"))
+        assert backup_document["version"] == 3
+        assert "full_name" not in backup_document
+        assert "salary" not in backup_document
+        assert "health" not in backup.read_text(encoding="utf-8").lower()
+        assert backup.stat().st_mode & 0o777 == 0o600
+        assert (await client.get("/api/settings/profile")).json()["version"] == 3
+
+        resumed = await client.put(
+            "/api/settings/profile",
+            json={"headline": "Next role", "expected_version": 3},
+        )
+        assert resumed.json()["version"] == 4
+        assert tomllib.loads(backup.read_text(encoding="utf-8"))["version"] == 3
+        assert tomllib.loads(backup.read_text(encoding="utf-8"))["headline"] == ("Backed up role")
+
+
+def test_remove_file_fsyncs_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    data_dir = tmp_path / "users"
+    user_id = uuid4()
+    atomic_write_bytes(data_dir, user_id, "profile.bak.toml", b"value = 1\n")
+    calls: list[int] = []
+    real_fsync = os.fsync
+    monkeypatch.setattr(os, "fsync", lambda descriptor: calls.append(descriptor))
+    try:
+        remove_file(data_dir, user_id, "profile.bak.toml")
+    finally:
+        monkeypatch.setattr(os, "fsync", real_fsync)
+    assert calls, "remove_file must fsync the directory after unlink"
+    assert not (data_dir / str(user_id) / "profile.bak.toml").exists()
+
+
 async def test_profile_rows_are_rls_private(profile_database: str, tmp_path: Path) -> None:
     url = profile_database
     first = await _create_user()
@@ -731,11 +980,19 @@ async def test_profile_rows_are_rls_private(profile_database: str, tmp_path: Pat
     assert (await store.get(second)).profile.headline == "Second user"
 
 
-def _downgrade_to(url: str, revision: str) -> None:
+def _alembic_config(url: str) -> Config:
     config = Config(str(PROJECT_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(PROJECT_ROOT / "migrations"))
     config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
-    command.downgrade(config, revision)
+    return config
+
+
+def _downgrade_to(url: str, revision: str) -> None:
+    command.downgrade(_alembic_config(url), revision)
+
+
+def _upgrade_to(url: str, revision: str) -> None:
+    command.upgrade(_alembic_config(url), revision)
 
 
 async def test_profile_migration_is_reversible(profile_database: str) -> None:
@@ -758,7 +1015,7 @@ async def test_profile_migration_is_reversible(profile_database: str) -> None:
         return revision, tables
 
     revision, tables = await schema_state()
-    assert revision == "0003_profile"
+    assert revision == "0004_profile_backup"
     assert {"users", "user_settings", "user_profiles"} <= tables
 
     await asyncio.to_thread(_downgrade_to, url, "0002_user_settings")
@@ -769,8 +1026,114 @@ async def test_profile_migration_is_reversible(profile_database: str) -> None:
 
     await upgrade_head(url)
     revision, tables = await schema_state()
-    assert revision == "0003_profile"
+    assert revision == "0004_profile_backup"
     assert {"users", "user_settings", "user_profiles"} <= tables
+
+
+async def _profile_columns(url: str) -> dict[str, tuple[str, str, str | None]]:
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            rows = (
+                await connection.execute(
+                    text(
+                        "SELECT column_name, data_type, is_nullable, column_default "
+                        "FROM information_schema.columns "
+                        "WHERE table_schema = 'public' AND table_name = 'user_profiles'"
+                    )
+                )
+            ).all()
+    finally:
+        await engine.dispose()
+    return {row[0]: (row[1], row[2], row[3]) for row in rows}
+
+
+async def _profile_and_settings_rows(
+    url: str, user_id: UUID
+) -> tuple[dict[str, object], int, dict[str, object]]:
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            profile = (
+                await connection.execute(
+                    text("SELECT document, version FROM user_profiles WHERE user_id = :user_id"),
+                    {"user_id": str(user_id)},
+                )
+            ).one()
+            settings = (
+                await connection.execute(
+                    text("SELECT document FROM user_settings WHERE user_id = :user_id"),
+                    {"user_id": str(user_id)},
+                )
+            ).one()
+    finally:
+        await engine.dispose()
+    return profile[0], profile[1], settings[0]
+
+
+async def test_profile_backup_migration_adds_and_drops_preference(
+    profile_database: str,
+) -> None:
+    url = profile_database
+    user_id = await _create_user()
+
+    await asyncio.to_thread(_downgrade_to, url, "0003_profile")
+    columns = await _profile_columns(url)
+    assert "backup_enabled" not in columns, "0003 must not own the backup preference"
+
+    async with session_scope() as session:
+        await session.execute(
+            text(
+                "INSERT INTO user_settings (user_id, document) "
+                "VALUES (:user_id, CAST(:document AS jsonb))"
+            ),
+            {"user_id": str(user_id), "document": json.dumps({"auto_pipeline": True})},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO user_profiles (user_id, document, version) "
+                "VALUES (:user_id, CAST(:document AS jsonb), 7)"
+            ),
+            {"user_id": str(user_id), "document": json.dumps({"headline": "Kept"})},
+        )
+
+    await asyncio.to_thread(_upgrade_to, url, "0004_profile_backup")
+    columns = await _profile_columns(url)
+    assert columns["backup_enabled"][0] == "boolean"
+    assert columns["backup_enabled"][1] == "NO"
+    assert columns["backup_enabled"][2] is not None
+    assert "true" in str(columns["backup_enabled"][2]).lower()
+    profile_document, version, settings_document = await _profile_and_settings_rows(url, user_id)
+    assert profile_document == {"headline": "Kept"}
+    assert version == 7
+    assert settings_document == {"auto_pipeline": True}
+
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            backup_enabled = await connection.scalar(
+                text("SELECT backup_enabled FROM user_profiles WHERE user_id = :user_id"),
+                {"user_id": str(user_id)},
+            )
+    finally:
+        await engine.dispose()
+    assert backup_enabled is True
+
+    await asyncio.to_thread(_downgrade_to, url, "0003_profile")
+    columns = await _profile_columns(url)
+    assert "backup_enabled" not in columns
+    profile_document, version, settings_document = await _profile_and_settings_rows(url, user_id)
+    assert profile_document == {"headline": "Kept"}
+    assert version == 7
+    assert settings_document == {"auto_pipeline": True}
+
+    await asyncio.to_thread(_upgrade_to, url, "0004_profile_backup")
+    columns = await _profile_columns(url)
+    assert "backup_enabled" in columns
+    profile_document, version, settings_document = await _profile_and_settings_rows(url, user_id)
+    assert profile_document == {"headline": "Kept"}
+    assert version == 7
+    assert settings_document == {"auto_pipeline": True}
 
 
 async def test_api_profile_typed_raw_and_identity(profile_database: str, tmp_path: Path) -> None:
@@ -812,6 +1175,14 @@ async def test_api_profile_typed_raw_and_identity(profile_database: str, tmp_pat
         assert accepted.status_code == 422
         assert accepted.headers["cache-control"] == "no-store"
         assert "private" not in accepted.text
+
+        bad_mode = await client.put(
+            "/api/settings/profile",
+            json={"work_modes": ["secret-work-mode"], "expected_version": 0},
+        )
+        assert bad_mode.status_code == 422
+        assert bad_mode.headers["cache-control"] == "no-store"
+        assert "secret-work-mode" not in bad_mode.text
 
         accepted = await client.put(
             "/api/settings/profile",

@@ -39,6 +39,14 @@ class ProfileImportRequest(BaseModel):
     expected_version: StrictInt | None = Field(default=None, ge=0)
 
 
+class BackupState(BaseModel):
+    """The caller's persisted backup preference."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    backup_enabled: bool
+
+
 def _store(request: Request) -> ProfileStore:
     store: ProfileStore = request.app.state.profile_store
     return store
@@ -109,13 +117,11 @@ async def write_profile(
         ) from error
 
 
-@router.post("/api/settings/profile/export")
-async def export_profile(
-    request: Request,
-    response: Response,
-    user: User = Depends(identity),
-) -> Response:
-    rendered, version = await _store(request).export_toml(user.id)
+def _limit_error(error: ProfileLimitError) -> HTTPException:
+    return HTTPException(status_code=422, detail=str(error), headers={"Cache-Control": "no-store"})
+
+
+def _toml_response(rendered: str, version: int) -> Response:
     return Response(
         content=rendered,
         media_type="application/toml",
@@ -124,6 +130,20 @@ async def export_profile(
             "X-Profile-Version": str(version),
         },
     )
+
+
+@router.post("/api/settings/profile/export")
+async def export_profile(
+    request: Request,
+    response: Response,
+    user: User = Depends(identity),
+) -> Response:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        rendered, version = await _store(request).export_toml(user.id)
+    except ProfileLimitError as error:
+        raise _limit_error(error) from error
+    return _toml_response(rendered, version)
 
 
 async def _import_result(
@@ -170,15 +190,12 @@ async def read_raw_profile(
     response: Response,
     user: User = Depends(identity),
 ) -> Response:
-    rendered, version = await _store(request).export_toml(user.id)
-    return Response(
-        content=rendered,
-        media_type="application/toml",
-        headers={
-            "Cache-Control": "no-store",
-            "X-Profile-Version": str(version),
-        },
-    )
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        rendered, version = await _store(request).export_toml(user.id)
+    except ProfileLimitError as error:
+        raise _limit_error(error) from error
+    return _toml_response(rendered, version)
 
 
 @router.post("/api/profile", response_model=ProfileImportResult)
@@ -191,3 +208,25 @@ async def write_raw_profile(
 ) -> ProfileImportResult:
     response.headers["Cache-Control"] = "no-store"
     return await _import_result(_store(request), user, body)
+
+
+@router.delete("/api/settings/profile/backup", response_model=BackupState)
+async def disable_backup(
+    request: Request,
+    response: Response,
+    user: User = Depends(identity),
+) -> BackupState:
+    response.headers["Cache-Control"] = "no-store"
+    enabled = await _store(request).set_backup_enabled(user.id, False)
+    return BackupState(backup_enabled=enabled)
+
+
+@router.put("/api/settings/profile/backup", response_model=BackupState)
+async def enable_backup(
+    request: Request,
+    response: Response,
+    user: User = Depends(identity),
+) -> BackupState:
+    response.headers["Cache-Control"] = "no-store"
+    enabled = await _store(request).set_backup_enabled(user.id, True)
+    return BackupState(backup_enabled=enabled)
