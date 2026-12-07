@@ -2,10 +2,14 @@
 
 Onboarding is a three-step, resumable flow (profile/CV, sources, AI). This module
 owns the data the flow may keep: uploaded-file metadata, an optional sanitized
-extraction result, the user's unresolved pasted text, step progress, and the
-selected model. It never stores uploaded bytes and it never defines a second
-profile shape: extraction results pass through :func:`sanitize_profile`, so
-health, psychological, and personality material cannot enter a draft.
+extraction result, the user's unresolved text, step progress, and the selected
+model. It never stores uploaded bytes and it never defines a second profile
+shape: extraction results pass through :func:`sanitize_profile`, so health,
+psychological, and personality material cannot enter a draft.
+
+The only retained document text is what the user pasted, or text decoded from a
+TXT/MD upload, and only while extraction is unresolved. Binary uploads (PDF,
+DOCX, RTF) are never written to disk; Task 31 owns parsing them.
 
 The extraction boundary is intentionally narrow. A :class:`DocumentExtractor`
 receives only the text to interpret plus the selected provider and model; it does
@@ -87,9 +91,15 @@ class OnboardingDraft(BaseModel):
     """Resumable per-user onboarding work, persisted as JSON with mode 0600.
 
     ``paste_text`` is retained only while extraction is unresolved so a timeout
-    or parser failure cannot erase what the user typed. It is cleared the moment
-    extraction succeeds, and the whole draft is removed by commit, all-skip, or
-    the 24 hour expiry.
+    or parser failure cannot erase what the user typed. The retained value is
+    text the user pasted or text decoded from a TXT/MD upload; binary uploads are
+    never written to disk. It is cleared the moment extraction succeeds, and the
+    whole draft is removed by commit, reset, all-skip, or the 24 hour expiry.
+
+    ``profile_version`` is the optimistic base version the visible review edits
+    were built on. ``profile_pending_settings`` records that the profile write
+    already succeeded but the settings write did not, so a retry can finish the
+    same commit without creating a duplicate profile version.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -97,6 +107,8 @@ class OnboardingDraft(BaseModel):
     current_step: OnboardingStep = "profile"
     files: list[OnboardingFileInfo] = Field(default_factory=list)
     extracted: CandidateProfile | None = None
+    profile_version: int | None = Field(default=None, ge=0)
+    profile_pending_settings: bool = False
     paste_text: str | None = Field(default=None, repr=False)
     completed_steps: list[OnboardingStep] = Field(default_factory=list)
     skipped_steps: list[OnboardingStep] = Field(default_factory=list)

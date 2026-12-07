@@ -207,6 +207,7 @@ def create_app(
     app.state.profile_store = profile_store
     app.state.onboarding_store = OnboardingDraftStore(resolved_data_dir)
     app.state.onboarding_extractor = UnavailableExtractor()
+    app.state.onboarding_extraction_timeout = 120.0
     app.state.onboarding_embedding_refresh = None
     app.state.owns_database = False
     # Authenticated mode stays closed until the multi-user auth work supplies a

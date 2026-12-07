@@ -3,19 +3,20 @@
 Every route resolves the request identity first, so a draft is always read and
 written beneath the caller's own validated UUID. Drafts live in one atomically
 written ``onboarding.json`` per user with mode 0600 and expire 24 hours after the
-last save; commit, all-skip, and expiry remove the file.
+last save; commit, reset, all-skip, and expiry remove the file.
 
 The extraction boundary receives only text plus the selected provider/model. The
 default boundary refuses honestly, and this module never fabricates a profile
 from a document. Successful extraction results are sanitized through the same
 candidate-profile model as settings/profile persistence, so health,
 psychological, and personality keys are dropped before anything is stored or
-returned. Extraction failures retain only the text needed for paste recovery and
-never write uploaded document bytes to disk.
+returned. Recovery retains only text the user pasted or text decoded from TXT/MD;
+binary uploaded document bytes are never written to disk.
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import contextlib
@@ -33,6 +34,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StrictBool,
+    StrictInt,
     ValidationError,
     field_validator,
 )
@@ -45,7 +47,12 @@ from app.persistence import (
     user_directory,
     validate_user_id,
 )
-from app.profile_store import ProfileLimitError, ProfileSnapshot, ProfileStore
+from app.profile_store import (
+    ProfileLimitError,
+    ProfileSnapshot,
+    ProfileStore,
+    ProfileVersionConflict,
+)
 from app.settings_store import (
     SOURCE_NAMES,
     OnboardingPatch,
@@ -85,7 +92,8 @@ from domain.profile import CandidateProfile, sanitize_profile
 router = APIRouter()
 
 DRAFT_FILE_NAME = "onboarding.json"
-RECOVERY_OPTIONS = ["paste", "manual"]
+DEFAULT_EXTRACTION_TIMEOUT_SECONDS = 120.0
+MAX_ENCODED_FILE_BYTES = 4 * ((MAX_FILE_BYTES + 2) // 3)
 
 
 def _now() -> datetime:
@@ -191,6 +199,7 @@ class OnboardingCommitRequest(BaseModel):
     model: str | None = None
     completed_steps: list[OnboardingStep] | None = None
     skipped_steps: list[OnboardingStep] | None = None
+    expected_profile_version: StrictInt | None = Field(default=None, ge=0)
     complete: StrictBool = True
 
     @field_validator("model")
@@ -260,6 +269,15 @@ def _extractor(request: Request) -> DocumentExtractor:
     return extractor
 
 
+def _extraction_timeout(request: Request) -> float:
+    configured = getattr(
+        request.app.state,
+        "onboarding_extraction_timeout",
+        DEFAULT_EXTRACTION_TIMEOUT_SECONDS,
+    )
+    return float(configured)
+
+
 def _status(
     settings: UserSettings,
     draft: OnboardingDraft | None,
@@ -314,6 +332,33 @@ def _validation_error(errors: list[OnboardingError]) -> HTTPException:
     )
 
 
+def _profile_conflict(error: ProfileVersionConflict) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={
+            "error": "profile_version_conflict",
+            "expected_version": error.expected,
+            "current_version": error.current,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _settings_pending(profile_version: int | None) -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail={
+            "error": "onboarding_settings_pending",
+            "profile_version": profile_version,
+            "detail": (
+                "Profile data is saved, but onboarding settings are still pending. "
+                "Retry the same commit; the existing draft is preserved."
+            ),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 def _plain_name(name: str) -> bool:
     return bool(
         name
@@ -331,6 +376,15 @@ def _extension(name: str) -> str:
     return f".{suffix.lower()}" if dot else ""
 
 
+def _decoded_upper_bound(encoded: str) -> int:
+    """Upper bound on decoded bytes without running the decoder."""
+
+    if len(encoded) % 4 != 0:
+        return (len(encoded) // 4 + 1) * 3
+    padding = len(encoded) - len(encoded.rstrip("="))
+    return (len(encoded) // 4) * 3 - padding
+
+
 @dataclass
 class _AcceptedFile:
     info: OnboardingFileInfo
@@ -344,7 +398,32 @@ def _decode_uploads(
     accepted: list[_AcceptedFile] = []
     errors: list[OnboardingError] = []
     limits: list[OnboardingError] = []
-    total = 0
+
+    # Reject structurally invalid batches before decoding any payload. The
+    # encoded-length caps are upper bounds on the decoded size, so an oversized
+    # base64 body never pays for a full decode.
+    if len(uploads) > MAX_FILES:
+        limits.append(
+            _error("too_many_files", "At most six files may be uploaded at once.")
+        )
+    encoded_total = 0
+    for upload in uploads:
+        upper_bound = _decoded_upper_bound(upload.content_base64)
+        encoded_total += upper_bound
+        if upper_bound > MAX_FILE_BYTES:
+            limits.append(
+                _error(
+                    "too_large",
+                    "Each file must be 10 MiB or smaller.",
+                    file=upload.name,
+                )
+            )
+    if encoded_total > MAX_TOTAL_BYTES:
+        limits.append(
+            _error("total_too_large", "The combined upload must be 10 MiB or smaller.")
+        )
+    if limits:
+        return [], [], limits
 
     for upload in uploads:
         if not _plain_name(upload.name):
@@ -362,7 +441,6 @@ def _decode_uploads(
             continue
 
         size = len(data)
-        total += size
         if size > MAX_FILE_BYTES:
             limits.append(
                 _error(
@@ -391,14 +469,6 @@ def _decode_uploads(
         )
         accepted.append(_AcceptedFile(info=info, data=data, extension=extension))
 
-    if len(uploads) > MAX_FILES:
-        limits.append(
-            _error("too_many_files", "At most six files may be uploaded at once.")
-        )
-    if total > MAX_TOTAL_BYTES:
-        limits.append(
-            _error("total_too_large", "The combined upload must be 10 MiB or smaller.")
-        )
     return accepted, errors, limits
 
 
@@ -461,6 +531,18 @@ async def read_onboarding_draft(
     return _status(settings, draft)
 
 
+@router.post("/api/onboarding/reset", response_model=OnboardingStatus)
+async def reset_onboarding(
+    request: Request,
+    response: Response,
+    user: User = Depends(identity),
+) -> OnboardingStatus:
+    response.headers["Cache-Control"] = "no-store"
+    _draft_store(request).clear(user.id)
+    settings = await _settings_store(request).get(user.id)
+    return _status(settings, None)
+
+
 @router.post("/api/onboarding/extract", response_model=OnboardingStatus)
 async def extract_onboarding(
     body: OnboardingExtractRequest,
@@ -486,6 +568,10 @@ async def extract_onboarding(
     draft_store = _draft_store(request)
     settings = await _settings_store(request).get(user.id)
     draft = draft_store.load(user.id) or OnboardingDraft()
+    profile_snapshot = await _profile_store(request).get(user.id)
+    if draft.profile_version is None:
+        draft.profile_version = profile_snapshot.version
+    previous_extracted = draft.extracted
     draft.files = [entry.info for entry in accepted]
     draft.errors = errors
     draft.recovery = []
@@ -511,8 +597,7 @@ async def extract_onboarding(
         draft.errors = errors
         draft.extraction_status = "recovery"
         draft.recovery = ["paste", "manual"]
-        draft.extracted = None
-        draft.paste_text = None
+        draft.extracted = previous_extracted
         draft_store.save(user.id, draft)
         return _status(settings, draft)
 
@@ -529,9 +614,10 @@ async def extract_onboarding(
     else:
         extractor = _extractor(request)
         try:
-            result = await extractor.extract(
-                ExtractionRequest(text=source_text, provider=provider, model=model)
-            )
+            async with asyncio.timeout(_extraction_timeout(request)):
+                result = await extractor.extract(
+                    ExtractionRequest(text=source_text, provider=provider, model=model)
+                )
             candidate = sanitize_profile(result)
             if profile_is_empty(candidate):
                 failure = "mismatch"
@@ -556,7 +642,7 @@ async def extract_onboarding(
 
     if failure is not None or candidate is None:
         draft.errors = errors
-        draft.extracted = None
+        draft.extracted = previous_extracted
         draft.extraction_status = "recovery"
         draft.recovery = ["paste", "manual"]
         draft.paste_text = source_text
@@ -566,6 +652,8 @@ async def extract_onboarding(
         draft.extraction_status = "ok"
         draft.recovery = []
         draft.paste_text = None
+        if candidate != previous_extracted:
+            draft.profile_pending_settings = False
     draft_store.save(user.id, draft)
     return _status(settings, draft)
 
@@ -580,7 +668,20 @@ async def commit_onboarding(
     response.headers["Cache-Control"] = "no-store"
     settings = await _settings_store(request).get(user.id)
     draft_store = _draft_store(request)
-    draft = draft_store.load(user.id) or OnboardingDraft()
+    profile_store = _profile_store(request)
+    loaded = draft_store.load(user.id)
+    draft = loaded or OnboardingDraft()
+    current_profile = await profile_store.get(user.id)
+
+    if loaded is None or loaded.profile_version is None:
+        base_version = (
+            body.expected_profile_version
+            if body.expected_profile_version is not None
+            else current_profile.version
+        )
+    else:
+        base_version = loaded.profile_version
+    draft.profile_version = base_version
 
     candidate: CandidateProfile | None = draft.extracted
     if body.profile is not None:
@@ -600,6 +701,12 @@ async def commit_onboarding(
                 detail={"error": "onboarding_invalid", "errors": details},
                 headers={"Cache-Control": "no-store"},
             ) from error
+
+    same_candidate = (
+        candidate is not None
+        and draft.extracted is not None
+        and candidate == draft.extracted
+    )
 
     if body.sources is not None:
         unknown = set(body.sources) - set(SOURCE_NAMES)
@@ -627,27 +734,21 @@ async def commit_onboarding(
         completed.add("ai")
     skipped -= completed
 
+    draft.completed_steps = ordered_steps(completed)
+    draft.skipped_steps = ordered_steps(skipped)
+    draft.llm_provider = provider  # type: ignore[assignment]
+    draft.llm_model = model
+    if body.sources is not None:
+        draft.sources = dict(body.sources)
+
     if not body.complete:
         draft.extracted = candidate
-        draft.completed_steps = ordered_steps(completed)
-        draft.skipped_steps = ordered_steps(skipped)
-        draft.llm_provider = provider  # type: ignore[assignment]
-        draft.llm_model = model
-        if body.sources is not None:
-            draft.sources = dict(body.sources)
         if candidate is not None:
             draft.recovery = []
+        if not (draft.profile_pending_settings and same_candidate):
+            draft.profile_pending_settings = False
         draft_store.save(user.id, draft)
         return _status(settings, draft, profile=candidate)
-
-    profile_snapshot: ProfileSnapshot | None = None
-    if candidate is not None:
-        try:
-            profile_snapshot = await _profile_store(request).replace(user.id, candidate)
-        except ProfileLimitError as error:
-            raise _validation_error(
-                [_error("profile_too_large", str(error))]
-            ) from error
 
     onboarding_changes: dict[str, Any] = {
         "initialized": True,
@@ -663,13 +764,49 @@ async def commit_onboarding(
     if effective_sources is not None:
         patch_kwargs["sources"] = effective_sources
     try:
-        updated_settings = await _settings_store(request).update(
-            user.id, SettingsPatch(**patch_kwargs)
-        )
+        settings_patch = SettingsPatch(**patch_kwargs)
     except ValidationError as error:
         raise _validation_error(
             [_error("invalid_settings", "Those onboarding choices are not valid.")]
         ) from error
+
+    profile_snapshot: ProfileSnapshot | None = None
+    if candidate is not None:
+        if draft.profile_pending_settings and same_candidate:
+            if current_profile.version != base_version:
+                draft.extracted = candidate
+                draft.profile_pending_settings = False
+                draft_store.save(user.id, draft)
+                raise _profile_conflict(
+                    ProfileVersionConflict(base_version, current_profile.version)
+                )
+            profile_snapshot = current_profile
+        else:
+            try:
+                profile_snapshot = await profile_store.replace(
+                    user.id, candidate, expected_version=base_version
+                )
+            except ProfileVersionConflict as error:
+                draft.extracted = candidate
+                draft.profile_pending_settings = False
+                draft_store.save(user.id, draft)
+                raise _profile_conflict(error) from None
+            except ProfileLimitError as error:
+                raise _validation_error([_error("profile_too_large", str(error))]) from error
+            draft.profile_version = profile_snapshot.version
+            draft.profile_pending_settings = True
+            draft.extracted = candidate
+    draft_store.save(user.id, draft)
+
+    try:
+        updated_settings = await _settings_store(request).update(user.id, settings_patch)
+    except Exception:
+        # The two stores are independent: the profile write above is already
+        # durable. Keep the draft as the recovery marker and report the partial
+        # state instead of pretending the whole commit succeeded.
+        raise _settings_pending(
+            profile_snapshot.version if profile_snapshot is not None else None
+        ) from None
 
     draft_store.clear(user.id)
 

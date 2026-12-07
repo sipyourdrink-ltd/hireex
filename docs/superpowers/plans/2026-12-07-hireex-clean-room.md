@@ -169,7 +169,7 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 ### Task 11: Onboarding state and recovery API
 
 **Files:** `domain/onboarding.py`, `app/routes/onboarding.py`, `app/main.py`, `tests/test_onboarding.py`. Router registration in `app/main.py` is required for the API to be reachable.
-**Interfaces:** `OnboardingDraft`, `OnboardingStep`; `POST /api/onboarding/extract`, `POST /api/onboarding/commit`, `POST /api/onboarding/skip`.
+**Interfaces:** `OnboardingDraft`, `OnboardingStep`; `POST /api/onboarding/extract`, `POST /api/onboarding/commit`, `POST /api/onboarding/skip`, `POST /api/onboarding/reset`. The reset action clears only the resumable draft, not an initialized profile. Extraction has an enforced wall-clock timeout and profile commits preserve the accepted optimistic-version guard.
 
 - [ ] RED: `test_onboarding_limits_recovery_and_skip` asserts six-file/10 MiB limits, unsupported/empty/timeout recovery, per-user 24 h draft, all-skip ready, initialized user not forced back.
 - [ ] FAIL: focused test fails on missing state machine.
@@ -388,8 +388,8 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 
 ### Task 31: CV extraction and profile commit
 
-**Files:** `domain/extract.py`, `app/routes/profile_import.py`, `tests/test_profile_import.py`.
-**Interfaces:** PDF/DOCX/RTF/MD/TXT extraction, bounded chain/timeouts, draft profile, paste/manual recovery, atomic commit.
+**Files:** `domain/extract.py`, `app/routes/profile_import.py`, `app/routes/onboarding.py`, `app/main.py`, `tests/test_profile_import.py`.
+**Interfaces:** PDF/DOCX/RTF/MD/TXT extraction, bounded chain/timeouts, draft profile, paste/manual recovery, atomic commit. Task 31 explicitly wires the real parser/model chain into the Task 11 onboarding boundary and app factory; binary document parsing is local and only the required extracted text crosses the model boundary.
 
 - [ ] RED: `test_cv_extraction_limits_privacy_and_commit` asserts per-file/total size, supported types, empty/timeout/mismatch recovery, trait stripping, only extracted text reaches fake model, embedding failure does not block commit.
 - [ ] FAIL: focused tests fail on missing extractors/chain.
