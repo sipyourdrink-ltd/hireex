@@ -1,0 +1,537 @@
+from __future__ import annotations
+
+import base64
+import logging
+from collections.abc import AsyncIterator, Mapping
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from uuid import UUID
+
+import httpx
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+from starlette.requests import Request
+
+from app.config import Settings
+from app.main import create_app
+from app.profile_store import ProfileStore
+from app.routes.onboarding import (
+    MAX_FILE_BYTES,
+    MAX_FILES,
+    MAX_TOTAL_BYTES,
+    ExtractionRequest,
+    ExtractionTimeout,
+    OnboardingDraftStore,
+)
+from app.settings_store import SettingsStore
+from app.tables.identity import User
+from test_identity_db import APP_ROLE, _create_user
+from test_identity_db import identity_database as identity_database
+from test_identity_db import postgres_database as postgres_database
+
+LOCAL_BASE_URL = "http://localhost"
+AUTH_BASE_URL = "http://hireex.ai"
+AUTH_SECRET = "onboarding-test-secret-" + "s" * 32
+CACHE_HEADERS = "no-store"
+
+
+@pytest.fixture
+async def onboarding_database(identity_database: str) -> AsyncIterator[str]:
+    engine = create_async_engine(identity_database, poolclass=NullPool)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON user_settings TO {APP_ROLE}")
+            )
+            await connection.execute(
+                text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON user_profiles TO {APP_ROLE}")
+            )
+    finally:
+        await engine.dispose()
+    yield identity_database
+
+
+class FakeExtractor:
+    """Synthetic extraction boundary that records exactly what it receives."""
+
+    def __init__(
+        self,
+        *,
+        result: Mapping[str, object] | None = None,
+        error: BaseException | None = None,
+    ) -> None:
+        self.result = result if result is not None else {"full_name": "Synthetic Candidate"}
+        self.error = error
+        self.calls: list[ExtractionRequest] = []
+
+    async def extract(self, request: ExtractionRequest) -> Mapping[str, object]:
+        self.calls.append(request)
+        if self.error is not None:
+            raise self.error
+        return self.result
+
+
+def _lite_app(database_url: str, data_dir: Path) -> object:
+    return create_app(
+        Settings(database_url=database_url, data_dir=data_dir),
+        require_web=False,
+    )
+
+
+def _authenticated_app(
+    database_url: str,
+    data_dir: Path,
+    users: Mapping[str, UUID],
+) -> object:
+    async def verifier(request: Request, session: object) -> User | None:
+        identifier = users.get(request.headers.get("x-test-user", ""))
+        if identifier is None:
+            return None
+        return User(id=identifier, is_owner=False)
+
+    return create_app(
+        Settings(
+            database_url=database_url,
+            local_single_user=False,
+            allow_remote=True,
+            allowed_hosts=("hireex.ai",),
+            jwt_secret=AUTH_SECRET,
+            data_dir=data_dir,
+        ),
+        require_web=False,
+        verifier=verifier,
+    )
+
+
+def _file(name: str, content: bytes) -> dict[str, str]:
+    return {"name": name, "content_base64": base64.b64encode(content).decode("ascii")}
+
+
+async def _client(app: object, base_url: str = LOCAL_BASE_URL) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=base_url)
+
+
+def _error_codes(response: httpx.Response) -> list[str]:
+    """Read codes from either a status envelope or a 422 detail envelope."""
+
+    body = response.json()
+    if "detail" in body and isinstance(body["detail"], Mapping):
+        return [item["code"] for item in body["detail"]["errors"]]
+    draft = body.get("draft") or {}
+    return [item["code"] for item in draft.get("errors", [])]
+
+
+async def _account_id(client: httpx.AsyncClient) -> UUID:
+    return UUID((await client.get("/api/account")).json()["id"])
+
+
+async def test_onboarding_limits_recovery_and_skip(
+    onboarding_database: str, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "users"
+    app = _lite_app(onboarding_database, data_dir)
+    extractor = FakeExtractor()
+    app.state.onboarding_extractor = extractor
+
+    async with await _client(app) as client:
+        # More than six files is refused before any extraction is attempted.
+        seven = await client.post(
+            "/api/onboarding/extract",
+            json={"files": [_file(f"cv{index}.txt", b"x") for index in range(MAX_FILES + 1)]},
+        )
+        assert seven.status_code == 422
+        assert seven.headers["cache-control"] == CACHE_HEADERS
+        assert "too_many_files" in _error_codes(seven)
+
+        # A single document above 10 MiB is refused.
+        oversized = await client.post(
+            "/api/onboarding/extract",
+            json={"files": [_file("cv.txt", b"a" * (MAX_FILE_BYTES + 1))]},
+        )
+        assert oversized.status_code == 422
+        assert "too_large" in _error_codes(oversized)
+
+        # A combined total above 10 MiB is refused even when each file is small.
+        each = b"a" * (MAX_TOTAL_BYTES // 2 + 1)
+        combined = await client.post(
+            "/api/onboarding/extract",
+            json={"files": [_file("one.txt", each), _file("two.txt", each)]},
+        )
+        assert combined.status_code == 422
+        assert "total_too_large" in _error_codes(combined)
+
+        # Unsupported formats and empty text are per-file recoverable errors.
+        unsupported = await client.post(
+            "/api/onboarding/extract", json={"files": [_file("cv.exe", b"binary")]}
+        )
+        assert unsupported.status_code == 200
+        assert "unsupported_type" in _error_codes(unsupported)
+        assert set(unsupported.json()["recovery"]) == {"paste", "manual"}
+        assert unsupported.json()["draft"] is not None
+
+        empty = await client.post(
+            "/api/onboarding/extract", json={"files": [_file("cv.txt", b"")]}
+        )
+        assert empty.status_code == 200
+        assert "empty" in _error_codes(empty)
+        assert set(empty.json()["recovery"]) == {"paste", "manual"}
+
+        # A model timeout is recoverable and keeps the submitted work in a draft.
+        extractor.error = ExtractionTimeout()
+        timed_out = await client.post(
+            "/api/onboarding/extract",
+            json={
+                "files": [_file("cv.txt", b"Synthetic backend engineer.")],
+                "provider": "ollama",
+                "model": "llama3",
+            },
+        )
+        assert timed_out.status_code == 200
+        assert "timeout" in _error_codes(timed_out)
+        restored = await client.get("/api/onboarding/draft")
+        assert restored.status_code == 200
+        assert restored.json()["draft"] is not None
+        assert restored.json()["draft"]["paste_text"] == "Synthetic backend engineer."
+
+        # An empty/mismatched extraction result is also recoverable, not a success.
+        extractor.error = None
+        extractor.result = {}
+        mismatch = await client.post(
+            "/api/onboarding/extract",
+            json={"text": "Synthetic backend engineer.", "provider": "ollama"},
+        )
+        assert mismatch.status_code == 200
+        assert "mismatch" in _error_codes(mismatch)
+        assert mismatch.json()["draft"] is not None
+
+        owner_id = await _account_id(client)
+
+    # Draft files are per-user and disappear after the 24 hour lifetime.
+    clock = [datetime(2026, 1, 1, 12, tzinfo=UTC)]
+    app.state.onboarding_store = OnboardingDraftStore(
+        data_dir, clock=lambda: clock[0]
+    )
+    async with await _client(app) as client:
+        extracted = await client.post(
+            "/api/onboarding/extract",
+            json={
+                "files": [_file("cv.txt", b"Synthetic backend engineer.")],
+                "provider": "ollama",
+            },
+        )
+        assert extracted.status_code == 200
+        assert extracted.json()["draft"] is not None
+        assert extracted.json()["ready"] is False
+        draft_path = data_dir / str(owner_id) / "onboarding.json"
+        assert draft_path.is_file()
+
+        clock[0] = clock[0] + timedelta(hours=24, seconds=1)
+        expired = await client.get("/api/onboarding/draft")
+        assert expired.status_code == 200
+        assert expired.json()["draft"] is None
+        assert not draft_path.exists()
+
+        # All-skip completes onboarding with clearly marked sample data.
+        skipped = await client.post(
+            "/api/onboarding/skip", json={"steps": ["profile", "sources", "ai"]}
+        )
+        assert skipped.status_code == 200
+        body = skipped.json()
+        assert body["initialized"] is True
+        assert body["ready"] is True
+        assert body["needs_onboarding"] is False
+        assert body["sample_data"] is True
+        assert body["draft"] is None
+        assert "sample" in body["sample_profile"]["full_name"].lower()
+        assert "sample" in body["sample_profile"]["headline"].lower()
+
+        settings = await client.get("/api/settings")
+        assert settings.json()["onboarding"]["initialized"] is True
+        assert settings.json()["onboarding"]["skipped_steps"] == ["profile", "sources", "ai"]
+
+        reopened = await client.get("/api/onboarding/draft")
+        assert reopened.json()["initialized"] is True
+        assert reopened.json()["needs_onboarding"] is False
+        assert reopened.json()["draft"] is None
+
+    reopened_app = _lite_app(onboarding_database, data_dir)
+    async with await _client(reopened_app) as client:
+        again = await client.get("/api/onboarding/draft")
+        assert again.status_code == 200
+        assert again.json()["initialized"] is True
+        assert again.json()["needs_onboarding"] is False
+        assert again.json()["draft"] is None
+
+
+async def test_commit_persists_profile_settings_and_survives_embedding_failure(
+    onboarding_database: str, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "users"
+    app = _lite_app(onboarding_database, data_dir)
+    extractor = FakeExtractor(
+        result={
+            "full_name": "Synthetic Candidate",
+            "headline": "Backend engineer",
+            "role_titles": ["Backend Engineer"],
+            "locations": ["Tel Aviv"],
+            "work_modes": ["remote", "hybrid"],
+            "salary": {
+                "minimum": 10000,
+                "maximum": 15000,
+                "currency": "ILS",
+                "period": "month",
+            },
+            "health": {"medications": ["private"]},
+            "personality": {"traits": ["private"]},
+        }
+    )
+    app.state.onboarding_extractor = extractor
+    refresh_calls: list[UUID] = []
+
+    async def failing_refresh(user_id: UUID, profile: object) -> None:
+        refresh_calls.append(user_id)
+        raise RuntimeError("synthetic embedding outage")
+
+    app.state.onboarding_embedding_refresh = failing_refresh
+
+    async with await _client(app) as client:
+        extracted = await client.post(
+            "/api/onboarding/extract",
+            json={
+                "files": [_file("cv.txt", b"Synthetic backend engineer profile.")],
+                "provider": "ollama",
+                "model": "llama3",
+            },
+        )
+        assert extracted.status_code == 200
+        assert extracted.json()["draft"]["extraction_status"] == "ok"
+        assert "health" not in extracted.text
+        assert "personality" not in extracted.text
+
+        owner_id = await _account_id(client)
+        committed = await client.post(
+            "/api/onboarding/commit",
+            json={
+                "profile": {
+                    "full_name": "Synthetic Candidate",
+                    "headline": "Senior backend engineer",
+                    "role_titles": ["Staff Engineer"],
+                    "locations": ["Tel Aviv", "Remote"],
+                    "work_modes": ["remote"],
+                    "salary": {
+                        "minimum": 20000,
+                        "maximum": 24000,
+                        "currency": "ILS",
+                        "period": "month",
+                    },
+                },
+                "sources": {"greenhouse": True},
+                "provider": "ollama",
+                "model": "llama3",
+                "completed_steps": ["profile", "sources", "ai"],
+                "complete": True,
+            },
+        )
+        assert committed.status_code == 200
+        body = committed.json()
+        assert body["initialized"] is True
+        assert body["needs_onboarding"] is False
+        assert body["draft"] is None
+        assert body["profile"]["headline"] == "Senior backend engineer"
+        assert body["profile"]["salary"]["minimum"] == 20000
+        assert refresh_calls == [owner_id]
+        assert not (data_dir / str(owner_id) / "onboarding.json").exists()
+
+    profile = await ProfileStore(data_dir).get(owner_id)
+    assert profile.version == 1
+    assert profile.profile.role_titles == ["Staff Engineer"]
+    assert profile.profile.salary is not None
+    assert profile.profile.salary.minimum == 20000
+    assert "health" not in profile.profile.model_dump()
+    assert "personality" not in profile.profile.model_dump()
+    assert (data_dir / str(owner_id) / "profile.toml").is_file()
+
+    settings = await SettingsStore(data_dir).get(owner_id)
+    assert settings.onboarding.initialized is True
+    assert settings.sources.greenhouse is True
+    assert settings.onboarding.llm_provider == "ollama"
+    assert settings.onboarding.llm_model == "llama3"
+
+
+async def test_commit_defaults_to_finalize_and_supports_manual_path(
+    onboarding_database: str, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "users"
+    app = _lite_app(onboarding_database, data_dir)
+
+    async with await _client(app) as client:
+        committed = await client.post(
+            "/api/onboarding/commit",
+            json={
+                "profile": {
+                    "full_name": "Manual Candidate",
+                    "headline": "Manual entry without extraction",
+                    "role_titles": ["Product Manager"],
+                    "locations": ["Haifa"],
+                    "work_modes": ["hybrid"],
+                },
+                "completed_steps": ["profile", "sources", "ai"],
+            },
+        )
+        assert committed.status_code == 200
+        body = committed.json()
+        assert body["initialized"] is True
+        assert body["needs_onboarding"] is False
+        assert body["draft"] is None
+        assert body["profile"]["headline"] == "Manual entry without extraction"
+        owner_id = await _account_id(client)
+
+    profile = await ProfileStore(data_dir).get(owner_id)
+    assert profile.version == 1
+    assert profile.profile.role_titles == ["Product Manager"]
+    assert not (data_dir / str(owner_id) / "onboarding.json").exists()
+
+
+async def test_partial_commit_persists_review_edits_across_reload(
+    onboarding_database: str, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "users"
+    app = _lite_app(onboarding_database, data_dir)
+    app.state.onboarding_extractor = FakeExtractor(
+        result={"full_name": "Synthetic Candidate", "headline": "Backend engineer"}
+    )
+
+    async with await _client(app) as client:
+        extracted = await client.post(
+            "/api/onboarding/extract",
+            json={
+                "files": [_file("cv.txt", b"Synthetic backend engineer profile.")],
+                "provider": "ollama",
+            },
+        )
+        assert extracted.status_code == 200
+        assert extracted.json()["ready"] is False
+
+        saved = await client.post(
+            "/api/onboarding/commit",
+            json={
+                "profile": {
+                    "full_name": "Synthetic Candidate",
+                    "headline": "Edited review headline",
+                    "role_titles": ["Backend Engineer"],
+                    "locations": ["Tel Aviv"],
+                    "work_modes": ["remote"],
+                },
+                "complete": False,
+            },
+        )
+        assert saved.status_code == 200
+        assert saved.json()["draft"]["extracted"]["headline"] == "Edited review headline"
+        assert saved.json()["initialized"] is False
+
+    reopened_app = _lite_app(onboarding_database, data_dir)
+    async with await _client(reopened_app) as client:
+        reloaded = await client.get("/api/onboarding/draft")
+        assert reloaded.status_code == 200
+        assert reloaded.json()["draft"]["extracted"]["headline"] == "Edited review headline"
+        assert reloaded.json()["draft"]["extracted"]["role_titles"] == ["Backend Engineer"]
+
+
+async def test_two_users_cannot_restore_each_others_drafts(
+    onboarding_database: str, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "users"
+    first = await _create_user()
+    second = await _create_user()
+    app = _authenticated_app(
+        onboarding_database, data_dir, {"first": first, "second": second}
+    )
+    app.state.onboarding_extractor = FakeExtractor()
+
+    async with await _client(app, AUTH_BASE_URL) as client:
+        extracted = await client.post(
+            "/api/onboarding/extract",
+            headers={"x-test-user": "first"},
+            json={
+                "files": [_file("cv.txt", b"Synthetic first-user profile.")],
+                "provider": "ollama",
+            },
+        )
+        assert extracted.status_code == 200
+        assert extracted.json()["draft"] is not None
+
+        own = await client.get("/api/onboarding/draft", headers={"x-test-user": "first"})
+        assert own.json()["draft"] is not None
+        assert own.json()["draft"]["files"][0]["name"] == "cv.txt"
+
+        other = await client.get("/api/onboarding/draft", headers={"x-test-user": "second"})
+        assert other.status_code == 200
+        assert other.json()["draft"] is None
+
+        other_skip = await client.post(
+            "/api/onboarding/skip",
+            headers={"x-test-user": "second"},
+            json={"steps": ["profile", "sources", "ai"]},
+        )
+        assert other_skip.status_code == 200
+        assert other_skip.json()["initialized"] is True
+
+        still_own = await client.get(
+            "/api/onboarding/draft", headers={"x-test-user": "first"}
+        )
+        assert still_own.json()["draft"] is not None
+        assert (data_dir / str(first) / "onboarding.json").is_file()
+        assert not (data_dir / str(second) / "onboarding.json").exists()
+
+
+async def test_extraction_sends_only_text_and_keeps_payload_out_of_logs_and_disk(
+    onboarding_database: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    secret = "SYNTHETIC-ONBOARDING-SECRET-7f3a"
+    data_dir = tmp_path / "users"
+    app = _lite_app(onboarding_database, data_dir)
+    extractor = FakeExtractor(result={"full_name": "Synthetic Candidate"})
+    app.state.onboarding_extractor = extractor
+
+    caplog.set_level(logging.DEBUG)
+    async with await _client(app) as client:
+        extracted = await client.post(
+            "/api/onboarding/extract",
+            json={
+                "files": [_file("cv.txt", f"Synthetic profile {secret}".encode())],
+                "provider": "ollama",
+                "model": "llama3",
+            },
+        )
+        assert extracted.status_code == 200
+        assert extracted.json()["draft"]["extraction_status"] == "ok"
+        assert secret not in extracted.text
+
+        # The production model boundary is handed text, provider, and model only.
+        assert len(extractor.calls) == 1
+        call = extractor.calls[0]
+        assert set(vars(call)) == {"text", "provider", "model"}
+        assert call.text == f"Synthetic profile {secret}"
+        assert call.provider == "ollama"
+        assert call.model == "llama3"
+
+        # A successful extraction does not persist the raw document text.
+        for path in data_dir.rglob("*"):
+            if path.is_file():
+                assert secret.encode() not in path.read_bytes(), path
+
+        # The default none mode makes zero model calls and offers recovery.
+        app.state.onboarding_extractor = FakeExtractor()
+        no_model = await client.post(
+            "/api/onboarding/extract",
+            json={"text": f"Synthetic profile {secret}", "provider": "none"},
+        )
+        assert no_model.status_code == 200
+        assert no_model.json()["draft"]["extraction_status"] == "recovery"
+        assert "model_disabled" in _error_codes(no_model)
+        assert app.state.onboarding_extractor.calls == []
+
+    assert secret not in caplog.text
+    assert "Traceback" not in caplog.text

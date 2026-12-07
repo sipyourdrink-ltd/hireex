@@ -1,0 +1,732 @@
+"""Onboarding draft, extraction, commit, skip, and recovery API.
+
+Every route resolves the request identity first, so a draft is always read and
+written beneath the caller's own validated UUID. Drafts live in one atomically
+written ``onboarding.json`` per user with mode 0600 and expire 24 hours after the
+last save; commit, all-skip, and expiry remove the file.
+
+The extraction boundary receives only text plus the selected provider/model. The
+default boundary refuses honestly, and this module never fabricates a profile
+from a document. Successful extraction results are sanitized through the same
+candidate-profile model as settings/profile persistence, so health,
+psychological, and personality keys are dropped before anything is stored or
+returned. Extraction failures retain only the text needed for paste recovery and
+never write uploaded document bytes to disk.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import contextlib
+import json
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    ValidationError,
+    field_validator,
+)
+
+from app.auth import identity
+from app.persistence import (
+    UnsafeDataPath,
+    atomic_write_bytes,
+    remove_file,
+    user_directory,
+    validate_user_id,
+)
+from app.profile_store import ProfileLimitError, ProfileSnapshot, ProfileStore
+from app.settings_store import (
+    SOURCE_NAMES,
+    OnboardingPatch,
+    SettingsPatch,
+    SettingsStore,
+    UserSettings,
+)
+from app.tables.identity import User
+from domain.onboarding import (
+    DRAFT_TTL,
+    MAX_DRAFT_BYTES,
+    MAX_FILE_BYTES,
+    MAX_FILES,
+    MAX_NAME_LENGTH,
+    MAX_TEXT_BYTES,
+    MAX_TOTAL_BYTES,
+    ONBOARDING_STEPS,
+    SUPPORTED_MEDIA_TYPES,
+    TEXT_EXTENSIONS,
+    DocumentExtractor,
+    ExtractionError,
+    ExtractionRequest,
+    ExtractionTimeout,
+    ExtractionUnavailable,
+    OnboardingDraft,
+    OnboardingError,
+    OnboardingFileInfo,
+    OnboardingProvider,
+    OnboardingStep,
+    ordered_steps,
+    profile_is_empty,
+    resolved_steps,
+    sample_profile,
+)
+from domain.profile import CandidateProfile, sanitize_profile
+
+router = APIRouter()
+
+DRAFT_FILE_NAME = "onboarding.json"
+RECOVERY_OPTIONS = ["paste", "manual"]
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+class OnboardingDraftStore:
+    """Per-user, 24 hour, atomically written onboarding draft."""
+
+    def __init__(self, data_dir: Path, *, clock: Callable[[], datetime] | None = None) -> None:
+        self._data_dir = Path(data_dir)
+        if self._data_dir.is_symlink():
+            raise UnsafeDataPath("data directory must not be a symlink")
+        self._clock = clock or _now
+
+    @property
+    def data_dir(self) -> Path:
+        return self._data_dir
+
+    def path(self, user_id: UUID) -> Path:
+        return user_directory(self._data_dir, user_id) / DRAFT_FILE_NAME
+
+    def _time(self) -> datetime:
+        moment = self._clock()
+        return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+    def load(self, user_id: UUID) -> OnboardingDraft | None:
+        identifier = validate_user_id(user_id)
+        target = self.path(identifier)
+        if target.is_symlink():
+            raise UnsafeDataPath("onboarding draft must not be a symlink")
+        try:
+            payload = target.read_bytes()
+        except FileNotFoundError:
+            return None
+        if len(payload) > MAX_DRAFT_BYTES:
+            self.clear(identifier)
+            return None
+        try:
+            draft = OnboardingDraft.model_validate(json.loads(payload))
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+            self.clear(identifier)
+            return None
+        if draft.is_expired(self._time()):
+            self.clear(identifier)
+            return None
+        return draft
+
+    def save(self, user_id: UUID, draft: OnboardingDraft) -> OnboardingDraft:
+        identifier = validate_user_id(user_id)
+        moment = self._time()
+        draft.updated_at = moment
+        draft.expires_at = moment + DRAFT_TTL
+        payload = draft.to_json()
+        if len(payload) > MAX_DRAFT_BYTES:
+            raise ValueError("onboarding draft is too large")
+        atomic_write_bytes(self._data_dir, identifier, DRAFT_FILE_NAME, payload)
+        return draft
+
+    def clear(self, user_id: UUID) -> None:
+        remove_file(self._data_dir, validate_user_id(user_id), DRAFT_FILE_NAME)
+
+
+class UnavailableExtractor:
+    """Production default until Task 31 wires the real parser/model chain."""
+
+    async def extract(self, request: ExtractionRequest) -> dict[str, object]:
+        raise ExtractionUnavailable()
+
+
+class DocumentUpload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    content_base64: str
+
+
+class OnboardingExtractRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    files: list[DocumentUpload] = Field(default_factory=list)
+    text: str | None = None
+    provider: OnboardingProvider | None = None
+    model: str | None = None
+
+    @field_validator("model")
+    @classmethod
+    def _model_shape(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:/-")
+        if not value or len(value) > 120 or value[0] in "._:/-" or set(value) - allowed:
+            raise ValueError("model is malformed")
+        return value
+
+
+class OnboardingCommitRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    profile: dict[str, object] | None = None
+    sources: dict[str, StrictBool] | None = None
+    provider: OnboardingProvider | None = None
+    model: str | None = None
+    completed_steps: list[OnboardingStep] | None = None
+    skipped_steps: list[OnboardingStep] | None = None
+    complete: StrictBool = True
+
+    @field_validator("model")
+    @classmethod
+    def _model_shape(cls, value: str | None) -> str | None:
+        return OnboardingExtractRequest._model_shape(value)
+
+    @field_validator("completed_steps", "skipped_steps")
+    @classmethod
+    def _unique_steps(
+        cls, value: list[OnboardingStep] | None
+    ) -> list[OnboardingStep] | None:
+        if value is not None and len(set(value)) != len(value):
+            raise ValueError("steps must be unique")
+        return value
+
+
+class OnboardingSkipRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    steps: list[OnboardingStep] = Field(default_factory=lambda: list(ONBOARDING_STEPS))
+
+    @field_validator("steps")
+    @classmethod
+    def _unique_steps(cls, value: list[OnboardingStep]) -> list[OnboardingStep]:
+        if len(set(value)) != len(value):
+            raise ValueError("steps must be unique")
+        return value
+
+
+class OnboardingStatus(BaseModel):
+    """Everything the onboarding UI needs to resume, review, or land."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    initialized: bool
+    ready: bool
+    needs_onboarding: bool
+    sample_data: bool = False
+    sample_profile: CandidateProfile | None = None
+    draft: OnboardingDraft | None = None
+    recovery: list[str] = Field(default_factory=list)
+    profile: CandidateProfile | None = None
+    profile_version: int | None = None
+    settings: UserSettings | None = None
+
+
+def _draft_store(request: Request) -> OnboardingDraftStore:
+    store: OnboardingDraftStore = request.app.state.onboarding_store
+    return store
+
+
+def _settings_store(request: Request) -> SettingsStore:
+    store: SettingsStore = request.app.state.settings_store
+    return store
+
+
+def _profile_store(request: Request) -> ProfileStore:
+    store: ProfileStore = request.app.state.profile_store
+    return store
+
+
+def _extractor(request: Request) -> DocumentExtractor:
+    extractor: DocumentExtractor = (
+        getattr(request.app.state, "onboarding_extractor", None) or UnavailableExtractor()
+    )
+    return extractor
+
+
+def _status(
+    settings: UserSettings,
+    draft: OnboardingDraft | None,
+    *,
+    sample: bool = False,
+    profile: CandidateProfile | None = None,
+    profile_version: int | None = None,
+) -> OnboardingStatus:
+    initialized = settings.onboarding.initialized
+    all_skipped = set(settings.onboarding.skipped_steps) == set(ONBOARDING_STEPS)
+    completed = set(settings.onboarding.completed_steps)
+    skipped = set(settings.onboarding.skipped_steps)
+    if draft is not None:
+        completed |= set(draft.completed_steps)
+        skipped |= set(draft.skipped_steps)
+    sample_data = sample or (
+        initialized and all_skipped and not settings.onboarding.completed_steps
+    )
+    return OnboardingStatus(
+        initialized=initialized,
+        ready=initialized or resolved_steps(completed, skipped),
+        needs_onboarding=not initialized,
+        sample_data=sample_data,
+        sample_profile=sample_profile() if sample_data else None,
+        draft=draft,
+        recovery=list(draft.recovery) if draft is not None else [],
+        profile=profile,
+        profile_version=profile_version,
+        settings=settings,
+    )
+
+
+def _error(
+    code: str, message: str, *, file: str | None = None
+) -> OnboardingError:
+    return OnboardingError(code=code, message=message, file=file)
+
+
+def _limit_error(errors: list[OnboardingError]) -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={"error": "onboarding_limits", "errors": [e.model_dump() for e in errors]},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _validation_error(errors: list[OnboardingError]) -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={"error": "onboarding_invalid", "errors": [e.model_dump() for e in errors]},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _plain_name(name: str) -> bool:
+    return bool(
+        name
+        and name == name.strip()
+        and name not in {".", ".."}
+        and "/" not in name
+        and "\\" not in name
+        and "\x00" not in name
+        and len(name) <= MAX_NAME_LENGTH
+    )
+
+
+def _extension(name: str) -> str:
+    _, dot, suffix = name.rpartition(".")
+    return f".{suffix.lower()}" if dot else ""
+
+
+@dataclass
+class _AcceptedFile:
+    info: OnboardingFileInfo
+    data: bytes
+    extension: str
+
+
+def _decode_uploads(
+    uploads: list[DocumentUpload],
+) -> tuple[list[_AcceptedFile], list[OnboardingError], list[OnboardingError]]:
+    accepted: list[_AcceptedFile] = []
+    errors: list[OnboardingError] = []
+    limits: list[OnboardingError] = []
+    total = 0
+
+    for upload in uploads:
+        if not _plain_name(upload.name):
+            errors.append(
+                _error("invalid_name", "File names must be plain names.", file=upload.name)
+            )
+            continue
+        extension = _extension(upload.name)
+        try:
+            data = base64.b64decode(upload.content_base64, validate=True)
+        except (binascii.Error, ValueError):
+            errors.append(
+                _error("unreadable", "This file could not be read.", file=upload.name)
+            )
+            continue
+
+        size = len(data)
+        total += size
+        if size > MAX_FILE_BYTES:
+            limits.append(
+                _error(
+                    "too_large",
+                    "Each file must be 10 MiB or smaller.",
+                    file=upload.name,
+                )
+            )
+            continue
+        if extension not in SUPPORTED_MEDIA_TYPES:
+            errors.append(
+                _error(
+                    "unsupported_type",
+                    "Supported documents are PDF, DOCX, RTF, MD, and TXT.",
+                    file=upload.name,
+                )
+            )
+            continue
+        if size == 0:
+            errors.append(_error("empty", "This file is empty.", file=upload.name))
+            continue
+        info = OnboardingFileInfo(
+            name=upload.name,
+            media_type=_media_type(extension),
+            size=size,
+        )
+        accepted.append(_AcceptedFile(info=info, data=data, extension=extension))
+
+    if len(uploads) > MAX_FILES:
+        limits.append(
+            _error("too_many_files", "At most six files may be uploaded at once.")
+        )
+    if total > MAX_TOTAL_BYTES:
+        limits.append(
+            _error("total_too_large", "The combined upload must be 10 MiB or smaller.")
+        )
+    return accepted, errors, limits
+
+
+def _media_type(extension: str) -> str:
+    return SUPPORTED_MEDIA_TYPES[extension]
+
+
+def _document_texts(accepted: list[_AcceptedFile]) -> tuple[list[str], list[OnboardingError]]:
+    texts: list[str] = []
+    errors: list[OnboardingError] = []
+    for entry in accepted:
+        if entry.extension not in TEXT_EXTENSIONS:
+            continue
+        try:
+            text = entry.data.decode("utf-8")
+        except UnicodeDecodeError:
+            errors.append(
+                _error(
+                    "unreadable",
+                    "This text file is not valid UTF-8.",
+                    file=entry.info.name,
+                )
+            )
+            continue
+        if text.strip():
+            texts.append(text)
+    return texts, errors
+
+
+def _provider_choice(
+    body: OnboardingExtractRequest | OnboardingCommitRequest,
+    draft: OnboardingDraft,
+    settings: UserSettings,
+) -> tuple[str, str | None]:
+    provider: str = (
+        body.provider
+        or draft.llm_provider
+        or settings.onboarding.llm_provider
+        or "none"
+    )
+    model = (
+        body.model
+        if body.model is not None
+        else (draft.llm_model or settings.onboarding.llm_model)
+    )
+    if provider == "none":
+        model = None
+    return provider, model
+
+
+@router.get("/api/onboarding/draft", response_model=OnboardingStatus)
+async def read_onboarding_draft(
+    request: Request,
+    response: Response,
+    user: User = Depends(identity),
+) -> OnboardingStatus:
+    response.headers["Cache-Control"] = "no-store"
+    settings = await _settings_store(request).get(user.id)
+    draft = _draft_store(request).load(user.id)
+    return _status(settings, draft)
+
+
+@router.post("/api/onboarding/extract", response_model=OnboardingStatus)
+async def extract_onboarding(
+    body: OnboardingExtractRequest,
+    request: Request,
+    response: Response,
+    user: User = Depends(identity),
+) -> OnboardingStatus:
+    response.headers["Cache-Control"] = "no-store"
+    if body.text is not None and len(body.text.encode("utf-8")) > MAX_TEXT_BYTES:
+        raise _limit_error([_error("text_too_large", "Pasted text must be 10 MiB or smaller.")])
+
+    accepted, errors, limits = _decode_uploads(body.files)
+    if limits:
+        raise _limit_error(limits)
+
+    file_texts, decode_errors = _document_texts(accepted)
+    errors = errors + decode_errors
+    pasted = (body.text or "").strip()
+    if body.text is not None and not pasted:
+        errors.append(_error("empty", "Pasted text is empty."))
+    source_text = pasted or "\n\n".join(file_texts)
+
+    draft_store = _draft_store(request)
+    settings = await _settings_store(request).get(user.id)
+    draft = draft_store.load(user.id) or OnboardingDraft()
+    draft.files = [entry.info for entry in accepted]
+    draft.errors = errors
+    draft.recovery = []
+    draft.current_step = "profile"
+    provider, model = _provider_choice(body, draft, settings)
+    draft.llm_provider = provider  # type: ignore[assignment]
+    draft.llm_model = model
+
+    if not source_text:
+        if not errors:
+            if accepted:
+                errors.append(
+                    _error(
+                        "extraction_unavailable",
+                        "This document needs the document parser that is not wired yet. "
+                        "Paste the text or enter your details manually.",
+                    )
+                )
+            else:
+                errors.append(
+                    _error("empty_input", "Upload a document or paste your CV text.")
+                )
+        draft.errors = errors
+        draft.extraction_status = "recovery"
+        draft.recovery = ["paste", "manual"]
+        draft.extracted = None
+        draft.paste_text = None
+        draft_store.save(user.id, draft)
+        return _status(settings, draft)
+
+    failure: str | None = None
+    candidate: CandidateProfile | None = None
+    if provider == "none":
+        failure = "model_disabled"
+        errors.append(
+            _error(
+                "model_disabled",
+                "No model is selected. Paste the text again or enter your details manually.",
+            )
+        )
+    else:
+        extractor = _extractor(request)
+        try:
+            result = await extractor.extract(
+                ExtractionRequest(text=source_text, provider=provider, model=model)
+            )
+            candidate = sanitize_profile(result)
+            if profile_is_empty(candidate):
+                failure = "mismatch"
+        except ExtractionTimeout:
+            failure = "timeout"
+        except TimeoutError:
+            failure = "timeout"
+        except ExtractionError as error:
+            failure = error.code
+        except (ValidationError, ValueError):
+            failure = "mismatch"
+        except Exception:
+            failure = "extraction_failed"
+        if failure is not None:
+            errors.append(
+                _error(
+                    failure,
+                    "Extraction did not finish. Paste your CV text or enter your "
+                    "details manually; your draft has been kept.",
+                )
+            )
+
+    if failure is not None or candidate is None:
+        draft.errors = errors
+        draft.extracted = None
+        draft.extraction_status = "recovery"
+        draft.recovery = ["paste", "manual"]
+        draft.paste_text = source_text
+    else:
+        draft.errors = errors
+        draft.extracted = candidate
+        draft.extraction_status = "ok"
+        draft.recovery = []
+        draft.paste_text = None
+    draft_store.save(user.id, draft)
+    return _status(settings, draft)
+
+
+@router.post("/api/onboarding/commit", response_model=OnboardingStatus)
+async def commit_onboarding(
+    body: OnboardingCommitRequest,
+    request: Request,
+    response: Response,
+    user: User = Depends(identity),
+) -> OnboardingStatus:
+    response.headers["Cache-Control"] = "no-store"
+    settings = await _settings_store(request).get(user.id)
+    draft_store = _draft_store(request)
+    draft = draft_store.load(user.id) or OnboardingDraft()
+
+    candidate: CandidateProfile | None = draft.extracted
+    if body.profile is not None:
+        try:
+            candidate = sanitize_profile(body.profile)
+        except (ValidationError, ValueError) as error:
+            details = [
+                {
+                    "loc": list(item.get("loc", ())),
+                    "msg": item.get("msg", "invalid value"),
+                    "type": item.get("type", "value_error"),
+                }
+                for item in getattr(error, "errors", lambda include_url=False: [])()
+            ]
+            raise HTTPException(
+                status_code=422,
+                detail={"error": "onboarding_invalid", "errors": details},
+                headers={"Cache-Control": "no-store"},
+            ) from error
+
+    if body.sources is not None:
+        unknown = set(body.sources) - set(SOURCE_NAMES)
+        if unknown:
+            raise _validation_error(
+                [_error("unknown_source", "One of the selected sources is not available.")]
+            )
+
+    provider, model = _provider_choice(body, draft, settings)
+    if body.provider == "none" or provider == "none":
+        provider, model = "none", None
+
+    completed = set(settings.onboarding.completed_steps) | set(draft.completed_steps)
+    skipped = set(settings.onboarding.skipped_steps) | set(draft.skipped_steps)
+    completed |= set(body.completed_steps or [])
+    skipped |= set(body.skipped_steps or [])
+    effective_sources = (
+        body.sources if body.sources is not None else (draft.sources or None)
+    )
+    if candidate is not None:
+        completed.add("profile")
+    if effective_sources is not None:
+        completed.add("sources")
+    if body.provider is not None or draft.llm_provider is not None:
+        completed.add("ai")
+    skipped -= completed
+
+    if not body.complete:
+        draft.extracted = candidate
+        draft.completed_steps = ordered_steps(completed)
+        draft.skipped_steps = ordered_steps(skipped)
+        draft.llm_provider = provider  # type: ignore[assignment]
+        draft.llm_model = model
+        if body.sources is not None:
+            draft.sources = dict(body.sources)
+        if candidate is not None:
+            draft.recovery = []
+        draft_store.save(user.id, draft)
+        return _status(settings, draft, profile=candidate)
+
+    profile_snapshot: ProfileSnapshot | None = None
+    if candidate is not None:
+        try:
+            profile_snapshot = await _profile_store(request).replace(user.id, candidate)
+        except ProfileLimitError as error:
+            raise _validation_error(
+                [_error("profile_too_large", str(error))]
+            ) from error
+
+    onboarding_changes: dict[str, Any] = {
+        "initialized": True,
+        "completed_steps": ordered_steps(completed),
+        "skipped_steps": ordered_steps(skipped),
+    }
+    if body.provider is not None or provider != "none" or draft.llm_provider is not None:
+        onboarding_changes["llm_provider"] = provider
+        onboarding_changes["llm_model"] = model
+    patch_kwargs: dict[str, Any] = {
+        "onboarding": OnboardingPatch(**onboarding_changes),
+    }
+    if effective_sources is not None:
+        patch_kwargs["sources"] = effective_sources
+    try:
+        updated_settings = await _settings_store(request).update(
+            user.id, SettingsPatch(**patch_kwargs)
+        )
+    except ValidationError as error:
+        raise _validation_error(
+            [_error("invalid_settings", "Those onboarding choices are not valid.")]
+        ) from error
+
+    draft_store.clear(user.id)
+
+    refresh = getattr(request.app.state, "onboarding_embedding_refresh", None)
+    if refresh is not None and profile_snapshot is not None:
+        with contextlib.suppress(Exception):
+            # Embedding refresh is best-effort; commit and durability already hold.
+            await refresh(user.id, profile_snapshot.profile)
+
+    return _status(
+        updated_settings,
+        None,
+        profile=profile_snapshot.profile if profile_snapshot is not None else None,
+        profile_version=profile_snapshot.version if profile_snapshot is not None else None,
+    )
+
+
+@router.post("/api/onboarding/skip", response_model=OnboardingStatus)
+async def skip_onboarding_step(
+    body: OnboardingSkipRequest,
+    request: Request,
+    response: Response,
+    user: User = Depends(identity),
+) -> OnboardingStatus:
+    response.headers["Cache-Control"] = "no-store"
+    settings = await _settings_store(request).get(user.id)
+    draft_store = _draft_store(request)
+    draft = draft_store.load(user.id) or OnboardingDraft()
+
+    if settings.onboarding.initialized:
+        return _status(settings, draft)
+
+    completed = set(settings.onboarding.completed_steps) | set(draft.completed_steps)
+    skipped = set(settings.onboarding.skipped_steps) | set(draft.skipped_steps)
+    skipped |= set(body.steps)
+    skipped -= completed
+    resolved = resolved_steps(completed, skipped)
+
+    updated_settings = await _settings_store(request).update(
+        user.id,
+        SettingsPatch(
+            onboarding=OnboardingPatch(
+                initialized=resolved,
+                completed_steps=ordered_steps(completed),
+                skipped_steps=ordered_steps(skipped),
+            )
+        ),
+    )
+    if resolved:
+        draft_store.clear(user.id)
+        sample = set(skipped) == set(ONBOARDING_STEPS) and not completed
+        return _status(updated_settings, None, sample=sample)
+
+    draft.completed_steps = ordered_steps(completed)
+    draft.skipped_steps = ordered_steps(skipped)
+    remaining = [step for step in ONBOARDING_STEPS if step not in completed | skipped]
+    if remaining:
+        draft.current_step = remaining[0]
+    draft_store.save(user.id, draft)
+    return _status(updated_settings, draft)

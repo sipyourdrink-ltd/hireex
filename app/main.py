@@ -29,6 +29,8 @@ from app.db import close_database, configure_database, configured_database, upgr
 from app.middleware import HostAllowlistMiddleware
 from app.profile_store import ProfileStore
 from app.routes.account import router as account_router
+from app.routes.onboarding import OnboardingDraftStore, UnavailableExtractor
+from app.routes.onboarding import router as onboarding_router
 from app.routes.profile import router as profile_router
 from app.routes.settings import router as settings_router
 from app.routes.setup import router as setup_router
@@ -203,6 +205,9 @@ def create_app(
     app.state.web_dist = effective_web_dist
     app.state.settings_store = settings_store
     app.state.profile_store = profile_store
+    app.state.onboarding_store = OnboardingDraftStore(resolved_data_dir)
+    app.state.onboarding_extractor = UnavailableExtractor()
+    app.state.onboarding_embedding_refresh = None
     app.state.owns_database = False
     # Authenticated mode stays closed until the multi-user auth work supplies a
     # real credential verifier; no bearer string is trusted on its own.
@@ -213,6 +218,7 @@ def create_app(
     app.include_router(account_router)
     app.include_router(settings_router)
     app.include_router(profile_router)
+    app.include_router(onboarding_router)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, error: RequestValidationError) -> JSONResponse:

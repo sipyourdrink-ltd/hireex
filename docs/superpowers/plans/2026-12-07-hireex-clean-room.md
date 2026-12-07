@@ -168,7 +168,7 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 
 ### Task 11: Onboarding state and recovery API
 
-**Files:** `domain/onboarding.py`, `app/routes/onboarding.py`, `tests/test_onboarding.py`.
+**Files:** `domain/onboarding.py`, `app/routes/onboarding.py`, `app/main.py`, `tests/test_onboarding.py`. Router registration in `app/main.py` is required for the API to be reachable.
 **Interfaces:** `OnboardingDraft`, `OnboardingStep`; `POST /api/onboarding/extract`, `POST /api/onboarding/commit`, `POST /api/onboarding/skip`.
 
 - [ ] RED: `test_onboarding_limits_recovery_and_skip` asserts six-file/10 MiB limits, unsupported/empty/timeout recovery, per-user 24 h draft, all-skip ready, initialized user not forced back.
