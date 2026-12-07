@@ -194,6 +194,11 @@
     --tap-target: 44px;
   }
 
+  [data-density="comfortable"] {
+    --control-height: 44px;
+    --tap-target: 44px;
+  }
+
   [data-density="compact"] {
     --control-height: 44px;
     --tap-target: 44px;

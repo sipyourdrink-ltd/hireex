@@ -581,6 +581,18 @@ describe("design tokens", () => {
         .filter((value) => Number.isFinite(value)),
     );
     expect(coarseHeight, "coarse pointers need a 44px touch target").toBeGreaterThanOrEqual(44);
+
+    const coarseComfortable = rules.find(
+      (rule) =>
+        rule.selector === '[data-density="comfortable"]' &&
+        rule.conditions.some((condition) => /pointer:\s*coarse/.test(condition)),
+    );
+    expect(
+      coarseComfortable,
+      'coarse media must name [data-density="comfortable"] explicitly',
+    ).toBeDefined();
+    expect(declaration(coarseComfortable, "--control-height")).toBe("44px");
+    expect(declaration(coarseComfortable, "--tap-target")).toBe("44px");
   });
 
   it("test_system_font_has_one_literal_source", () => {
