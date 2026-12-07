@@ -1,4 +1,5 @@
 import { API_BASE } from "@/lib/api-base";
+import { outputModeLabel } from "@/lib/output-mode";
 
 export default function Home() {
   return (
@@ -11,7 +12,7 @@ export default function Home() {
       <dl>
         <div>
           <dt>Output</dt>
-          <dd>static export</dd>
+          <dd>{outputModeLabel(process.env.NEXT_OUTPUT)}</dd>
         </div>
         <div>
           <dt>API base</dt>

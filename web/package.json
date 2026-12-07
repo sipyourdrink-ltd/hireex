@@ -6,10 +6,11 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "typecheck": "tsc --noEmit",
+    "build:static": "node scripts/build-static.mjs",
+    "typecheck": "next typegen && tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "pnpm build:static && playwright test"
   },
   "dependencies": {
     "class-variance-authority": "0.7.1",
@@ -40,5 +41,8 @@
     "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
     "vitest": "5.1.2"
+  },
+  "engines": {
+    "node": ">=20.18.1"
   }
 }

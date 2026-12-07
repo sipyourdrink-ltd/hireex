@@ -1,8 +1,16 @@
-import { existsSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 const webRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -10,22 +18,65 @@ function read(relativePath: string): string {
   return readFileSync(join(webRoot, relativePath), "utf8");
 }
 
+const tempDirs: string[] = [];
+
+function makeTempDir(): string {
+  const directory = mkdtempSync(join(tmpdir(), "hireex-static-"));
+  tempDirs.push(directory);
+  return directory;
+}
+
+function runNode(script: string, args: string[]) {
+  return spawnSync(process.execPath, [script, ...args], {
+    cwd: webRoot,
+    encoding: "utf8",
+  });
+}
+
+function indexHtml(apiBase: string): string {
+  return [
+    "<!DOCTYPE html><html><body><main>",
+    "<h1>Hireex web toolchain</h1>",
+    `<dl><div><dt>API base</dt><dd><code>${apiBase}</code></dd></div></dl>`,
+    "</main></body></html>",
+  ].join("");
+}
+
+afterEach(() => {
+  for (const directory of tempDirs.splice(0)) {
+    rmSync(directory, { recursive: true, force: true });
+  }
+  vi.unstubAllEnvs();
+});
+
 describe("frontend toolchain", () => {
   it("test_frontend_scripts_exist", () => {
     const manifest = JSON.parse(read("package.json")) as {
       scripts?: Record<string, string>;
-      dependencies?: Record<string, string>;
-      devDependencies?: Record<string, string>;
+      engines?: Record<string, string>;
     };
 
     expect(manifest.scripts).toMatchObject({
       dev: "next dev",
       build: "next build",
-      typecheck: "tsc --noEmit",
+      "build:static": "node scripts/build-static.mjs",
+      typecheck: "next typegen && tsc --noEmit",
       lint: "eslint .",
       test: "vitest run",
-      "test:e2e": "playwright test",
+      "test:e2e": "pnpm build:static && playwright test",
     });
+    expect(manifest.engines?.node).toBe(">=20.18.1");
+
+    expect(existsSync(join(webRoot, "scripts/build-static.mjs"))).toBe(true);
+    expect(existsSync(join(webRoot, "scripts/check-static-artifact.mjs"))).toBe(true);
+    expect(existsSync(join(webRoot, "scripts/clean-out.mjs"))).toBe(true);
+  });
+
+  it("test_dependencies_are_pinned_and_lock_resolves_shadcn", () => {
+    const manifest = JSON.parse(read("package.json")) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
 
     expect(manifest.dependencies).toMatchObject({
       next: "16.5.0",
@@ -34,27 +85,90 @@ describe("frontend toolchain", () => {
     });
     expect(manifest.devDependencies).toMatchObject({
       shadcn: "4.23.1",
-      vitest: expect.any(String),
-      "@playwright/test": expect.any(String),
+      vitest: "5.1.2",
+      "@playwright/test": "1.65.2",
+      typescript: "5.9.3",
+      tailwindcss: "4.3.5",
+      "eslint-config-next": "16.5.0",
     });
 
-    const apiBase = read("lib/api-base.ts");
-    expect(apiBase).toContain("NEXT_PUBLIC_API_BASE");
-    expect(apiBase).toMatch(/["']\/api["']/);
+    for (const section of [manifest.dependencies, manifest.devDependencies]) {
+      for (const [name, version] of Object.entries(section ?? {})) {
+        expect(version, `${name} must be pinned exactly`).toMatch(/^\d+\.\d+\.\d+$/);
+      }
+    }
+
+    const lock = read("pnpm-lock.yaml");
+    expect(lock).toContain("shadcn@4.23.1");
+    expect(lock).not.toContain("shadcn@4.24.1");
   });
 
-  it("test_static_export_configuration", () => {
-    const nextConfig = read("next.config.ts");
-    expect(nextConfig).toContain("NEXT_OUTPUT");
-    expect(nextConfig).toMatch(/output\s*:/);
-    expect(nextConfig).toMatch(/["']export["']/);
-    expect(nextConfig).toMatch(/unoptimized\s*:\s*true/);
+  it("test_static_export_configuration", async () => {
+    vi.stubEnv("NEXT_OUTPUT", "export");
+    vi.resetModules();
+    const exported = (await import("../next.config")).default;
+    expect(exported.output).toBe("export");
+    expect(exported.images?.unoptimized).toBe(true);
 
-    const postcssConfig = read("postcss.config.mjs");
-    expect(postcssConfig).toContain("@tailwindcss/postcss");
+    vi.stubEnv("NEXT_OUTPUT", "");
+    vi.resetModules();
+    const conditional = (await import("../next.config")).default;
+    expect(conditional.output).toBeUndefined();
+    expect(conditional.images?.unoptimized).toBe(true);
+
+    const tsconfig = JSON.parse(read("tsconfig.json")) as { include?: string[] };
+    expect(tsconfig.include).toEqual(
+      expect.arrayContaining(["**/*.mts", "**/*.cts"]),
+    );
 
     expect(existsSync(join(webRoot, "app/layout.tsx"))).toBe(true);
     expect(existsSync(join(webRoot, "app/page.tsx"))).toBe(true);
     expect(existsSync(join(webRoot, "vitest.config.mts"))).toBe(true);
+    expect(existsSync(join(webRoot, "AGENTS.md"))).toBe(true);
+  });
+
+  it("test_api_base_defaults_to_static_api", async () => {
+    delete process.env.NEXT_PUBLIC_API_BASE;
+    vi.resetModules();
+    const defaults = await import("../lib/api-base");
+    expect(defaults.API_BASE).toBe("/api");
+
+    vi.stubEnv("NEXT_PUBLIC_API_BASE", "/custom-base");
+    vi.resetModules();
+    const configured = await import("../lib/api-base");
+    expect(configured.API_BASE).toBe("/custom-base");
+  });
+
+  it("test_output_mode_label_matches_next_output", async () => {
+    const { outputModeLabel } = await import("../lib/output-mode");
+    expect(outputModeLabel("export")).toBe("static export");
+    expect(outputModeLabel(undefined)).toBe("server build");
+    expect(outputModeLabel("")).toBe("server build");
+  });
+
+  it("test_static_build_path_and_artifact_check", () => {
+    const cleanOut = join(webRoot, "scripts/clean-out.mjs");
+    const checkArtifact = join(webRoot, "scripts/check-static-artifact.mjs");
+
+    const staleOut = makeTempDir();
+    writeFileSync(join(staleOut, "stale.txt"), "stale");
+    const cleaned = runNode(cleanOut, [staleOut]);
+    expect(cleaned.status).toBe(0);
+    expect(existsSync(staleOut)).toBe(false);
+
+    const missing = runNode(checkArtifact, [makeTempDir()]);
+    expect(missing.status).toBe(1);
+    expect(`${missing.stdout}${missing.stderr}`).toContain("index.html");
+
+    const wrongBase = makeTempDir();
+    writeFileSync(join(wrongBase, "index.html"), indexHtml("/v1"));
+    const wrong = runNode(checkArtifact, [wrongBase]);
+    expect(wrong.status).toBe(1);
+    expect(`${wrong.stdout}${wrong.stderr}`).toContain("/api");
+
+    const valid = makeTempDir();
+    writeFileSync(join(valid, "index.html"), indexHtml("/api"));
+    const passed = runNode(checkArtifact, [valid]);
+    expect(passed.status).toBe(0);
   });
 });
