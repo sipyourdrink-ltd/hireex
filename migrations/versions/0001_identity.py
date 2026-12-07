@@ -89,9 +89,16 @@ def upgrade() -> None:
 
     op.execute(
         f"""
-        CREATE POLICY users_self_or_owner ON users
+        CREATE POLICY users_bootstrap_read ON users
+        FOR SELECT
         USING (is_owner OR id = {CURRENT_USER})
-        WITH CHECK (is_owner OR id = {CURRENT_USER})
+        """
+    )
+    op.execute(
+        """
+        CREATE POLICY users_owner_insert ON users
+        FOR INSERT
+        WITH CHECK (is_owner)
         """
     )
     op.execute(
@@ -105,7 +112,8 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute("DROP POLICY IF EXISTS user_sessions_self ON user_sessions")
-    op.execute("DROP POLICY IF EXISTS users_self_or_owner ON users")
+    op.execute("DROP POLICY IF EXISTS users_owner_insert ON users")
+    op.execute("DROP POLICY IF EXISTS users_bootstrap_read ON users")
     op.drop_index("user_sessions_user_id_idx", table_name="user_sessions")
     op.drop_table("user_sessions")
     op.drop_index("users_single_owner_key", table_name="users")

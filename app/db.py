@@ -25,8 +25,17 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+_PACKAGE_ROOT = Path(__file__).resolve().parent
 _CURRENT_USER_SETTING = "app.current_user_id"
+
+
+def _alembic_root() -> Path:
+    for candidate in (_PACKAGE_ROOT, _PACKAGE_ROOT.parent):
+        if (candidate / "alembic.ini").is_file() and (
+            candidate / "migrations" / "env.py"
+        ).is_file():
+            return candidate
+    raise RuntimeError("Alembic configuration is not installed")
 
 
 class Database:
@@ -63,6 +72,8 @@ def configure_database(database_url: str) -> Database:
     """Install the process-wide database used by :func:`session_scope`."""
 
     global _database
+    if _database is not None:
+        raise RuntimeError("database is already configured; call close_database first")
     _database = Database(database_url)
     return _database
 
@@ -100,8 +111,9 @@ async def set_current_user(session: AsyncSession, user_id: UUID) -> None:
 
 
 def _upgrade_to_head(database_url: str) -> None:
-    config = Config(str(_PROJECT_ROOT / "alembic.ini"))
-    config.set_main_option("script_location", str(_PROJECT_ROOT / "migrations"))
+    root = _alembic_root()
+    config = Config(str(root / "alembic.ini"))
+    config.set_main_option("script_location", str(root / "migrations"))
     config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
     command.upgrade(config, "head")
 

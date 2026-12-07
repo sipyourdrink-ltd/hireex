@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import logging
 import os
 import secrets
 import shutil
 import subprocess
 import time
+import zipfile
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -17,6 +19,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import func, select, text, update
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -31,13 +34,13 @@ from app.db import (
 from app.tables.identity import (
     User,
     UserSession,
-    find_active_session,
+    find_active_session_for_user,
     get_or_create_owner,
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 POSTGRES_IMAGE = "postgres:17-bookworm"
-POSTGRES_PORT_BINDING = "127.0.0.1:55433:5432"
+POSTGRES_CONTAINER_PORT = 5432
 TEST_DATABASE = "hireex_identity_test"
 APP_ROLE = "hireex_app"
 
@@ -80,10 +83,42 @@ def _wait_ready(name: str) -> None:
     pytest.fail(f"PostgreSQL container {name} did not accept connections in time")
 
 
+def _allocated_port(name: str) -> int:
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        published = _docker("port", name, f"{POSTGRES_CONTAINER_PORT}/tcp")
+        for line in published.stdout.splitlines():
+            host, separator, port = line.strip().rpartition(":")
+            if separator and host in {"127.0.0.1", "0.0.0.0"} and port.isdigit():
+                return int(port)
+        time.sleep(0.2)
+    pytest.fail(f"PostgreSQL container {name} did not publish a loopback port")
+
+
+def _assert_provided_database_is_disposable(url: str) -> None:
+    if os.environ.get("HIREEX_TEST_ALLOW_DESTRUCTIVE") != "1":
+        raise ValueError(
+            "HIREEX_TEST_DATABASE_URL requires HIREEX_TEST_ALLOW_DESTRUCTIVE=1; "
+            "refusing to modify a database that was not declared disposable"
+        )
+    try:
+        database = make_url(url).database
+    except Exception:
+        raise ValueError(
+            "HIREEX_TEST_DATABASE_URL must be a valid database URL; refusing to continue"
+        ) from None
+    if not database or not database.endswith("_test"):
+        raise ValueError(
+            "HIREEX_TEST_DATABASE_URL database name must end with '_test'; "
+            "refusing to modify a database that was not declared disposable"
+        )
+
+
 @pytest.fixture(scope="session")
 def postgres_database() -> Iterator[str]:
     provided = os.environ.get("HIREEX_TEST_DATABASE_URL")
     if provided:
+        _assert_provided_database_is_disposable(provided)
         yield provided
         return
 
@@ -104,7 +139,7 @@ def postgres_database() -> Iterator[str]:
         "-e",
         f"POSTGRES_DB={TEST_DATABASE}",
         "-p",
-        POSTGRES_PORT_BINDING,
+        f"127.0.0.1::{POSTGRES_CONTAINER_PORT}",
         POSTGRES_IMAGE,
     )
     if started.returncode != 0:
@@ -113,7 +148,8 @@ def postgres_database() -> Iterator[str]:
     atexit.register(_remove_container, name)
     try:
         _wait_ready(name)
-        yield (f"postgresql+asyncpg://postgres:{password}@127.0.0.1:55433/{TEST_DATABASE}")
+        port = _allocated_port(name)
+        yield f"postgresql+asyncpg://postgres:{password}@127.0.0.1:{port}/{TEST_DATABASE}"
     finally:
         _remove_container(name)
         atexit.unregister(_remove_container)
@@ -147,8 +183,9 @@ async def _grant_app_role(url: str) -> None:
                 )
             )
             await connection.execute(text(f"GRANT USAGE ON SCHEMA public TO {APP_ROLE}"))
+            await connection.execute(text(f"GRANT SELECT, INSERT ON users TO {APP_ROLE}"))
             await connection.execute(
-                text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON users, user_sessions TO {APP_ROLE}")
+                text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON user_sessions TO {APP_ROLE}")
             )
     finally:
         await engine.dispose()
@@ -171,14 +208,15 @@ async def identity_database(postgres_database: str) -> AsyncIterator[str]:
 
 
 @asynccontextmanager
-async def _app_session(url: str, user_id: UUID) -> AsyncIterator[AsyncSession]:
+async def _app_role_session(url: str, user_id: UUID | None = None) -> AsyncIterator[AsyncSession]:
     """Session that impersonates the non-superuser application role under RLS."""
 
     engine = create_async_engine(url, poolclass=NullPool)
     try:
         async with AsyncSession(engine) as session, session.begin():
             await session.execute(text(f"SET LOCAL ROLE {APP_ROLE}"))
-            await set_current_user(session, user_id)
+            if user_id is not None:
+                await set_current_user(session, user_id)
             yield session
     finally:
         await engine.dispose()
@@ -192,6 +230,11 @@ async def _create_user() -> UUID:
         return user.id
 
 
+def _sqlstate(error: BaseException) -> str | None:
+    original = getattr(error, "orig", error)
+    return getattr(original, "sqlstate", None)
+
+
 def _downgrade_to_base(url: str) -> None:
     config = Config(str(PROJECT_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(PROJECT_ROOT / "migrations"))
@@ -199,12 +242,44 @@ def _downgrade_to_base(url: str) -> None:
     command.downgrade(config, "base")
 
 
+def test_provided_database_url_requires_destructive_opt_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("HIREEX_TEST_ALLOW_DESTRUCTIVE", raising=False)
+    with pytest.raises(ValueError, match="HIREEX_TEST_ALLOW_DESTRUCTIVE") as excinfo:
+        _assert_provided_database_is_disposable(
+            "postgresql+asyncpg://user:super-secret-value@127.0.0.1:5432/hireex_test"
+        )
+    assert "super-secret-value" not in str(excinfo.value)
+
+
+def test_provided_database_url_must_name_a_test_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HIREEX_TEST_ALLOW_DESTRUCTIVE", "1")
+    with pytest.raises(ValueError, match="_test") as excinfo:
+        _assert_provided_database_is_disposable(
+            "postgresql+asyncpg://user:super-secret-value@127.0.0.1:5432/hireex"
+        )
+    assert "super-secret-value" not in str(excinfo.value)
+    _assert_provided_database_is_disposable(
+        "postgresql+asyncpg://user:super-secret-value@127.0.0.1:5432/hireex_test"
+    )
+
+
+def test_provided_database_url_must_be_valid(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HIREEX_TEST_ALLOW_DESTRUCTIVE", "1")
+    with pytest.raises(ValueError, match="valid database URL") as excinfo:
+        _assert_provided_database_is_disposable("not-a-database-url")
+    assert "not-a-database-url" not in str(excinfo.value)
+
+
 async def test_owner_creation_is_concurrent_and_scoped(identity_database: str) -> None:
     url = identity_database
     barrier = asyncio.Barrier(2)
 
     async def create_owner() -> UUID:
-        async with session_scope() as session:
+        async with _app_role_session(url) as session:
             await barrier.wait()
             owner = await get_or_create_owner(session)
             return owner.id
@@ -212,22 +287,25 @@ async def test_owner_creation_is_concurrent_and_scoped(identity_database: str) -
     first_id, second_id = await asyncio.gather(create_owner(), create_owner())
     assert first_id == second_id
 
-    async with session_scope() as session:
+    async with _app_role_session(url) as session:
         owners = (await session.execute(select(User).where(User.is_owner.is_(True)))).scalars()
         assert len(owners.all()) == 1
+        owner = await session.scalar(select(User).where(User.is_owner.is_(True)))
+        assert owner is not None
+        assert owner.id == first_id
     owner_id = first_id
 
     other_id = await _create_user()
     assert other_id != owner_id
     expires_at = datetime.now(UTC) + timedelta(hours=1)
 
-    async with _app_session(url, owner_id) as session:
+    async with _app_role_session(url, owner_id) as session:
         session.add(UserSession(user_id=owner_id, token_hash="owner-token", expires_at=expires_at))
 
-    async with _app_session(url, other_id) as session:
+    async with _app_role_session(url, other_id) as session:
         session.add(UserSession(user_id=other_id, token_hash="other-token", expires_at=expires_at))
 
-    async with _app_session(url, owner_id) as session:
+    async with _app_role_session(url, owner_id) as session:
         visible = (await session.execute(select(UserSession))).scalars().all()
         assert [row.token_hash for row in visible] == ["owner-token"]
         other_rows = await session.scalar(
@@ -235,12 +313,12 @@ async def test_owner_creation_is_concurrent_and_scoped(identity_database: str) -
         )
         assert other_rows == 0
 
-    async with _app_session(url, other_id) as session:
+    async with _app_role_session(url, other_id) as session:
         visible = (await session.execute(select(UserSession))).scalars().all()
         assert [row.token_hash for row in visible] == ["other-token"]
 
-    with pytest.raises(DBAPIError):
-        async with _app_session(url, owner_id) as session:
+    with pytest.raises(DBAPIError) as cross_user_insert:
+        async with _app_role_session(url, owner_id) as session:
             session.add(
                 UserSession(
                     user_id=other_id,
@@ -248,9 +326,10 @@ async def test_owner_creation_is_concurrent_and_scoped(identity_database: str) -
                     expires_at=expires_at,
                 )
             )
+    assert _sqlstate(cross_user_insert.value) == "42501"
 
-    async with _app_session(url, owner_id) as session:
-        active = await find_active_session(session, "owner-token")
+    async with _app_role_session(url, owner_id) as session:
+        active = await find_active_session_for_user(session, "owner-token")
         assert active is not None
         assert active.is_active()
         await session.execute(
@@ -259,9 +338,137 @@ async def test_owner_creation_is_concurrent_and_scoped(identity_database: str) -
             .values(revoked_at=datetime.now(UTC))
         )
 
-    async with _app_session(url, owner_id) as session:
-        assert await find_active_session(session, "owner-token") is None
-        assert await find_active_session(session, "other-token") is None
+    async with _app_role_session(url, owner_id) as session:
+        assert await find_active_session_for_user(session, "owner-token") is None
+
+    async with session_scope() as session:
+        revoked_at = await session.scalar(
+            select(UserSession.revoked_at).where(UserSession.token_hash == "owner-token")
+        )
+    assert revoked_at is not None
+    assert revoked_at.utcoffset() == timedelta(0)
+
+
+async def test_unauthenticated_users_mutations_are_denied(identity_database: str) -> None:
+    url = identity_database
+
+    async with _app_role_session(url) as session:
+        owner = await get_or_create_owner(session)
+        owner_id = owner.id
+
+    async with _app_role_session(url) as session:
+        readable = await session.scalar(select(User).where(User.is_owner.is_(True)))
+        assert readable is not None
+        assert readable.id == owner_id
+
+    for statement in (
+        "UPDATE users SET is_owner = true WHERE id = :owner_id",
+        "DELETE FROM users WHERE id = :owner_id",
+    ):
+        with pytest.raises(DBAPIError) as denied:
+            async with _app_role_session(url) as session:
+                await session.execute(text(statement), {"owner_id": str(owner_id)})
+        assert _sqlstate(denied.value) == "42501"
+
+    async with _app_role_session(url) as session:
+        remaining = await session.scalar(select(func.count()).select_from(User))
+        assert remaining == 1
+
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            policies = {
+                (row[0], row[1])
+                for row in (
+                    await connection.execute(
+                        text(
+                            "SELECT policyname, cmd FROM pg_policies "
+                            "WHERE schemaname = 'public' AND tablename = 'users'"
+                        )
+                    )
+                ).all()
+            }
+            privileges = (
+                await connection.execute(
+                    text(
+                        "SELECT has_table_privilege(:role, 'users', 'UPDATE'), "
+                        "has_table_privilege(:role, 'users', 'DELETE')"
+                    ),
+                    {"role": APP_ROLE},
+                )
+            ).one()
+    finally:
+        await engine.dispose()
+
+    assert policies == {
+        ("users_bootstrap_read", "SELECT"),
+        ("users_owner_insert", "INSERT"),
+    }
+    assert privileges == (False, False)
+
+
+async def test_owner_upsert_waits_and_converges_under_rls(identity_database: str) -> None:
+    url = identity_database
+    first_engine = create_async_engine(url, poolclass=NullPool)
+    second_engine = create_async_engine(url, poolclass=NullPool)
+    monitor_engine = create_async_engine(url, poolclass=NullPool)
+    first_session = AsyncSession(first_engine, expire_on_commit=False)
+    second_session = AsyncSession(second_engine, expire_on_commit=False)
+    try:
+        await first_session.execute(text(f"SET LOCAL ROLE {APP_ROLE}"))
+        first_owner = await get_or_create_owner(first_session)
+
+        await second_session.execute(text(f"SET LOCAL ROLE {APP_ROLE}"))
+        waiting = asyncio.create_task(get_or_create_owner(second_session))
+
+        blocked = 0
+        for _ in range(50):
+            async with monitor_engine.connect() as connection:
+                blocked = (
+                    await connection.scalar(
+                        text(
+                            "SELECT count(*) FROM pg_stat_activity "
+                            "WHERE wait_event_type = 'Lock' "
+                            "AND query LIKE '%INSERT INTO users%'"
+                        )
+                    )
+                    or 0
+                )
+            if blocked == 1:
+                break
+            assert not waiting.done()
+            await asyncio.sleep(0.1)
+
+        assert blocked == 1
+        assert not waiting.done()
+
+        await first_session.commit()
+        second_owner = await asyncio.wait_for(waiting, timeout=10)
+        await second_session.commit()
+        assert second_owner.id == first_owner.id
+    finally:
+        await first_session.close()
+        await second_session.close()
+        await first_engine.dispose()
+        await second_engine.dispose()
+        await monitor_engine.dispose()
+
+
+async def test_configure_database_refuses_second_engine(identity_database: str) -> None:
+    with pytest.raises(RuntimeError, match="already configured"):
+        configure_database(identity_database)
+
+    await close_database()
+    configure_database(identity_database)
+
+
+async def test_migration_keeps_existing_loggers_enabled(identity_database: str) -> None:
+    probe = logging.getLogger("hireex.identity.logger_probe")
+    probe.disabled = False
+
+    await upgrade_head(identity_database)
+
+    assert probe.disabled is False
 
 
 async def test_expired_session_cannot_authenticate(identity_database: str) -> None:
@@ -277,8 +484,8 @@ async def test_expired_session_cannot_authenticate(identity_database: str) -> No
             )
         )
 
-    async with _app_session(url, owner_id) as session:
-        assert await find_active_session(session, "expired-token") is None
+    async with _app_role_session(url, owner_id) as session:
+        assert await find_active_session_for_user(session, "expired-token") is None
 
 
 async def test_identity_timestamps_are_utc(identity_database: str) -> None:
@@ -347,7 +554,7 @@ async def test_migration_downgrade_and_upgrade_cycle(identity_database: str) -> 
     tables, rls, policies = await describe_schema()
     assert {"users", "user_sessions"} <= tables
     assert rls == {"users": (True, True), "user_sessions": (True, True)}
-    assert {"users_self_or_owner", "user_sessions_self"} <= policies
+    assert {"users_bootstrap_read", "users_owner_insert", "user_sessions_self"} <= policies
 
     engine = create_async_engine(url, poolclass=NullPool)
     try:
@@ -382,3 +589,79 @@ async def test_migration_downgrade_and_upgrade_cycle(identity_database: str) -> 
     tables, rls, policies = await describe_schema()
     assert {"users", "user_sessions"} <= tables
     assert rls == {"users": (True, True), "user_sessions": (True, True)}
+
+
+async def test_installed_wheel_runs_migrations(postgres_database: str, tmp_path: Path) -> None:
+    await _reset_schema(postgres_database)
+
+    distribution = tmp_path / "dist"
+    built = subprocess.run(
+        ["uv", "build", "--wheel", "--out-dir", str(distribution)],
+        cwd=PROJECT_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert built.returncode == 0, built.stderr[-2000:]
+    wheels = list(distribution.glob("*.whl"))
+    assert len(wheels) == 1
+
+    with zipfile.ZipFile(wheels[0]) as archive:
+        names = set(archive.namelist())
+    assert "app/alembic.ini" in names
+    assert "app/migrations/env.py" in names
+    assert "app/migrations/versions/0001_identity.py" in names
+    assert "app/tables/base.py" in names
+    assert not any(name.endswith(".pyc") for name in names)
+
+    environment = tmp_path / "venv"
+    created = subprocess.run(
+        ["uv", "venv", str(environment)],
+        cwd=PROJECT_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert created.returncode == 0, created.stderr[-2000:]
+    python = environment / "bin" / "python"
+    installed = subprocess.run(
+        ["uv", "pip", "install", "--python", str(python), "--offline", str(wheels[0])],
+        cwd=PROJECT_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert installed.returncode == 0, installed.stderr[-2000:]
+
+    child_environment = os.environ.copy()
+    child_environment.pop("PYTHONPATH", None)
+    child_environment["HIREEX_INSTALLED_DATABASE_URL"] = postgres_database
+    migrated = subprocess.run(
+        [
+            str(python),
+            "-c",
+            "import asyncio, os\n"
+            "from app.db import upgrade_head\n"
+            "asyncio.run(upgrade_head(os.environ['HIREEX_INSTALLED_DATABASE_URL']))",
+        ],
+        cwd=str(tmp_path),
+        env=child_environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert migrated.returncode == 0, migrated.stderr[-2000:]
+
+    engine = create_async_engine(postgres_database, poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            tables = set(
+                (
+                    await connection.execute(
+                        text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+                    )
+                ).scalars()
+            )
+    finally:
+        await engine.dispose()
+    assert {"users", "user_sessions"} <= tables

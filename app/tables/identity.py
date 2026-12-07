@@ -16,11 +16,9 @@ from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, select, tex
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column
 
-
-class Base(DeclarativeBase):
-    pass
+from app.tables.base import Base
 
 
 class User(Base):
@@ -80,7 +78,12 @@ async def get_or_create_owner(session: AsyncSession) -> User:
     row inserted by whichever transaction wins the partial unique index.
     """
 
-    statement = pg_insert(User).values(is_owner=True).on_conflict_do_nothing().returning(User)
+    statement = (
+        pg_insert(User)
+        .values(is_owner=True)
+        .on_conflict_do_nothing(index_elements=["is_owner"], index_where=text("is_owner"))
+        .returning(User)
+    )
     created: User | None = (await session.execute(statement)).scalar_one_or_none()
     if created is not None:
         return created
@@ -88,10 +91,14 @@ async def get_or_create_owner(session: AsyncSession) -> User:
     return existing
 
 
-async def find_active_session(
+async def find_active_session_for_user(
     session: AsyncSession, token_hash: str, *, now: datetime | None = None
 ) -> UserSession | None:
-    """Return a live session for ``token_hash``, or ``None`` when unusable."""
+    """Return a live session for an already authorized, RLS-stamped caller.
+
+    The caller must have established ``app.current_user_id`` first; this helper
+    is not a pre-authentication token resolver. Task 42 owns that deliberate path.
+    """
 
     moment = now if now is not None else datetime.now(UTC)
     statement = select(UserSession).where(
