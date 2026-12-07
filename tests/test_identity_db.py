@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import importlib
 import logging
 import os
 import secrets
@@ -72,6 +73,8 @@ def _wait_ready(name: str) -> None:
             "exec",
             name,
             "pg_isready",
+            "-h",
+            "127.0.0.1",
             "-U",
             "postgres",
             "-d",
@@ -112,6 +115,43 @@ def _assert_provided_database_is_disposable(url: str) -> None:
             "HIREEX_TEST_DATABASE_URL database name must end with '_test'; "
             "refusing to modify a database that was not declared disposable"
         )
+
+
+class _FakeClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.mark.parametrize("module_name", ["test_identity_db", "test_boot"])
+def test_wait_ready_requires_tcp_listener_and_polls(
+    module_name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = importlib.import_module(module_name)
+    calls: list[tuple[str, ...]] = []
+
+    def fake_docker(*arguments: str) -> subprocess.CompletedProcess[str]:
+        calls.append(arguments)
+        if "-h" not in arguments:
+            return subprocess.CompletedProcess(arguments, 0)
+        tcp_attempts = sum(1 for call in calls if "-h" in call)
+        return subprocess.CompletedProcess(arguments, 0 if tcp_attempts >= 2 else 1)
+
+    monkeypatch.setattr(module, "_docker", fake_docker)
+    monkeypatch.setattr(module, "time", _FakeClock())
+
+    module._wait_ready("fake-container")
+
+    assert len(calls) == 2
+    for call in calls:
+        assert call[:4] == ("exec", "fake-container", "pg_isready", "-h")
+        assert call[4] == "127.0.0.1"
+        assert call[-2:] == ("-d", module.TEST_DATABASE)
 
 
 @pytest.fixture(scope="session")

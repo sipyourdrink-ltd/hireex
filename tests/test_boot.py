@@ -51,7 +51,17 @@ def _ensure_image() -> None:
 def _wait_ready(name: str) -> None:
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
-        ready = _docker("exec", name, "pg_isready", "-U", "postgres", "-d", TEST_DATABASE)
+        ready = _docker(
+            "exec",
+            name,
+            "pg_isready",
+            "-h",
+            "127.0.0.1",
+            "-U",
+            "postgres",
+            "-d",
+            TEST_DATABASE,
+        )
         if ready.returncode == 0:
             return
         time.sleep(0.5)
