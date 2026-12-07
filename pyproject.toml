@@ -55,7 +55,3 @@ known-first-party = ["app", "domain"]
 python_version = "3.12"
 strict = true
 files = ["app"]
-
-[[tool.mypy.overrides]]
-module = ["asyncpg.*", "redis.*"]
-ignore_missing_imports = true
