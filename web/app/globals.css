@@ -317,7 +317,7 @@
       color 150ms ease-out;
   }
 
-  .control:not(.loading, .success, .error, [aria-invalid="true"], [aria-disabled="true"], :disabled):hover {
+  .control:where(:not(.loading, .success, .error, [aria-invalid="true"], [aria-disabled="true"], :disabled)):hover {
     border-color: var(--state-hover-border);
     background: var(--state-hover-surface);
     color: var(--state-hover-foreground);
@@ -350,7 +350,8 @@
   }
 
   .loading,
-  [aria-busy="true"] {
+  .control[aria-busy="true"],
+  button[aria-busy="true"] {
     background: var(--state-loading-surface);
     color: var(--state-loading-foreground);
     cursor: progress;

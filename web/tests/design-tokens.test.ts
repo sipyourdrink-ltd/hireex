@@ -341,9 +341,19 @@ describe("design tokens", () => {
     }
     expect(hover!.selector).toContain(":not(");
     expect(
+      hover!.selector,
+      "guarded hover must use :where so it does not outrank :active",
+    ).toContain(":where(");
+    expect(hover!.selector).not.toMatch(/\.control:not\(/);
+    expect(
       rules.filter((rule) => /\.control:hover$/.test(rule.selector)),
       "no unguarded .control:hover rule may exist",
     ).toEqual([]);
+
+    const activeIndex = rules.indexOf(ruleWith(/^\.control:active$/)!);
+    expect(activeIndex, ":active must follow the guarded hover rule").toBeGreaterThan(
+      rules.indexOf(hover!),
+    );
 
     const focus = ruleWith(/\.control:focus-visible/);
     expect(focus, "focus-visible needs a visible rule").toBeDefined();
@@ -372,6 +382,21 @@ describe("design tokens", () => {
       rule.declarations.some((entry) => entry.property === "animation"),
     );
     expect(loading, "loading needs an animated rule scoped to a loading state").toBeDefined();
+    const loadingSurface = rules.find((rule) =>
+      rule.declarations.some((entry) => entry.property === "cursor" && entry.value === "progress"),
+    );
+    expect(loadingSurface, "loading surface/cursor rule must exist").toBeDefined();
+    for (const part of loadingSurface!.selector.split(",")) {
+      const selector = part.trim();
+      expect(selector).toMatch(/^(\.loading|\.control|button)/);
+      if (selector.includes("[aria-busy")) {
+        expect(
+          selector,
+          "aria-busy may only colour .control or button, not arbitrary containers",
+        ).toMatch(/^(\.control|button)/);
+      }
+    }
+
     const spinnerRules = rules.filter(
       (rule) =>
         rule.selector.includes("::before") &&
