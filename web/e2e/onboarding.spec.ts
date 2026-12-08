@@ -627,6 +627,76 @@ test("test_first_run_root_redirects_to_localized_onboarding", async ({ page }) =
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
 });
 
+test("test_localized_file_picker_hides_native_chrome_and_opens_the_real_dialog", async ({
+  browser,
+}) => {
+  const cases = [
+    {
+      path: "/ru/onboarding",
+      heading: "Настройка поиска",
+      label: "Загрузить файлы резюме",
+      dir: "ltr",
+    },
+    {
+      path: "/he/onboarding",
+      heading: "הגדרת החיפוש",
+      label: "העלה קבצי קורות חיים",
+      dir: "rtl",
+    },
+  ] as const;
+
+  for (const item of cases) {
+    const context = await browser.newContext({ viewport: { width: 375, height: 812 } });
+    const page = await context.newPage();
+    await openOnboarding(page, item.path);
+
+    await expect(
+      page.getByRole("heading", { level: 1, name: item.heading }),
+    ).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("dir", item.dir);
+    await expect(page.getByText(/Choose files|No file chosen/)).toHaveCount(0);
+
+    const input = page.getByLabel(item.label);
+    await expect(input).toHaveCount(1);
+    await expect(input).toHaveAttribute("type", "file");
+
+    const picker = page.getByTestId("file-picker");
+    await expect(picker).toBeVisible();
+    await expect(picker).toContainText(item.label);
+
+    const nativeStyle = await input.evaluate((element) => {
+      const style = getComputedStyle(element);
+      const box = element.getBoundingClientRect();
+      return {
+        opacity: style.opacity,
+        position: style.position,
+        width: box.width,
+        height: box.height,
+      };
+    });
+    expect(Number(nativeStyle.opacity)).toBeLessThanOrEqual(0.01);
+    expect(nativeStyle.position).toBe("absolute");
+    expect(nativeStyle.width).toBeLessThanOrEqual(2);
+    expect(nativeStyle.height).toBeLessThanOrEqual(2);
+
+    await input.focus();
+    await expect(input).toBeFocused();
+    const outline = await picker.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { style: style.outlineStyle, width: style.outlineWidth };
+    });
+    expect(outline.style).not.toBe("none");
+    expect(outline.width).not.toBe("0px");
+
+    const chooserPromise = page.waitForEvent("filechooser");
+    await picker.click();
+    const chooser = await chooserPromise;
+    expect(chooser.isMultiple()).toBe(true);
+
+    await context.close();
+  }
+});
+
 test("test_cv_failure_recovery_and_persisted_editable_draft: per-file error, paste/manual recovery, autosave and reload", async ({
   page,
 }) => {

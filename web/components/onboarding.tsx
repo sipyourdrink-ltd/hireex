@@ -1632,15 +1632,20 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                 <h2 id="cv-heading">{t(locale, "onboarding.cvHeading")}</h2>
                 <p className="shell-lede">{t(locale, "onboarding.cvLede")}</p>
                 <label className="onboarding-field">
-                  <span>{t(locale, "onboarding.filesLabel")}</span>
-                  <input
-                    type="file"
-                    className="control onboarding-file-input"
-                    multiple
-                    accept={SUPPORTED_EXTENSIONS.join(",")}
-                    onChange={handleFileSelection}
-                    aria-describedby="cv-files-hint"
-                  />
+                  <span className="onboarding-file-picker" data-testid="file-picker">
+                    <input
+                      type="file"
+                      className="onboarding-file-input"
+                      multiple
+                      accept={SUPPORTED_EXTENSIONS.join(",")}
+                      onChange={handleFileSelection}
+                      aria-label={t(locale, "onboarding.filesLabel")}
+                      aria-describedby="cv-files-hint"
+                    />
+                    <span className="onboarding-file-picker-face" aria-hidden="true">
+                      {t(locale, "onboarding.filesLabel")}
+                    </span>
+                  </span>
                 </label>
                 <p className="onboarding-hint" id="cv-files-hint">
                   {t(locale, "onboarding.filesHint")}
