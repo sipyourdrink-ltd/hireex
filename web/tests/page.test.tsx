@@ -388,7 +388,7 @@ describe("localized home", () => {
     expect(
       screen.getByRole("navigation", { name: "Основная навигация" }),
     ).toBeInTheDocument();
-    expect(screen.getAllByText("Недоступно в этой сборке").length).toBeGreaterThan(0);
+    expect(screen.queryAllByText("Недоступно в этой сборке")).toHaveLength(0);
     expect(document.documentElement.dir).toBe("ltr");
     await waitFor(() =>
       expect(screen.getByRole("heading", { level: 2, name: "Сводка решений" })).toBeInTheDocument(),
