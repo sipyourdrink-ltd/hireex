@@ -1,21 +1,6 @@
 export type JobSort = "recent" | "posted" | "adjusted" | "raw";
-export type JobAction =
-  | "open"
-  | "saved"
-  | "applied"
-  | "interview"
-  | "offer"
-  | "rejected"
-  | "skipped";
-export type WorkType = "onsite" | "hybrid" | "remote";
 
-export const JOB_SORTS: readonly JobSort[] = [
-  "recent",
-  "posted",
-  "adjusted",
-  "raw",
-];
-export const JOB_ACTIONS: readonly JobAction[] = [
+export const JOB_ACTIONS = [
   "open",
   "saved",
   "applied",
@@ -23,12 +8,33 @@ export const JOB_ACTIONS: readonly JobAction[] = [
   "offer",
   "rejected",
   "skipped",
+] as const;
+export type JobAction = (typeof JOB_ACTIONS)[number];
+
+export const WORK_TYPES = ["onsite", "hybrid", "remote"] as const;
+export type WorkType = (typeof WORK_TYPES)[number];
+
+export const JOB_SORTS: readonly JobSort[] = [
+  "recent",
+  "posted",
+  "adjusted",
+  "raw",
 ];
-export const WORK_TYPES: readonly WorkType[] = ["onsite", "hybrid", "remote"];
 
 export const DEFAULT_JOB_SORT: JobSort = "recent";
 export const DEFAULT_PAGE = 1;
 export const DEFAULT_PAGE_SIZE = 20;
+
+const JOB_ACTION_SET: ReadonlySet<string> = new Set(JOB_ACTIONS);
+const WORK_TYPE_SET: ReadonlySet<string> = new Set(WORK_TYPES);
+
+export function isJobAction(value: unknown): value is JobAction {
+  return typeof value === "string" && JOB_ACTION_SET.has(value);
+}
+
+export function isWorkType(value: unknown): value is WorkType {
+  return typeof value === "string" && WORK_TYPE_SET.has(value);
+}
 
 /**
  * One job-list query, mirroring the backend `JobFilter`.
@@ -72,14 +78,6 @@ function isSort(value: string): value is JobSort {
   return (JOB_SORTS as readonly string[]).includes(value);
 }
 
-function isAction(value: string): value is JobAction {
-  return (JOB_ACTIONS as readonly string[]).includes(value);
-}
-
-function isWorkType(value: string): value is WorkType {
-  return (WORK_TYPES as readonly string[]).includes(value);
-}
-
 function numberParam(value: string | null): number | null | undefined {
   if (value === null || value.trim() === "") {
     return undefined;
@@ -99,6 +97,10 @@ function positiveInt(value: string | null, fallback: number): number | undefined
   return parsed;
 }
 
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1;
+}
+
 /** Parse query parameters into filter state. Missing values stay omitted. */
 export function jobFilterFromSearchParams(params: URLSearchParams): JobFilter {
   const filter: JobFilter = {};
@@ -116,7 +118,7 @@ export function jobFilterFromSearchParams(params: URLSearchParams): JobFilter {
   }
 
   const action = params.get("action");
-  if (action !== null && isAction(action)) {
+  if (action !== null && isJobAction(action)) {
     filter.action = action;
   }
 
@@ -189,11 +191,14 @@ export function jobFilterToSearchParams(filter: JobFilter): URLSearchParams {
   if (filter.sort && filter.sort !== DEFAULT_JOB_SORT) {
     params.set("sort", filter.sort);
   }
-  if (typeof filter.page === "number" && filter.page !== DEFAULT_PAGE) {
+  if (
+    isPositiveInteger(filter.page) &&
+    filter.page !== DEFAULT_PAGE
+  ) {
     params.set("page", String(filter.page));
   }
   if (
-    typeof filter.page_size === "number" &&
+    isPositiveInteger(filter.page_size) &&
     filter.page_size !== DEFAULT_PAGE_SIZE
   ) {
     params.set("page_size", String(filter.page_size));

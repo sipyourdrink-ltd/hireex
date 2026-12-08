@@ -3,6 +3,8 @@ import {
   type JobAction,
   type JobFilter,
   type WorkType,
+  isJobAction,
+  isWorkType,
   jobFilterToSearchParams,
 } from "@/lib/job-filters";
 
@@ -64,6 +66,9 @@ export type JobSelection =
 export type JobActionState = {
   action: JobAction;
   archived: boolean;
+  note?: string | null;
+  reason?: string | null;
+  updated_at?: string | null;
   [key: string]: unknown;
 };
 
@@ -102,27 +107,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isAction(value: unknown): value is JobAction {
-  return (
-    value === "open" ||
-    value === "saved" ||
-    value === "applied" ||
-    value === "interview" ||
-    value === "offer" ||
-    value === "rejected" ||
-    value === "skipped"
-  );
-}
-
-function isWorkType(value: unknown): value is WorkType | null {
-  return (
-    value === null ||
-    value === "onsite" ||
-    value === "hybrid" ||
-    value === "remote"
-  );
-}
-
 function isDuplicate(value: unknown): value is DuplicateInfo | null {
   return (
     value === null ||
@@ -149,7 +133,7 @@ function isPosting(value: unknown): value is JobPostingDTO {
     typeof value.title === "string" &&
     typeof value.company === "string" &&
     (value.location === null || typeof value.location === "string") &&
-    isWorkType(value.work_type) &&
+    (value.work_type === null || isWorkType(value.work_type)) &&
     isSalary(value.salary_min) &&
     isSalary(value.salary_max) &&
     (value.salary_currency === null ||
@@ -162,11 +146,19 @@ function isPosting(value: unknown): value is JobPostingDTO {
     typeof value.collected_at === "string" &&
     typeof value.first_seen_at === "string" &&
     typeof value.last_seen_at === "string" &&
-    isAction(value.action) &&
+    isJobAction(value.action) &&
     typeof value.archived === "boolean" &&
     (value.score === null || typeof value.score === "number") &&
     isDuplicate(value.duplicate)
   );
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1;
 }
 
 function parsePage(body: unknown): JobPageDTO {
@@ -175,9 +167,9 @@ function parsePage(body: unknown): JobPageDTO {
   }
   if (
     !body.items.every(isPosting) ||
-    typeof body.total !== "number" ||
-    typeof body.page !== "number" ||
-    typeof body.page_size !== "number" ||
+    !isNonNegativeInteger(body.total) ||
+    !isPositiveInteger(body.page) ||
+    !isPositiveInteger(body.page_size) ||
     typeof body.has_next !== "boolean"
   ) {
     throw new JobsRequestError(502, "invalid_payload", body);
@@ -252,8 +244,19 @@ export async function listJobs(
   return parsePage(body);
 }
 
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === "string";
+}
+
 function isActionState(value: unknown): value is JobActionState {
-  return isRecord(value) && isAction(value.action) && typeof value.archived === "boolean";
+  return (
+    isRecord(value) &&
+    isJobAction(value.action) &&
+    typeof value.archived === "boolean" &&
+    isOptionalString(value.note) &&
+    isOptionalString(value.reason) &&
+    isOptionalString(value.updated_at)
+  );
 }
 
 function parseActionResult(body: unknown): JobActionResult {

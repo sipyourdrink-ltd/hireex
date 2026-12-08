@@ -9,6 +9,10 @@ import {
 } from "@/lib/jobs-api";
 import {
   DEFAULT_JOB_SORT,
+  JOB_ACTIONS,
+  WORK_TYPES,
+  isJobAction,
+  isWorkType,
   jobFilterFromSearchParams,
   jobFilterFromUrl,
   jobFilterToSearchParams,
@@ -168,6 +172,57 @@ describe("job filter URL state", () => {
     });
     expect(query.toString()).toBe("");
   });
+
+  it("test_outbound_paging_requires_positive_integers", () => {
+    expect(
+      jobFilterToSearchParams({ page: 0, page_size: 0 }).toString(),
+    ).toBe("");
+    expect(
+      jobFilterToSearchParams({ page: 1.5, page_size: 2.5 }).toString(),
+    ).toBe("");
+    expect(
+      jobFilterToSearchParams({ page: Number.NaN, page_size: -3 }).toString(),
+    ).toBe("");
+    expect(
+      jobFilterToSearchParams({ page: 2, page_size: 25 }).toString(),
+    ).toBe("page=2&page_size=25");
+  });
+
+  it("test_vocabulary_guards_and_client_accept_every_exported_value", async () => {
+    for (const action of JOB_ACTIONS) {
+      expect(isJobAction(action)).toBe(true);
+    }
+    for (const workType of WORK_TYPES) {
+      expect(isWorkType(workType)).toBe(true);
+    }
+    expect(isJobAction("bogus")).toBe(false);
+    expect(isJobAction(1)).toBe(false);
+    expect(isWorkType("bogus")).toBe(false);
+    expect(isWorkType(null)).toBe(false);
+
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        previous: [],
+        current: [],
+        undo_token: null,
+        affected: 0,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    for (const action of JOB_ACTIONS) {
+      await applyJobs({ kind: "ids", ids: [JOB.id] }, action);
+      const call = fetchMock.mock.calls.at(-1) as unknown as [
+        string,
+        RequestInit,
+      ];
+      expect(JSON.parse(String(call[1].body)).action).toBe(action);
+    }
+
+    for (const workType of WORK_TYPES) {
+      const params = jobFilterToSearchParams({ work_type: workType });
+      expect(jobFilterFromSearchParams(params).work_type).toBe(workType);
+    }
+  });
 });
 
 describe("typed jobs client", () => {
@@ -212,6 +267,19 @@ describe("typed jobs client", () => {
     const malformed = await listJobs({}).catch((error: unknown) => error);
     expect(malformed).toBeInstanceOf(JobsRequestError);
     expect((malformed as JobsRequestError).code).toBe("invalid_payload");
+
+    for (const invalidPage of [
+      { ...PAGE, total: -1 },
+      { ...PAGE, total: 1.5 },
+      { ...PAGE, page: 0 },
+      { ...PAGE, page_size: 0 },
+      { ...PAGE, page_size: 2.5 },
+    ]) {
+      vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(invalidPage)));
+      const rejectedPage = await listJobs({}).catch((error: unknown) => error);
+      expect(rejectedPage).toBeInstanceOf(JobsRequestError);
+      expect((rejectedPage as JobsRequestError).code).toBe("invalid_payload");
+    }
 
     vi.stubGlobal(
       "fetch",
@@ -291,6 +359,14 @@ describe("typed jobs client", () => {
         undo_token: null,
         affected: -1,
       },
+      {
+        previous: [
+          { action: "open", archived: false, note: 5 },
+        ],
+        current: [],
+        undo_token: null,
+        affected: 1,
+      },
     ];
 
     for (const body of cases) {
@@ -321,6 +397,43 @@ describe("typed jobs client", () => {
     expect(applied.undo_token).toBeNull();
     expect(applied.previous).toEqual([{ action: "open", archived: false }]);
     expect(applied.current).toEqual([{ action: "applied", archived: false }]);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          previous: [
+            {
+              action: "open",
+              archived: false,
+              note: "follow up",
+              reason: null,
+              updated_at: "2026-12-08T00:00:00Z",
+            },
+          ],
+          current: [
+            {
+              action: "applied",
+              archived: false,
+              note: null,
+              reason: "applied",
+              updated_at: "2026-12-08T00:00:00Z",
+            },
+          ],
+          undo_token: "undo-2",
+          affected: 1,
+        }),
+      ),
+    );
+    const withMetadata = await applyJobs(
+      { kind: "ids", ids: [JOB.id] },
+      "applied",
+    );
+    expect(withMetadata.previous[0]?.note).toBe("follow up");
+    expect(withMetadata.current[0]?.reason).toBe("applied");
+    expect(withMetadata.current[0]?.updated_at).toBe(
+      "2026-12-08T00:00:00Z",
+    );
   });
 
   it("test_body_read_abort_is_rethrown_unchanged", async () => {
