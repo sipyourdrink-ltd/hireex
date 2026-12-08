@@ -1,12 +1,19 @@
 import {
+  Bell,
+  Bot,
   BriefcaseBusiness,
   CalendarDays,
+  Database,
+  Gauge,
+  Inbox,
   ListChecks,
   ChartNoAxesColumn,
   ClipboardList,
   Compass,
   Settings,
   ShieldCheck,
+  UserRound,
+  Wrench,
   type LucideIcon,
 } from "lucide-react";
 
@@ -26,7 +33,14 @@ export type NavigationId =
   | "jobs"
   | "applications"
   | "discovery"
+  | "agent"
   | "insights"
+  | "ingest"
+  | "score"
+  | "notifications"
+  | "data"
+  | "account"
+  | "operator"
   | "settings"
   | "admin";
 
@@ -91,20 +105,81 @@ export const NAVIGATION: readonly NavigationItem[] = [
     href: "/discovery",
     labelKey: "nav.discovery",
     icon: Compass,
-    available: false,
-    reasonKey: UNAVAILABLE,
+    available: true,
     adminOnly: false,
     shortcut: "g d",
   },
   {
+    id: "agent",
+    href: "/agent",
+    labelKey: "nav.agent",
+    icon: Bot,
+    available: true,
+    adminOnly: false,
+    shortcut: "g e",
+  },
+  {
     id: "insights",
-    href: "/insights",
+    href: "/stats",
     labelKey: "nav.insights",
     icon: ChartNoAxesColumn,
-    available: false,
-    reasonKey: UNAVAILABLE,
+    available: true,
     adminOnly: false,
     shortcut: "g i",
+  },
+  {
+    id: "ingest",
+    href: "/ingest",
+    labelKey: "nav.ingest",
+    icon: Inbox,
+    available: true,
+    adminOnly: false,
+    shortcut: "g n",
+  },
+  {
+    id: "score",
+    href: "/score",
+    labelKey: "nav.score",
+    icon: Gauge,
+    available: true,
+    adminOnly: false,
+    shortcut: "g c",
+  },
+  {
+    id: "notifications",
+    href: "/notifications",
+    labelKey: "nav.notifications",
+    icon: Bell,
+    available: true,
+    adminOnly: false,
+    shortcut: "g b",
+  },
+  {
+    id: "data",
+    href: "/data",
+    labelKey: "nav.data",
+    icon: Database,
+    available: true,
+    adminOnly: false,
+    shortcut: "g p",
+  },
+  {
+    id: "account",
+    href: "/account",
+    labelKey: "nav.account",
+    icon: UserRound,
+    available: true,
+    adminOnly: false,
+    shortcut: "g u",
+  },
+  {
+    id: "operator",
+    href: "/operator",
+    labelKey: "nav.operator",
+    icon: Wrench,
+    available: true,
+    adminOnly: true,
+    shortcut: "g r",
   },
   {
     id: "settings",

@@ -48,6 +48,19 @@ function createLocaleRuntime(): LocaleCore {
     "/skipped",
     "/rejected",
     "/archived",
+    "/discovery",
+    "/agent",
+    "/stats",
+    "/ingest",
+    "/score",
+    "/notifications",
+    "/data",
+    "/account",
+    "/operator",
+    "/pricing",
+    "/billing",
+    "/legal/privacy",
+    "/legal/terms",
   ];
 
   function isLocale(value: unknown): value is Locale {

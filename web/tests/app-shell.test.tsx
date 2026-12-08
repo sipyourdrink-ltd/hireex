@@ -144,7 +144,14 @@ describe("application shell", () => {
       "Jobs",
       "Applications",
       "Discovery",
+      "Agent data",
       "Insights",
+      "Ingest",
+      "Scoring",
+      "Notifications",
+      "Data & privacy",
+      "Account",
+      "Operator",
       "Settings",
       "Administration",
     ]);
@@ -158,7 +165,7 @@ describe("application shell", () => {
       "aria-current",
       "page",
     );
-    expect(within(primary).getAllByRole("link")).toHaveLength(5);
+    expect(within(primary).getAllByRole("link")).toHaveLength(14);
     expect(within(primary).getByRole("link", { name: /Triage/ })).toHaveAttribute(
       "href",
       "/triage",
@@ -175,7 +182,7 @@ describe("application shell", () => {
       "href",
       "/applications",
     );
-    expect(within(primary).getAllByText("Not available in this build")).toHaveLength(3);
+    expect(within(primary).getAllByText("Not available in this build")).toHaveLength(1);
     expect(within(primary).getByText("Administration")).toBeInTheDocument();
     expect(screen.getByTestId("account-role")).toHaveTextContent(
       "Owner · Administrator",
@@ -206,6 +213,15 @@ describe("application shell", () => {
       { chord: "g t", href: "/triage", labelKey: "nav.triage" },
       { chord: "g j", href: "/jobs", labelKey: "nav.jobs" },
       { chord: "g a", href: "/applications", labelKey: "nav.applications" },
+      { chord: "g d", href: "/discovery", labelKey: "nav.discovery" },
+      { chord: "g e", href: "/agent", labelKey: "nav.agent" },
+      { chord: "g i", href: "/stats", labelKey: "nav.insights" },
+      { chord: "g n", href: "/ingest", labelKey: "nav.ingest" },
+      { chord: "g c", href: "/score", labelKey: "nav.score" },
+      { chord: "g b", href: "/notifications", labelKey: "nav.notifications" },
+      { chord: "g p", href: "/data", labelKey: "nav.data" },
+      { chord: "g u", href: "/account", labelKey: "nav.account" },
+      { chord: "g r", href: "/operator", labelKey: "nav.operator" },
       { chord: "g s", href: "/settings", labelKey: "nav.settings" },
     ]);
     expect(screen.getByRole("list", { name: "Keyboard shortcuts" })).toHaveTextContent(
@@ -234,8 +250,8 @@ describe("application shell", () => {
     second.unmount();
     renderShell({ navigate, user: member });
     expect(within(primaryOwnerless()).queryByText("Administration")).not.toBeInTheDocument();
-    expect(within(primaryOwnerless()).getAllByText("Not available in this build")).toHaveLength(
-      2,
+    expect(within(primaryOwnerless()).queryAllByText("Not available in this build")).toHaveLength(
+      0,
     );
     expect(screen.getByTestId("account-role")).toHaveTextContent("Member");
     expect(screen.getByTestId("account-role")).not.toHaveTextContent("Administrator");
@@ -251,7 +267,14 @@ describe("application shell", () => {
       "jobs",
       "applications",
       "discovery",
+      "agent",
       "insights",
+      "ingest",
+      "score",
+      "notifications",
+      "data",
+      "account",
+      "operator",
       "settings",
       "admin",
     ]);
@@ -261,7 +284,13 @@ describe("application shell", () => {
       "jobs",
       "applications",
       "discovery",
+      "agent",
       "insights",
+      "ingest",
+      "score",
+      "notifications",
+      "data",
+      "account",
       "settings",
     ]);
     expect(navigationFor(owner).at(-1)?.labelKey).toBe("nav.admin");
@@ -270,6 +299,15 @@ describe("application shell", () => {
       "/triage",
       "/jobs",
       "/applications",
+      "/discovery",
+      "/agent",
+      "/stats",
+      "/ingest",
+      "/score",
+      "/notifications",
+      "/data",
+      "/account",
+      "/operator",
       "/settings",
     ]);
     for (const item of navigationFor(owner).filter((entry) => !entry.available)) {
@@ -279,13 +317,13 @@ describe("application shell", () => {
     renderShell();
     const primary = screen.getByRole("navigation", { name: "Primary" });
     const links = within(primary).getAllByRole("link");
-    expect(links).toHaveLength(5);
+    expect(links).toHaveLength(14);
     expect(links[0]).toHaveAttribute("href", "/");
     expect(links[0]).toHaveAttribute("aria-current", "page");
     expect(links[1]).toHaveAttribute("href", "/triage");
     expect(links[2]).toHaveAttribute("href", "/jobs");
     expect(links[3]).toHaveAttribute("href", "/applications");
-    expect(links[4]).toHaveAttribute("href", "/settings");
+    expect(links[13]).toHaveAttribute("href", "/settings");
     for (const disabled of primary.querySelectorAll('[aria-disabled="true"]')) {
       expect(disabled.tagName).not.toBe("A");
       expect(disabled.textContent).toContain("Not available in this build");
@@ -545,7 +583,7 @@ describe("application shell", () => {
       "href",
       "/ru",
     );
-    expect(within(primary).getAllByText("Недоступно в этой сборке")).toHaveLength(3);
+    expect(within(primary).getAllByText("Недоступно в этой сборке")).toHaveLength(1);
     expect(screen.getByRole("link", { name: "Перейти к содержимому" })).toHaveAttribute(
       "href",
       "#main-content",
@@ -556,7 +594,10 @@ describe("application shell", () => {
       "Тёмная тема",
     );
     expect(screen.getByLabelText("Язык")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Уведомления недоступны" })).toHaveAttribute(
+    const notificationLink = screen
+      .getAllByRole("link", { name: "Уведомления" })
+      .find((link) => link.getAttribute("href")?.endsWith("/notifications"));
+    expect(notificationLink).toHaveAttribute(
       "title",
       expect.stringContaining("следующей задаче"),
     );
@@ -581,7 +622,7 @@ describe("application shell", () => {
       "href",
       "/he",
     );
-    expect(within(hebrewNav).getAllByText("לא זמין בבנייה הזו")).toHaveLength(3);
+    expect(within(hebrewNav).getAllByText("לא זמין בבנייה הזו")).toHaveLength(1);
     expect(within(hebrewNav).getByText("מועמדויות")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "דלג לתוכן" })).toBeInTheDocument();
     expect(screen.getByTestId("account-role")).toHaveTextContent("בעלים · מנהל");
@@ -589,15 +630,12 @@ describe("application shell", () => {
     expect(screen.getByRole("status")).toHaveTextContent("בבדיקה");
   });
 
-  it("test_notifications_are_an_explicit_unconfigured_affordance", () => {
+  it("test_notifications_link_to_the_inbox", () => {
     renderShell();
-    const notifications = screen.getByRole("button", { name: "Notifications unavailable" });
-    expect(notifications).toBeDisabled();
-    expect(notifications).toHaveAttribute("title", expect.stringContaining("later task"));
-    expect(notifications).not.toHaveTextContent(/\d/);
-    const describedBy = notifications.getAttribute("aria-describedby");
-    expect(describedBy).toBeTruthy();
-    expect(document.getElementById(describedBy!)).toHaveTextContent(/not configured/i);
+    const notifications = screen
+      .getAllByRole("link", { name: "Notifications" })
+      .find((link) => link.getAttribute("href")?.endsWith("/notifications"));
+    expect(notifications).toBeTruthy();
     expect(document.querySelector("[data-notification-count]")).toBeNull();
   });
 

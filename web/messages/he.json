@@ -38,7 +38,7 @@
   "health.notReadyDetail": "ה-API נגיש אך מדווח שאינו מוכן",
   "health.offline": "אין חיבור",
   "health.offlineDetail": "ה-API לא השיב",
-  "shell.notifications": "התראות אינן זמינות",
+  "shell.notifications": "התראות",
   "shell.notificationsDetail": "התראות בדוא״ל עדיין לא מוגדרות ויגיעו במשימה מאוחרת.",
   "shell.notificationsTitle": "התראות עדיין לא מוגדרות; התראות בדוא״ל יגיעו במשימה מאוחרת.",
   "account.owner": "בעלים · מנהל",
@@ -538,5 +538,12 @@
   "settings.fetchAccepted": "נאספו",
   "settings.fetchDuplicates": "כפילויות",
   "settings.fetchFailures": "כשלים",
-  "settings.fetchFailed": "האיסוף נכשל"
+  "settings.fetchFailed": "האיסוף נכשל",
+  "nav.agent": "נתוני סוכן",
+  "nav.ingest": "איסוף",
+  "nav.score": "ניקוד",
+  "nav.notifications": "התראות",
+  "nav.data": "נתונים ופרטיות",
+  "nav.account": "חשבון",
+  "nav.operator": "מפעיל"
 }

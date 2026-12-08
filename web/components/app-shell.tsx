@@ -740,16 +740,14 @@ export function AppShell({
             <span id="notifications-unavailable" className="sr-only">
               {t(locale, "shell.notificationsDetail")}
             </span>
-            <button
-              type="button"
+            <Link
+              href={localePath(locale, "/notifications")}
               className="control shell-icon-button"
               aria-label={t(locale, "shell.notifications")}
-              aria-describedby="notifications-unavailable"
               title={t(locale, "shell.notificationsTitle")}
-              disabled
             >
               <Bell className="size-4" aria-hidden />
-            </button>
+            </Link>
             <div
               className="shell-account"
               data-testid="account-role"

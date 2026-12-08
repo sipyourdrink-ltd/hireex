@@ -38,7 +38,7 @@
   "health.notReadyDetail": "API доступен, но сообщает, что не готов",
   "health.offline": "Нет связи",
   "health.offlineDetail": "API не ответил",
-  "shell.notifications": "Уведомления недоступны",
+  "shell.notifications": "Уведомления",
   "shell.notificationsDetail": "Уведомления по электронной почте пока не настроены и появятся в следующей задаче.",
   "shell.notificationsTitle": "Уведомления пока не настроены; письма появятся в следующей задаче.",
   "account.owner": "Владелец · Администратор",
@@ -544,5 +544,12 @@
   "settings.fetchAccepted": "Собрано",
   "settings.fetchDuplicates": "Дубликаты",
   "settings.fetchFailures": "Ошибки",
-  "settings.fetchFailed": "Сбор не удался"
+  "settings.fetchFailed": "Сбор не удался",
+  "nav.agent": "Данные агента",
+  "nav.ingest": "Сбор",
+  "nav.score": "Оценка",
+  "nav.notifications": "Уведомления",
+  "nav.data": "Данные и приватность",
+  "nav.account": "Аккаунт",
+  "nav.operator": "Оператор"
 }

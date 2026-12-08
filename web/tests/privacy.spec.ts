@@ -303,10 +303,9 @@ describe("data and privacy", () => {
     for (const link of screen.getAllByRole("link", { name: "Settings" })) {
       expect(link).toHaveAttribute("href", "/settings");
     }
-    expect(screen.getByRole("link", { name: "Account" })).toHaveAttribute(
-      "href",
-      "/account",
-    );
+    for (const link of screen.getAllByRole("link", { name: "Account" })) {
+      expect(link).toHaveAttribute("href", "/account");
+    }
   });
 
   it("test_privacy_page_renders_hebrew_copy_for_rtl", async () => {
@@ -343,10 +342,9 @@ describe("account page", () => {
     for (const link of screen.getAllByRole("link", { name: "Open settings" })) {
       expect(link).toHaveAttribute("href", "/settings");
     }
-    expect(screen.getByRole("link", { name: "Data & privacy" })).toHaveAttribute(
-      "href",
-      "/data",
-    );
+    for (const link of screen.getAllByRole("link", { name: "Data & privacy" })) {
+      expect(link).toHaveAttribute("href", "/data");
+    }
   });
 
   it("test_account_failure_is_explicit_and_retries", async () => {

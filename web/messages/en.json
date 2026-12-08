@@ -38,7 +38,7 @@
   "health.notReadyDetail": "The API is reachable but reports it is not ready",
   "health.offline": "Offline",
   "health.offlineDetail": "The API did not answer",
-  "shell.notifications": "Notifications unavailable",
+  "shell.notifications": "Notifications",
   "shell.notificationsDetail": "Email notifications are not configured yet and arrive in a later task.",
   "shell.notificationsTitle": "Notifications are not configured yet; email notifications arrive in a later task.",
   "account.owner": "Owner · Administrator",
@@ -532,5 +532,12 @@
   "settings.fetchAccepted": "Collected",
   "settings.fetchDuplicates": "Duplicates",
   "settings.fetchFailures": "Failures",
-  "settings.fetchFailed": "Collection failed"
+  "settings.fetchFailed": "Collection failed",
+  "nav.agent": "Agent data",
+  "nav.ingest": "Ingest",
+  "nav.score": "Scoring",
+  "nav.notifications": "Notifications",
+  "nav.data": "Data & privacy",
+  "nav.account": "Account",
+  "nav.operator": "Operator"
 }
