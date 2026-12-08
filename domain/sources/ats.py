@@ -108,7 +108,10 @@ class GreenhouseAdapter:
             keywords=(),
             description=content,
             attribution=f"Greenhouse board {slug}",
-            posted_at=parse_source_datetime(raw.get("updated_at")),
+            posted_at=(
+                parse_source_datetime(raw.get("first_published"))
+                or parse_source_datetime(raw.get("updated_at"))
+            ),
             collected_at=collected_at,
         )
 

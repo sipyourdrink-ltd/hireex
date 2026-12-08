@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from domain.jobs import SalaryPeriod, WorkType
+from domain.jobs import MAX_SALARY, SalaryPeriod, WorkType
 
 Clock = Callable[[], datetime]
 Sleep = Callable[[float], Awaitable[None]]
@@ -34,6 +34,7 @@ USER_AGENT_PREFIX = "Hireex/0.1"
 DEFAULT_PAGE_SIZE = 100
 DEFAULT_MAX_PAGES = 20
 DEFAULT_MIN_INTERVAL = 1.0
+DEFAULT_REQUEST_TIMEOUT = 45.0
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 MAX_ROBOTS_BYTES = 256_000
 MAX_CONTACT_LENGTH = 320
@@ -152,11 +153,11 @@ def amount_value(value: object) -> Decimal | None:
         return None
     try:
         amount = Decimal(str(value))
+        if not amount.is_finite() or amount <= 0 or amount > MAX_SALARY:
+            return None
+        return amount.quantize(Decimal("0.01"))
     except (InvalidOperation, ValueError):
         return None
-    if not amount.is_finite() or amount <= 0:
-        return None
-    return amount.quantize(Decimal("0.01"))
 
 
 def money_fields(
@@ -221,9 +222,11 @@ class SourceFailureInfo:
 class RawPosting:
     """One untranslated posting as a public source published it.
 
-    Optional fields stay ``None`` when the source did not state them; nothing is
-    inferred from prose, location text or a logo. Normalization belongs to the
-    ingest task.
+    For Task 15 normalization: ``work_type`` may be ``None`` when the source does
+    not state a mode, ``source_job_id`` may be ``None`` (Ashby can omit it), and
+    ``description`` may contain HTML. Optional fields stay ``None`` when the
+    source did not state them; nothing is inferred from prose, location text or a
+    logo.
     """
 
     source: str
@@ -331,15 +334,20 @@ def parse_robots(text: str) -> RobotsRules:
     rules: list[tuple[bool, str]] = []
 
     def flush() -> None:
-        if agents and rules:
+        if agents:
             groups.append((tuple(agents), tuple(rules)))
         agents.clear()
         rules.clear()
 
     for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            flush()
+            continue
+        if stripped.startswith("#"):
+            continue
         line = raw_line.split("#", 1)[0].strip()
         if not line:
-            flush()
             continue
         name, separator, value = line.partition(":")
         if not separator:
@@ -409,6 +417,7 @@ class HttpFetcher:
     budget: RequestBudget
     limiter: PoliteLimiter
     max_response_bytes: int = MAX_RESPONSE_BYTES
+    request_timeout: float = DEFAULT_REQUEST_TIMEOUT
 
     async def get(self, url: str, source: str, *, robots: bool = False) -> HttpBody:
         self.budget.consume(source)
@@ -417,17 +426,20 @@ class HttpFetcher:
         limit = MAX_ROBOTS_BYTES if robots else self.max_response_bytes
         try:
             headers = {"User-Agent": self.user_agent}
-            async with self.client.stream("GET", url, headers=headers) as response:
-                if response.status_code != 200:
-                    return HttpBody(response.status_code, b"")
-                chunks: list[bytes] = []
-                total = 0
-                async for chunk in response.aiter_bytes():
-                    total += len(chunk)
-                    if total > limit:
-                        raise SourceFailure(source, "response exceeded size limit")
-                    chunks.append(chunk)
-                return HttpBody(response.status_code, b"".join(chunks))
+            async with asyncio.timeout(self.request_timeout):
+                async with self.client.stream("GET", url, headers=headers) as response:
+                    if response.status_code != 200:
+                        return HttpBody(response.status_code, b"")
+                    chunks: list[bytes] = []
+                    total = 0
+                    async for chunk in response.aiter_bytes():
+                        total += len(chunk)
+                        if total > limit:
+                            raise SourceFailure(source, "response exceeded size limit")
+                        chunks.append(chunk)
+                    return HttpBody(response.status_code, b"".join(chunks))
+        except TimeoutError:
+            raise SourceFailure(source, "request timed out") from None
         except httpx.HTTPError:
             raise SourceFailure(source, "request failed") from None
 
@@ -575,6 +587,7 @@ def build_registry(
     sleep: Sleep = asyncio.sleep,
     min_interval: float = DEFAULT_MIN_INTERVAL,
     max_response_bytes: int = MAX_RESPONSE_BYTES,
+    request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
     page_size: int = DEFAULT_PAGE_SIZE,
     max_pages: int = DEFAULT_MAX_PAGES,
 ) -> SourceRegistry:
@@ -585,6 +598,10 @@ def build_registry(
         raise ValueError("max_response_bytes must be an integer")
     if max_response_bytes < 1:
         raise ValueError("max_response_bytes must be positive")
+    if not isinstance(request_timeout, (int, float)) or isinstance(request_timeout, bool):
+        raise ValueError("request_timeout must be a number")
+    if not math.isfinite(request_timeout) or request_timeout <= 0:
+        raise ValueError("request_timeout must be a positive finite number")
     if not isinstance(page_size, int) or isinstance(page_size, bool) or page_size < 1:
         raise ValueError("page_size must be a positive integer")
     if not isinstance(max_pages, int) or isinstance(max_pages, bool) or max_pages < 1:
@@ -608,6 +625,7 @@ def build_registry(
         budget=run_budget,
         limiter=PoliteLimiter(monotonic=monotonic, sleep=sleep, min_interval=float(min_interval)),
         max_response_bytes=max_response_bytes,
+        request_timeout=request_timeout,
     )
     runtime = SourceRuntime(
         fetcher=fetcher,

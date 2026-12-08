@@ -6,6 +6,7 @@ socket is opened, no board is enumerated, and no real job data is present.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import socket
 from collections.abc import Callable
@@ -29,7 +30,14 @@ from domain.sources import (
     parse_robots,
     user_agent_for,
 )
-from domain.sources.base import MAX_RESPONSE_BYTES
+from domain.sources import base as source_base
+from domain.sources.base import (
+    MAX_RESPONSE_BYTES,
+    NO_SALARY,
+    HttpFetcher,
+    PoliteLimiter,
+    amount_value,
+)
 
 CONTACT = "ops@hireex.example"
 UA = f"Hireex/0.1 (contact: {CONTACT})"
@@ -307,6 +315,30 @@ def test_robots_rules_honor_disallow_allow_and_specific_agents() -> None:
     assert parse_robots("").allows("/anything") is True
 
 
+def test_robots_comments_do_not_end_rule_groups() -> None:
+    between_agent_and_rule = parse_robots(
+        "User-agent: *\n# explanation between agent and directive\nDisallow: /v1/boards\n"
+    )
+    assert between_agent_and_rule.allows("/v1/boards/Acme/jobs") is False
+    assert between_agent_and_rule.allows("/public/jobs") is True
+
+    between_rules = parse_robots(
+        "User-agent: *\nDisallow: /private\n# explanation between rules\n"
+        "Disallow: /v1/boards\n"
+    )
+    assert between_rules.allows("/private/jobs") is False
+    assert between_rules.allows("/v1/boards/Acme/jobs") is False
+    assert between_rules.allows("/public/jobs") is True
+
+
+def test_empty_specific_agent_group_means_allow_all() -> None:
+    rules = parse_robots(
+        "User-agent: *\nDisallow: /\n\nUser-agent: Hireex\n"
+    )
+    assert rules.allows("/v1/boards/Acme/jobs", agent="hireex") is True
+    assert rules.allows("/v1/boards/Acme/jobs", agent="other") is False
+
+
 def test_user_agent_requires_an_honest_explicit_contact() -> None:
     assert user_agent_for(CONTACT) == UA
     assert "Hireex" in user_agent_for("https://hireex.example/contact")
@@ -427,6 +459,61 @@ async def test_lever_eu_base_only_when_explicitly_selected() -> None:
     assert report.postings[0].source_job_id == "lev-eu"
     assert all("api.eu.lever.co" in url for url in web.urls)
     assert not any("api.lever.co" in url and "api.eu." not in url for url in web.urls)
+
+
+async def test_greenhouse_prefers_first_published_then_updated_at() -> None:
+    first = greenhouse_row(1001)
+    first["first_published"] = "2026-10-01T00:00:00Z"
+    first["updated_at"] = "2026-11-20T09:00:00Z"
+    second = greenhouse_row(1002)
+    second.pop("first_published", None)
+    web = FakeWeb()
+    web.route(GREENHOUSE_JOBS_URL, {"jobs": [first, second]})
+    registry = make_registry(web, FakeClock())
+
+    report = await registry.collect([FetchRequest(source="greenhouse", slug="Acme-Labs")])
+
+    assert report.failures == ()
+    assert report.postings[0].posted_at == datetime(2026, 10, 1, tzinfo=UTC)
+    assert report.postings[1].posted_at == datetime(2026, 11, 20, 9, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("bad_salary", [1e30, 10**40, "9" * 10_000])
+async def test_unrepresentable_salary_is_contained_and_later_sources_continue(
+    bad_salary: object,
+) -> None:
+    row = greenhouse_row()
+    row["pay_input_ranges"] = [
+        {
+            "min_cents": bad_salary,
+            "max_cents": bad_salary,
+            "currency_type": "USD",
+            "interval": "year",
+        }
+    ]
+    web = FakeWeb()
+    web.route(GREENHOUSE_JOBS_URL, {"jobs": [row]})
+    web.route(lever_url("Contoso-Labs", 0), {"postings": [lever_row("lev-1")]})
+    registry = make_registry(web, FakeClock())
+
+    report = await registry.collect(
+        [
+            FetchRequest(source="greenhouse", slug="Acme-Labs"),
+            FetchRequest(source="lever", slug="Contoso-Labs"),
+        ]
+    )
+
+    assert amount_value(bad_salary) is None
+    assert report.failures == ()
+    assert [posting.source for posting in report.postings] == ["greenhouse", "lever"]
+    greenhouse = report.postings[0]
+    assert (
+        greenhouse.salary_min,
+        greenhouse.salary_max,
+        greenhouse.salary_currency,
+        greenhouse.salary_period,
+    ) == NO_SALARY
+    assert report.postings[1].salary_min == Decimal("100000.00")
 
 
 async def test_ashby_maps_structured_compensation_only() -> None:
@@ -772,6 +859,45 @@ async def test_startup_builds_no_outbound_sockets(monkeypatch: pytest.MonkeyPatc
     assert registry.sources == ("greenhouse", "lever", "ashby", "remoteok")
     assert violations == []
     assert web.requests == []
+
+
+async def test_fetcher_wall_clock_timeout_is_sanitized() -> None:
+    class HangingResponse:
+        status_code = 200
+
+        async def aiter_bytes(self):
+            await asyncio.Event().wait()
+            yield b""
+
+    class HangingStream:
+        async def __aenter__(self) -> HangingResponse:
+            return HangingResponse()
+
+        async def __aexit__(self, *arguments: object) -> bool:
+            return False
+
+    class HangingClient:
+        def stream(self, *arguments: object, **keywords: object) -> HangingStream:
+            return HangingStream()
+
+    clock = FakeClock()
+    fetcher = HttpFetcher(
+        client=HangingClient(),  # type: ignore[arg-type]
+        user_agent=UA,
+        budget=RequestBudget(),
+        limiter=PoliteLimiter(
+            monotonic=clock.monotonic,
+            sleep=clock.sleep,
+            min_interval=1.0,
+        ),
+        request_timeout=0.01,
+    )
+
+    with pytest.raises(SourceFailure, match="timed out") as caught:
+        await fetcher.get("https://boards-api.greenhouse.io/v1/boards/Acme/jobs", "greenhouse")
+
+    assert "SECRET" not in str(caught.value)
+    assert source_base.DEFAULT_REQUEST_TIMEOUT == 45.0
 
 
 async def test_registry_async_context_manager_closes_the_client() -> None:
