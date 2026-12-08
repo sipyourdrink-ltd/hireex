@@ -11,6 +11,7 @@ configured PostgreSQL connection.
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -34,6 +35,7 @@ from app.routes.actions import router as actions_router
 from app.routes.admin import router as admin_router
 from app.routes.agent_data import router as agent_data_router
 from app.routes.auth import router as auth_router
+from app.routes.billing import router as billing_router
 from app.routes.discovery import router as discovery_router
 from app.routes.events import router as events_router
 from app.routes.ingest import router as ingest_router
@@ -52,6 +54,7 @@ from app.routes.scoring import router as scoring_router
 from app.routes.settings import router as settings_router
 from app.routes.setup import router as setup_router
 from app.routes.stats import router as stats_router
+from app.services.billing import BillingConfig
 from app.settings_store import SettingsStore, default_settings_data_dir
 
 logger = logging.getLogger("hireex.boot")
@@ -377,6 +380,7 @@ def create_app(
         if verifier is not None or settings.local_single_user
         else session_verifier
     )
+    app.state.billing = BillingConfig.from_mapping(os.environ)
 
     app.add_middleware(
         StaticExportMiddleware,
@@ -397,6 +401,7 @@ def create_app(
     app.include_router(admin_router)
     app.include_router(agent_data_router)
     app.include_router(auth_router)
+    app.include_router(billing_router)
     app.include_router(discovery_router)
     app.include_router(events_router)
     app.include_router(ingest_router)
