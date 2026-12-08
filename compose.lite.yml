@@ -1,0 +1,34 @@
+# Single-container Hireex Lite.
+#
+#   docker compose -f compose.lite.yml up --build
+#   Open http://localhost:8080
+#
+# One named volume holds PostgreSQL, Redis, secrets and per-user settings, so a
+# restart or an image upgrade on the same volume preserves data. The published
+# port is bound to host loopback only; no credential is declared in this file.
+services:
+  hireex:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: hireex:candidate
+    container_name: hireex
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      HIREEX_PORT: "8080"
+    volumes:
+      - hireex-lite-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/healthz"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 6
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  hireex-lite-data:
+    name: hireex-lite-data
