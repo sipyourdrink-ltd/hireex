@@ -88,7 +88,7 @@ A score explains fit, not the worth of a person. Persisted criteria, evidence, m
 
 ### Jobs, triage, and applications
 
-A single query contract serves Today, History, Applications, and admin Jobs. It supports literal text search, source/work-mode/company/country/date/score filters, action and archive states, stable multi-column-compatible deterministic sorting, and bounded pagination. `max_score` affects both list and stats. Stats clearly describe their universe and agree with list semantics. Default ranking uses adjusted fit with deterministic tie-breaks.
+A single query contract serves Today, History, Applications, and admin Jobs. It supports literal text search, source/work-mode/company/location/date/score filters, action and archive states, stable multi-column-compatible deterministic sorting, and bounded pagination. `max_score` affects both list and stats. Stats clearly describe their universe and agree with list semantics. Until real scoring lands in Task 32, default ranking is `recent` with deterministic tie-breaks; Task 32 changes the default to adjusted fit so unscored rows never degrade into an arbitrary id-only ranking.
 
 Actions are open, saved for later, applied, interview, offer, rejected, and skipped; archive is independent. Every action is per user. Bulk actions work on visible selections and on a real server-side all-matching query token, never on a local promise that affects only the current page. Selection and bulk actions are not paywalled.
 

@@ -30,6 +30,7 @@ from app.db import close_database, configure_database, configured_database, upgr
 from app.middleware import HostAllowlistMiddleware
 from app.profile_store import ProfileStore
 from app.routes.account import router as account_router
+from app.routes.jobs import router as jobs_router
 from app.routes.onboarding import OnboardingDraftStore, UnavailableExtractor
 from app.routes.onboarding import router as onboarding_router
 from app.routes.profile import router as profile_router
@@ -357,6 +358,7 @@ def create_app(
     app.include_router(settings_router)
     app.include_router(profile_router)
     app.include_router(onboarding_router)
+    app.include_router(jobs_router)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, error: RequestValidationError) -> JSONResponse:
