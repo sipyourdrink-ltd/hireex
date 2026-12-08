@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   Bell,
   BellOff,
@@ -51,6 +51,24 @@ type DigestFrequency = (typeof DIGEST_FREQUENCIES)[number];
 type LaneKey = keyof (typeof laneCopy)["en"];
 type LoadStatus = "loading" | "ready" | "error";
 type StreamMode = "live" | "polling";
+
+/**
+ * Reports whether this browser can use server-sent events. The server
+ * snapshot and the hydrating render are both "polling", so the initial
+ * HTML ("Checking periodically") hydrates without a mismatch; after
+ * hydration React re-reads the client snapshot and flips it to "live"
+ * only on SSE-capable browsers. No effect, no synchronous setState:
+ * the upgrade travels through the external-store machinery.
+ */
+function useSseAvailable(): boolean {
+  return useSyncExternalStore(
+    DO_NOTHING_SUBSCRIBE,
+    () => typeof EventSource !== "undefined",
+    () => false,
+  );
+}
+
+const DO_NOTHING_SUBSCRIBE = () => () => undefined;
 
 /**
  * New copy ships in a lane catalog until the coordinator merges it into
@@ -352,11 +370,16 @@ function PreferencesSection({ locale }: { locale: Locale }) {
   const [saveState, setSaveState] = useState<"idle" | "saved" | "error" | "invalidTime">(
     "idle",
   );
+  const [autoState, setAutoState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const baselineRef = useRef<{
+    quiet: { start: string; end: string; timezone: string; enabled: boolean };
+    email: string;
+  } | null>(null);
+  const autoSeqRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
-    setStatus("loading");
     Promise.all([
       fetchJson("/notifications/settings", { signal: controller.signal }),
       fetchJson("/notifications/email-status", { signal: controller.signal }).catch(
@@ -380,6 +403,15 @@ function PreferencesSection({ locale }: { locale: Locale }) {
         setQuietEnd(minuteToTime(quiet.end_minute) || "07:00");
         setTimezone(quiet.timezone || defaultTimezone());
         setEmail(parsed.email_address ?? "");
+        baselineRef.current = {
+          quiet: {
+            start: minuteToTime(quiet.start_minute) || "22:00",
+            end: minuteToTime(quiet.end_minute) || "07:00",
+            timezone: quiet.timezone || defaultTimezone(),
+            enabled: quiet.start_minute !== null && quiet.end_minute !== null,
+          },
+          email: parsed.email_address ?? "",
+        };
         setEmailStatus(statusBody ? parseEmailStatus(statusBody) : null);
         setStatus("ready");
       })
@@ -397,17 +429,92 @@ function PreferencesSection({ locale }: { locale: Locale }) {
 
   const emailConfigured = emailStatus?.configured ?? false;
 
-  const toggleTopic = (topic: Topic, channel: keyof TopicPreference) => {
-    setSaveState("idle");
-    setTopics((previous) => {
-      if (!previous) {
-        return previous;
+  const autosave = async (
+    nextTopics: Record<Topic, TopicPreference>,
+    nextDigest: DigestFrequency,
+    rollbackTopics: Record<Topic, TopicPreference>,
+    rollbackDigest: DigestFrequency,
+  ) => {
+    const sequence = ++autoSeqRef.current;
+    setAutoState("saving");
+    const baseline = baselineRef.current ?? {
+      quiet: { start: quietStart, end: quietEnd, timezone, enabled: quietEnabled },
+      email,
+    };
+    let startMinute: number | null = null;
+    let endMinute: number | null = null;
+    if (baseline.quiet.enabled) {
+      startMinute = timeToMinute(baseline.quiet.start);
+      endMinute = timeToMinute(baseline.quiet.end);
+      if (startMinute === null || endMinute === null) {
+        setTopics(rollbackTopics);
+        setDigest(rollbackDigest);
+        setAutoState("error");
+        return;
       }
-      return {
-        ...previous,
-        [topic]: { ...previous[topic], [channel]: !previous[topic][channel] },
-      };
-    });
+    }
+    try {
+      const body = await fetchJson("/notifications/settings", {
+        method: "PUT",
+        body: JSON.stringify({
+          topics: nextTopics,
+          quiet_hours: {
+            start_minute: startMinute,
+            end_minute: endMinute,
+            timezone: baseline.quiet.timezone.trim() || "UTC",
+          },
+          digest_frequency: nextDigest,
+          email_address: baseline.email.trim() === "" ? null : baseline.email.trim(),
+        }),
+      });
+      const parsed = parsePreferences(body);
+      if (sequence !== autoSeqRef.current) {
+        return;
+      }
+      if (parsed) {
+        setTopics(parsed.topics);
+        setDigest(parsed.digest_frequency);
+        baselineRef.current = {
+          quiet: {
+            start: baseline.quiet.start,
+            end: baseline.quiet.end,
+            timezone: parsed.quiet_hours.timezone || defaultTimezone(),
+            enabled: baseline.quiet.enabled,
+          },
+          email: parsed.email_address ?? baseline.email,
+        };
+      }
+      setAutoState("saved");
+    } catch {
+      if (sequence !== autoSeqRef.current) {
+        return;
+      }
+      setTopics(rollbackTopics);
+      setDigest(rollbackDigest);
+      setAutoState("error");
+    }
+  };
+
+  const toggleTopic = (topic: Topic, channel: keyof TopicPreference) => {
+    if (!topics) {
+      return;
+    }
+    const previous = topics;
+    const next = {
+      ...topics,
+      [topic]: { ...topics[topic], [channel]: !topics[topic][channel] },
+    };
+    setTopics(next);
+    void autosave(next, digest, previous, digest);
+  };
+
+  const changeDigest = (next: DigestFrequency) => {
+    if (!topics) {
+      return;
+    }
+    const previous = digest;
+    setDigest(next);
+    void autosave(topics, next, topics, previous);
   };
 
   const save = async () => {
@@ -451,6 +558,17 @@ function PreferencesSection({ locale }: { locale: Locale }) {
       setSaveState("error");
     } finally {
       setSaving(false);
+      if (topics) {
+        baselineRef.current = {
+          quiet: {
+            start: quietStart,
+            end: quietEnd,
+            timezone,
+            enabled: quietEnabled,
+          },
+          email,
+        };
+      }
     }
   };
 
@@ -532,8 +650,7 @@ function PreferencesSection({ locale }: { locale: Locale }) {
             value={digest}
             onValueChange={(value) => {
               if (DIGEST_FREQUENCIES.includes(value as DigestFrequency)) {
-                setDigest(value as DigestFrequency);
-                setSaveState("idle");
+                changeDigest(value as DigestFrequency);
               }
             }}
           >
@@ -644,19 +761,24 @@ function PreferencesSection({ locale }: { locale: Locale }) {
           </p>
         ) : null}
 
-        {saveState === "invalidTime" ? (
-          <p className="text-sm text-destructive" role="alert" data-testid="notifications-settings-invalid">
-            {tc(locale, "notifications.settings.invalidTime")}
+        {autoState === "saving" ? (
+          <p className="text-sm text-muted-foreground" role="status" data-testid="notifications-settings-saving">
+            {tc(locale, "notifications.settings.saving")}
           </p>
         ) : null}
-        {saveState === "error" ? (
+        {autoState === "error" ? (
           <p className="text-sm text-destructive" role="alert" data-testid="notifications-settings-save-error">
             {tc(locale, "notifications.settings.saveFailed")}
           </p>
         ) : null}
-        {saveState === "saved" ? (
+        {autoState === "saved" ? (
           <p className="text-sm" role="status" data-testid="notifications-settings-saved">
             {tc(locale, "notifications.settings.saved")}
+          </p>
+        ) : null}
+        {saveState === "invalidTime" ? (
+          <p className="text-sm text-destructive" role="alert" data-testid="notifications-settings-invalid">
+            {tc(locale, "notifications.settings.invalidTime")}
           </p>
         ) : null}
       </CardContent>
@@ -689,15 +811,25 @@ export default function NotificationsPage({ locale }: { locale: Locale }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"read-all" | "dismiss-all" | null>(null);
-  const [streamMode, setStreamMode] = useState<StreamMode>("polling");
+  const sseAvailable = useSseAvailable();
+  // Capability is the "live" base once hydrated; a failed stream
+  // downgrades to polling via the stream effect below (hasStreamFailed),
+  // which is a callback update, not an effect-body setState.
+  const [hasStreamFailed, setHasStreamFailed] = useState(false);
+  const effectiveStreamMode: StreamMode =
+    sseAvailable && !hasStreamFailed ? "live" : "polling";
   const pageRef = useRef<NotificationPage | null>(null);
-  pageRef.current = page;
+
+  useEffect(() => {
+    pageRef.current = page;
+    return () => {
+      pageRef.current = null;
+    };
+  }, [page]);
 
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
-    setStatus("loading");
-    setMoreStatus("idle");
     fetchJson(`/notifications?limit=${PAGE_LIMIT}`, { signal: controller.signal })
       .then((body) => {
         if (cancelled) {
@@ -726,8 +858,7 @@ export default function NotificationsPage({ locale }: { locale: Locale }) {
 
   // Live unread badge: SSE when the browser supports it, polling otherwise.
   useEffect(() => {
-    if (typeof EventSource === "undefined") {
-      setStreamMode("polling");
+    if (effectiveStreamMode !== "live") {
       return;
     }
     let closed = false;
@@ -748,19 +879,18 @@ export default function NotificationsPage({ locale }: { locale: Locale }) {
     source.addEventListener("unread", onUnread as EventListener);
     source.onerror = () => {
       if (!closed) {
-        setStreamMode("polling");
+        setHasStreamFailed(true);
       }
     };
-    setStreamMode("live");
     return () => {
       closed = true;
       source.removeEventListener("unread", onUnread as EventListener);
       source.close();
     };
-  }, []);
+  }, [effectiveStreamMode]);
 
   useEffect(() => {
-    if (streamMode !== "polling") {
+    if (effectiveStreamMode !== "polling") {
       return;
     }
     let cancelled = false;
@@ -791,7 +921,7 @@ export default function NotificationsPage({ locale }: { locale: Locale }) {
       controller.abort();
       clearInterval(timer);
     };
-  }, [streamMode]);
+  }, [effectiveStreamMode]);
 
   const loadMore = async () => {
     const current = pageRef.current;
@@ -823,27 +953,47 @@ export default function NotificationsPage({ locale }: { locale: Locale }) {
     if (item.read_at) {
       return;
     }
+    const previous = pageRef.current;
+    const previousUnread = unread;
+    // Optimistic mark-read; restored exactly if the server refuses.
+    setPage((current) =>
+      current
+        ? {
+            ...current,
+            items: current.items.map((entry) =>
+              entry.id === item.id
+                ? { ...entry, read_at: new Date().toISOString() }
+                : entry,
+            ),
+          }
+        : current,
+    );
+    setUnread(Math.max(0, previousUnread - 1));
     try {
       const body = await fetchJson(`/notifications/${item.id}/read`, { method: "POST" });
       const readAt =
         isRecord(body) && isRecord(body.item) ? optionalString(body.item.read_at) : null;
       const count = isRecord(body) ? parseUnread(body) : null;
-      setPage((previous) =>
-        previous
-          ? {
-              ...previous,
-              items: previous.items.map((entry) =>
-                entry.id === item.id
-                  ? { ...entry, read_at: readAt ?? new Date().toISOString() }
-                  : entry,
-              ),
-            }
-          : previous,
-      );
+      if (readAt) {
+        setPage((current) =>
+          current
+            ? {
+                ...current,
+                items: current.items.map((entry) =>
+                  entry.id === item.id ? { ...entry, read_at: readAt } : entry,
+                ),
+              }
+            : current,
+        );
+      }
       if (count !== null) {
         setUnread(count);
       }
     } catch {
+      if (previous) {
+        setPage(previous);
+      }
+      setUnread(previousUnread);
       setActionError(tc(locale, "notifications.readFailed", { title: item.title }));
     }
   };
@@ -941,7 +1091,7 @@ export default function NotificationsPage({ locale }: { locale: Locale }) {
               {badgeLabel}
             </Badge>
             <span className="text-xs text-muted-foreground" data-testid="notifications-stream-mode">
-              {streamMode === "live"
+              {effectiveStreamMode === "live"
                 ? tc(locale, "notifications.stream.live")
                 : tc(locale, "notifications.stream.polling")}
             </span>
@@ -1034,7 +1184,14 @@ export default function NotificationsPage({ locale }: { locale: Locale }) {
                             aria-label={tc(locale, "notifications.unread")}
                           />
                         ) : null}
-                        <span className="text-sm font-medium">{item.title}</span>
+                        <button
+                          type="button"
+                          className="rounded-sm text-left text-sm font-medium underline-offset-4 hover:underline"
+                          aria-label={tc(locale, "notifications.markReadLabel", { title: item.title })}
+                          onClick={() => void markRead(item)}
+                        >
+                          {item.title}
+                        </button>
                         <Badge variant="outline">{tc(locale, topicLabelKey(item.topic))}</Badge>
                         {item.delivery_state === "deferred_quiet_hours" ? (
                           <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
@@ -1067,17 +1224,6 @@ export default function NotificationsPage({ locale }: { locale: Locale }) {
                         ) : null}
                       </div>
                       <div className="flex flex-wrap gap-2">
-                        {!item.read_at ? (
-                          <Button
-                            variant="outline"
-                            className="min-h-11 sm:min-h-8"
-                            aria-label={tc(locale, "notifications.markReadLabel", { title: item.title })}
-                            onClick={() => void markRead(item)}
-                          >
-                            <CheckCheck aria-hidden />
-                            {tc(locale, "notifications.markRead")}
-                          </Button>
-                        ) : null}
                         <Button
                           variant="ghost"
                           className="min-h-11 sm:min-h-8"

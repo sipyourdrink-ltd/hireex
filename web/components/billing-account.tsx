@@ -225,8 +225,40 @@ export function BillingAccountPage({
   }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let cancelled = false;
+    const controller = new AbortController();
+    const run = async () => {
+      try {
+        const [accountBody, pricingBody, referralBody] = await Promise.all([
+          getJson("/billing/account"),
+          getJson("/pricing"),
+          getJson("/billing/referrals"),
+        ]);
+        if (cancelled) {
+          return;
+        }
+        const parsed = parseAccount(accountBody);
+        const parsedPricing = parsePricing(pricingBody);
+        const parsedReferrals = parseReferrals(referralBody);
+        if (parsed === null || parsedPricing === null || parsedReferrals === null) {
+          throw new Error("billing response is malformed");
+        }
+        setDocument(parsed);
+        setPricing(parsedPricing);
+        setReferrals(parsedReferrals);
+        setState("ready");
+      } catch {
+        if (!cancelled) {
+          setState("error");
+        }
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, []);
 
   const goto = (url: string) => {
     (redirect ?? ((target: string) => window.location.assign(target)))(url);

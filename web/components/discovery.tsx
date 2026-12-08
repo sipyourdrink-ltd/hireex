@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CircleAlert,
   CircleCheck,
@@ -36,7 +36,6 @@ import {
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Progress } from "@/components/ui/progress";
 import {
   Select,
   SelectContent,
@@ -54,7 +53,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatDate, formatNumber, localePath, t, type Locale, type MessageValues } from "@/i18n";
+import { formatDate, formatNumber, localePath, type Locale, type MessageValues } from "@/i18n";
 import { useAccount } from "@/lib/account";
 import { API_BASE } from "@/lib/api-base";
 
@@ -515,44 +514,272 @@ function mergeRun(items: RunView[], run: RunView): RunView[] {
   return next;
 }
 
-function UsageMeter({
+const RING_DURATION_MS = 700;
+
+function easeOutCubic(t: number): number {
+  return 1 - (1 - t) ** 3;
+}
+
+function paintRing(el: HTMLElement | null, token: string, percent: number) {
+  if (!el) {
+    return;
+  }
+  const deg = Math.max(0, Math.min(100, percent)) * 3.6;
+  el.style.background = `conic-gradient(var(${token}) 0 ${deg}deg, var(--border) ${deg}deg 360deg)`;
+}
+
+/**
+ * MeterRing — a conic-gradient usage donut with a single accent colour per
+ * meter (sage for time, terracotta for network, mustard for tokens),
+ * mirroring the tier-ring pattern from the design system. The arc fills from
+ * zero on mount; the centre keeps the rounded percentage and the finite
+ * "used of limit" text stays under it for screen readers and assertions.
+ */
+function MeterRing({
   locale,
   label,
   used,
   limit,
+  token,
+  ariaLabel,
 }: {
   locale: Locale;
   label: string;
   used: number;
   limit: number;
+  token: string;
+  ariaLabel: string;
 }) {
   const ratio = limit > 0 ? used / limit : used > 0 ? 1 : 0;
   const percent = Math.max(0, Math.min(100, ratio * 100));
-  const rounded = Math.round(used);
+  const ringRef = useRef<HTMLDivElement>(null);
+  const paintedRef = useRef(0);
+
+  useEffect(() => {
+    const element = ringRef.current;
+    if (!element) {
+      return;
+    }
+    const from = paintedRef.current;
+    paintedRef.current = percent;
+    const reduced =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced || typeof requestAnimationFrame !== "function") {
+      paintRing(element, token, percent);
+      return;
+    }
+    let frame = 0;
+    const startedAt = performance.now();
+    paintRing(element, token, from);
+    const tick = (now: number) => {
+      const progress = Math.min(1, (now - startedAt) / RING_DURATION_MS);
+      paintRing(element, token, from + (percent - from) * easeOutCubic(progress));
+      if (progress < 1) {
+        frame = requestAnimationFrame(tick);
+      }
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [percent, token]);
+
   return (
-    <div className="grid gap-1.5">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-        <span className="font-medium">{label}</span>
-        <span className="text-muted-foreground tabular-nums">
-          {tc(locale, "discovery.usageValue", {
-            used: formatNumber(locale, rounded),
-            limit: formatNumber(locale, limit),
-          })}
-        </span>
+    <div className="grid justify-items-center gap-2 rounded-lg border border-border/70 bg-background/40 px-3 py-4">
+      <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+        {label}
+      </span>
+      <div
+        ref={ringRef}
+        role="img"
+        aria-label={ariaLabel}
+        className="relative grid place-items-center rounded-full"
+        style={{
+          width: 96,
+          height: 96,
+          background: `conic-gradient(var(${token}) 0 ${percent * 3.6}deg, var(--border) ${percent * 3.6}deg 360deg)`,
+        }}
+      >
+        <div
+          className="grid place-items-center rounded-full bg-card shadow-[inset_0_0_0_1px_var(--border)]"
+          style={{ width: 78, height: 78 }}
+        >
+          <span className="text-lg font-semibold tabular-nums text-foreground">
+            {Math.round(percent)}%
+          </span>
+        </div>
       </div>
-      <Progress
-        value={percent}
-        aria-label={`${label}: ${percent.toFixed(0)}%`}
-        aria-valuetext={tc(locale, "discovery.usageValue", {
-          used: formatNumber(locale, rounded),
+      <span className="text-xs tabular-nums text-muted-foreground">
+        {tc(locale, "discovery.usageValue", {
+          used: formatNumber(locale, Math.round(used)),
           limit: formatNumber(locale, limit),
         })}
-      />
+      </span>
     </div>
   );
 }
 
-export default function DiscoveryPage({ locale }: { locale: Locale }) {
+type LifecycleSegment = {
+  key: string;
+  label: string;
+  color: string;
+  pct: number;
+};
+
+const TERMINAL_TONE: Partial<Record<RunStatus, string>> = {
+  active: "var(--chart-2)",
+  paused: "var(--chart-3)",
+  completed: "var(--chart-2)",
+  stopped_by_user: "var(--chart-5)",
+  limit_reached: "var(--destructive)",
+  failed: "var(--destructive)",
+};
+
+function lifecycleSegments(run: RunView, locale: Locale): {
+  segments: LifecycleSegment[];
+  from: string;
+  to: string;
+} {
+  const created = Date.parse(run.created_at);
+  const started = run.started_at ? Date.parse(run.started_at) : null;
+  const finished = run.finished_at ? Date.parse(run.finished_at) : null;
+  const heartbeat = run.heartbeat_at ? Date.parse(run.heartbeat_at) : null;
+  const now = Date.now();
+  const end = finished ?? Math.max(now, started ?? created, heartbeat ?? 0);
+  const total = Math.max(end - created, 1);
+  const tone = TERMINAL_TONE[run.status] ?? "var(--chart-5)";
+  const segments: LifecycleSegment[] = [];
+
+  const queueEnd = started ?? end;
+  if (queueEnd > created) {
+    segments.push({
+      key: "queued",
+      label: tc(locale, "discovery.lifecycleQueued"),
+      color: "var(--chart-3)",
+      pct: ((queueEnd - created) / total) * 100,
+    });
+  }
+
+  if (started && started < end) {
+    const pausedAt = run.status === "paused" ? Math.min(heartbeat ?? end, end) : end;
+    if (pausedAt > started) {
+      segments.push({
+        key: run.status === "paused" ? "active" : "run",
+        label:
+          run.status === "paused"
+            ? tc(locale, "discovery.lifecycleRunning")
+            : tc(locale, "discovery.lifecycleFinished"),
+        color: run.status === "paused" ? "var(--chart-2)" : tone,
+        pct: ((pausedAt - started) / total) * 100,
+      });
+    }
+    if (run.status === "paused" && end > pausedAt) {
+      segments.push({
+        key: "paused",
+        label: tc(locale, "discovery.lifecyclePaused"),
+        color: "var(--chart-3)",
+        pct: ((end - pausedAt) / total) * 100,
+      });
+    }
+  }
+
+  // A queued-only run still needs a visible strip.
+  if (segments.length === 0) {
+    segments.push({
+      key: "queued",
+      label: tc(locale, "discovery.lifecycleQueued"),
+      color: "var(--chart-3)",
+      pct: 100,
+    });
+  }
+
+  // Every non-zero phase keeps a sliver so transitions stay legible.
+  const floor = 4;
+  const raised = segments.map((segment) => ({
+    ...segment,
+    pct: segment.pct > 0 ? Math.max(floor, segment.pct) : floor,
+  }));
+  const sum = raised.reduce((acc, segment) => acc + segment.pct, 0);
+  const normalized = raised.map((segment) => ({
+    ...segment,
+    pct: (segment.pct / sum) * 100,
+  }));
+
+  return {
+    segments: normalized,
+    from: formatDate(locale, new Date(created), { dateStyle: "medium", timeStyle: "short" }),
+    to: formatDate(locale, new Date(end), { dateStyle: "medium", timeStyle: "short" }),
+  };
+}
+
+/**
+ * RunTimeline — a Gantt-like strip of the run's lifecycle: queued, then the
+ * running phase coloured by its live/terminal status, plus a paused sliver
+ * when the run is parked. Widths are real time spans, with a minimum sliver
+ * so short phases remain visible.
+ */
+function RunTimeline({ run, locale }: { run: RunView; locale: Locale }) {
+  const { segments, from, to } = useMemo(() => lifecycleSegments(run, locale), [run, locale]);
+  const statusText = statusLabel(locale, run.status);
+  return (
+    <div className="grid gap-2 rounded-lg border border-border/70 bg-background/40 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+          {tc(locale, "discovery.lifecycleTitle")}
+        </span>
+        <div className="flex flex-wrap items-center gap-1.5" aria-hidden>
+          {segments.map((segment) => (
+            <span
+              key={segment.key}
+              title={segment.label}
+              className="size-2 rounded-full"
+              style={{ backgroundColor: segment.color }}
+            />
+          ))}
+        </div>
+      </div>
+      <div
+        role="img"
+        aria-label={tc(locale, "discovery.lifecycleAria", { from, to, status: statusText })}
+        className="flex h-3 w-full gap-0.5 overflow-hidden rounded-full bg-muted"
+      >
+        {segments.map((segment) => (
+          <span
+            key={segment.key}
+            title={`${segment.label} · ${Math.round(segment.pct)}%`}
+            style={{ width: `${segment.pct}%`, backgroundColor: segment.color }}
+          />
+        ))}
+      </div>
+      <div className="flex justify-between text-[11px] tabular-nums text-muted-foreground">
+        <time dateTime={run.created_at}>{from}</time>
+        <time dateTime={run.finished_at ?? run.updated_at}>{to}</time>
+      </div>
+    </div>
+  );
+}
+
+/*
+ * Event kinds get their own hue so the log can be skimmed by colour:
+ * created = blue, transitioned = green, usage = amber, limit_reached = red,
+ * reclaimed = grey. Heartbeats stay quiet.
+ */
+const EVENT_DOT: Record<string, string> = {
+  created: "bg-sky-500",
+  transitioned: "bg-emerald-500",
+  usage: "bg-amber-500",
+  limit_reached: "bg-red-500",
+  reclaimed: "bg-zinc-400",
+  heartbeat: "bg-border",
+};
+
+
+export default function DiscoveryPage({
+  locale,
+  embedded = false,
+}: {
+  locale: Locale;
+  embedded?: boolean;
+}) {
   const account = useAccount();
 
   const [loading, setLoading] = useState(true);
@@ -564,6 +791,7 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
   const [historyState, setHistoryState] = useState<"loading" | "ready" | "error">("loading");
   const [filter, setFilter] = useState<RunStatus | "all">("all");
   const [page, setPage] = useState(1);
+  const [settledHistoryKey, setSettledHistoryKey] = useState("");
 
   const [schedule, setSchedule] = useState<ScheduleView | null>(null);
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
@@ -586,6 +814,16 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
   const [logRun, setLogRun] = useState<RunView | null>(null);
   const [events, setEvents] = useState<EventView[]>([]);
   const [logState, setLogState] = useState<LogState>("idle");
+  const [eventRunId, setEventRunId] = useState<string | null>(null);
+
+  // Reset the event stream when the selected run changes (render-time
+  // state adjustment; the subscription effect only fetches).
+  if (logRunId !== eventRunId) {
+    setEventRunId(logRunId);
+    setEvents([]);
+    setLogRun((previous) => (previous?.id === logRunId ? previous : null));
+    setLogState(logRunId === null ? "idle" : "loading");
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -606,8 +844,9 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
           setLoading(false);
           return;
         }
-        setHistory((previous) => previous ?? nextHistory);
+        setHistory(nextHistory);
         setHistoryState("ready");
+        setSettledHistoryKey("all:1:0");
         setCurrentRun((previous) => previous ?? pickCurrent(nextHistory.items));
         setLogRunId((previous) => previous ?? pickCurrent(nextHistory.items)?.id ?? null);
         setSchedule(nextSchedule);
@@ -641,7 +880,7 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
     if (filter !== "all") {
       query.set("status", filter);
     }
-    setHistoryState("loading");
+    const key = `${filter}:${page}:${reloadToken}`;
     fetchJson(`/discovery/runs?${query.toString()}`, { signal: controller.signal })
       .then((body) => {
         if (cancelled) {
@@ -650,16 +889,19 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
         const next = parseHistory(body);
         if (!next) {
           setHistoryState("error");
+          setSettledHistoryKey(key);
           return;
         }
         setHistory(next);
         setHistoryState("ready");
+        setSettledHistoryKey(key);
       })
       .catch((error: unknown) => {
         if (cancelled || isAbort(error)) {
           return;
         }
         setHistoryState("error");
+        setSettledHistoryKey(key);
       });
     return () => {
       cancelled = true;
@@ -684,6 +926,7 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
           setHistory((previous) =>
             previous ? { ...previous, items: mergeRun(previous.items, run) } : previous,
           );
+          setSettledHistoryKey("all:1:0");
           setLogRun((previous) => (previous?.id === id ? run : previous));
         })
         .catch(() => undefined);
@@ -692,12 +935,10 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [currentRun?.id, currentRun?.status]);
+  }, [currentRun]);
 
   useEffect(() => {
     if (!logRunId) {
-      setEvents([]);
-      setLogState("idle");
       return;
     }
     let cancelled = false;
@@ -705,9 +946,6 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let cursor = 0;
 
-    setEvents([]);
-    setLogState("loading");
-    setLogRun((previous) => (previous?.id === logRunId ? previous : null));
 
     const tick = async () => {
       try {
@@ -764,10 +1002,16 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
     setReloadToken((value) => value + 1);
   }, []);
 
-  const startRun = async () => {
-    const wall = parseLimit(wallLimit, WALL_MIN, WALL_MAX);
-    const network = parseLimit(networkLimit, NETWORK_MIN, NETWORK_MAX);
-    const tokens = parseLimit(tokenLimit, TOKENS_MIN, TOKENS_MAX);
+  async function startRun(
+    runMode: RunMode = mode,
+    limitsOverride?: { wall: string; network: string; tokens: string },
+  ) {
+    const wallSource = limitsOverride?.wall ?? wallLimit;
+    const networkSource = limitsOverride?.network ?? networkLimit;
+    const tokenSource = limitsOverride?.tokens ?? tokenLimit;
+    const wall = parseLimit(wallSource, WALL_MIN, WALL_MAX);
+    const network = parseLimit(networkSource, NETWORK_MIN, NETWORK_MAX);
+    const tokens = parseLimit(tokenSource, TOKENS_MIN, TOKENS_MAX);
     if (wall === null || network === null || tokens === null) {
       setStartState("invalid");
       return;
@@ -777,7 +1021,7 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
       const body = await fetchJson(`/discovery/runs`, {
         method: "POST",
         body: JSON.stringify({
-          mode,
+          mode: runMode,
           limits: {
             max_wall_seconds: wall,
             max_network_calls: network,
@@ -809,6 +1053,14 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
     } catch {
       setStartState("failed");
     }
+  }
+
+  const startWithDefaults = () => {
+    setMode("lite");
+    setWallLimit("3600");
+    setNetworkLimit("500");
+    setTokenLimit("200000");
+    void startRun("lite", { wall: "3600", network: "500", tokens: "200000" });
   };
 
   const control = async (action: ControlAction) => {
@@ -901,18 +1153,21 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
           label: tc(locale, "discovery.usageTime"),
           used: currentRun.usage.wall_seconds,
           limit: currentRun.limits.max_wall_seconds,
+          token: "--chart-2",
         },
         {
           key: "network",
           label: tc(locale, "discovery.usageNetwork"),
           used: currentRun.usage.network_calls,
           limit: currentRun.limits.max_network_calls,
+          token: "--chart-1",
         },
         {
           key: "tokens",
           label: tc(locale, "discovery.usageTokens"),
           used: currentRun.usage.tokens,
           limit: currentRun.limits.max_tokens,
+          token: "--chart-3",
         },
       ]
     : [];
@@ -932,13 +1187,8 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
     ? tc(locale, "discovery.logSelected", { id: shortId(logRunId) })
     : tc(locale, "discovery.logsTitle");
 
-  return (
-    <AppShell
-      locale={locale}
-      user={account.user}
-      accountStatus={account.status}
-      currentPath={localePath(locale, "/discovery")}
-    >
+  const body = (
+    <>
       <div className="mx-auto grid w-full max-w-5xl gap-6" data-testid="discovery-page">
         <header className="grid gap-2">
           <h1 className="text-2xl font-semibold tracking-tight">{tc(locale, "discovery.title")}</h1>
@@ -989,6 +1239,8 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
                       </span>
                     </div>
 
+                    <RunTimeline run={currentRun} locale={locale} />
+
                     <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
                       <div className="grid gap-0.5">
                         <dt className="text-xs text-muted-foreground">{tc(locale, "discovery.createdAt")}</dt>
@@ -1006,14 +1258,21 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
 
                     <div className="grid gap-3">
                       <h3 className="text-sm font-medium">{tc(locale, "discovery.usageTitle")}</h3>
-                      <div className="grid gap-4">
+                      <div className="grid gap-3 sm:grid-cols-3">
                         {usageRows.map((row) => (
-                          <UsageMeter
+                          <MeterRing
                             key={row.key}
                             locale={locale}
                             label={row.label}
                             used={row.used}
                             limit={row.limit}
+                            token={row.token}
+                            ariaLabel={tc(locale, "discovery.usageAria", {
+                              label: row.label,
+                              percent: Math.round(row.limit > 0 ? Math.min(100, (row.used / row.limit) * 100) : 0),
+                              used: formatNumber(locale, Math.round(row.used)),
+                              limit: formatNumber(locale, row.limit),
+                            })}
                           />
                         ))}
                       </div>
@@ -1190,12 +1449,23 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
                     </p>
                   ) : null}
 
-                  <div>
+                  <div className="flex flex-wrap gap-2">
                     <Button type="submit" className="min-h-11 sm:min-h-8" disabled={startState === "starting"}>
                       <Play aria-hidden />
                       {startState === "starting"
                         ? tc(locale, "discovery.starting")
                         : tc(locale, "discovery.startRun")}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="min-h-11 sm:min-h-8"
+                      disabled={startState === "starting"}
+                      onClick={startWithDefaults}
+                      data-testid="discovery-start-defaults"
+                    >
+                      <Play aria-hidden />
+                      Start with defaults
                     </Button>
                   </div>
                 </form>
@@ -1246,7 +1516,7 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
                   </p>
                 ) : null}
 
-                {historyState === "loading" && !history ? (
+                {`${filter}:${page}:${reloadToken}` !== settledHistoryKey && !history ? (
                   <Skeleton className="h-32 w-full" />
                 ) : null}
 
@@ -1354,7 +1624,7 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
                         {tc(locale, "discovery.logsLoading")}
                       </span>
                     )}
-                    {logRun ? (
+                    {logRun && logRun.id === logRunId ? (
                       <Badge variant={statusVariant(logRun.status)}>{statusLabel(locale, logRun.status)}</Badge>
                     ) : null}
                   </div>
@@ -1369,7 +1639,7 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
                     {tc(locale, "discovery.logsEmpty")}
                   </p>
                 ) : (
-                  <ol className="grid list-none gap-0 p-0" data-testid="discovery-events">
+                  <ol key={logRunId} className="grid list-none gap-0 rounded-lg border border-border/70 bg-background/40 px-3 p-0" data-testid="discovery-events">
                     {events.map((event) => {
                       const detail = eventDetail(locale, event);
                       return (
@@ -1377,6 +1647,7 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
                           key={`${event.run_id}-${event.sequence}`}
                           className="grid gap-1 border-b py-2 last:border-b-0 sm:grid-cols-[4rem_10rem_10rem_1fr] sm:items-baseline sm:gap-3"
                           data-severity={event.severity}
+                          data-kind={event.kind}
                         >
                           <span className="font-mono text-xs text-muted-foreground" data-testid="discovery-event-sequence">
                             #{event.sequence}
@@ -1384,7 +1655,11 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
                           <time className="text-xs text-muted-foreground" dateTime={event.created_at}>
                             {dateLabel(locale, event.created_at)}
                           </time>
-                          <span className="text-sm font-medium">
+                          <span className="flex items-center gap-2 text-sm font-medium">
+                            <span
+                              aria-hidden
+                              className={`size-2 shrink-0 rounded-full ${EVENT_DOT[event.kind] ?? "bg-muted-foreground"}`}
+                            />
                             {eventKindLabel(locale, event.kind)}
                           </span>
                           <span className="text-sm text-muted-foreground">{detail ?? ""}</span>
@@ -1541,6 +1816,21 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </>
+  );
+
+  if (embedded) {
+    return body;
+  }
+
+  return (
+    <AppShell
+      locale={locale}
+      user={account.user}
+      accountStatus={account.status}
+      currentPath={localePath(locale, "/discovery")}
+    >
+      {body}
     </AppShell>
   );
 }

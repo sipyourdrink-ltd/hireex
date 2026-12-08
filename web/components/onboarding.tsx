@@ -6,9 +6,13 @@ import { useRouter } from "next/navigation";
 
 import { AppShell } from "@/components/app-shell";
 import onboardingPathCopy from "@/messages/lanes/onboarding-path.json";
+import wave3Copy from "@/messages/lanes/wave3.json";
 import { t, localePath, type Locale, type MessageKey, type MessageValues } from "@/i18n";
 import { API_BASE } from "@/lib/api-base";
 import { useAccount } from "@/lib/account";
+import { ExperienceSwitch } from "@/components/experience-switch";
+import { experienceCopy } from "@/lib/experience";
+import { useExperience } from "@/lib/use-experience";
 import {
   LLM_PROVIDERS,
   ONBOARDING_STEPS,
@@ -47,6 +51,7 @@ const OPENROUTER_KEYS_PAGE =
   "https://openrouter.ai/sign-in?redirect_url=%2Fworkspace-redirect%2Fkeys";
 
 type StartCopyKey = keyof (typeof onboardingPathCopy)["en"];
+type Wave3CopyKey = keyof (typeof wave3Copy)["en"];
 
 type RecommendedModel = {
   id: string;
@@ -78,6 +83,14 @@ type StartStatus =
 function tp(locale: Locale, key: StartCopyKey, values: MessageValues = {}): string {
   const catalog = onboardingPathCopy[locale] as Partial<Record<StartCopyKey, string>>;
   const template = catalog[key] ?? onboardingPathCopy.en[key];
+  return template.replace(/\{(\w+)\}/g, (_match, name: string) =>
+    String(values[name] ?? ""),
+  );
+}
+
+function tw(locale: Locale, key: Wave3CopyKey, values: MessageValues = {}): string {
+  const catalog = wave3Copy[locale] as Partial<Record<Wave3CopyKey, string>>;
+  const template = catalog[key] ?? wave3Copy.en[key];
   return template.replace(/\{(\w+)\}/g, (_match, name: string) =>
     String(values[name] ?? ""),
   );
@@ -592,32 +605,17 @@ function errorMessageKey(code: string): MessageKey {
   return ERROR_KEYS[code] ?? "onboarding.error.generic";
 }
 
-function stepStateKey(
-  step: OnboardingStep,
-  activeStep: OnboardingStep,
-  completed: Set<string>,
-  skipped: Set<string>,
-): MessageKey {
-  if (completed.has(step)) {
-    return "onboarding.stepState.completed";
-  }
-  if (skipped.has(step)) {
-    return "onboarding.stepState.skipped";
-  }
-  if (step === activeStep) {
-    return "onboarding.stepState.current";
-  }
-  return "onboarding.stepState.pending";
-}
-
 export default function Onboarding({ locale }: { locale: Locale }) {
   const router = useRouter();
   const account = useAccount();
+  const experience = useExperience();
+  const [experienceChoice, setExperienceChoice] = useState<"guided" | "standard" | "power">("guided");
 
   const [screen, setScreen] = useState<Screen>("loading");
   const [loadToken, setLoadToken] = useState(0);
   const [status, setStatus] = useState<OnboardingStatus | null>(null);
   const [activeStep, setActiveStep] = useState<OnboardingStep>("profile");
+  const [profileStage, setProfileStage] = useState<"upload" | "check">("upload");
   const [form, setForm] = useState<FormProfile>({ ...EMPTY_FORM, workModes: [] });
   const [hiddenProfile, setHiddenProfile] = useState<HiddenProfile>({
     ...EMPTY_HIDDEN,
@@ -724,6 +722,9 @@ export default function Onboarding({ locale }: { locale: Locale }) {
   const hydrateFrom = useCallback((next: OnboardingStatus) => {
     const draft = next.draft;
     const profile = draft?.extracted ?? next.profile ?? next.sample_profile ?? null;
+    if (!next.initialized) {
+      setExperienceChoice("guided");
+    }
     const nextForm = formFromProfile(profile);
     const nextHidden = hiddenFromProfile(profile);
     const nextSources: Record<SourceName, boolean> = {
@@ -775,6 +776,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     setBlockedStep(null);
     setNotice(null);
     setActiveStep(draft?.current_step ?? "profile");
+    setProfileStage(draft?.extraction_status === "ok" ? "check" : "upload");
     setScreen(next.initialized ? "completed" : "flow");
     const signature = signatureOf({
       form: nextForm,
@@ -974,10 +976,18 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     if (screen !== "flow" || focusStepRef.current !== activeStep) {
       return;
     }
-    const target = document.getElementById(`onboarding-step-${activeStep}`);
+    const targetId =
+      activeStep === "profile"
+        ? profileStage === "upload"
+          ? "onboarding-step-profile"
+          : "onboarding-step-check"
+        : activeStep === "sources" || activeStep === "ai"
+          ? "onboarding-step-connect"
+          : `onboarding-step-${activeStep}`;
+    const target = document.getElementById(targetId);
     focusStepRef.current = null;
     target?.focus();
-  }, [activeStep, screen, focusNonce]);
+  }, [activeStep, profileStage, screen, focusNonce]);
 
   const applyExtractionStatus = useCallback((next: OnboardingStatus) => {
     const draft = next.draft;
@@ -1131,6 +1141,9 @@ export default function Onboarding({ locale }: { locale: Locale }) {
           [],
           next.draft?.paste_text ?? "",
         );
+        focusStepRef.current = "profile";
+        setProfileStage("check");
+        setFocusNonce((value) => value + 1);
       }
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") {
@@ -1195,6 +1208,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     if (validationBlocked || latest.current.validationBlocked) {
       setActionError("onboarding.saveBlocked");
       setActiveStep("profile");
+      setProfileStage("check");
       focusStepRef.current = "profile";
       setFocusNonce((value) => value + 1);
       return false;
@@ -1208,48 +1222,38 @@ export default function Onboarding({ locale }: { locale: Locale }) {
 
   const handleContinue = async () => {
     if (activeStep === "profile") {
+      if (profileStage === "upload") {
+        focusStepRef.current = "profile";
+        setProfileStage("check");
+        setFocusNonce((value) => value + 1);
+        return;
+      }
       if (!(await ensureSaved())) {
         return;
       }
-      focusStepRef.current = "sources";
-      setActiveStep("sources");
-      setFocusNonce((value) => value + 1);
-      return;
-    }
-    if (activeStep === "sources") {
       setSourcesTouched(true);
       latest.current = { ...latest.current, sourcesTouched: true };
-      if (!(await ensureSaved())) {
-        return;
-      }
-      focusStepRef.current = "ai";
-      setActiveStep("ai");
+      focusStepRef.current = "sources";
+      setActiveStep("sources");
       setFocusNonce((value) => value + 1);
     }
   };
 
   const handleBack = async () => {
-    const index = ONBOARDING_STEPS.indexOf(activeStep);
-    if (index > 0) {
-      if (!(await ensureSaved())) {
-        return;
+    if (activeStep === "profile") {
+      if (profileStage === "check") {
+        focusStepRef.current = "profile";
+        setProfileStage("upload");
+        setFocusNonce((value) => value + 1);
       }
-      const target = ONBOARDING_STEPS[index - 1];
-      focusStepRef.current = target;
-      setActiveStep(target);
-      setFocusNonce((value) => value + 1);
-    }
-  };
-
-  const handleStepNavigate = async (step: OnboardingStep) => {
-    if (busy !== null || step === activeStep) {
       return;
     }
     if (!(await ensureSaved())) {
       return;
     }
-    focusStepRef.current = step;
-    setActiveStep(step);
+    focusStepRef.current = "profile";
+    setActiveStep("profile");
+    setProfileStage("check");
     setFocusNonce((value) => value + 1);
   };
 
@@ -1344,9 +1348,14 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     if (validationBlocked) {
       setActionError("onboarding.saveBlocked");
       setActiveStep("profile");
+      setProfileStage("check");
       focusStepRef.current = "profile";
       setFocusNonce((value) => value + 1);
       return;
+    }
+    if (!sourcesTouched) {
+      setSourcesTouched(true);
+      latest.current = { ...latest.current, sourcesTouched: true };
     }
     const candidate = profileFromForm(
       form,
@@ -1358,7 +1367,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
       skipped: new Set(skippedSteps),
       hasProfile: !profileIsEmpty(candidate),
       profileTouched,
-      sourcesTouched,
+      sourcesTouched: true,
       providerTouched,
     });
     if (unresolved.length > 0) {
@@ -1366,6 +1375,9 @@ export default function Onboarding({ locale }: { locale: Locale }) {
       setBlockedStep(first);
       setActionError(null);
       setActiveStep(first);
+      if (first === "profile") {
+        setProfileStage("check");
+      }
       focusStepRef.current = first;
       setFocusNonce((value) => value + 1);
       return;
@@ -1394,6 +1406,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
             setServerProfileIssues(error.fieldErrors);
             setActionError(null);
             setActiveStep("profile");
+            setProfileStage("check");
             focusStepRef.current = "profile";
             setFocusNonce((value) => value + 1);
           } else {
@@ -1404,6 +1417,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
           if (version !== null) {
             setConflict({ mode: "finish", version });
             setActiveStep("profile");
+            setProfileStage("check");
             focusStepRef.current = "profile";
             setFocusNonce((value) => value + 1);
           } else {
@@ -1523,7 +1537,8 @@ export default function Onboarding({ locale }: { locale: Locale }) {
       setCompletedSteps([]);
       setSkippedSteps([]);
       setActiveStep("profile");
-      setDraftState("idle");
+      setProfileStage("upload");
+        setDraftState("idle");
       setConflict(null);
       setSettingsPending(false);
       setPendingVersion(null);
@@ -1557,6 +1572,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     lastSavedSignature.current = signature;
     setSavedSignature(signature);
     setActiveStep("profile");
+    setProfileStage("check");
     setScreen("flow");
   };
 
@@ -1627,6 +1643,273 @@ export default function Onboarding({ locale }: { locale: Locale }) {
   const recoveryVisible =
     !extractionOk && (extractionStatus === "recovery" || recovery.length > 0);
 
+  const connectStep = activeStep === "sources" || activeStep === "ai";
+  const flowPosition: 1 | 2 | 3 =
+    activeStep === "profile" ? (profileStage === "upload" ? 1 : 2) : 3;
+  const reviewMode = extractionOk && !profileIsEmpty(profileNow);
+
+  const profileTextField = (
+    field: "fullName" | "headline" | "roles" | "locations" | "skills",
+    labelKey: MessageKey,
+    hintKey?: MessageKey,
+  ) => {
+    const issue = profileIssueFor(field);
+    const hintId = `${field}-hint`;
+    const errorId = `profile-error-${field}`;
+    const describedBy =
+      [hintKey ? hintId : null, issue ? errorId : null].filter(Boolean).join(" ") ||
+      undefined;
+    return (
+      <label className="onboarding-field">
+        <span>{t(locale, labelKey)}</span>
+        <input
+          className="control onboarding-input"
+          value={form[field]}
+          aria-invalid={issue ? true : undefined}
+          aria-describedby={describedBy}
+          onChange={(event) =>
+            updateForm({ [field]: event.target.value } as Partial<FormProfile>)
+          }
+        />
+        {hintKey ? (
+          <span className="onboarding-hint" id={hintId}>
+            {t(locale, hintKey)}
+          </span>
+        ) : null}
+        {issue ? (
+          <span
+            className="onboarding-hint onboarding-field-error"
+            id={errorId}
+            data-testid={errorId}
+            role="alert"
+          >
+            {t(
+              locale,
+              issue.key,
+              field === "roles" || field === "locations" || field === "skills"
+                ? { field: t(locale, labelKey) }
+                : {},
+            )}
+          </span>
+        ) : null}
+      </label>
+    );
+  };
+
+  const summaryField = () => {
+    const issue = profileIssueFor("summary");
+    return (
+      <label className="onboarding-field">
+        <span>{t(locale, "onboarding.field.summary")}</span>
+        <textarea
+          className="control onboarding-textarea"
+          value={form.summary}
+          aria-invalid={issue ? true : undefined}
+          aria-describedby={issue ? "profile-error-summary" : undefined}
+          onChange={(event) => updateForm({ summary: event.target.value })}
+        />
+        {issue ? (
+          <span
+            className="onboarding-hint onboarding-field-error"
+            id="profile-error-summary"
+            data-testid="profile-error-summary"
+            role="alert"
+          >
+            {t(locale, issue.key)}
+          </span>
+        ) : null}
+      </label>
+    );
+  };
+
+  const workModesField = () => (
+    <fieldset className="onboarding-fieldset">
+      <legend>{t(locale, "onboarding.field.workModes")}</legend>
+      <div className="onboarding-checkboxes">
+        {(["remote", "hybrid", "onsite"] as WorkMode[]).map((mode) => (
+          <label key={mode} className="onboarding-checkbox">
+            <input
+              type="checkbox"
+              checked={form.workModes.includes(mode)}
+              onChange={() => toggleWorkMode(mode)}
+            />
+            <span>{t(locale, `onboarding.mode.${mode}` as MessageKey)}</span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+
+  const salaryFields = () => (
+    <fieldset className="onboarding-fieldset">
+      <legend>{t(locale, "onboarding.salaryHeading")}</legend>
+      <div className="onboarding-grid">
+        <div className="onboarding-field">
+          <label htmlFor="salary-minimum">{t(locale, "onboarding.field.minimum")}</label>
+          <input
+            id="salary-minimum"
+            className="control onboarding-input"
+            inputMode="numeric"
+            value={form.salaryMinimum}
+            aria-invalid={minimumIssue ? true : undefined}
+            aria-describedby={minimumIssue ? "salary-minimum-error" : undefined}
+            onChange={(event) => updateForm({ salaryMinimum: event.target.value })}
+          />
+          {minimumIssue ? (
+            <span
+              className="onboarding-hint onboarding-field-error"
+              id="salary-minimum-error"
+              data-testid="salary-error-minimum"
+              role="alert"
+            >
+              {t(locale, minimumIssue.key)}
+            </span>
+          ) : null}
+        </div>
+        <div className="onboarding-field">
+          <label htmlFor="salary-maximum">{t(locale, "onboarding.field.maximum")}</label>
+          <input
+            id="salary-maximum"
+            className="control onboarding-input"
+            inputMode="numeric"
+            value={form.salaryMaximum}
+            aria-invalid={maximumIssue ? true : undefined}
+            aria-describedby={maximumIssue ? "salary-maximum-error" : undefined}
+            onChange={(event) => updateForm({ salaryMaximum: event.target.value })}
+          />
+          {maximumIssue ? (
+            <span
+              className="onboarding-hint onboarding-field-error"
+              id="salary-maximum-error"
+              data-testid="salary-error-maximum"
+              role="alert"
+            >
+              {t(locale, maximumIssue.key)}
+            </span>
+          ) : null}
+        </div>
+        <div className="onboarding-field">
+          <label htmlFor="salary-currency">{t(locale, "onboarding.field.currency")}</label>
+          <input
+            id="salary-currency"
+            className="control onboarding-input"
+            maxLength={3}
+            value={form.salaryCurrency}
+            aria-invalid={currencyIssue ? true : undefined}
+            aria-describedby={currencyIssue ? "salary-currency-error" : undefined}
+            onChange={(event) =>
+              updateForm({ salaryCurrency: event.target.value.toUpperCase() })
+            }
+          />
+          {currencyIssue ? (
+            <span
+              className="onboarding-hint onboarding-field-error"
+              id="salary-currency-error"
+              data-testid="salary-error-currency"
+              role="alert"
+            >
+              {t(locale, currencyIssue.key)}
+            </span>
+          ) : null}
+        </div>
+        <div className="onboarding-field">
+          <label htmlFor="salary-period">{t(locale, "onboarding.field.period")}</label>
+          <select
+            id="salary-period"
+            className="control onboarding-input"
+            value={form.salaryPeriod}
+            onChange={(event) =>
+              updateForm({ salaryPeriod: event.target.value as SalaryPeriod })
+            }
+          >
+            {(["year", "month", "hour"] as SalaryPeriod[]).map((period) => (
+              <option key={period} value={period}>
+                {t(locale, `onboarding.period.${period}` as MessageKey)}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      <p className="onboarding-hint">{t(locale, "onboarding.salaryHint")}</p>
+    </fieldset>
+  );
+
+  const fullProfileForm = (
+    <section
+      className="shell-panel onboarding-panel onboarding-review"
+      aria-labelledby="review-heading"
+    >
+      <h2 id="review-heading">{t(locale, "onboarding.reviewHeading")}</h2>
+      <p className="shell-lede">{t(locale, "onboarding.reviewLede")}</p>
+
+      <div className="onboarding-grid">
+        {profileTextField("fullName", "onboarding.field.fullName")}
+        {profileTextField("headline", "onboarding.field.headline")}
+        {profileTextField("roles", "onboarding.field.roles", "onboarding.field.rolesHint")}
+        {profileTextField(
+          "locations",
+          "onboarding.field.locations",
+          "onboarding.field.locationsHint",
+        )}
+      </div>
+
+      {workModesField()}
+      {profileTextField("skills", "onboarding.field.skills", "onboarding.field.skillsHint")}
+      {summaryField()}
+      {salaryFields()}
+    </section>
+  );
+
+  const salaryPeriodLabel = t(
+    locale,
+    `onboarding.period.${form.salaryPeriod}` as MessageKey,
+  );
+  const salaryDisplay =
+    form.salaryMinimum.trim() === "" && form.salaryMaximum.trim() === ""
+      ? ""
+      : form.salaryMaximum.trim() === ""
+        ? tw(locale, "wave3.salaryFrom", {
+            currency: form.salaryCurrency,
+            minimum: form.salaryMinimum,
+            period: salaryPeriodLabel,
+          })
+        : tw(locale, "wave3.salaryRange", {
+            currency: form.salaryCurrency,
+            minimum: form.salaryMinimum,
+            maximum: form.salaryMaximum,
+            period: salaryPeriodLabel,
+          });
+  const workModeLabels = form.workModes
+    .map((mode) => t(locale, `onboarding.mode.${mode}` as MessageKey))
+    .join(", ");
+
+  const reviewCard = (
+    id: string,
+    title: string,
+    value: string,
+    body: React.ReactNode,
+  ) => {
+    return (
+      <section
+        key={id}
+        className="shell-panel onboarding-panel"
+        data-testid={`review-card-${id}`}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3>{title}</h3>
+            {value.trim() === "" ? null : (
+              <p className="onboarding-hint">{value}</p>
+            )}
+          </div>
+        </div>
+        <div id={`review-edit-${id}`} className="mt-3 space-y-3">
+          {body}
+        </div>
+      </section>
+    );
+  };
+
   return (
     <AppShell
       locale={locale}
@@ -1689,35 +1972,27 @@ export default function Onboarding({ locale }: { locale: Locale }) {
             <p className="onboarding-eyebrow">{t(locale, "onboarding.eyebrow")}</p>
             <h1 id="onboarding-heading">{t(locale, "onboarding.title")}</h1>
             <p className="shell-lede">{t(locale, "onboarding.lede")}</p>
+            {!status?.initialized ? (
+              <section data-testid="onboarding-experience" className="grid gap-2">
+                <h2>{experienceCopy(locale, "experience.onboarding.title")}</h2>
+                <p className="shell-lede">{experienceCopy(locale, "experience.onboarding.lede")}</p>
+                <ExperienceSwitch value={experienceChoice} onChange={(mode) => { setExperienceChoice(mode); void experience.setExperienceMode(mode); }} locale={locale} />
+                <p className="onboarding-hint">{experienceCopy(locale, "experience.newcomerDefaultNote")}</p>
+              </section>
+            ) : null}
+            {experience.isError ? (
+              <p role="alert" className="shell-panel error">
+                {experienceCopy(locale, "experience.sync.error")}
+              </p>
+            ) : null}
           </header>
 
           <nav aria-label={t(locale, "onboarding.progressLabel")}>
-            <ol className="onboarding-progress" data-testid="onboarding-progress">
-              {ONBOARDING_STEPS.map((step) => {
-                const stateKey = stepStateKey(
-                  step,
-                  activeStep,
-                  completedSet,
-                  skippedSet,
-                );
-                return (
-                  <li key={step}>
-                    <button
-                      type="button"
-                      className="control onboarding-progress-step"
-                      data-testid={`step-${step}`}
-                      aria-current={step === activeStep ? "step" : undefined}
-                      data-state={stateKey}
-                      disabled={busy !== null}
-                      onClick={() => void handleStepNavigate(step)}
-                    >
-                      <span>{t(locale, `onboarding.step.${step}` as MessageKey)}</span>
-                      <span className="onboarding-step-state">{t(locale, stateKey)}</span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ol>
+            <p className="onboarding-progress-text" data-testid="onboarding-progress">
+              {tw(locale, "wave3.stepOf", { current: flowPosition })}
+              {" — "}
+              {tw(locale, `wave3.step.${flowPosition}`)}
+            </p>
           </nav>
 
           <div className="onboarding-status-row">
@@ -1844,16 +2119,19 @@ export default function Onboarding({ locale }: { locale: Locale }) {
             </div>
           ) : null}
 
-          {activeStep === "profile" ? (
+          {activeStep === "profile" && profileStage === "upload" ? (
             <div
-              className="onboarding-step onboarding-workshop"
+              className="onboarding-step"
               data-testid="onboarding-step-profile"
               id="onboarding-step-profile"
               tabIndex={-1}
             >
-              <section className="shell-panel onboarding-panel onboarding-drop" aria-labelledby="cv-heading">
-                <h2 id="cv-heading">{t(locale, "onboarding.cvHeading")}</h2>
-                <p className="shell-lede">{t(locale, "onboarding.cvLede")}</p>
+              <section
+                className="shell-panel onboarding-panel onboarding-drop"
+                aria-labelledby="cv-heading"
+              >
+                <h2 id="cv-heading">{tw(locale, "wave3.uploadTitle")}</h2>
+                <p className="shell-lede">{tw(locale, "wave3.uploadLede")}</p>
                 <label className="onboarding-field">
                   <span className="onboarding-file-picker" data-testid="file-picker">
                     <input
@@ -1917,17 +2195,31 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                 <p className="onboarding-hint" id="cv-paste-hint">
                   {t(locale, "onboarding.pasteHint")}
                 </p>
-                <button
-                  type="button"
-                  className="control"
-                  onClick={() => void handleExtract()}
-                  aria-busy={busy === "extract" ? "true" : undefined}
-                  disabled={busy !== null}
-                >
-                  {busy === "extract"
-                    ? t(locale, "onboarding.extracting")
-                    : t(locale, "onboarding.extract")}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    className="control onboarding-primary"
+                    onClick={() => void handleExtract()}
+                    aria-busy={busy === "extract" ? "true" : undefined}
+                    disabled={busy !== null}
+                  >
+                    {busy === "extract"
+                      ? tw(locale, "wave3.reading")
+                      : tw(locale, "wave3.readCv")}
+                  </button>
+                  <button
+                    type="button"
+                    className="control"
+                    onClick={() => {
+                      focusStepRef.current = "profile";
+                      setProfileStage("check");
+                      setFocusNonce((value) => value + 1);
+                    }}
+                    disabled={busy !== null}
+                  >
+                    {tw(locale, "wave3.enterManually")}
+                  </button>
+                </div>
 
                 {clientIssues.length > 0 ? (
                   <ul className="onboarding-errors" role="alert">
@@ -2009,334 +2301,107 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                   </div>
                 ) : null}
               </section>
-
-              <section className="shell-panel onboarding-panel onboarding-review" aria-labelledby="review-heading">
-                <h2 id="review-heading">{t(locale, "onboarding.reviewHeading")}</h2>
-                <p className="shell-lede">{t(locale, "onboarding.reviewLede")}</p>
-
-                <div className="onboarding-grid">
-                  <label className="onboarding-field">
-                    <span>{t(locale, "onboarding.field.fullName")}</span>
-                    <input
-                      className="control onboarding-input"
-                      value={form.fullName}
-                      aria-invalid={profileIssueFor("fullName") ? true : undefined}
-                      aria-describedby={
-                        profileIssueFor("fullName")
-                          ? "profile-error-fullName"
-                          : undefined
-                      }
-                      onChange={(event) =>
-                        updateForm({ fullName: event.target.value })
-                      }
-                    />
-                    {profileIssueFor("fullName") ? (
-                      <span
-                        className="onboarding-hint onboarding-field-error"
-                        id="profile-error-fullName"
-                        data-testid="profile-error-fullName"
-                        role="alert"
-                      >
-                        {t(locale, profileIssueFor("fullName")!.key)}
-                      </span>
-                    ) : null}
-                  </label>
-                  <label className="onboarding-field">
-                    <span>{t(locale, "onboarding.field.headline")}</span>
-                    <input
-                      className="control onboarding-input"
-                      value={form.headline}
-                      aria-invalid={profileIssueFor("headline") ? true : undefined}
-                      aria-describedby={
-                        profileIssueFor("headline")
-                          ? "profile-error-headline"
-                          : undefined
-                      }
-                      onChange={(event) =>
-                        updateForm({ headline: event.target.value })
-                      }
-                    />
-                    {profileIssueFor("headline") ? (
-                      <span
-                        className="onboarding-hint onboarding-field-error"
-                        id="profile-error-headline"
-                        data-testid="profile-error-headline"
-                        role="alert"
-                      >
-                        {t(locale, profileIssueFor("headline")!.key)}
-                      </span>
-                    ) : null}
-                  </label>
-                  <label className="onboarding-field">
-                    <span>{t(locale, "onboarding.field.roles")}</span>
-                    <input
-                      className="control onboarding-input"
-                      value={form.roles}
-                      aria-invalid={profileIssueFor("roles") ? true : undefined}
-                      onChange={(event) =>
-                        updateForm({ roles: event.target.value })
-                      }
-                      aria-describedby={
-                        profileIssueFor("roles")
-                          ? "roles-hint profile-error-roles"
-                          : "roles-hint"
-                      }
-                    />
-                    <span className="onboarding-hint" id="roles-hint">
-                      {t(locale, "onboarding.field.rolesHint")}
-                    </span>
-                    {profileIssueFor("roles") ? (
-                      <span
-                        className="onboarding-hint onboarding-field-error"
-                        id="profile-error-roles"
-                        data-testid="profile-error-roles"
-                        role="alert"
-                      >
-                        {t(locale, profileIssueFor("roles")!.key, {
-                          field: t(locale, "onboarding.field.roles"),
-                        })}
-                      </span>
-                    ) : null}
-                  </label>
-                  <label className="onboarding-field">
-                    <span>{t(locale, "onboarding.field.locations")}</span>
-                    <input
-                      className="control onboarding-input"
-                      value={form.locations}
-                      aria-invalid={
-                        profileIssueFor("locations") ? true : undefined
-                      }
-                      onChange={(event) =>
-                        updateForm({ locations: event.target.value })
-                      }
-                      aria-describedby={
-                        profileIssueFor("locations")
-                          ? "locations-hint profile-error-locations"
-                          : "locations-hint"
-                      }
-                    />
-                    <span className="onboarding-hint" id="locations-hint">
-                      {t(locale, "onboarding.field.locationsHint")}
-                    </span>
-                    {profileIssueFor("locations") ? (
-                      <span
-                        className="onboarding-hint onboarding-field-error"
-                        id="profile-error-locations"
-                        data-testid="profile-error-locations"
-                        role="alert"
-                      >
-                        {t(locale, profileIssueFor("locations")!.key, {
-                          field: t(locale, "onboarding.field.locations"),
-                        })}
-                      </span>
-                    ) : null}
-                  </label>
-                </div>
-
-                <fieldset className="onboarding-fieldset">
-                  <legend>{t(locale, "onboarding.field.workModes")}</legend>
-                  <div className="onboarding-checkboxes">
-                    {(["remote", "hybrid", "onsite"] as WorkMode[]).map((mode) => (
-                      <label key={mode} className="onboarding-checkbox">
-                        <input
-                          type="checkbox"
-                          checked={form.workModes.includes(mode)}
-                          onChange={() => toggleWorkMode(mode)}
-                        />
-                        <span>{t(locale, `onboarding.mode.${mode}` as MessageKey)}</span>
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
-
-                <label className="onboarding-field">
-                  <span>{t(locale, "onboarding.field.skills")}</span>
-                  <input
-                    className="control onboarding-input"
-                    value={form.skills}
-                    aria-invalid={profileIssueFor("skills") ? true : undefined}
-                    onChange={(event) =>
-                      updateForm({ skills: event.target.value })
-                    }
-                    aria-describedby={
-                      profileIssueFor("skills")
-                        ? "skills-hint profile-error-skills"
-                        : "skills-hint"
-                    }
-                  />
-                  <span className="onboarding-hint" id="skills-hint">
-                    {t(locale, "onboarding.field.skillsHint")}
-                  </span>
-                  {profileIssueFor("skills") ? (
-                    <span
-                      className="onboarding-hint onboarding-field-error"
-                      id="profile-error-skills"
-                      data-testid="profile-error-skills"
-                      role="alert"
-                    >
-                      {t(locale, profileIssueFor("skills")!.key, {
-                        field: t(locale, "onboarding.field.skills"),
-                      })}
-                    </span>
-                  ) : null}
-                </label>
-
-                <label className="onboarding-field">
-                  <span>{t(locale, "onboarding.field.summary")}</span>
-                  <textarea
-                    className="control onboarding-textarea"
-                    value={form.summary}
-                    aria-invalid={profileIssueFor("summary") ? true : undefined}
-                    aria-describedby={
-                      profileIssueFor("summary")
-                        ? "profile-error-summary"
-                        : undefined
-                    }
-                    onChange={(event) =>
-                      updateForm({ summary: event.target.value })
-                    }
-                  />
-                  {profileIssueFor("summary") ? (
-                    <span
-                      className="onboarding-hint onboarding-field-error"
-                      id="profile-error-summary"
-                      data-testid="profile-error-summary"
-                      role="alert"
-                    >
-                      {t(locale, profileIssueFor("summary")!.key)}
-                    </span>
-                  ) : null}
-                </label>
-
-                <fieldset className="onboarding-fieldset">
-                  <legend>{t(locale, "onboarding.salaryHeading")}</legend>
-                  <div className="onboarding-grid">
-                    <div className="onboarding-field">
-                      <label htmlFor="salary-minimum">
-                        {t(locale, "onboarding.field.minimum")}
-                      </label>
-                      <input
-                        id="salary-minimum"
-                        className="control onboarding-input"
-                        inputMode="numeric"
-                        value={form.salaryMinimum}
-                        aria-invalid={minimumIssue ? true : undefined}
-                        aria-describedby={
-                          minimumIssue ? "salary-minimum-error" : undefined
-                        }
-                        onChange={(event) =>
-                          updateForm({ salaryMinimum: event.target.value })
-                        }
-                      />
-                      {minimumIssue ? (
-                        <span
-                          className="onboarding-hint onboarding-field-error"
-                          id="salary-minimum-error"
-                          data-testid="salary-error-minimum"
-                          role="alert"
-                        >
-                          {t(locale, minimumIssue.key)}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="onboarding-field">
-                      <label htmlFor="salary-maximum">
-                        {t(locale, "onboarding.field.maximum")}
-                      </label>
-                      <input
-                        id="salary-maximum"
-                        className="control onboarding-input"
-                        inputMode="numeric"
-                        value={form.salaryMaximum}
-                        aria-invalid={maximumIssue ? true : undefined}
-                        aria-describedby={
-                          maximumIssue ? "salary-maximum-error" : undefined
-                        }
-                        onChange={(event) =>
-                          updateForm({ salaryMaximum: event.target.value })
-                        }
-                      />
-                      {maximumIssue ? (
-                        <span
-                          className="onboarding-hint onboarding-field-error"
-                          id="salary-maximum-error"
-                          data-testid="salary-error-maximum"
-                          role="alert"
-                        >
-                          {t(locale, maximumIssue.key)}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="onboarding-field">
-                      <label htmlFor="salary-currency">
-                        {t(locale, "onboarding.field.currency")}
-                      </label>
-                      <input
-                        id="salary-currency"
-                        className="control onboarding-input"
-                        maxLength={3}
-                        value={form.salaryCurrency}
-                        aria-invalid={currencyIssue ? true : undefined}
-                        aria-describedby={
-                          currencyIssue ? "salary-currency-error" : undefined
-                        }
-                        onChange={(event) =>
-                          updateForm({
-                            salaryCurrency: event.target.value.toUpperCase(),
-                          })
-                        }
-                      />
-                      {currencyIssue ? (
-                        <span
-                          className="onboarding-hint onboarding-field-error"
-                          id="salary-currency-error"
-                          data-testid="salary-error-currency"
-                          role="alert"
-                        >
-                          {t(locale, currencyIssue.key)}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="onboarding-field">
-                      <label htmlFor="salary-period">
-                        {t(locale, "onboarding.field.period")}
-                      </label>
-                      <select
-                        id="salary-period"
-                        className="control onboarding-input"
-                        value={form.salaryPeriod}
-                        onChange={(event) =>
-                          updateForm({
-                            salaryPeriod: event.target.value as SalaryPeriod,
-                          })
-                        }
-                      >
-                        {(["year", "month", "hour"] as SalaryPeriod[]).map((period) => (
-                          <option key={period} value={period}>
-                            {t(locale, `onboarding.period.${period}` as MessageKey)}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                  <p className="onboarding-hint">{t(locale, "onboarding.salaryHint")}</p>
-                </fieldset>
-              </section>
             </div>
           ) : null}
 
-          {activeStep === "sources" ? (
+          {activeStep === "profile" && profileStage === "check" ? (
+            <div
+              className="onboarding-step"
+              data-testid="onboarding-step-check"
+              id="onboarding-step-check"
+              tabIndex={-1}
+            >
+              {reviewMode ? (
+                <section className="shell-panel onboarding-panel" aria-labelledby="review-heading">
+                  <h2 id="review-heading">{tw(locale, "wave3.checkTitle")}</h2>
+                  <p className="shell-lede">{tw(locale, "wave3.checkLede")}</p>
+                  <p className="onboarding-hint" role="status">
+                    {t(locale, "onboarding.extractionOk")}
+                  </p>
+                  <div className="space-y-3">
+                    {reviewCard(
+                      "identity",
+                      tw(locale, "wave3.card.identity"),
+                      [form.fullName, form.headline]
+                        .map((value) => value.trim())
+                        .filter(Boolean)
+                        .join(" · "),
+                      <>
+                        {profileTextField("fullName", "onboarding.field.fullName")}
+                        {profileTextField("headline", "onboarding.field.headline")}
+                      </>,
+                    )}
+                    {reviewCard(
+                      "roles",
+                      tw(locale, "wave3.card.roles"),
+                      [form.roles, form.locations, workModeLabels]
+                        .map((value) => value.trim())
+                        .filter(Boolean)
+                        .join(" · "),
+                      <>
+                        {profileTextField(
+                          "roles",
+                          "onboarding.field.roles",
+                          "onboarding.field.rolesHint",
+                        )}
+                        {profileTextField(
+                          "locations",
+                          "onboarding.field.locations",
+                          "onboarding.field.locationsHint",
+                        )}
+                        {workModesField()}
+                      </>,
+                    )}
+                    {reviewCard(
+                      "skills",
+                      tw(locale, "wave3.card.skills"),
+                      form.skills,
+                      profileTextField(
+                        "skills",
+                        "onboarding.field.skills",
+                        "onboarding.field.skillsHint",
+                      ),
+                    )}
+                    {reviewCard(
+                      "summary",
+                      tw(locale, "wave3.card.summary"),
+                      form.summary,
+                      summaryField(),
+                    )}
+                    {reviewCard(
+                      "salary",
+                      tw(locale, "wave3.card.salary"),
+                      salaryDisplay,
+                      salaryFields(),
+                    )}
+                  </div>
+                </section>
+              ) : (
+                fullProfileForm
+              )}
+            </div>
+          ) : null}
+
+          {connectStep ? (
             <section
               className="shell-panel onboarding-panel"
-              data-testid="onboarding-step-sources"
-              id="onboarding-step-sources"
+              data-testid="onboarding-step-connect"
+              id="onboarding-step-connect"
               tabIndex={-1}
-              aria-labelledby="sources-heading"
+              aria-labelledby="connect-heading"
             >
-              <h2 id="sources-heading">{t(locale, "onboarding.sourcesHeading")}</h2>
-              <p className="shell-lede">{t(locale, "onboarding.sourcesLede")}</p>
-              <fieldset className="onboarding-fieldset">
-                <legend>{t(locale, "onboarding.sourcesHeading")}</legend>
+              <h2 id="connect-heading">{tw(locale, "wave3.connectTitle")}</h2>
+              <p className="shell-lede">{tw(locale, "wave3.connectLede")}</p>
+
+              <fieldset
+                className="onboarding-fieldset"
+                data-testid="onboarding-step-sources"
+                aria-labelledby="sources-heading"
+              >
+                <legend id="sources-heading">
+                  {t(locale, "onboarding.sourcesHeading")}
+                </legend>
+                <p className="onboarding-hint">{t(locale, "onboarding.sourcesLede")}</p>
                 <div className="onboarding-checkboxes">
                   {SOURCE_NAMES.map((source) => (
                     <label key={source} className="onboarding-checkbox">
@@ -2353,172 +2418,166 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                   ))}
                 </div>
               </fieldset>
-            </section>
-          ) : null}
 
-          {activeStep === "ai" ? (
-            <section
-              className="shell-panel onboarding-panel"
-              data-testid="onboarding-step-ai"
-              id="onboarding-step-ai"
-              tabIndex={-1}
-              aria-labelledby="ai-heading"
-            >
-              <h2 id="ai-heading">{t(locale, "onboarding.aiHeading")}</h2>
-              <p className="shell-lede">{t(locale, "onboarding.aiLede")}</p>
-              <fieldset className="onboarding-fieldset" data-testid="onboarding-one-tap">
-                <legend>{tp(locale, "onboardingPath.title")}</legend>
-                <p className="onboarding-hint">{tp(locale, "onboardingPath.lede")}</p>
+              <section aria-labelledby="ai-heading" data-testid="onboarding-step-ai">
+                <h3 id="ai-heading" className="onboarding-subheading">
+                  {t(locale, "onboarding.aiHeading")}
+                </h3>
+                <p className="onboarding-hint">{t(locale, "onboarding.aiLede")}</p>
+                <fieldset className="onboarding-fieldset" data-testid="onboarding-one-tap">
+                  <legend>{tp(locale, "onboardingPath.title")}</legend>
+                  <p className="onboarding-hint">{tp(locale, "onboardingPath.lede")}</p>
+                  <label className="onboarding-field">
+                    <span>{tp(locale, "onboardingPath.keyLabel")}</span>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        className="control onboarding-input flex-1"
+                        type="password"
+                        value={startKey}
+                        onChange={(event) => {
+                          setStartKey(event.target.value);
+                          setStartStatus({ kind: "idle" });
+                        }}
+                        placeholder={tp(locale, "onboardingPath.keyPlaceholder")}
+                        autoComplete="new-password"
+                        aria-describedby="onboarding-path-key-hint"
+                      />
+                      <button
+                        type="button"
+                        className="control"
+                        onClick={() => void checkStartKey()}
+                        aria-busy={startStatus.kind === "checking" ? "true" : undefined}
+                        disabled={startStatus.kind === "checking"}
+                      >
+                        {startStatus.kind === "checking"
+                          ? tp(locale, "onboardingPath.checking")
+                          : tp(locale, "onboardingPath.check")}
+                      </button>
+                    </div>
+                    <span className="onboarding-hint" id="onboarding-path-key-hint">
+                      {tp(locale, "onboardingPath.keyHint")}{" "}
+                      <a href={OPENROUTER_KEYS_PAGE} target="_blank" rel="noreferrer">
+                        {tp(locale, "onboardingPath.getKey")}
+                      </a>
+                    </span>
+                  </label>
+                  {startStatus.kind === "invalid" ? (
+                    <p className="onboarding-hint" role="alert">
+                      {tp(locale, "onboardingPath.invalidKey")}
+                    </p>
+                  ) : null}
+                  {startStatus.kind === "error" ? (
+                    <p className="onboarding-hint" role="alert">
+                      {tp(locale, "onboardingPath.saveFailed")}
+                    </p>
+                  ) : null}
+                  {startStatus.kind === "ready" ? (
+                    <div className="onboarding-hint" role="status">
+                      <p>{tp(locale, "onboardingPath.checked")}</p>
+                      {!startStatus.catalog || !recommendation ? (
+                        <p>{tp(locale, "onboardingPath.catalogUnavailable")}</p>
+                      ) : null}
+                      {recommendation?.key.status === "unauthorized" ? (
+                        <p role="alert">{tp(locale, "onboardingPath.keyUnauthorized")}</p>
+                      ) : null}
+                      {recommendation?.key.status === "unreachable" ? (
+                        <p>{tp(locale, "onboardingPath.keyUnreachable")}</p>
+                      ) : null}
+                      {recommendation?.key.status === "ok" ? (
+                        <>
+                          <p>
+                            {tp(locale, "onboardingPath.budget", {
+                              requests: recommendation.key.requests_today,
+                              rate: recommendation.key.requests_per_minute,
+                            })}
+                          </p>
+                          <p>
+                            {recommendation.key.limit_usd !== null &&
+                            recommendation.key.limit_remaining_usd !== null
+                              ? tp(locale, "onboardingPath.limit", {
+                                  remaining: formatMoney(
+                                    locale,
+                                    recommendation.key.limit_remaining_usd,
+                                  ),
+                                  limit: formatMoney(locale, recommendation.key.limit_usd),
+                                })
+                              : recommendation.key.limit_usd === null &&
+                                  recommendation.key.limit_remaining_usd === null
+                                ? tp(locale, "onboardingPath.noLimit")
+                                : tp(locale, "onboardingPath.limitUnknown")}
+                          </p>
+                          {recommendation.key.requests_today <= 50 ? (
+                            <p>{tp(locale, "onboardingPath.budgetPurchaseHint")}</p>
+                          ) : null}
+                        </>
+                      ) : null}
+                      {recommendation && recommendation.models.length > 0 ? (
+                        <>
+                          <p>{tp(locale, "onboardingPath.modelsTitle")}</p>
+                          <ul>
+                            {recommendation.models.map((option) => (
+                              <li key={option.id}>
+                                <code>{option.id}</code>{" "}
+                                {tp(locale, "onboardingPath.context", {
+                                  count: option.context_length,
+                                })}
+                                {option.id === recommendation.recommended_model
+                                  ? ` — ${tp(locale, "onboardingPath.recommended")}`
+                                  : ""}
+                              </li>
+                            ))}
+                          </ul>
+                        </>
+                      ) : null}
+                      <p>{tp(locale, "onboardingPath.applied")}</p>
+                      <p>{tp(locale, "onboardingPath.ready")}</p>
+                    </div>
+                  ) : null}
+                </fieldset>
                 <label className="onboarding-field">
-                  <span>{tp(locale, "onboardingPath.keyLabel")}</span>
-                  <div className="flex flex-wrap gap-2">
-                    <input
-                      className="control onboarding-input flex-1"
-                      type="password"
-                      value={startKey}
-                      onChange={(event) => {
-                        setStartKey(event.target.value);
-                        setStartStatus({ kind: "idle" });
-                      }}
-                      placeholder={tp(locale, "onboardingPath.keyPlaceholder")}
-                      autoComplete="new-password"
-                      aria-describedby="onboarding-path-key-hint"
-                    />
-                    <button
-                      type="button"
-                      className="control"
-                      onClick={() => void checkStartKey()}
-                      aria-busy={startStatus.kind === "checking" ? "true" : undefined}
-                      disabled={startStatus.kind === "checking"}
-                    >
-                      {startStatus.kind === "checking"
-                        ? tp(locale, "onboardingPath.checking")
-                        : tp(locale, "onboardingPath.check")}
-                    </button>
-                  </div>
-                  <span className="onboarding-hint" id="onboarding-path-key-hint">
-                    {tp(locale, "onboardingPath.keyHint")}{" "}
-                    <a href={OPENROUTER_KEYS_PAGE} target="_blank" rel="noreferrer">
-                      {tp(locale, "onboardingPath.getKey")}
-                    </a>
+                  <span>{t(locale, "onboarding.providerLabel")}</span>
+                  <select
+                    className="control onboarding-input"
+                    value={provider}
+                    onChange={(event) => {
+                      const next = event.target.value as OnboardingProvider;
+                      setProviderTouched(true);
+                      setProvider(next);
+                      if (next === "none") {
+                        setModel("");
+                      }
+                    }}
+                  >
+                    {LLM_PROVIDERS.map((option) => (
+                      <option key={option} value={option}>
+                        {t(locale, PROVIDER_LABEL_KEYS[option])}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="onboarding-field">
+                  <span>{t(locale, "onboarding.modelLabel")}</span>
+                  <input
+                    className="control onboarding-input"
+                    value={model}
+                    disabled={provider === "none"}
+                    onChange={(event) => {
+                      setProviderTouched(true);
+                      setModel(event.target.value);
+                    }}
+                    aria-describedby="model-hint"
+                  />
+                  <span className="onboarding-hint" id="model-hint">
+                    {t(locale, "onboarding.modelHint")}
                   </span>
                 </label>
-                {startStatus.kind === "invalid" ? (
-                  <p className="onboarding-hint" role="alert">
-                    {tp(locale, "onboardingPath.invalidKey")}
-                  </p>
-                ) : null}
-                {startStatus.kind === "error" ? (
-                  <p className="onboarding-hint" role="alert">
-                    {tp(locale, "onboardingPath.saveFailed")}
-                  </p>
-                ) : null}
-                {startStatus.kind === "ready" ? (
-                  <div className="onboarding-hint" role="status">
-                    <p>{tp(locale, "onboardingPath.checked")}</p>
-                    {!startStatus.catalog || !recommendation ? (
-                      <p>{tp(locale, "onboardingPath.catalogUnavailable")}</p>
-                    ) : null}
-                    {recommendation?.key.status === "unauthorized" ? (
-                      <p role="alert">{tp(locale, "onboardingPath.keyUnauthorized")}</p>
-                    ) : null}
-                    {recommendation?.key.status === "unreachable" ? (
-                      <p>{tp(locale, "onboardingPath.keyUnreachable")}</p>
-                    ) : null}
-                    {recommendation?.key.status === "ok" ? (
-                      <>
-                        <p>
-                          {tp(locale, "onboardingPath.budget", {
-                            requests: recommendation.key.requests_today,
-                            rate: recommendation.key.requests_per_minute,
-                          })}
-                        </p>
-                        <p>
-                          {recommendation.key.limit_usd !== null &&
-                          recommendation.key.limit_remaining_usd !== null
-                            ? tp(locale, "onboardingPath.limit", {
-                                remaining: formatMoney(
-                                  locale,
-                                  recommendation.key.limit_remaining_usd,
-                                ),
-                                limit: formatMoney(locale, recommendation.key.limit_usd),
-                              })
-                            : recommendation.key.limit_usd === null &&
-                                recommendation.key.limit_remaining_usd === null
-                              ? tp(locale, "onboardingPath.noLimit")
-                              : tp(locale, "onboardingPath.limitUnknown")}
-                        </p>
-                        {recommendation.key.requests_today <= 50 ? (
-                          <p>{tp(locale, "onboardingPath.budgetPurchaseHint")}</p>
-                        ) : null}
-                      </>
-                    ) : null}
-                    {recommendation && recommendation.models.length > 0 ? (
-                      <>
-                        <p>{tp(locale, "onboardingPath.modelsTitle")}</p>
-                        <ul>
-                          {recommendation.models.map((option) => (
-                            <li key={option.id}>
-                              <code>{option.id}</code>{" "}
-                              {tp(locale, "onboardingPath.context", {
-                                count: option.context_length,
-                              })}
-                              {option.id === recommendation.recommended_model
-                                ? ` — ${tp(locale, "onboardingPath.recommended")}`
-                                : ""}
-                            </li>
-                          ))}
-                        </ul>
-                      </>
-                    ) : null}
-                    <p>{tp(locale, "onboardingPath.applied")}</p>
-                    <p>{tp(locale, "onboardingPath.ready")}</p>
-                  </div>
-                ) : null}
-              </fieldset>
-              <label className="onboarding-field">
-                <span>{t(locale, "onboarding.providerLabel")}</span>
-                <select
-                  className="control onboarding-input"
-                  value={provider}
-                  onChange={(event) => {
-                    const next = event.target.value as OnboardingProvider;
-                    setProviderTouched(true);
-                    setProvider(next);
-                    if (next === "none") {
-                      setModel("");
-                    }
-                  }}
-                >
-                  {LLM_PROVIDERS.map((option) => (
-                    <option key={option} value={option}>
-                      {t(locale, PROVIDER_LABEL_KEYS[option])}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="onboarding-field">
-                <span>{t(locale, "onboarding.modelLabel")}</span>
-                <input
-                  className="control onboarding-input"
-                  value={model}
-                  disabled={provider === "none"}
-                  onChange={(event) => {
-                    setProviderTouched(true);
-                    setModel(event.target.value);
-                  }}
-                  aria-describedby="model-hint"
-                />
-                <span className="onboarding-hint" id="model-hint">
-                  {t(locale, "onboarding.modelHint")}
-                </span>
-              </label>
-              <p className="onboarding-hint">{t(locale, "onboarding.aiHonest")}</p>
+                <p className="onboarding-hint">{t(locale, "onboarding.aiHonest")}</p>
+              </section>
             </section>
           ) : null}
 
           <div className="onboarding-actions">
-            {activeStep !== "profile" ? (
+            {!(activeStep === "profile" && profileStage === "upload") ? (
               <button
                 type="button"
                 className="control"
@@ -2550,7 +2609,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                 </button>
               </>
             ) : null}
-            {activeStep === "ai" ? (
+            {connectStep ? (
               <button
                 type="button"
                 className="control onboarding-primary"
@@ -2560,18 +2619,18 @@ export default function Onboarding({ locale }: { locale: Locale }) {
               >
                 {busy === "finish"
                   ? t(locale, "onboarding.finishing")
-                  : t(locale, "onboarding.finish")}
+                  : tw(locale, "wave3.finish")}
               </button>
-            ) : (
+            ) : activeStep === "profile" && profileStage === "check" ? (
               <button
                 type="button"
                 className="control onboarding-primary"
                 onClick={() => void handleContinue()}
                 disabled={busy !== null}
               >
-                {t(locale, "onboarding.next")}
+                {tw(locale, "wave3.looksRight")}
               </button>
-            )}
+            ) : null}
           </div>
         </section>
       ) : null}

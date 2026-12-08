@@ -1,6 +1,6 @@
 import { createElement } from "react";
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -27,6 +27,36 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 const POSTING_ID = "78787878-1212-1212-1212-121212121212";
+const PICKER_JOB_ID = "42424242-4242-4242-4242-424242424242";
+const PICKER_JOB_ID_2 = "55555555-5555-5555-5555-555555555555";
+
+function pickerJob(id: string, title: string, company: string) {
+  return {
+    id,
+    url: "https://example.com/job",
+    attribution: "example",
+    source: "example",
+    source_job_id: null,
+    title,
+    company,
+    location: null,
+    work_type: null,
+    salary_min: null,
+    salary_max: null,
+    salary_currency: null,
+    salary_period: null,
+    keywords: [],
+    description: "Description",
+    posted_at: null,
+    collected_at: "2026-12-08T08:00:00Z",
+    first_seen_at: "2026-12-08T08:00:00Z",
+    last_seen_at: "2026-12-08T08:00:00Z",
+    action: "open",
+    archived: false,
+    score: null,
+    duplicate: null,
+  };
+}
 
 const EXPORT_DOCUMENT = {
   format_version: 1,
@@ -66,6 +96,8 @@ type Options = {
   feedbackStored?: boolean;
   feedbackExisting?: number;
   accountStatus?: number;
+  jobs?: ReturnType<typeof pickerJob>[];
+  jobsStatus?: number;
 };
 
 function installFetch(options: Options = {}) {
@@ -122,6 +154,16 @@ function installFetch(options: Options = {}) {
           created_at: "2026-12-08T09:00:00Z",
         })),
       );
+    }
+    if (url.includes("/api/jobs") && method === "GET") {
+      if (options.jobsStatus && options.jobsStatus !== 200) {
+        return jsonResponse({ detail: "down" }, options.jobsStatus);
+      }
+      const jobs = options.jobs ?? [
+        pickerJob(PICKER_JOB_ID, "Platform Engineer", "Acme"),
+        pickerJob(PICKER_JOB_ID_2, "Product Designer", "Globex"),
+      ];
+      return jsonResponse({ items: jobs, total: jobs.length, page: 1, page_size: 20, has_next: false });
     }
     if (url.endsWith("/api/privacy/feedback") && method === "POST") {
       if (options.feedbackStatus === 404) {
@@ -248,6 +290,7 @@ describe("data and privacy", () => {
       calls.some((call) => call.method === "POST" && call.url.endsWith("/api/privacy/feedback")),
     ).toBe(false);
 
+    await user.click(screen.getByLabelText("Enter a posting ID manually"));
     await user.type(screen.getByLabelText("Posting ID"), POSTING_ID);
     await user.click(screen.getByRole("combobox", { name: "Verdict" }));
     await user.click(await screen.findByRole("option", { name: "Good fit" }));
@@ -282,10 +325,98 @@ describe("data and privacy", () => {
     installFetch({ feedbackStatus: 404 });
     render(createElement(PrivacyPage, { locale: "en" }));
 
+    await user.click(screen.getByLabelText("Enter a posting ID manually"));
     await user.type(screen.getByLabelText("Posting ID"), POSTING_ID);
     await user.click(screen.getByRole("button", { name: "Send feedback" }));
     expect(await screen.findByTestId("privacy-feedback-error")).toHaveTextContent(
       "That posting does not exist.",
+    );
+  });
+
+  it("test_fit_feedback_selects_a_recent_job_without_typing_a_uuid", async () => {
+    const user = userEvent.setup();
+    const { calls } = installFetch({ feedbackExisting: 1 });
+    render(createElement(PrivacyPage, { locale: "en" }));
+
+    const trigger = screen.getByRole("combobox", { name: /Recent job|Posting|Job/i });
+    await user.click(trigger);
+    expect(await screen.findByRole("option", { name: /Platform Engineer/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Product Designer/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Acme/ })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Posting ID")).toBeNull();
+    expect(
+      calls.some((call) => call.method === "GET" && call.url.includes("/api/jobs")),
+    ).toBe(true);
+    const jobsCall = calls.find(
+      (call) => call.method === "GET" && call.url.includes("/api/jobs"),
+    );
+    // Bounded 20 is the listJobs default page size, so the serializer omits it.
+    expect(jobsCall?.url).toContain("sort=recent");
+    expect(jobsCall?.url).not.toMatch(/page_size=(2[1-9]|[3-9]\d|\d{3,})/);
+
+    await user.click(await screen.findByRole("option", { name: /Platform Engineer/ }));
+    expect(
+      calls.some((call) => call.method === "POST" && call.url.endsWith("/api/privacy/feedback")),
+    ).toBe(false);
+
+    await user.type(screen.getByLabelText("Why (optional)"), "Stack mismatch");
+    await user.click(screen.getByRole("button", { name: "Send feedback" }));
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) => call.method === "POST" && call.url.endsWith("/api/privacy/feedback"),
+        ),
+      ).toBe(true),
+    );
+    const post = calls.find(
+      (call) => call.method === "POST" && call.url.endsWith("/api/privacy/feedback"),
+    );
+    expect(post?.body).toEqual({
+      posting_id: PICKER_JOB_ID,
+      verdict: "not_fit",
+      reason: "Stack mismatch",
+    });
+    expect(await screen.findByTestId("privacy-feedback-outcome")).toHaveTextContent(
+      "Saved. 2 of 500 feedback entries are stored.",
+    );
+  });
+
+  it("test_fit_feedback_picker_search_filters_recent_jobs", async () => {
+    const user = userEvent.setup();
+    installFetch();
+    render(createElement(PrivacyPage, { locale: "en" }));
+
+    await user.click(screen.getByRole("combobox", { name: /Recent job|Posting|Job/i }));
+    await user.type(screen.getByRole("searchbox", { name: /Search.*job|Search/i }), "Designer");
+    expect(await screen.findByRole("option", { name: /Product Designer/ })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Platform Engineer/ })).toBeNull();
+  });
+
+  it("test_fit_feedback_picker_shows_an_honest_empty_state", async () => {
+    const user = userEvent.setup();
+    installFetch({ jobs: [] });
+    render(createElement(PrivacyPage, { locale: "en" }));
+
+    await user.click(screen.getByRole("combobox", { name: /Recent job|Posting|Job/i }));
+    expect(await screen.findByTestId("privacy-feedback-jobs-empty")).toHaveTextContent(
+      /No recent jobs/i,
+    );
+    expect(screen.getByRole("button", { name: "Send feedback" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Send feedback" }));
+    expect(await screen.findByTestId("privacy-feedback-error")).toHaveTextContent(
+      "Enter a valid posting UUID.",
+    );
+  });
+
+  it("test_fit_feedback_picker_shows_an_honest_offline_state", async () => {
+    const user = userEvent.setup();
+    installFetch({ jobsStatus: 503 });
+    render(createElement(PrivacyPage, { locale: "en" }));
+
+    await user.click(screen.getByRole("combobox", { name: /Recent job|Posting|Job/i }));
+    expect(await screen.findByTestId("privacy-feedback-jobs-error")).toHaveTextContent(
+      /could not be loaded|offline/i,
     );
   });
 

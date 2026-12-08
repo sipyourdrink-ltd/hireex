@@ -4,12 +4,7 @@ import {
   BriefcaseBusiness,
   CalendarDays,
   Database,
-  Gauge,
-  Inbox,
-  ListChecks,
   ChartNoAxesColumn,
-  ClipboardList,
-  Compass,
   Settings,
   ShieldCheck,
   UserRound,
@@ -29,9 +24,7 @@ export type ShellUser = {
 
 export type NavigationId =
   | "today"
-  | "triage"
   | "jobs"
-  | "applications"
   | "discovery"
   | "agent"
   | "insights"
@@ -44,6 +37,15 @@ export type NavigationId =
   | "settings"
   | "admin";
 
+export type NavigationGroupId = "today" | "work" | "discover" | "insights" | "account";
+
+export type NavigationGroup = {
+  id: NavigationGroupId;
+  labelKey: MessageKey;
+  /** Groups that hold the daily path stay open; the rest start folded. */
+  defaultExpanded: boolean;
+};
+
 export type NavigationItem = {
   id: NavigationId;
   href: string;
@@ -53,9 +55,16 @@ export type NavigationItem = {
   reasonKey?: MessageKey;
   adminOnly: boolean;
   shortcut: string;
+  group: NavigationGroupId;
 };
 
-const UNAVAILABLE: MessageKey = "nav.unavailable";
+export const NAVIGATION_GROUPS: readonly NavigationGroup[] = [
+  { id: "today", labelKey: "nav.group.today", defaultExpanded: true },
+  { id: "work", labelKey: "nav.group.work", defaultExpanded: true },
+  { id: "discover", labelKey: "nav.group.discover", defaultExpanded: false },
+  { id: "insights", labelKey: "nav.group.insights", defaultExpanded: false },
+  { id: "account", labelKey: "nav.group.account", defaultExpanded: false },
+];
 
 /**
  * Canonical routes in product order. Only a route that renders a real screen is
@@ -72,15 +81,7 @@ export const NAVIGATION: readonly NavigationItem[] = [
     available: true,
     adminOnly: false,
     shortcut: "g o",
-  },
-  {
-    id: "triage",
-    href: "/triage",
-    labelKey: "nav.triage",
-    icon: ListChecks,
-    available: true,
-    adminOnly: false,
-    shortcut: "g t",
+    group: "today",
   },
   {
     id: "jobs",
@@ -90,24 +91,7 @@ export const NAVIGATION: readonly NavigationItem[] = [
     available: true,
     adminOnly: false,
     shortcut: "g j",
-  },
-  {
-    id: "applications",
-    href: "/applications",
-    labelKey: "nav.applications",
-    icon: ClipboardList,
-    available: true,
-    adminOnly: false,
-    shortcut: "g a",
-  },
-  {
-    id: "discovery",
-    href: "/discovery",
-    labelKey: "nav.discovery",
-    icon: Compass,
-    available: true,
-    adminOnly: false,
-    shortcut: "g d",
+    group: "work",
   },
   {
     id: "agent",
@@ -117,6 +101,7 @@ export const NAVIGATION: readonly NavigationItem[] = [
     available: true,
     adminOnly: false,
     shortcut: "g e",
+    group: "discover",
   },
   {
     id: "insights",
@@ -126,24 +111,7 @@ export const NAVIGATION: readonly NavigationItem[] = [
     available: true,
     adminOnly: false,
     shortcut: "g i",
-  },
-  {
-    id: "ingest",
-    href: "/ingest",
-    labelKey: "nav.ingest",
-    icon: Inbox,
-    available: true,
-    adminOnly: false,
-    shortcut: "g n",
-  },
-  {
-    id: "score",
-    href: "/score",
-    labelKey: "nav.score",
-    icon: Gauge,
-    available: true,
-    adminOnly: false,
-    shortcut: "g c",
+    group: "insights",
   },
   {
     id: "notifications",
@@ -153,33 +121,7 @@ export const NAVIGATION: readonly NavigationItem[] = [
     available: true,
     adminOnly: false,
     shortcut: "g b",
-  },
-  {
-    id: "data",
-    href: "/data",
-    labelKey: "nav.data",
-    icon: Database,
-    available: true,
-    adminOnly: false,
-    shortcut: "g p",
-  },
-  {
-    id: "account",
-    href: "/account",
-    labelKey: "nav.account",
-    icon: UserRound,
-    available: true,
-    adminOnly: false,
-    shortcut: "g u",
-  },
-  {
-    id: "operator",
-    href: "/operator",
-    labelKey: "nav.operator",
-    icon: Wrench,
-    available: true,
-    adminOnly: true,
-    shortcut: "g r",
+    group: "insights",
   },
   {
     id: "settings",
@@ -189,6 +131,37 @@ export const NAVIGATION: readonly NavigationItem[] = [
     available: true,
     adminOnly: false,
     shortcut: "g s",
+    group: "account",
+  },
+  {
+    id: "data",
+    href: "/data",
+    labelKey: "nav.data",
+    icon: Database,
+    available: true,
+    adminOnly: false,
+    shortcut: "g p",
+    group: "account",
+  },
+  {
+    id: "account",
+    href: "/account",
+    labelKey: "nav.account",
+    icon: UserRound,
+    available: true,
+    adminOnly: false,
+    shortcut: "g u",
+    group: "account",
+  },
+  {
+    id: "operator",
+    href: "/operator",
+    labelKey: "nav.operator",
+    icon: Wrench,
+    available: true,
+    adminOnly: true,
+    shortcut: "g r",
+    group: "account",
   },
   {
     id: "admin",
@@ -198,6 +171,7 @@ export const NAVIGATION: readonly NavigationItem[] = [
     available: true,
     adminOnly: true,
     shortcut: "g m",
+    group: "account",
   },
 ];
 
@@ -219,13 +193,32 @@ export type NavigationShortcut = {
 };
 
 /**
+ * Legacy page destinations remain keyboard-addressable after consolidating
+ * the rail into one Jobs workbench and one Agent center. These targets are
+ * merged into the live shortcut map without duplicating its canonical chords.
+ */
+export const NAVIGATION_SHORTCUT_TARGETS: readonly NavigationShortcut[] = [
+  { chord: "g j", href: "/jobs", labelKey: "nav.jobs" },
+  { chord: "g t", href: "/triage", labelKey: "nav.triage" },
+  { chord: "g a", href: "/applications", labelKey: "nav.applications" },
+  { chord: "g d", href: "/discovery", labelKey: "nav.discovery" },
+  { chord: "g n", href: "/ingest", labelKey: "nav.ingest" },
+  { chord: "g c", href: "/score", labelKey: "nav.score" },
+];
+
+/**
  * Keyboard destinations derived from routes that actually render. Shortcut
  * metadata on an unavailable route never becomes a working mapping.
  */
 export function navigationShortcuts(user: ShellUser | null): NavigationShortcut[] {
-  return navigationFor(user)
+  const canonical = navigationFor(user)
     .filter((item) => item.available)
     .map((item) => ({ chord: item.shortcut, href: item.href, labelKey: item.labelKey }));
+  const existing = new Set(canonical.map((item) => item.chord));
+  return [
+    ...canonical,
+    ...NAVIGATION_SHORTCUT_TARGETS.filter((target) => !existing.has(target.chord)),
+  ];
 }
 
 /** Keyboard chords are labels, not authorization; single-token chords are safe. */

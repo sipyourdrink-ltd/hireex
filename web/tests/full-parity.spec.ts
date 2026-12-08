@@ -26,9 +26,9 @@ export const ROUTE_INVENTORY: readonly RouteExpectation[] = [
   {
     route: "/",
     heading: "Today",
-    marker: "A short decision briefing",
+    marker: "Your pipeline at a glance",
   },
-  { route: "/triage", heading: "Triage", marker: "Refresh queue" },
+  { route: "/triage", heading: "Jobs", marker: "Loading jobs" },
   { route: "/jobs", heading: "Jobs", marker: "Loading jobs" },
   { route: "/applications", heading: "Applications", marker: "Loading applications" },
   {
@@ -36,7 +36,7 @@ export const ROUTE_INVENTORY: readonly RouteExpectation[] = [
     heading: "Discovery",
     marker: "Start and control bounded discovery runs",
   },
-  { route: "/agent", heading: "Agent data", marker: "Board slug" },
+  { route: "/agent", heading: "Agent", marker: "Pipeline overview" },
   {
     route: "/stats",
     heading: "Pipeline statistics",
@@ -99,6 +99,7 @@ function headingOf(document: Document): string {
 
 const ROUTES_WITHOUT_STATIC_SHELL = new Set([
   "/jobs",
+  "/triage",
   "/applications",
   "/legal/privacy",
   "/legal/terms",

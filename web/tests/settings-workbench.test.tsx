@@ -88,11 +88,13 @@ type Overrides = {
   sources?: () => Response | Promise<Response>;
   onboarding?: () => Response | Promise<Response>;
   test?: () => Response | Promise<Response>;
+  airtableCsv?: () => Response | Promise<Response>;
 };
 
 function installFetch(overrides: Overrides = {}) {
   let settingsBody = userSettings();
   const putBodies: { url: string; body: Record<string, unknown> }[] = [];
+  const ingestBodies: { url: string; body: unknown }[] = [];
 
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -138,6 +140,20 @@ function installFetch(overrides: Overrides = {}) {
     if (url.endsWith("/api/sources")) {
       return overrides.sources ? overrides.sources() : jsonResponse(sourceList());
     }
+    if (url.endsWith("/api/ingest/airtable-csv")) {
+      ingestBodies.push({ url, body: JSON.parse(String(init?.body ?? "{}")) });
+      return overrides.airtableCsv
+        ? overrides.airtableCsv()
+        : jsonResponse({
+            accepted: 1,
+            exact_duplicates: 0,
+            linked: 0,
+            invalid: 0,
+            requests_made: 0,
+            by_source: { airtable: 1 },
+            failures: [],
+          });
+    }
     if (url.endsWith("/api/onboarding/draft")) {
       return overrides.onboarding
         ? overrides.onboarding()
@@ -147,7 +163,7 @@ function installFetch(overrides: Overrides = {}) {
   });
 
   vi.stubGlobal("fetch", fetchMock);
-  return { fetchMock, putBodies };
+  return { fetchMock, putBodies, ingestBodies };
 }
 
 beforeEach(() => {
@@ -239,9 +255,7 @@ describe("settings workbench", () => {
     await screen.findByLabelText("API key");
     await user.click(screen.getByRole("button", { name: "Test model" }));
     await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "The provider is unreachable. Check the network and address.",
-      ),
+      expect(screen.getByRole("alert")).toHaveTextContent("provider down"),
     );
 
     failing = false;
@@ -251,7 +265,7 @@ describe("settings workbench", () => {
     );
   });
 
-  it("test_sources_are_off_by_default_and_save_or_revert_the_toggle", async () => {
+  it("test_sources_are_off_by_default_and_the_toggle_autosaves", async () => {
     const user = userEvent.setup();
     const { putBodies } = installFetch();
     render(<SettingsWorkbench locale="en" />);
@@ -261,19 +275,13 @@ describe("settings workbench", () => {
     expect(greenhouse).not.toBeChecked();
 
     await user.click(greenhouse);
-    expect(greenhouse).toBeChecked();
-    await user.click(screen.getByRole("button", { name: "Revert changes" }));
-    expect(greenhouse).not.toBeChecked();
-    expect(putBodies).toHaveLength(0);
-
-    await user.click(greenhouse);
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    // No revert: the toggle autosaves and the server value is authoritative.
     await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
     expect(putBodies).toHaveLength(1);
     expect(putBodies[0].body).toEqual({
       sources: { greenhouse: true, lever: false, ashby: false, remoteok: false },
-      source_boards: { greenhouse: [], lever: [], ashby: [] },
     });
+    expect(putBodies[0].body).not.toHaveProperty("source_boards");
     expect(screen.getByRole("checkbox", { name: /Greenhouse/ })).toBeChecked();
   });
 
@@ -317,10 +325,10 @@ describe("settings workbench", () => {
     expect(screen.getByRole("checkbox", { name: /Indeed/ })).toBeDisabled();
 
     await user.click(workable);
-    await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
     expect(putBodies).toHaveLength(1);
     expect((putBodies[0].body.sources as Record<string, boolean>).workable).toBe(true);
+    // The payload is the full form, so untouched sources are preserved.
     expect((putBodies[0].body.sources as Record<string, boolean>).indeed).toBe(false);
   });
 
@@ -333,7 +341,7 @@ describe("settings workbench", () => {
     const threshold = await screen.findByLabelText("Duplicate threshold");
     await user.clear(threshold);
     await user.type(threshold, "0.5");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.tab();
 
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent(
@@ -342,16 +350,17 @@ describe("settings workbench", () => {
     );
     expect(putBodies).toHaveLength(0);
 
+    await user.click(threshold);
     await user.clear(threshold);
     await user.type(threshold, "0.99");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.tab();
     await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
     expect(putBodies).toHaveLength(1);
     expect(putBodies[0].body).toMatchObject({
       dedup_threshold: 0.99,
-      auto_pipeline: false,
       followed_companies: [],
     });
+    expect(putBodies[0].body).not.toHaveProperty("auto_pipeline");
   });
 
   it("test_localized_settings_render_russian_and_hebrew_tabs", async () => {
@@ -473,25 +482,74 @@ describe("settings workbench search, deep links, validation and reset", () => {
 
     await user.click(await screen.findByRole("tab", { name: "Sources" }));
     await user.click(await screen.findByRole("checkbox", { name: /Greenhouse/ }));
+    // The toggle autosaves one PUT; board edits stay on explicit Save.
+    await waitFor(() => expect(putBodies).toHaveLength(1));
 
-    const boards = screen.getByLabelText("Board tokens");
+    const boards = screen.getByLabelText("Company page link");
     await user.type(boards, "bad token!");
-    expect(screen.getByText(/Board tokens use letters/)).toBeInTheDocument();
+    expect(screen.getByText(/company page link can use letters/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 
     await user.clear(boards);
     await user.type(boards, "acme, acme");
-    expect(screen.getByText(/Remove duplicate board tokens/)).toBeInTheDocument();
+    expect(screen.getByText(/Remove duplicate company page links/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save" }));
-    expect(putBodies).toHaveLength(0);
+    expect(putBodies).toHaveLength(1);
 
     await user.clear(boards);
     await user.type(boards, "acme, acme_2");
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
-    expect(putBodies).toHaveLength(1);
-    expect(putBodies[0].body).toMatchObject({
+    expect(putBodies).toHaveLength(2);
+    expect(putBodies[1].body).toMatchObject({
       source_boards: { greenhouse: ["acme", "acme_2"], lever: [], ashby: [] },
+    });
+  });
+
+  it("test_airtable_csv_import_posts_the_paste_without_a_key", async () => {
+    const user = userEvent.setup();
+    const { ingestBodies } = installFetch({
+      sources: () =>
+        Promise.resolve(
+          jsonResponse([
+            ...sourceList(),
+            { id: "airtable", label: "Airtable", available: true, enabled: true },
+          ]),
+        ),
+      airtableCsv: () =>
+        Promise.resolve(
+          jsonResponse({
+            accepted: 2,
+            exact_duplicates: 1,
+            linked: 0,
+            invalid: 0,
+            requests_made: 0,
+            by_source: { airtable: 2 },
+            failures: [],
+          }),
+        ),
+    });
+    render(<SettingsWorkbench locale="en" />);
+
+    await user.click(await screen.findByRole("tab", { name: "Sources" }));
+    const paste = await screen.findByLabelText(
+      "Paste CSV from Airtable shared view (no key needed)",
+    );
+    await user.type(
+      paste,
+      "8/12/2026,Engineering,Designer,Acme,design,https://acme.example/1",
+    );
+    await user.click(screen.getByRole("button", { name: "Import CSV" }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("airtable-csv-result")).toHaveTextContent(
+        "Collected: 2",
+      ),
+    );
+    expect(ingestBodies).toHaveLength(1);
+    expect(ingestBodies[0].url).toMatch(/\/api\/ingest\/airtable-csv$/);
+    expect(ingestBodies[0].body).toEqual({
+      csv: "8/12/2026,Engineering,Designer,Acme,design,https://acme.example/1",
     });
   });
 
@@ -552,11 +610,222 @@ describe("settings workbench search, deep links, validation and reset", () => {
     const toggle = await screen.findByRole("switch", { name: /Automatic pipeline/ });
     expect(toggle).not.toBeChecked();
     await user.click(toggle);
-    await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
     expect(putBodies).toHaveLength(1);
     expect(putBodies[0].body).toEqual({ auto_pipeline: true });
     expect(toggle).toBeChecked();
+  });
+});
+
+describe("settings autosave (low-risk fields only)", () => {
+  function installAutosaveFetch(extra: { failNextSettingsPut?: () => Response; putDelayMs?: number } = {}) {
+    let failFirstPut = Boolean(extra.failNextSettingsPut);
+    let settingsBody = userSettings();
+    const putBodies: { url: string; body: Record<string, unknown> }[] = [];
+    const putAborted: string[] = [];
+    let putInFlight = 0;
+    let maxPutInFlight = 0;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.endsWith("/api/llm/settings")) return jsonResponse(llmSettings());
+      if (url.endsWith("/api/llm/test")) {
+        return jsonResponse({
+          ok: true, provider: "own_key", model: "deepseek/deepseek-v4.1-flash-1017",
+          latency_ms: 300, usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        });
+      }
+      if (url.endsWith("/api/settings")) {
+        if (method === "PUT") {
+          const patch = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+          putBodies.push({ url: "/api/settings", body: patch });
+          putInFlight += 1;
+          maxPutInFlight = Math.max(maxPutInFlight, putInFlight);
+          try {
+            if (extra.putDelayMs) {
+              await new Promise<void>((resolve, reject) => {
+                const timer = setTimeout(resolve, extra.putDelayMs);
+                init?.signal?.addEventListener("abort", () => {
+                  clearTimeout(timer);
+                  putAborted.push(JSON.stringify(patch));
+                  const error = new Error("aborted");
+                  error.name = "AbortError";
+                  reject(error);
+                }, { once: true });
+              });
+            }
+            if (failFirstPut) {
+              failFirstPut = false;
+              return Promise.resolve(jsonResponse({ detail: "boom" }, 500));
+            }
+            settingsBody = userSettings({ ...settingsBody, ...patch });
+            settingsBody = {
+              ...settingsBody,
+              sources: {
+                ...settingsBody.sources,
+                ...((patch.sources as Record<string, boolean> | undefined) ?? {}),
+              },
+            };
+            return jsonResponse(settingsBody);
+          } finally {
+            putInFlight -= 1;
+          }
+        }
+        return jsonResponse(settingsBody);
+      }
+      if (url.endsWith("/api/sources")) return jsonResponse(sourceList());
+      if (url.endsWith("/api/onboarding/draft")) return jsonResponse(onboardingStatus());
+      return new Promise<Response>(() => undefined);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return { fetchMock, putBodies, putAborted, maxInFlight: () => maxPutInFlight, getSettings: () => settingsBody };
+  }
+
+  it("test_source_toggle_autosaves_on_change_without_save_button", async () => {
+    const user = userEvent.setup();
+    const { putBodies } = installAutosaveFetch();
+    render(<SettingsWorkbench locale="en" />);
+
+    await user.click(await screen.findByRole("tab", { name: "Sources" }));
+    const greenhouse = await screen.findByRole("checkbox", { name: /Greenhouse/ });
+    await user.click(greenhouse);
+
+    await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
+    expect(putBodies).toHaveLength(1);
+    expect(putBodies[0].body).toEqual({
+      sources: { greenhouse: true, lever: false, ashby: false, remoteok: false },
+    });
+
+    await user.click(greenhouse);
+    await waitFor(() => expect(putBodies).toHaveLength(2));
+    expect(putBodies[1].body).toEqual({
+      sources: { greenhouse: false, lever: false, ashby: false, remoteok: false },
+    });
+  });
+
+  it("test_automation_switch_autosaves_and_preferences_never_echo_auto_pipeline", async () => {
+    const user = userEvent.setup();
+    const { putBodies } = installAutosaveFetch();
+    render(<SettingsWorkbench locale="en" />);
+
+    await user.click(await screen.findByRole("tab", { name: "Automation" }));
+    const toggle = await screen.findByRole("switch", { name: /Automatic pipeline/ });
+    await user.click(toggle);
+
+    await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
+    expect(putBodies).toHaveLength(1);
+    expect(putBodies[0].body).toEqual({ auto_pipeline: true });
+
+    await user.click(screen.getByRole("tab", { name: "Preferences" }));
+    const threshold = await screen.findByLabelText("Duplicate threshold");
+    await user.clear(threshold);
+    await user.type(threshold, "0.99");
+    await user.tab();
+    await waitFor(() => expect(putBodies).toHaveLength(2));
+    expect(putBodies[1].body).toMatchObject({
+      dedup_threshold: 0.99, followed_companies: [], followed_keywords: [], blocked_companies: [],
+    });
+    expect(putBodies[1].body).not.toHaveProperty("auto_pipeline");
+    expect(putBodies[1].body).not.toHaveProperty("sources");
+  });
+
+  it("test_preferences_blur_autosaves_and_invalid_value_writes_nothing", async () => {
+    const user = userEvent.setup();
+    const { putBodies } = installAutosaveFetch();
+    render(<SettingsWorkbench locale="en" />);
+
+    await user.click(await screen.findByRole("tab", { name: "Preferences" }));
+    const threshold = await screen.findByLabelText("Duplicate threshold");
+    await user.clear(threshold);
+    await user.type(threshold, "0.5");
+    await user.tab();
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Check the values"));
+    expect(putBodies).toHaveLength(0);
+
+    await user.click(threshold);
+    await user.clear(threshold);
+    await user.type(threshold, "0.99");
+    await user.tab();
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    expect(putBodies[0].body).toMatchObject({ dedup_threshold: 0.99 });
+  });
+
+  it("test_daily_ai_dirty_then_tab_still_no_put", async () => {
+    const user = userEvent.setup();
+    const { putBodies } = installAutosaveFetch();
+    render(<SettingsWorkbench locale="en" />);
+
+    const model = await screen.findByLabelText("Model");
+    await user.clear(model);
+    await user.type(model, "deepseek/deepseek-v4.1-flash-9999");
+    await user.tab();
+    const key = screen.getByLabelText("API key");
+    await user.type(key, "sk-live-secret-value");
+    await user.tab();
+
+    expect(putBodies).toHaveLength(0);
+    expect(screen.getByText("Save")).toBeInTheDocument();
+  });
+
+  it("test_autosave_failure_rolls_back_and_retry_saves", async () => {
+    const user = userEvent.setup();
+    const { putBodies } = installAutosaveFetch({ failNextSettingsPut: () => jsonResponse({}, 500) });
+    render(<SettingsWorkbench locale="en" />);
+
+    await user.click(await screen.findByRole("tab", { name: "Sources" }));
+    const greenhouse = await screen.findByRole("checkbox", { name: /Greenhouse/ });
+    await user.click(greenhouse);
+
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Could not save"));
+    expect(greenhouse).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
+    expect(putBodies).toHaveLength(2);
+    expect(greenhouse).toBeChecked();
+  });
+
+  it("test_rapid_toggles_never_overlap_puts_and_stale_is_cancelled", async () => {
+    const user = userEvent.setup();
+    const { putBodies, putAborted, maxInFlight } = installAutosaveFetch({ putDelayMs: 120 });
+    render(<SettingsWorkbench locale="en" />);
+
+    await user.click(await screen.findByRole("tab", { name: "Sources" }));
+    const greenhouse = await screen.findByRole("checkbox", { name: /Greenhouse/ });
+    const lever = await screen.findByRole("checkbox", { name: /Lever/ });
+
+    await user.click(greenhouse);
+    await user.click(lever);
+    await user.click(greenhouse);
+
+    await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
+    expect(maxInFlight()).toBe(1);
+    expect(putAborted.length).toBeGreaterThan(0);
+    expect(putBodies.at(-1)?.body).toMatchObject({ sources: { greenhouse: false, lever: true } });
+  });
+
+  it("test_board_tokens_stay_explicit_save_and_never_autosave", async () => {
+    const user = userEvent.setup();
+    const { putBodies } = installAutosaveFetch();
+    render(<SettingsWorkbench locale="en" />);
+
+    await user.click(await screen.findByRole("tab", { name: "Sources" }));
+    await user.click(await screen.findByRole("checkbox", { name: /Greenhouse/ }));
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+
+    const boards = screen.getByLabelText("Company page link");
+    await user.type(boards, "acme");
+    await user.tab();
+    expect(putBodies).toHaveLength(1);
+
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(putBodies).toHaveLength(2));
+    expect(putBodies[1].body).toMatchObject({
+      source_boards: { greenhouse: ["acme"], lever: [], ashby: [] },
+    });
   });
 });

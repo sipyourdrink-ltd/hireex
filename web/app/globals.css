@@ -5,19 +5,23 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
- * Hireex design tokens.
+ * Hireex design tokens — "Oat Milk" brand system.
  *
- * Light and dark are two separately designed palettes: every semantic colour
- * role is declared literally in both blocks. One restrained teal accent carries
- * brand and focus; red and green exist only as error and success roles. There
- * are no gradients, no glow, and the only animation is the loading indicator.
+ * Warm paper ground, ink text, terracotta accent. Light and dark are two
+ * separately designed palettes: every semantic colour role is declared
+ * literally in both blocks. Values are oklch() conversions of the brand HSL
+ * triplets kept below, with a handful darkened just enough to hold the
+ * contrast contract (text 4.5:1, boundaries 3:1) against the paper ground.
+ * There are no gradients, no glow, and the only animation is the loader.
  */
 :root {
   color-scheme: light;
 
-  --app-font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --app-font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-sans: var(--app-font-sans);
   --font-heading: var(--app-font-sans);
+  --font-display: var(--font-instrument-serif, "Instrument Serif"), "Iowan Old Style", Georgia, serif;
+  --font-mono: var(--font-jetbrains-mono, "JetBrains Mono"), ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --space-1: 4px;
   --space-2: 8px;
@@ -26,149 +30,172 @@
   --space-6: 24px;
   --space-8: 32px;
 
-  --radius: 0.5rem;
+  --radius: 0.625rem;
 
   --control-height: 40px;
   --tap-target: 40px;
   --row-gap: 8px;
   --control-padding-inline: 12px;
 
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.2 0.012 250);
-  --card: oklch(0.995 0 0);
-  --card-foreground: oklch(0.2 0.012 250);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.2 0.012 250);
-  --primary: oklch(0.44 0.085 190);
-  --primary-foreground: oklch(0.99 0 0);
-  --secondary: oklch(0.96 0.004 200);
-  --secondary-foreground: oklch(0.25 0.02 220);
-  --muted: oklch(0.965 0.002 220);
-  --muted-foreground: oklch(0.47 0.015 220);
-  --accent: oklch(0.93 0.01 190);
-  --accent-foreground: var(--primary);
-  --destructive: oklch(0.49 0.18 27);
-  --destructive-foreground: oklch(0.99 0 0);
-  --border: oklch(0.64 0.008 220);
-  --divider: oklch(0.9 0.002 220);
-  --input: oklch(0.55 0.01 220);
-  --ring: oklch(0.44 0.085 190);
+  /* Oat Milk brand constants (source values for the semantic tokens below). */
+  --brand-paper: hsl(38 42% 92%);
+  --brand-paper-deep: hsl(36 35% 86%);
+  --brand-surface: hsl(38 33% 96%);
+  --brand-peach: hsl(22 100% 93%);
+  --brand-ink: hsl(22 14% 10%);
+  --brand-ink-65: hsl(28 12% 31%);
+  --brand-ink-45: hsl(28 11% 49%);
+  --brand-terracotta: hsl(16 56% 50%);
+  --brand-terra-deep: hsl(14 64% 41%);
+  --brand-terra-light: hsl(19 64% 75%);
+  --brand-mustard: hsl(38 62% 55%);
+  --brand-sage: hsl(76 21% 45%);
+  --brand-ochre: hsl(38 62% 49%);
+  --brand-brick: hsl(6 39% 47%);
+  --brand-brick-loud: hsl(4 64% 48%);
 
-  --chart-1: oklch(0.26 0.02 200);
-  --chart-2: oklch(0.35 0.02 200);
-  --chart-3: oklch(0.44 0.02 200);
-  --chart-4: oklch(0.53 0.02 200);
-  --chart-5: oklch(0.62 0.02 200);
+  --background: oklch(0.948 0.016 81.5);
+  --foreground: oklch(0.216 0.009 52.1);
+  --card: oklch(0.973 0.006 81.5);
+  --card-foreground: oklch(0.216 0.009 52.1);
+  --popover: oklch(0.973 0.006 81.5);
+  --popover-foreground: oklch(0.216 0.009 52.1);
+  --primary: oklch(0.523 0.142 37.2);
+  --primary-foreground: oklch(0.948 0.016 81.5);
+  --secondary: oklch(0.904 0.023 78.2);
+  --secondary-foreground: oklch(0.216 0.009 52.1);
+  --muted: oklch(0.904 0.023 78.2);
+  --muted-foreground: oklch(0.470 0.022 63.5);
+  --accent: oklch(0.947 0.030 52.2);
+  --accent-foreground: oklch(0.216 0.009 52.1);
+  --destructive: oklch(0.519 0.164 28.2);
+  --destructive-foreground: oklch(0.948 0.016 81.5);
+  --border: oklch(0.608 0.043 70.6);
+  --divider: oklch(0.904 0.023 78.2);
+  --input: oklch(0.608 0.043 70.6);
+  --ring: oklch(0.604 0.144 40.0);
 
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.2 0.012 250);
-  --sidebar-primary: oklch(0.44 0.085 190);
-  --sidebar-primary-foreground: oklch(0.99 0 0);
-  --sidebar-accent: oklch(0.945 0.01 200);
-  --sidebar-accent-foreground: oklch(0.25 0.02 220);
-  --sidebar-border: oklch(0.64 0.008 220);
-  --sidebar-ring: oklch(0.44 0.085 190);
+  --chart-1: oklch(0.420 0.120 38);
+  --chart-2: oklch(0.530 0.070 120);
+  --chart-3: oklch(0.630 0.100 78);
+  --chart-4: oklch(0.500 0.100 20);
+  --chart-5: oklch(0.380 0.030 48);
 
-  --placeholder-foreground: oklch(0.5 0.012 220);
+  --sidebar: oklch(0.904 0.023 78.2);
+  --sidebar-foreground: oklch(0.216 0.009 52.1);
+  --sidebar-primary: oklch(0.523 0.142 37.2);
+  --sidebar-primary-foreground: oklch(0.948 0.016 81.5);
+  --sidebar-accent: oklch(0.857 0.026 74.7);
+  --sidebar-accent-foreground: oklch(0.216 0.009 52.1);
+  --sidebar-border: oklch(0.590 0.042 70.6);
+  --sidebar-ring: oklch(0.604 0.144 40.0);
 
-  --state-hover-surface: oklch(0.955 0.008 200);
-  --state-hover-foreground: oklch(0.2 0.015 230);
-  --state-hover-border: oklch(0.55 0.01 220);
+  --placeholder-foreground: oklch(0.489 0.023 63.5);
 
-  --state-active-surface: oklch(0.93 0.01 200);
-  --state-active-foreground: oklch(0.2 0.02 220);
-  --state-active-border: oklch(0.5 0.01 220);
+  --state-hover-surface: oklch(0.967 0.009 81.5);
+  --state-hover-foreground: oklch(0.216 0.009 52.1);
+  --state-hover-border: oklch(0.608 0.043 70.6);
 
-  --state-disabled-surface: oklch(0.95 0.004 220);
-  --state-disabled-foreground: oklch(0.5 0.01 220);
+  --state-active-surface: oklch(0.904 0.023 78.2);
+  --state-active-foreground: oklch(0.216 0.009 52.1);
+  --state-active-border: oklch(0.608 0.043 70.6);
+
+  --state-disabled-surface: oklch(0.930 0.013 78.3);
+  --state-disabled-foreground: oklch(0.497 0.019 63.6);
   --state-disabled-border: var(--input);
 
-  --state-loading-surface: oklch(0.965 0.002 220);
-  --state-loading-foreground: oklch(0.47 0.015 220);
+  --state-loading-surface: oklch(0.959 0.009 81.5);
+  --state-loading-foreground: oklch(0.480 0.022 63.5);
 
-  --state-empty-surface: oklch(0.98 0.001 220);
-  --state-empty-foreground: oklch(0.38 0.012 220);
+  --state-empty-surface: oklch(0.973 0.006 81.5);
+  --state-empty-foreground: oklch(0.461 0.021 63.5);
 
-  --state-error-surface: oklch(0.96 0.005 25);
-  --state-error-foreground: oklch(0.49 0.18 27);
-  --state-error-border: oklch(0.49 0.18 27);
+  --state-error-surface: oklch(0.962 0.015 52.4);
+  --state-error-foreground: oklch(0.460 0.128 29.2);
+  --state-error-border: oklch(0.460 0.128 29.2);
 
-  --state-success-surface: oklch(0.96 0.008 160);
-  --state-success-foreground: oklch(0.42 0.09 155);
-  --state-success-border: oklch(0.42 0.09 155);
+  --state-success-surface: oklch(0.951 0.017 118.9);
+  --state-success-foreground: oklch(0.471 0.061 121.0);
+  --state-success-border: oklch(0.471 0.061 121.0);
 
   --state-focus-ring: var(--ring);
 
-  --shadow-raised: 0 4px 12px oklch(0 0 0 / 0.18);
+  /* Match tiers — hsl triplets consumed as hsl(var(--tier-*)). */
+  --tier-applied: 76 21% 45%;
+  --tier-next: 16 56% 50%;
+  --tier-maybe: 38 62% 55%;
+  --tier-skip: 28 11% 49%;
+
+  --shadow-raised: 0 4px 12px oklch(0.4 0.03 60 / 0.16);
   --loading-animation: loading-spin 900ms linear infinite;
 }
 
 .dark {
   color-scheme: dark;
 
-  --background: oklch(0.17 0.01 245);
-  --foreground: oklch(0.96 0.004 220);
-  --card: oklch(0.21 0.01 245);
-  --card-foreground: oklch(0.96 0.004 220);
-  --popover: oklch(0.21 0.01 245);
-  --popover-foreground: oklch(0.96 0.004 220);
-  --primary: oklch(0.78 0.1 185);
-  --primary-foreground: oklch(0.17 0.02 200);
-  --secondary: oklch(0.27 0.012 240);
-  --secondary-foreground: oklch(0.95 0.004 220);
-  --muted: oklch(0.26 0.008 240);
-  --muted-foreground: oklch(0.78 0.01 220);
-  --accent: oklch(0.32 0.015 185);
-  --accent-foreground: var(--primary);
-  --destructive: oklch(0.72 0.16 25);
-  --destructive-foreground: oklch(0.16 0.02 25);
-  --border: oklch(0.53 0.01 240);
-  --divider: oklch(0.32 0.006 240);
-  --input: oklch(0.56 0.012 235);
-  --ring: oklch(0.78 0.1 185);
+  --background: oklch(0.193 0.009 52.0);
+  --foreground: oklch(0.936 0.022 81.5);
+  --card: oklch(0.238 0.013 51.9);
+  --card-foreground: oklch(0.936 0.022 81.5);
+  --popover: oklch(0.238 0.013 51.9);
+  --popover-foreground: oklch(0.936 0.022 81.5);
+  --primary: oklch(0.936 0.022 81.5);
+  --primary-foreground: oklch(0.193 0.009 52.0);
+  --secondary: oklch(0.260 0.015 51.8);
+  --secondary-foreground: oklch(0.936 0.022 81.5);
+  --muted: oklch(0.260 0.015 51.8);
+  --muted-foreground: oklch(0.653 0.031 71.0);
+  --accent: oklch(0.726 0.122 43.6);
+  --accent-foreground: oklch(0.193 0.009 52.0);
+  --destructive: oklch(0.663 0.122 27.5);
+  --destructive-foreground: oklch(0.193 0.009 52.0);
+  --border: oklch(0.580 0.034 51.8);
+  --divider: oklch(0.302 0.019 51.8);
+  --input: oklch(0.580 0.034 51.8);
+  --ring: oklch(0.726 0.122 43.6);
 
-  --chart-1: oklch(0.88 0.02 200);
-  --chart-2: oklch(0.78 0.02 200);
-  --chart-3: oklch(0.68 0.02 200);
-  --chart-4: oklch(0.6 0.02 200);
-  --chart-5: oklch(0.52 0.02 200);
+  --chart-1: oklch(0.700 0.130 38);
+  --chart-2: oklch(0.790 0.090 120);
+  --chart-3: oklch(0.900 0.110 80);
+  --chart-4: oklch(0.710 0.120 20);
+  --chart-5: oklch(0.590 0.040 48);
 
-  --sidebar: oklch(0.21 0.01 245);
-  --sidebar-foreground: oklch(0.96 0.004 220);
-  --sidebar-primary: oklch(0.78 0.1 185);
-  --sidebar-primary-foreground: oklch(0.17 0.02 200);
-  --sidebar-accent: oklch(0.3 0.014 240);
-  --sidebar-accent-foreground: oklch(0.95 0.004 220);
-  --sidebar-border: oklch(0.53 0.01 240);
-  --sidebar-ring: oklch(0.78 0.1 185);
+  --sidebar: oklch(0.216 0.011 51.9);
+  --sidebar-foreground: oklch(0.936 0.022 81.5);
+  --sidebar-primary: oklch(0.936 0.022 81.5);
+  --sidebar-primary-foreground: oklch(0.193 0.009 52.0);
+  --sidebar-accent: oklch(0.322 0.021 51.8);
+  --sidebar-accent-foreground: oklch(0.936 0.022 81.5);
+  --sidebar-border: oklch(0.580 0.034 51.8);
+  --sidebar-ring: oklch(0.726 0.122 43.6);
 
-  --placeholder-foreground: oklch(0.7 0.012 220);
+  --placeholder-foreground: oklch(0.725 0.024 71.1);
 
-  --state-hover-surface: oklch(0.24 0.012 240);
-  --state-hover-foreground: oklch(0.98 0.004 220);
-  --state-hover-border: oklch(0.6 0.012 235);
+  --state-hover-surface: oklch(0.281 0.017 51.8);
+  --state-hover-foreground: oklch(0.936 0.022 81.5);
+  --state-hover-border: oklch(0.547 0.035 51.8);
 
-  --state-active-surface: oklch(0.3 0.014 240);
-  --state-active-foreground: oklch(0.99 0.004 220);
-  --state-active-border: oklch(0.66 0.012 235);
+  --state-active-surface: oklch(0.342 0.022 51.8);
+  --state-active-foreground: oklch(0.949 0.017 81.5);
+  --state-active-border: oklch(0.565 0.037 51.8);
 
-  --state-disabled-surface: oklch(0.23 0.006 240);
-  --state-disabled-foreground: oklch(0.62 0.008 220);
+  --state-disabled-surface: oklch(0.270 0.014 51.9);
+  --state-disabled-foreground: oklch(0.692 0.023 71.1);
   --state-disabled-border: var(--input);
 
-  --state-loading-surface: oklch(0.26 0.008 240);
-  --state-loading-foreground: oklch(0.78 0.01 220);
+  --state-loading-surface: oklch(0.260 0.015 51.8);
+  --state-loading-foreground: oklch(0.733 0.023 71.1);
 
-  --state-empty-surface: oklch(0.2 0.008 240);
-  --state-empty-foreground: oklch(0.72 0.012 220);
+  --state-empty-surface: oklch(0.227 0.012 51.9);
+  --state-empty-foreground: oklch(0.709 0.025 71.1);
 
-  --state-error-surface: oklch(0.27 0.025 25);
-  --state-error-foreground: oklch(0.72 0.16 25);
-  --state-error-border: oklch(0.72 0.16 25);
+  --state-error-surface: oklch(0.285 0.052 27.4);
+  --state-error-foreground: oklch(0.743 0.111 26.9);
+  --state-error-border: oklch(0.743 0.111 26.9);
 
-  --state-success-surface: oklch(0.25 0.018 160);
-  --state-success-foreground: oklch(0.82 0.1 155);
-  --state-success-border: oklch(0.82 0.1 155);
+  --state-success-surface: oklch(0.304 0.029 120.3);
+  --state-success-foreground: oklch(0.825 0.073 120.2);
+  --state-success-border: oklch(0.825 0.073 120.2);
 
   --state-focus-ring: var(--ring);
 
@@ -278,7 +305,7 @@
   }
 
   html {
-    font-family: var(--font-sans);
+    font-family: var(--font-geist-sans, var(--app-font-sans));
   }
 
   body {
@@ -516,7 +543,15 @@
   }
 
   .shell-brand-name {
-    font-size: 1rem;
+    font-family: var(--font-display);
+    font-size: 1.375rem;
+    letter-spacing: 0.005em;
+  }
+
+  .shell-header-pipeline {
+    display: flex;
+    min-width: 0;
+    flex: 0 1 auto;
   }
 
   .shell-header-actions {
@@ -688,6 +723,45 @@
     list-style: none;
   }
 
+  .shell-nav-list[hidden] {
+    display: none;
+  }
+
+  .shell-nav-group + .shell-nav-group {
+    margin-block-start: var(--space-3);
+  }
+
+  .shell-nav-group-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    inline-size: 100%;
+    padding: var(--space-1) var(--space-2);
+    border: 0;
+    background: transparent;
+    color: var(--muted-foreground);
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .shell-nav-group-header:hover {
+    color: var(--sidebar-foreground);
+  }
+
+  .shell-nav-group-chevron {
+    inline-size: 14px;
+    block-size: 14px;
+    flex: 0 0 auto;
+    transition: transform 150ms ease-out;
+  }
+
+  .shell-nav-group[data-collapsed="true"] .shell-nav-group-chevron {
+    transform: rotate(-90deg);
+  }
+
   .shell-nav-link {
     display: flex;
     align-items: center;
@@ -752,71 +826,6 @@
     white-space: nowrap;
   }
 
-  .shell-rail-footer {
-    margin-block-start: auto;
-    padding: var(--space-2);
-    position: relative;
-  }
-
-  .shell-shortcuts {
-    display: grid;
-    gap: 4px;
-    margin: 0;
-    padding: 0 var(--space-2);
-    border: 1px solid var(--divider);
-    border-radius: var(--radius);
-    background: var(--card);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
-    position: absolute;
-    inset-block-end: calc(100% + var(--space-1));
-    inset-inline-start: 0;
-    inset-inline-end: 0;
-    min-width: 240px;
-    max-height: 0;
-    overflow: hidden;
-    overflow-y: auto;
-    opacity: 0;
-    pointer-events: none;
-    color: var(--muted-foreground);
-    font-size: 0.72rem;
-    list-style: none;
-    transition:
-      max-height 180ms ease,
-      opacity 160ms ease,
-      padding-block 180ms ease;
-  }
-
-  .shell-rail-footer:hover .shell-shortcuts,
-  .shell-rail-footer:focus-within .shell-shortcuts {
-    padding-block: var(--space-2);
-    max-height: 60vh;
-    opacity: 1;
-    pointer-events: auto;
-  }
-
-  .shell-shortcuts li {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
-  }
-
-  .shell-shortcuts kbd {
-    padding: 1px 4px;
-    border: 1px solid var(--border);
-    border-radius: calc(var(--radius) * 0.6);
-    background: var(--muted);
-    color: var(--foreground);
-    font-family: inherit;
-    font-size: 0.7rem;
-  }
-
-  .shell-shortcuts span {
-    flex-basis: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
   .shell-main {
     flex: 1 1 auto;
     min-width: 0;
@@ -825,6 +834,7 @@
 
   .shell-page {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
     max-inline-size: 72ch;
   }
@@ -939,8 +949,9 @@
 
 @media (max-width: 767px) {
   .shell-header-actions {
-    justify-content: flex-start;
-    margin-inline-start: var(--space-2);
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    overflow-x: clip;
   }
 
   .shell-main {
@@ -1155,6 +1166,21 @@ div[data-slot="dialog-overlay"].drawer-overlay {
     margin: 0;
     padding: 0;
     list-style: none;
+  }
+
+  .onboarding-progress-text {
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .onboarding-subheading {
+    margin-block: var(--space-4) var(--space-2);
+    font-size: 1.0625rem;
+    font-weight: 600;
   }
 
   .onboarding-progress-step {
@@ -1446,6 +1472,14 @@ div[data-slot="dialog-overlay"].drawer-overlay {
     border: 1px solid var(--divider);
     border-radius: var(--radius);
     background: var(--card);
+    transition:
+      border-color 180ms ease-out,
+      transform 180ms ease-out;
+  }
+
+  .today-card:hover {
+    border-color: var(--state-hover-border);
+    transform: translateY(-2px);
   }
 
   .today-card--sample {
@@ -1474,6 +1508,58 @@ div[data-slot="dialog-overlay"].drawer-overlay {
     font-weight: 700;
     letter-spacing: 0.04em;
     text-transform: uppercase;
+  }
+
+  /* Motion polish — transitions only, existing tone tokens, no glow. */
+  .match-card {
+    transition:
+      border-color 200ms ease-out,
+      transform 200ms ease-out;
+  }
+
+  .match-card:hover {
+    border-color: var(--state-hover-border);
+    transform: translateY(-2px);
+  }
+
+  .today-cta {
+    transition:
+      transform 120ms ease-out,
+      border-color 120ms ease-out,
+      background-color 120ms ease-out,
+      color 120ms ease-out;
+  }
+
+  .today-cta:focus-visible {
+    outline: 2px solid var(--state-focus-ring);
+    outline-offset: 2px;
+    border-color: var(--state-focus-ring);
+  }
+
+  .today-cta:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+
+  .today-empty {
+    border: 1px dashed var(--border);
+    border-radius: var(--radius);
+    background: var(--state-empty-surface);
+    color: var(--state-empty-foreground);
+  }
+
+  .today-empty-icon {
+    display: grid;
+    place-items: center;
+    min-block-size: 48px;
+    min-inline-size: 48px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--secondary);
+    color: var(--muted-foreground);
+  }
+
+  .tier-ring-arc {
+    contain: paint;
   }
 }
 
@@ -1606,11 +1692,196 @@ div[data-slot="dialog-overlay"].drawer-overlay {
 
   .triage-row {
     display: grid;
-    grid-template-columns: auto minmax(12rem, 1fr) auto minmax(18rem, auto);
+    grid-template-columns: auto auto minmax(12rem, 1fr) minmax(18rem, auto);
     align-items: center;
     gap: var(--space-3);
     padding: var(--space-3);
     border-block-end: 1px solid var(--divider);
+    cursor: pointer;
+    transition: background-color 150ms ease-out;
+  }
+
+  .triage-row:hover {
+    background: var(--state-hover-surface);
+  }
+
+  .triage-row[data-open="true"] {
+    background: var(--accent);
+  }
+
+  .triage-row-score {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .triage-new {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    border: 1px dashed var(--divider);
+    border-radius: 999px;
+    font-size: 0.6875rem;
+    color: var(--muted-foreground);
+  }
+
+  .triage-row-meta {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .triage-row-source {
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-size: 0.6875rem;
+  }
+
+  .triage-tierbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+
+  .triage-chips {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--divider);
+    border-radius: var(--radius);
+    background: var(--card);
+  }
+
+  .triage-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: 34px;
+    padding-inline: var(--space-3);
+    border: 0;
+    border-radius: calc(var(--radius) * 0.75);
+    background: transparent;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+    cursor: pointer;
+    transition:
+      background-color 150ms ease-out,
+      color 150ms ease-out;
+  }
+
+  .triage-chip:hover {
+    color: var(--foreground);
+    background: var(--state-hover-surface);
+  }
+
+  .triage-chip[aria-pressed="true"] {
+    background: var(--foreground);
+    color: var(--background);
+  }
+
+  .triage-chip-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+  }
+
+  .triage-range {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  .triage-range label {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--tap-target);
+    font-size: 0.8125rem;
+    color: var(--muted-foreground);
+  }
+
+  .triage-range input[type="range"] {
+    width: 8rem;
+    accent-color: var(--primary);
+  }
+
+  .triage-range output {
+    min-width: 3ch;
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+    color: var(--foreground);
+  }
+
+  .triage-sortrow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  .triage-sortlabel {
+    margin-inline-end: var(--space-1);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-size: 0.6875rem;
+    color: var(--muted-foreground);
+  }
+
+  .triage-sort {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 32px;
+    padding-inline: var(--space-2);
+    border: 1px solid transparent;
+    border-radius: calc(var(--radius) * 0.75);
+    background: transparent;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+    cursor: pointer;
+    transition:
+      background-color 150ms ease-out,
+      color 150ms ease-out;
+  }
+
+  .triage-sort:hover {
+    color: var(--foreground);
+    background: var(--state-hover-surface);
+  }
+
+  .triage-sort[aria-pressed="true"] {
+    color: var(--foreground);
+    background: var(--card);
+    border-color: var(--divider);
+  }
+
+  .triage-sort-arrow {
+    font-size: 8px;
+  }
+
+  .triage-sort-arrow.is-idle {
+    opacity: 0.4;
+  }
+
+  .triage-showing {
+    margin-inline-start: auto;
+    font-size: 0.8125rem;
+    color: var(--muted-foreground);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .triage-empty-note {
+    margin: 0;
+    padding: var(--space-6);
+    text-align: center;
+    color: var(--muted-foreground);
   }
 
   .triage-row:last-child {
@@ -1730,8 +2001,8 @@ div[data-slot="dialog-overlay"].drawer-overlay {
     .triage-row {
       grid-template-columns: auto 1fr;
       grid-template-areas:
-        "select main"
-        "score score"
+        "select score"
+        "main main"
         "actions actions";
     }
 
@@ -1741,6 +2012,11 @@ div[data-slot="dialog-overlay"].drawer-overlay {
 
     .triage-row-main {
       grid-area: main;
+    }
+
+    .triage-row-score {
+      grid-area: score;
+      justify-self: end;
     }
 
     .triage-score {
@@ -1765,42 +2041,60 @@ div[data-slot="dialog-overlay"].drawer-overlay {
 }
 }
 
-/* The item drawer is a side panel, not a centered dialog. These rules sit
-   outside @layer components so utility classes from DialogContent cannot win. */
-[data-slot="dialog-content"].triage-drawer {
+/*
+ * Job drawer — a full-height side panel (max 600 px) on desktop, a bottom
+ * sheet on narrow viewports. Unlayered so it wins over the centred dialog
+ * utilities in the primitive; logical insets keep it on the trailing edge in
+ * RTL.
+ */
+div[data-slot="dialog-overlay"].job-drawer-overlay {
+  background: oklch(0 0 0 / 0.42);
+}
+
+[data-slot="dialog-content"].job-drawer-panel {
   position: fixed;
+  top: 0;
+  bottom: 0;
+  left: auto;
+  right: auto;
   inset-block: 0;
-  inset-block-start: 0;
-  inset-block-end: 0;
-  inset-inline-end: 0;
   inset-inline-start: auto;
+  inset-inline-end: 0;
   --tw-translate-x: 0%;
   --tw-translate-y: 0%;
-  inline-size: min(28rem, 100vw);
-  max-inline-size: none;
+  inline-size: min(37.5rem, 100vw);
   block-size: 100dvh;
-  border-start-start-radius: var(--radius);
-  border-end-start-radius: var(--radius);
-  border-start-end-radius: 0;
-  border-end-end-radius: 0;
+  max-inline-size: none;
+  max-block-size: none;
   opacity: 1;
   translate: none;
   transform: translateX(0);
-  transition: transform 180ms ease-out;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  border: 0;
+  border-inline-start: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: -8px 0 32px oklch(0 0 0 / 0.18);
+  overflow: hidden;
+  transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 @starting-style {
-  [data-slot="dialog-content"].triage-drawer[data-state="open"] {
+  [data-slot="dialog-content"].job-drawer-panel[data-state="open"] {
     transform: translateX(100%);
   }
 
-  [dir="rtl"] [data-slot="dialog-content"].triage-drawer[data-state="open"] {
+  [dir="rtl"] [data-slot="dialog-content"].job-drawer-panel[data-state="open"] {
     transform: translateX(-100%);
   }
 }
 
 @media (max-width: 767px) {
-  [data-slot="dialog-content"].triage-drawer {
+  [data-slot="dialog-content"].job-drawer-panel {
     inset-block-start: auto;
     inset-block-end: 0;
     inset-inline-start: 0;
@@ -1808,17 +2102,180 @@ div[data-slot="dialog-overlay"].drawer-overlay {
     inline-size: 100vw;
     max-inline-size: 100vw;
     block-size: auto;
-    max-block-size: 80dvh;
+    max-block-size: 90dvh;
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--border);
     border-start-start-radius: var(--radius);
     border-start-end-radius: var(--radius);
-    border-end-start-radius: 0;
-    border-end-end-radius: 0;
+    box-shadow: 0 -8px 32px oklch(0 0 0 / 0.18);
     transform: translateY(0);
   }
 
   @starting-style {
-    [data-slot="dialog-content"].triage-drawer[data-state="open"] {
+    [data-slot="dialog-content"].job-drawer-panel[data-state="open"] {
       transform: translateY(100%);
     }
   }
+}
+
+
+@layer components {
+  /*
+   * Jobs workbench overflow guard.
+   *
+   * .shell-page is a single-column grid (minmax(0,1fr)) and .shell-main is
+   * flex:1 min-width:0, but the workbench itself sits inside that chain: any
+   * grid child with min-width:auto still inflates to its content's intrinsic
+   * width. The fixed-layout table defaults to ~950px and the filter form used
+   * to need ~960px, so both pushed the page wider than the viewport and the
+   * right-hand columns clipped off-screen. jobs-workbench overrides the
+   * 72ch shell column with max-inline-size:none, so it must also shrink to
+   * the shell's width and let every grid item shrink below content width.
+   * The table then scrolls inside .jobs-grid-scroll instead of the page.
+   */
+  .jobs-workbench {
+    width: 100%;
+    min-width: 0;
+    max-inline-size: none;
+  }
+
+  .jobs-workbench > * {
+    min-width: 0;
+  }
+
+  .jobs-filter-form {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+    align-items: end;
+    gap: var(--space-2);
+    padding: var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--card);
+    box-shadow: var(--shadow-raised);
+  }
+
+  .jobs-filter-form > label {
+    display: grid;
+    gap: 6px;
+    color: var(--foreground);
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+
+  .jobs-filter-form .control {
+    width: 100%;
+    min-width: 0;
+    background: var(--card);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+  }
+
+  .jobs-filter-form select.control {
+    min-width: 160px;
+    padding-right: 32px;
+  }
+
+  .jobs-filter-form > button.control {
+    justify-content: center;
+    white-space: nowrap;
+  }
+
+  .jobs-filter-form .jobs-primary-action {
+    border-color: var(--primary);
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+
+  .jobs-filter-form .jobs-primary-action:hover {
+    border-color: var(--ring);
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+
+  .jobs-view-switch,
+  .jobs-presentation-control,
+  .jobs-density-control {
+    display: inline-flex;
+    width: fit-content;
+    max-width: 100%;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--card);
+  }
+
+  .jobs-view-switch .control,
+  .jobs-presentation-control .control,
+  .jobs-density-control .control {
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .jobs-view-switch .control[aria-selected="true"],
+  .jobs-presentation-control .control[aria-pressed="true"],
+  .jobs-density-control .control[aria-pressed="true"] {
+    border-color: var(--foreground);
+    background: var(--foreground);
+    color: var(--background);
+  }
+
+  .jobs-view-switch .control[aria-selected="true"]:hover,
+  .jobs-presentation-control .control[aria-pressed="true"]:hover,
+  .jobs-density-control .control[aria-pressed="true"]:hover {
+    border-color: var(--foreground);
+    background: var(--foreground);
+    color: var(--background);
+  }
+
+  .jobs-density-control > span {
+    margin-inline: var(--space-2);
+    color: var(--muted-foreground);
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 767px) {
+  .jobs-view-switch,
+  .jobs-presentation-control,
+  .jobs-density-control {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}
+
+
+.jobs-grid-scroll {
+  min-width: 0;
+  max-inline-size: 100%;
+  overflow-x: auto;
+  scrollbar-color: var(--muted-foreground) var(--muted);
+  scrollbar-width: thin;
+}
+
+.jobs-viewport {
+  min-width: 0;
+  max-inline-size: 100%;
+}
+
+.jobs-grid-scroll::-webkit-scrollbar {
+  block-size: 8px;
+}
+
+.jobs-grid-scroll::-webkit-scrollbar-thumb {
+  border-radius: var(--radius);
+  background: var(--muted-foreground);
+}
+
+.jobs-grid-scroll::-webkit-scrollbar-track {
+  background: var(--muted);
+}
+
+.jobs-scroll-hint {
+  margin: var(--space-1) 0 0;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  line-height: 1.4;
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { CircleAlert, CircleCheck, RefreshCw, Search, X } from "lucide-react";
@@ -9,6 +9,9 @@ import laneCopy from "@/messages/lanes/settings.json";
 import onboardingPathCopy from "@/messages/lanes/onboarding-path.json";
 
 import { AppShell } from "@/components/app-shell";
+import { ExperienceSwitch } from "@/components/experience-switch";
+import { experienceCopy } from "@/lib/experience";
+import { useExperience } from "@/lib/use-experience";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,6 +43,7 @@ import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import { formatNumber, localePath, t, type Locale, type MessageValues } from "@/i18n";
 import { useAccount } from "@/lib/account";
 import { API_BASE } from "@/lib/api-base";
@@ -162,13 +166,13 @@ type SectionStatus =
   | { kind: "idle" }
   | { kind: "saving" }
   | { kind: "saved" }
-  | { kind: "error"; status: number; detail?: string };
+  | { kind: "error"; status: number; detail?: string; retry?: () => void };
 
 type TestStatus =
   | { kind: "idle" }
   | { kind: "running" }
   | { kind: "ok"; latencyMs: number }
-  | { kind: "error"; status: number };
+  | { kind: "error"; status: number; detail?: string };
 
 type AiForm = {
   provider: Provider;
@@ -439,6 +443,17 @@ function StatusLine({
         {status.status === 422
           ? (status.detail ?? t(locale, "settings.invalid"))
           : t(locale, "settings.saveFailed")}
+        {status.retry ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={status.retry}
+            className="ms-1 min-h-8"
+          >
+            {t(locale, "settings.retry")}
+          </Button>
+        ) : null}
       </p>
     );
   }
@@ -447,6 +462,7 @@ function StatusLine({
 
 export default function SettingsWorkbench({ locale }: { locale: Locale }) {
   const account = useAccount();
+  const experience = useExperience();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
@@ -475,12 +491,53 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
     | { kind: "done"; accepted: number; duplicates: number; failures: number }
     | { kind: "error"; status: number }
   >({ kind: "idle" });
+  const [airtableCsv, setAirtableCsv] = useState("");
+  const [airtableStatus, setAirtableStatus] = useState<
+    | { kind: "idle" }
+    | { kind: "running" }
+    | { kind: "done"; accepted: number; duplicates: number; failures: number }
+    | { kind: "error"; status: number }
+  >({ kind: "idle" });
 
   const [preferencesForm, setPreferencesForm] = useState<PreferencesForm | null>(null);
   const [preferencesStatus, setPreferencesStatus] = useState<SectionStatus>({ kind: "idle" });
 
   const [automationForm, setAutomationForm] = useState<boolean | null>(null);
   const [automationStatus, setAutomationStatus] = useState<SectionStatus>({ kind: "idle" });
+  // Optimistic-toggle snapshots for rollback: the last value before the pending
+  // write. A failed write restores these and offers a one-click retry.
+  const pendingSources = useRef<Record<string, boolean> | null>(null);
+  const pendingAutomation = useRef<boolean | null>(null);
+
+  // Serialized, cancelable writer for low-risk PUT /api/settings fields.
+  // The chain guarantees at most one write in flight; a queued write aborts the
+  // previous request so a stale response can never apply. AI/secret fields go
+  // through /llm/settings and are never autosaved (explicit Save + Test only).
+  const settingsQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const settingsController = useRef<AbortController | null>(null);
+  const settingsSeq = useRef(0);
+  const enqueueSettings = <T,>(job: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+    const seq = (settingsSeq.current += 1);
+    const run = settingsQueue.current.then(() => {
+      settingsController.current?.abort();
+      const controller = new AbortController();
+      settingsController.current = controller;
+      return job(controller.signal);
+    });
+    settingsQueue.current = run.catch(() => undefined);
+    return run.then(
+      (value) => {
+        if (seq !== settingsSeq.current) throw new DOMException("superseded", "AbortError");
+        return value;
+      },
+      (error) => {
+        if (seq !== settingsSeq.current && !isAbort(error)) {
+          throw new DOMException("superseded", "AbortError");
+        }
+        throw error;
+      },
+    );
+  };
 
   const [query, setQuery] = useState("");
   const [hit, setHit] = useState<string | null>(null);
@@ -600,18 +657,6 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
     );
   }, [boardForm, settings]);
 
-  const sourcesDirty = useMemo(() => {
-    if (!settings) {
-      return false;
-    }
-    return (
-      boardsDirty ||
-      Object.keys(sourceForm).some(
-        (key) => Boolean(sourceForm[key]) !== Boolean(settings.sources[key]),
-      )
-    );
-  }, [boardsDirty, settings, sourceForm]);
-
   const preferencesDirty = useMemo(() => {
     if (!settings || !preferencesForm) {
       return false;
@@ -625,13 +670,11 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
     );
   }, [settings, preferencesForm]);
 
-  const automationDirty = useMemo(
-    () =>
-      settings !== null &&
-      automationForm !== null &&
-      automationForm !== settings.auto_pipeline,
-    [automationForm, settings],
-  );
+  // Autosave-eligible: source toggles and the automation switch save on change;
+  // Preferences text fields save on blur; board tokens stay explicit because
+  // they are bulk edited and validated as a set, and AI/provider/model/reasoning/
+  // API key stay explicit (paid/secret) with Test. Revert is kept for boards only.
+  const sourcesDirty = boardsDirty;
 
   const boardIssueByKey = useMemo(() => {
     const issues: Record<BoardKey, BoardIssue | null> = {
@@ -885,7 +928,12 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
     try {
       const { response, body } = await request("/llm/test", { method: "POST" });
       if (!response.ok) {
-        setTestStatus({ kind: "error", status: response.status });
+        const detail = isRecord(body) && typeof body.detail === "string" ? body.detail : null;
+        setTestStatus({
+          kind: "error",
+          status: response.status,
+          detail: detail ?? t(locale, "settings.testFailed"),
+        });
         return;
       }
       const latency =
@@ -896,6 +944,65 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
     } catch {
       setTestStatus({ kind: "error", status: 0 });
     }
+  };
+
+  const autosaveSourceToggle = (id: string, checked: boolean) => {
+    if (pendingSources.current === null) {
+      pendingSources.current = { ...sourceForm };
+    }
+    const next = { ...sourceForm, [id]: checked };
+    setSourceForm(next);
+    setSourcesStatus({ kind: "saving" });
+    const payload = { ...next };
+    void enqueueSettings(async (signal) => {
+      const { response, body } = await request("/settings", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sources: payload }),
+        signal,
+      });
+      if (!response.ok) {
+        const previous = pendingSources.current ?? payload;
+        setSourceForm({ ...previous });
+        setSourcesStatus({
+          kind: "error",
+          status: response.status,
+          retry: () => autosaveSourceToggle(id, checked),
+        });
+        return;
+      }
+      const parsed = parseSettings(body);
+      if (!parsed) {
+        const previous = pendingSources.current ?? payload;
+        setSourceForm({ ...previous });
+        setSourcesStatus({
+          kind: "error",
+          status: 502,
+          retry: () => autosaveSourceToggle(id, checked),
+        });
+        return;
+      }
+      setSettings(parsed);
+      // Merge rather than replace so unrelated dirty board edits survive.
+      setSourceForm((current) => {
+        const merged = { ...parsed.sources };
+        for (const key of Object.keys(current)) {
+          if (!(key in parsed.sources)) merged[key] = current[key] ?? false;
+        }
+        return merged;
+      });
+      pendingSources.current = null;
+      setSourcesStatus({ kind: "saved" });
+    }).catch((error: unknown) => {
+      if (isAbort(error)) return;
+      const previous = pendingSources.current ?? payload;
+      setSourceForm({ ...previous });
+      setSourcesStatus({
+        kind: "error",
+        status: 0,
+        retry: () => autosaveSourceToggle(id, checked),
+      });
+    });
   };
 
   const saveSources = async () => {
@@ -959,8 +1066,42 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
     }
   };
 
-  const savePreferences = async () => {
-    if (!preferencesForm) {
+  const importAirtableCsv = async () => {
+    if (!airtableCsv.trim()) {
+      setAirtableStatus({ kind: "error", status: 422 });
+      return;
+    }
+    setAirtableStatus({ kind: "running" });
+    try {
+      const { response, body } = await request("/ingest/airtable-csv", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ csv: airtableCsv }),
+      });
+      if (!response.ok || !isRecord(body)) {
+        setAirtableStatus({ kind: "error", status: response.status });
+        return;
+      }
+      const failures = Array.isArray(body.failures) ? body.failures.length : 0;
+      setAirtableStatus({
+        kind: "done",
+        accepted: typeof body.accepted === "number" ? body.accepted : 0,
+        duplicates: typeof body.exact_duplicates === "number" ? body.exact_duplicates : 0,
+        failures,
+      });
+    } catch {
+      setAirtableStatus({ kind: "error", status: 0 });
+    }
+  };
+
+  // Autosave for Preferences: triggered on blur, never on every keystroke.
+  // The payload names only the four preference fields, so dirty AI fields,
+  // sources, boards, and auto_pipeline can never be overwritten or echoed.
+  const autosavePreferences = () => {
+    if (!preferencesForm || !settings) {
+      return;
+    }
+    if (!preferencesDirty) {
       return;
     }
     const threshold = Number(preferencesForm.threshold);
@@ -975,61 +1116,89 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
       return;
     }
     setPreferencesStatus({ kind: "saving" });
-    try {
+    const snapshot = { ...preferencesForm };
+    void enqueueSettings(async (signal) => {
       const { response, body } = await request("/settings", {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          followed_companies: splitList(preferencesForm.followedCompanies),
-          followed_keywords: splitList(preferencesForm.followedKeywords),
-          blocked_companies: splitList(preferencesForm.blockedCompanies),
+          followed_companies: splitList(snapshot.followedCompanies),
+          followed_keywords: splitList(snapshot.followedKeywords),
+          blocked_companies: splitList(snapshot.blockedCompanies),
           dedup_threshold: threshold,
-          auto_pipeline: settings?.auto_pipeline ?? false,
         }),
+        signal,
       });
       if (!response.ok) {
-        setPreferencesStatus({ kind: "error", status: response.status });
+        setPreferencesStatus({
+          kind: "error",
+          status: response.status,
+          retry: autosavePreferences,
+        });
         return;
       }
       const next = parseSettings(body);
       if (!next) {
-        setPreferencesStatus({ kind: "error", status: 502 });
+        setPreferencesStatus({ kind: "error", status: 502, retry: autosavePreferences });
         return;
       }
       setSettings(next);
-      setPreferencesForm(toPreferencesForm(next));
+      // Keep the user's in-flight typing; only the server baseline advances.
       setPreferencesStatus({ kind: "saved" });
-    } catch {
-      setPreferencesStatus({ kind: "error", status: 0 });
-    }
+    }).catch((error: unknown) => {
+      if (isAbort(error)) return;
+      setPreferencesStatus({ kind: "error", status: 0, retry: autosavePreferences });
+    });
   };
 
-  const saveAutomation = async () => {
-    if (automationForm === null) {
-      return;
+  // Autosave for Automation: the master switch only. No second automation
+  // setting is introduced, and no schedule is changed; the fresh server read
+  // (parseSettings on the PUT response) stays authoritative.
+  const autosaveAutomation = (checked: boolean) => {
+    if (pendingAutomation.current === null && automationForm !== null) {
+      pendingAutomation.current = automationForm;
     }
+    setAutomationForm(checked);
     setAutomationStatus({ kind: "saving" });
-    try {
+    void enqueueSettings(async (signal) => {
       const { response, body } = await request("/settings", {
         method: "PUT",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ auto_pipeline: automationForm }),
+        body: JSON.stringify({ auto_pipeline: checked }),
+        signal,
       });
       if (!response.ok) {
-        setAutomationStatus({ kind: "error", status: response.status });
+        setAutomationForm(pendingAutomation.current ?? !checked);
+        setAutomationStatus({
+          kind: "error",
+          status: response.status,
+          retry: () => autosaveAutomation(checked),
+        });
         return;
       }
       const next = parseSettings(body);
       if (!next) {
-        setAutomationStatus({ kind: "error", status: 502 });
+        setAutomationForm(pendingAutomation.current ?? !checked);
+        setAutomationStatus({
+          kind: "error",
+          status: 502,
+          retry: () => autosaveAutomation(checked),
+        });
         return;
       }
       setSettings(next);
       setAutomationForm(next.auto_pipeline);
+      pendingAutomation.current = null;
       setAutomationStatus({ kind: "saved" });
-    } catch {
-      setAutomationStatus({ kind: "error", status: 0 });
-    }
+    }).catch((error: unknown) => {
+      if (isAbort(error)) return;
+      setAutomationForm(pendingAutomation.current ?? !checked);
+      setAutomationStatus({
+        kind: "error",
+        status: 0,
+        retry: () => autosaveAutomation(checked),
+      });
+    });
   };
 
   const confirmReset = async () => {
@@ -1552,11 +1721,12 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                     {testStatus.kind === "error" ? (
                       <p className="flex items-center gap-1.5 text-sm text-destructive" role="alert">
                         <CircleAlert className="size-4" aria-hidden />
-                        {testStatus.status === 422
-                          ? t(locale, "settings.testNotConfigured")
-                          : testStatus.status === 503
-                            ? t(locale, "settings.testUnreachable")
-                            : t(locale, "settings.testFailed")}
+                        {testStatus.detail ??
+                          (testStatus.status === 422
+                            ? t(locale, "settings.testNotConfigured")
+                            : testStatus.status === 503
+                              ? t(locale, "settings.testUnreachable")
+                              : t(locale, "settings.testFailed"))}
                       </p>
                     ) : null}
                   </div>
@@ -1607,11 +1777,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                                 checked={Boolean(sourceForm[source.id])}
                                 disabled={!source.available}
                                 onChange={(event) => {
-                                  setSourceForm({
-                                    ...sourceForm,
-                                    [source.id]: event.target.checked,
-                                  });
-                                  setSourcesStatus({ kind: "idle" });
+                                  autosaveSourceToggle(source.id, event.target.checked);
                                 }}
                               />
                               <span className="text-sm text-muted-foreground">
@@ -1653,6 +1819,53 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                               ) : null}
                             </div>
                           ) : null}
+                          {source.id === "airtable" ? (
+                            <div className="border-t border-border p-3">
+                              <Label htmlFor="airtable-csv">
+                                Paste CSV from Airtable shared view (no key needed)
+                              </Label>
+                              <Textarea
+                                id="airtable-csv"
+                                className="mt-1 min-h-24 font-mono text-xs"
+                                value={airtableCsv}
+                                placeholder="8/12/2026,Business Development,Head of Growth & Partnerships,BlackEdge Labs,internet,https://example.com/jobs/head-of-growth"
+                                onChange={(event) => {
+                                  setAirtableCsv(event.target.value);
+                                  setAirtableStatus({ kind: "idle" });
+                                }}
+                              />
+                              <div className="mt-2 flex flex-wrap items-center gap-2">
+                                <Button
+                                  variant="outline"
+                                  onClick={importAirtableCsv}
+                                  disabled={
+                                    !airtableCsv.trim() || airtableStatus.kind === "running"
+                                  }
+                                  className="min-h-11 sm:min-h-8"
+                                >
+                                  Import CSV
+                                </Button>
+                                {airtableStatus.kind === "done" ? (
+                                  <p
+                                    className="text-sm text-muted-foreground"
+                                    data-testid="airtable-csv-result"
+                                  >
+                                    {`${t(locale, "settings.fetchAccepted")}: ${formatNumber(locale, airtableStatus.accepted)} · `}
+                                    {`${t(locale, "settings.fetchDuplicates")}: ${formatNumber(locale, airtableStatus.duplicates)} · `}
+                                    {`${t(locale, "settings.fetchFailures")}: ${formatNumber(locale, airtableStatus.failures)}`}
+                                  </p>
+                                ) : null}
+                                {airtableStatus.kind === "error" ? (
+                                  <p
+                                    className="text-sm text-destructive"
+                                    data-testid="airtable-csv-error"
+                                  >
+                                    {t(locale, "settings.fetchFailed")}
+                                  </p>
+                                ) : null}
+                              </div>
+                            </div>
+                          ) : null}
                         </li>
                       ))}
                     </ul>
@@ -1663,33 +1876,34 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                   )}
                 </CardContent>
                 <CardFooter className="flex-wrap gap-2">
-                  <Button
-                    onClick={saveSources}
-                    disabled={
-                      !sourcesDirty || sourcesStatus.kind === "saving" || boardsInvalid
-                    }
-                    className="min-h-11 sm:min-h-8"
-                  >
-                    {t(locale, "settings.save")}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      if (settings) {
-                        setSourceForm({ ...settings.sources });
-                        setBoardForm({
-                          greenhouse: settings.source_boards.greenhouse.join(", "),
-                          lever: settings.source_boards.lever.join(", "),
-                          ashby: settings.source_boards.ashby.join(", "),
-                        });
-                      }
-                      setSourcesStatus({ kind: "idle" });
-                    }}
-                    disabled={!sourcesDirty || sourcesStatus.kind === "saving"}
-                    className="min-h-11 sm:min-h-8"
-                  >
-                    {t(locale, "settings.revert")}
-                  </Button>
+                  {sourcesDirty ? (
+                    <>
+                      <Button
+                        onClick={saveSources}
+                        disabled={sourcesStatus.kind === "saving" || boardsInvalid}
+                        className="min-h-11 sm:min-h-8"
+                      >
+                        {t(locale, "settings.save")}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          if (settings) {
+                            setBoardForm({
+                              greenhouse: settings.source_boards.greenhouse.join(", "),
+                              lever: settings.source_boards.lever.join(", "),
+                              ashby: settings.source_boards.ashby.join(", "),
+                            });
+                          }
+                          setSourcesStatus({ kind: "idle" });
+                        }}
+                        disabled={sourcesStatus.kind === "saving"}
+                        className="min-h-11 sm:min-h-8"
+                      >
+                        {t(locale, "settings.revert")}
+                      </Button>
+                    </>
+                  ) : null}
                   <Button
                     variant="outline"
                     onClick={runIngest}
@@ -1720,6 +1934,19 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
             </TabsContent>
 
             <TabsContent value="preferences" className="pt-4">
+              <section id="settings-experience" className="grid gap-3">
+                <ExperienceSwitch value={experience.mode} onChange={(mode) => void experience.setExperienceMode(mode)} locale={locale} disabled={experience.status === "loading"} />
+                {experience.isLoading ? (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    {experienceCopy(locale, "experience.sync.loading")}
+                  </p>
+                ) : null}
+                {experience.isError ? (
+                  <p role="alert" className="text-sm text-destructive">
+                    {experienceCopy(locale, "experience.sync.error")}
+                  </p>
+                ) : null}
+              </section>
               <Card>
                 <CardHeader>
                   <CardTitle>{t(locale, "settings.preferencesTitle")}</CardTitle>
@@ -1734,6 +1961,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                       id="settings-followed-companies"
                       className="h-11 sm:h-8"
                       value={preferencesForm?.followedCompanies ?? ""}
+                      onBlur={autosavePreferences}
                       onChange={(event) => {
                         if (!preferencesForm) {
                           return;
@@ -1755,6 +1983,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                       id="settings-followed-keywords"
                       className="h-11 sm:h-8"
                       value={preferencesForm?.followedKeywords ?? ""}
+                      onBlur={autosavePreferences}
                       onChange={(event) => {
                         if (!preferencesForm) {
                           return;
@@ -1776,6 +2005,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                       id="settings-blocked-companies"
                       className="h-11 sm:h-8"
                       value={preferencesForm?.blockedCompanies ?? ""}
+                      onBlur={autosavePreferences}
                       onChange={(event) => {
                         if (!preferencesForm) {
                           return;
@@ -1792,6 +2022,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                       className="h-11 w-32 sm:h-8"
                       inputMode="decimal"
                       value={preferencesForm?.threshold ?? ""}
+                      onBlur={autosavePreferences}
                       onChange={(event) => {
                         if (!preferencesForm) {
                           return;
@@ -1807,26 +2038,6 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                   </div>
                 </CardContent>
                 <CardFooter className="flex-wrap gap-2">
-                  <Button
-                    onClick={savePreferences}
-                    disabled={!preferencesDirty || preferencesStatus.kind === "saving"}
-                    className="min-h-11 sm:min-h-8"
-                  >
-                    {t(locale, "settings.save")}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      if (settings) {
-                        setPreferencesForm(toPreferencesForm(settings));
-                      }
-                      setPreferencesStatus({ kind: "idle" });
-                    }}
-                    disabled={!preferencesDirty || preferencesStatus.kind === "saving"}
-                    className="min-h-11 sm:min-h-8"
-                  >
-                    {t(locale, "settings.revert")}
-                  </Button>
                   <Separator orientation="vertical" className="hidden h-6 sm:block" />
                   <Button
                     variant="outline"
@@ -1864,32 +2075,14 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                       aria-label={t(locale, "settings.autoPipeline")}
                       aria-describedby="settings-auto-pipeline-hint"
                       checked={automationForm ?? false}
+                      disabled={automationStatus.kind === "saving"}
                       onCheckedChange={(checked) => {
-                        setAutomationForm(Boolean(checked));
-                        setAutomationStatus({ kind: "idle" });
+                        autosaveAutomation(Boolean(checked));
                       }}
                     />
                   </div>
                 </CardContent>
                 <CardFooter className="flex-wrap gap-2">
-                  <Button
-                    onClick={saveAutomation}
-                    disabled={!automationDirty || automationStatus.kind === "saving"}
-                    className="min-h-11 sm:min-h-8"
-                  >
-                    {t(locale, "settings.save")}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      setAutomationForm(settings?.auto_pipeline ?? false);
-                      setAutomationStatus({ kind: "idle" });
-                    }}
-                    disabled={!automationDirty || automationStatus.kind === "saving"}
-                    className="min-h-11 sm:min-h-8"
-                  >
-                    {t(locale, "settings.revert")}
-                  </Button>
                   <div className="basis-full">
                     <StatusLine locale={locale} status={automationStatus} />
                   </div>

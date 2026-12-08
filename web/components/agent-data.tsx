@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Building2,
   CircleAlert,
@@ -700,7 +700,6 @@ function CompaniesSection({ locale }: { locale: Locale }) {
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
-    setStatus("loading");
     fetchJson("/agent/companies", { signal: controller.signal })
       .then((body) => {
         if (cancelled) {
@@ -1017,8 +1016,6 @@ function SignalsSection({ locale }: { locale: Locale }) {
     if (channel !== "all") {
       query.set("channel", channel);
     }
-    setStatus("loading");
-    setMoreStatus("idle");
     fetchJson(`/agent/signals?${query.toString()}`, { signal: controller.signal })
       .then((body) => {
         if (cancelled) {
@@ -1533,8 +1530,6 @@ function QueriesSection({ locale }: { locale: Locale }) {
     if (channelFilter !== "all") {
       query.set("channel", channelFilter);
     }
-    setStatus("loading");
-    setMoreStatus("idle");
     fetchJson(`/agent/queries?${query.toString()}`, { signal: controller.signal })
       .then((body) => {
         if (cancelled) {
@@ -1967,8 +1962,6 @@ function ProbesSection({ locale }: { locale: Locale }) {
     if (kindFilter !== "all") {
       query.set("kind", kindFilter);
     }
-    setStatus("loading");
-    setMoreStatus("idle");
     fetchJson(`/agent/probes?${query.toString()}`, { signal: controller.signal })
       .then((body) => {
         if (cancelled) {
@@ -2289,15 +2282,11 @@ function HuntsSection({ locale }: { locale: Locale }) {
 
   useEffect(() => {
     if (!hunt) {
-      setResults(null);
-      setStatus("loading");
       return;
     }
     let cancelled = false;
     const controller = new AbortController();
     const runId = hunt.run_id;
-    setStatus("loading");
-    setMoreStatus("idle");
     fetchJson(`/agent/hunts/${runId}/results?limit=${PAGE_LIMIT}`, {
       signal: controller.signal,
     })
@@ -2528,20 +2517,19 @@ function HuntsSection({ locale }: { locale: Locale }) {
 
 /* ------------------------------------------------------------------ page */
 
-const TABS = ["companies", "signals", "queries", "probes", "hunts"] as const;
-type TabId = (typeof TABS)[number];
+type TabId = "companies" | "signals" | "queries" | "probes" | "hunts";
 
-export default function AgentDataPage({ locale }: { locale: Locale }) {
+export default function AgentDataPage({
+  locale,
+  embedded = false,
+}: {
+  locale: Locale;
+  embedded?: boolean;
+}) {
   const account = useAccount();
   const [tab, setTab] = useState<TabId>("companies");
 
-  return (
-    <AppShell
-      locale={locale}
-      user={account.user}
-      accountStatus={account.status}
-      currentPath={dashboardHref(locale, "/agent")}
-    >
+  const body = (
       <div className="mx-auto grid w-full max-w-5xl gap-6" data-testid="agent-page">
         <header className="grid gap-2">
           <h1 className="text-2xl font-semibold tracking-tight">{tc(locale, "agent.title")}</h1>
@@ -2583,6 +2571,20 @@ export default function AgentDataPage({ locale }: { locale: Locale }) {
           </TabsContent>
         </Tabs>
       </div>
+  );
+
+  if (embedded) {
+    return body;
+  }
+
+  return (
+    <AppShell
+      locale={locale}
+      user={account.user}
+      accountStatus={account.status}
+      currentPath={dashboardHref(locale, "/agent")}
+    >
+      {body}
     </AppShell>
   );
 }

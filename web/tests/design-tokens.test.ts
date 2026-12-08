@@ -325,6 +325,74 @@ const darkVars = varsFor(".dark");
 const themeVars = varsFor("@theme inline");
 
 describe("design tokens", () => {
+  it("test_shell_page_tracks_allow_internal_scrolling_without_page_overflow", () => {
+    const page = ruleWith(/^\.shell-page$/);
+    expect(declaration(page, "grid-template-columns")).toBe("minmax(0, 1fr)");
+  });
+
+  it("test_jobs_workbench_uses_styled_controls_and_segmented_views", () => {
+    const source = readFileSync(join(webRoot, "components/jobs-page.tsx"), "utf8");
+    expect(source).toContain('className="shell-page jobs-workbench"');
+    expect(source).toContain("jobs-filter-form");
+    expect(source).toContain("jobs-view-switch");
+    expect(ruleWith(/^\.jobs-filter-form$/)).toBeDefined();
+    expect(rulesMatching(/\.jobs-view-switch(?:\s|,|$)/).length).toBeGreaterThan(0);
+  });
+
+  it("test_jobs_overflow_guards_keep_table_inside_viewport", () => {
+    // The Jobs workbench is a wide grid inside .shell-main (flex:1 min-width:0
+    // in app-shell). Every ancestor between the shell and the table must also
+    // allow shrinking below its content's intrinsic width, or the fixed-layout
+    // table (default 950px) and the 5-col filter form inflate the page and clip
+    // off-screen on the right.
+    const workbench = ruleWith(/^\.jobs-workbench$/);
+    expect(workbench, ".jobs-workbench must exist").toBeDefined();
+    expect(declaration(workbench, "min-width")).toBe("0");
+    expect(declaration(workbench, "width")).toBe("100%");
+    expect(declaration(workbench, "max-inline-size")).toBe("none");
+
+    // Grid children default to min-width:auto (content size). Forcing the
+    // workbench grid item to shrink is what lets the table scroll inside
+    // .jobs-grid-scroll instead of pushing the page wider.
+    expect(
+      rules.some(
+        (rule) =>
+          /(?:^|,)\s*\.jobs-workbench\s*>/.test(rule.selector) &&
+          declaration(rule, "min-width") === "0",
+      ),
+      ".jobs-workbench grid items must shrink below content width",
+    ).toBe(true);
+
+    const gridScroll = ruleWith(/^\.jobs-grid-scroll$/);
+    expect(gridScroll, ".jobs-grid-scroll must exist").toBeDefined();
+    expect(declaration(gridScroll, "max-inline-size")).toBe("100%");
+    expect(declaration(gridScroll, "overflow-x")).toMatch(/auto/);
+
+    const filterRules = rulesMatching(/^\.jobs-filter-form$/);
+    const columns = filterRules
+      .map((rule) => declaration(rule, "grid-template-columns") ?? "")
+      .filter(Boolean)
+      .join(" | ");
+    // No fixed-minimum 5-col row may survive into 768–1100px widths: at e.g.
+    // 900px the 5 columns need ~960px, so the row overflows the viewport.
+    expect(
+      columns,
+      `filter form must use fluid/auto-fit columns at mid widths, got: ${columns}`,
+    ).toMatch(/auto-fit|minmax\(min\(100%/);
+    expect(columns).not.toContain("minmax(240px");
+  });
+
+  it("test_jobs_table_sticky_header_and_keyboard_scroll_region", () => {
+    const source = readFileSync(join(webRoot, "components/jobs-table.tsx"), "utf8");
+    // Sticky thead must paint above scrolling rows (z-index) and the scroll
+    // region must be keyboard-focusable so offscreen columns are reachable.
+    const thead = source.match(/<thead[^>]*className="([^"]+)"/);
+    expect(thead, "sticky thead class must exist").not.toBeNull();
+    expect(thead![1]).toContain("sticky");
+    expect(thead![1]).toContain("z-10");
+    expect(source).toMatch(/data-testid="jobs-grid-scroll"[^>]*tabIndex=\{0\}/s);
+  });
+
   it("test_every_state_has_visible_styles", () => {
     const base = ruleWith(/^\.control(\s|,|$)/);
     expect(base, "a base .control rule must exist").toBeDefined();

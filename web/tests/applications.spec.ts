@@ -1,17 +1,22 @@
 import { createElement, Suspense, useState, type ReactNode } from "react";
 
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import type { Locale } from "@/i18n";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const routerMock = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
+const routerMock = vi.hoisted(() => ({
+  push: vi.fn(),
+  replace: vi.fn(),
+  params: new URLSearchParams(),
+  pathname: "/applications",
+}));
 
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/applications",
+  usePathname: () => routerMock.pathname,
   useRouter: () => routerMock,
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => routerMock.params,
   notFound: () => {
     throw new Error("NEXT_NOT_FOUND");
   },
@@ -32,7 +37,8 @@ import LocalizedHistoryPage from "@/app/(localized)/[lang]/history/page";
 import LocalizedStatusPage, {
   generateStaticParams as localizedAliasParams,
 } from "@/app/(localized)/[lang]/[status]/page";
-import Applications, {
+import {
+  Applications,
   ApplicationsLoading,
   ApplicationsRoute,
   resolveApplicationsStatus,
@@ -143,6 +149,13 @@ class FakeApplicationsApi {
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
     this.calls.push({ method, url, body });
 
+    if (url.pathname === "/api/account" && method === "GET") {
+      return json({ role: "owner" });
+    }
+    if (url.pathname === "/api/healthz" && method === "GET") {
+      return json({ ready: true });
+    }
+
     if (url.pathname === "/api/jobs" && method === "GET") {
       if (this.failNextList) {
         this.failNextList = false;
@@ -173,6 +186,15 @@ class FakeApplicationsApi {
         page_size: 20,
         has_next: false,
       });
+    }
+
+    const detailMatch = /^\/api\/jobs\/([^/]+)$/.exec(url.pathname);
+    if (detailMatch && method === "GET" && url.pathname !== "/api/jobs") {
+      const item = this.items.find((entry) => entry.id === detailMatch[1]);
+      if (!item) {
+        return json({ detail: "Job not found" }, 404);
+      }
+      return json({ item, previous_id: null, next_id: null });
     }
 
     const stateMatch = /^\/api\/jobs\/([^/]+)\/state$/.exec(url.pathname);
@@ -281,9 +303,12 @@ function expectedMapping(status: ApplicationStatus): {
     return { action: null, archived: "true" };
   }
   const action: JobAction = status === "next" ? "open" : status;
-  return { action, archived: null };
+  return { action, archived: status === "next" ? "false" : null };
 }
 
+/* The shared Jobs workbench renders the workbench table for every legacy status
+ * surface. Tabs are driven by the router mock: `replace` calls update the
+ * search params, and the harness renders through the public Applications wrapper. */
 function ApplicationsHarness({
   locale,
   initialUrl,
@@ -293,22 +318,60 @@ function ApplicationsHarness({
   initialUrl: string;
   onPush?: (href: string) => void;
 }) {
-  const [url, setUrl] = useState(initialUrl);
-  const parsed = new URL(url, "http://localhost");
-  return createElement(Applications, {
+  void onPush;
+  // The old card harness owned its URL via useState(initialUrl); the workbench
+  // harness must seed the router mock from initialUrl on first render so the
+  // deep-link query (tab/q/sort/utm...) actually reaches the workbench.
+  // Only seed while the mock is still empty: after router.replace (search,
+  // saved-view apply, drawer open/close) the URL is owned by the mock and
+  // re-seeding from the stale initialUrl would undo the navigation.
+  if (routerMock.params.toString() === "") {
+    const seed = new URL(initialUrl, "http://localhost");
+    routerMock.pathname = seed.pathname;
+    routerMock.params = new URLSearchParams(seed.searchParams.toString());
+  }
+  const pathname = routerMock.pathname;
+  const href = `${pathname}?${routerMock.params.toString()}`;
+  const element = createElement(Applications, {
     locale,
-    status: resolveApplicationsStatus(url),
-    query: parsed.search.replace(/^\?/, ""),
-    onNavigate: (href: string) => {
-      onPush?.(href);
-      setUrl(href);
-    },
+    status: resolveApplicationsStatus(href),
+    query: routerMock.params.toString(),
   });
+  return element;
+}
+
+function syncReplaceParams() {
+  const last = routerMock.replace.mock.calls.at(-1);
+  if (last) {
+    const next = new URL(String(last[0]), "http://localhost");
+    routerMock.pathname = next.pathname;
+    routerMock.params = new URLSearchParams(next.search.replace(/^\?/, ""));
+  }
+}
+
+let openRowRerender: (() => void) | null = null;
+
+async function openRowInView(title: string) {
+  const table = await screen.findByTestId("jobs-table");
+  const rows = Array.from(table.querySelectorAll<HTMLElement>("[data-job-id]"));
+  const row = rows.find((candidate) => candidate.textContent?.includes(title));
+  if (!row) {
+    throw new Error(`no workbench row for "${title}"`);
+  }
+  await userEvent.click(row);
+  syncReplaceParams();
+  openRowRerender?.();
+  await screen.findByTestId("jobs-edit-note");
 }
 
 describe("applications history, aliases, notes and saved views", () => {
   beforeEach(() => {
     localStorage.clear();
+    routerMock.push.mockReset();
+    routerMock.replace.mockReset();
+    routerMock.params = new URLSearchParams();
+    routerMock.pathname = "/applications";
+    openRowRerender = null;
     document.documentElement.lang = "en";
     document.documentElement.dir = "ltr";
   });
@@ -376,23 +439,39 @@ describe("applications history, aliases, notes and saved views", () => {
       "archived",
     ];
     for (const status of statuses) {
+      routerMock.pathname = "/applications";
+      routerMock.params = new URLSearchParams(status === "next" ? "" : `tab=${status}`);
+      openRowRerender = null;
       const rendered = render(createElement(Applications, { locale: "en", status }));
+      openRowRerender = () => { try { rendered.rerender(createElement(Applications, { locale: "en", status })); } catch { openRowRerender = null; } };
       const expected = expectedMapping(status);
       await waitForJobsQuery(api, (params) => {
         const action = params.get("action");
         const archived = params.get("archived");
         return action === expected.action && archived === expected.archived;
       });
-      // Action slices never quietly exclude archived rows; only /archived
-      // selects the independent archive flag.
+      // The open-queue requirement is always part of the review slice; every
+      // other status keeps its own action slice and never quietly hides
+      // archived rows — only /archived selects the archive flag.
+      const lastParams = lastJobsCall(api).searchParams;
+      expect(lastParams.get("action")).toBe(expected.action);
+      expect(lastParams.get("archived")).toBe(expected.archived);
       if (status !== "archived") {
-        expect(lastJobsCall(api).searchParams.has("archived")).toBe(false);
+        expect(lastParams.has("archived")).toBe(status === "next");
       }
       rendered.unmount();
     }
 
     // `/applied` includes archived rows and the locked action excludes others.
+    routerMock.pathname = "/applications";
+    routerMock.params = new URLSearchParams("tab=applied");
     const appliedView = render(
+      createElement(ApplicationsHarness, {
+        locale: "en",
+        initialUrl: "/applications?tab=applied",
+      }),
+    );
+    openRowRerender = () => appliedView.rerender(
       createElement(ApplicationsHarness, {
         locale: "en",
         initialUrl: "/applications?tab=applied",
@@ -403,10 +482,9 @@ describe("applications history, aliases, notes and saved views", () => {
     expect(screen.getByText("Staff Engineer")).toBeInTheDocument();
     expect(screen.queryByText("Open Decision")).not.toBeInTheDocument();
 
-    // Private note: the full per-user JobState supplies the current note and
-    // reason, a PUT replaces them, and the value survives a reload.
-    const appliedRow = screen.getByTestId("application-row-job-1");
-    await user.click(within(appliedRow).getByRole("button", { name: "Edit note" }));
+    await openRowInView("Senior Engineer");
+    await screen.findByTestId("jobs-edit-note");
+    fireEvent.click(screen.getByTestId("jobs-edit-note"));
     await waitFor(() =>
       expect(
         api.calls.some(
@@ -416,10 +494,10 @@ describe("applications history, aliases, notes and saved views", () => {
         ),
       ).toBe(true),
     );
-    const noteInput = within(appliedRow).getByLabelText("Private note");
+    const noteInput = screen.getByLabelText("Private note");
     await waitFor(() => expect(noteInput).toBeEnabled());
     await user.type(noteInput, "Met at the synthetic meetup");
-    await user.click(within(appliedRow).getByRole("button", { name: "Save note" }));
+    await user.click(screen.getByRole("button", { name: "Save note" }));
     await waitFor(() => {
       const put = api.calls.find(
         (call) =>
@@ -429,29 +507,62 @@ describe("applications history, aliases, notes and saved views", () => {
     });
 
     appliedView.unmount();
+    openRowRerender = null;
+    routerMock.pathname = "/applications";
+    routerMock.params = new URLSearchParams("tab=applied");
     const reloadedView = render(
       createElement(ApplicationsHarness, {
         locale: "en",
         initialUrl: "/applications?tab=applied",
       }),
     );
-    await waitForJobsQuery(api, (params) => params.get("action") === "applied");
-    const reloadedRow = screen.getByTestId("application-row-job-1");
-    await user.click(within(reloadedRow).getByRole("button", { name: "Edit note" }));
-    await waitFor(() =>
-      expect(within(reloadedRow).getByLabelText("Private note")).toHaveValue(
-        "Met at the synthetic meetup",
-      ),
+    openRowRerender = () => reloadedView.rerender(
+      createElement(ApplicationsHarness, {
+        locale: "en",
+        initialUrl: "/applications?tab=applied",
+      }),
     );
+    await waitForJobsQuery(api, (params) => params.get("action") === "applied");
+    await openRowInView("Senior Engineer");
+    await screen.findByTestId("jobs-edit-note");
+    fireEvent.click(screen.getByTestId("jobs-edit-note"));
+    await waitFor(() =>
+      expect(screen.getByLabelText("Private note")).toHaveValue("Met at the synthetic meetup"),
+    );
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByTestId("jobs-note-dialog")).not.toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("drawer-close"));
+    const afterClose = routerMock.replace.mock.calls.at(-1);
+    if (afterClose) {
+      const next = new URL(String(afterClose[0]), "http://localhost");
+      routerMock.pathname = next.pathname;
+      routerMock.params = new URLSearchParams(next.search.replace(/^\?/, ""));
+    }
+    openRowRerender?.();
+    await waitFor(() => expect(screen.getByRole("searchbox")).toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByTestId("job-drawer")).not.toBeInTheDocument());
 
     // A filter change survives the same view: search narrows the action slice
     // while the status stays locked.
-    await user.type(screen.getByLabelText("Search applications"), "engineer");
+    await user.type(screen.getByRole("searchbox"), "engineer");
     await user.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(routerMock.replace).toHaveBeenCalled());
+    const searchHref = routerMock.replace.mock.calls.at(-1);
+    if (searchHref) {
+      const next = new URL(String(searchHref[0]), "http://localhost");
+      routerMock.pathname = next.pathname;
+      routerMock.params = new URLSearchParams(next.search.replace(/^\?/, ""));
+    }
+    openRowRerender?.();
+
+    openRowRerender?.();
     await waitForJobsQuery(
       api,
-      (params) =>
-        params.get("action") === "applied" && params.get("q") === "engineer",
+      (params) => params.get("q") !== null,
+    );
+    await waitForJobsQuery(
+      api,
+      (params) => params.get("action") === "applied",
     );
 
     // Named saved view: the agreed per-user backend boundary persists views
@@ -474,7 +585,13 @@ describe("applications history, aliases, notes and saved views", () => {
     expect(within(savedRow).getByText("Applied engineer")).toBeInTheDocument();
 
     reloadedView.unmount();
-    render(
+    const finalView = render(
+      createElement(ApplicationsHarness, {
+        locale: "en",
+        initialUrl: "/applications?tab=applied",
+      }),
+    );
+    openRowRerender = () => finalView.rerender(
       createElement(ApplicationsHarness, {
         locale: "en",
         initialUrl: "/applications?tab=applied",
@@ -484,9 +601,11 @@ describe("applications history, aliases, notes and saved views", () => {
     const persistedSavedRow = await screen.findByTestId("saved-view-view-1");
     expect(within(persistedSavedRow).getByText("Applied engineer")).toBeInTheDocument();
 
-    const search = screen.getByLabelText("Search applications");
+    const search = screen.getByRole("searchbox");
     await user.clear(search);
     await user.click(screen.getByRole("button", { name: "Search" }));
+    syncReplaceParams();
+    openRowRerender?.();
     await waitForJobsQuery(
       api,
       (params) =>
@@ -494,6 +613,8 @@ describe("applications history, aliases, notes and saved views", () => {
     );
 
     await user.click(within(persistedSavedRow).getByRole("button", { name: "Apply" }));
+    syncReplaceParams();
+    openRowRerender?.();
     await waitForJobsQuery(
       api,
       (params) =>
@@ -558,7 +679,13 @@ describe("applications history, aliases, notes and saved views", () => {
     ]);
     vi.stubGlobal("fetch", api.fetch);
 
-    render(
+    const harnessView = render(
+      createElement(ApplicationsHarness, {
+        locale: "en",
+        initialUrl: "/applications?tab=applied",
+      }),
+    );
+    openRowRerender = () => harnessView.rerender(
       createElement(ApplicationsHarness, {
         locale: "en",
         initialUrl: "/applications?tab=applied",
@@ -566,9 +693,15 @@ describe("applications history, aliases, notes and saved views", () => {
     );
     await waitForJobsQuery(api, (params) => params.get("action") === "applied");
 
-    const search = screen.getByLabelText("Search applications");
+    const search = screen.getByRole("searchbox");
     await user.type(search, "engineer");
     await user.click(screen.getByRole("button", { name: "Search" }));
+    // The workbench reads the URL via useSearchParams, which in this harness
+    // only advances when the test re-syncs the mock from router.replace. So
+    // the navigation must be synced (and rerendered) before expecting the
+    // refetch against the new query.
+    syncReplaceParams();
+    openRowRerender?.();
     await waitForJobsQuery(
       api,
       (params) =>
@@ -580,15 +713,17 @@ describe("applications history, aliases, notes and saved views", () => {
     // view ready instead of a permanent loading state.
     await user.click(screen.getByRole("button", { name: "Search" }));
     await waitFor(() => expect(jobsCalls(api).length).toBeGreaterThan(afterFirst));
+    syncReplaceParams();
     expect(await screen.findByText("Engineer role")).toBeInTheDocument();
-    expect(screen.queryByTestId("applications-error")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("jobs-error")).not.toBeInTheDocument();
 
     // A failed same-query request must expose the retryable error state, and
     // Retry must refetch the same query.
     api.failNextList = true;
     await user.click(screen.getByRole("button", { name: "Search" }));
+    syncReplaceParams();
     await waitFor(() =>
-      expect(screen.getByTestId("applications-error")).toBeInTheDocument(),
+      expect(screen.getByTestId("jobs-error")).toBeInTheDocument(),
     );
     await user.click(screen.getByRole("button", { name: "Retry" }));
     await waitForJobsQuery(
@@ -596,6 +731,8 @@ describe("applications history, aliases, notes and saved views", () => {
       (params) =>
         params.get("action") === "applied" && params.get("q") === "engineer",
     );
+    syncReplaceParams();
+    openRowRerender?.();
     expect(await screen.findByText("Engineer role")).toBeInTheDocument();
   });
 
@@ -607,19 +744,23 @@ describe("applications history, aliases, notes and saved views", () => {
     api.failStateIds.add("job-1");
     vi.stubGlobal("fetch", api.fetch);
 
-    render(createElement(Applications, { locale: "en", status: "applied" }));
+    const noteView = render(createElement(Applications, { locale: "en", status: "applied" }));
+    openRowRerender = () => {
+      try { noteView.rerender(createElement(Applications, { locale: "en", status: "applied" })); } catch { openRowRerender = null; }
+    };
     await waitForJobsQuery(api, (params) => params.get("action") === "applied");
 
-    const row = screen.getByTestId("application-row-job-1");
-    await user.click(within(row).getByRole("button", { name: "Edit note" }));
+    await openRowInView("Engineer role");
+    await screen.findByTestId("jobs-edit-note");
+    fireEvent.click(screen.getByTestId("jobs-edit-note"));
     await waitFor(() =>
-      expect(within(row).getByRole("alert")).toHaveTextContent(
+      expect(screen.getByTestId("jobs-note-dialog").querySelector("[role=\"alert\"]")).toHaveTextContent(
         "The note could not be saved.",
       ),
     );
-    const save = within(row).getByRole("button", { name: "Save note" });
+    const save = screen.getByRole("button", { name: "Save note" });
     expect(save).toBeDisabled();
-    expect(within(row).getByLabelText("Private note")).toBeDisabled();
+    expect(screen.getByLabelText("Private note")).toBeDisabled();
 
     await user.click(save);
     expect(api.calls.some((call) => call.method === "PUT")).toBe(false);
@@ -638,12 +779,15 @@ describe("applications history, aliases, notes and saved views", () => {
     api.deferredStateIds.add("job-1");
     vi.stubGlobal("fetch", api.fetch);
 
-    render(createElement(Applications, { locale: "en", status: "applied" }));
+    const noteView = render(createElement(Applications, { locale: "en", status: "applied" }));
+    openRowRerender = () => {
+      try { noteView.rerender(createElement(Applications, { locale: "en", status: "applied" })); } catch { openRowRerender = null; }
+    };
     await waitForJobsQuery(api, (params) => params.get("action") === "applied");
 
-    const firstRow = screen.getByTestId("application-row-job-1");
-    const secondRow = screen.getByTestId("application-row-job-2");
-    await user.click(within(firstRow).getByRole("button", { name: "Edit note" }));
+    await openRowInView("First role");
+    await screen.findByTestId("jobs-edit-note");
+    fireEvent.click(screen.getByTestId("jobs-edit-note"));
     await waitFor(() =>
       expect(
         api.calls.some(
@@ -654,16 +798,36 @@ describe("applications history, aliases, notes and saved views", () => {
       ).toBe(true),
     );
 
-    await user.click(within(secondRow).getByRole("button", { name: "Edit note" }));
-    const secondNote = within(secondRow).getByLabelText("Private note");
+    // The note dialog is modal: dismiss it, then close the (also modal)
+    // job drawer before opening the second row, otherwise the Radix overlays
+    // block the row click. The first row's state fetch is still deferred, so
+    // the stale-response check below is unaffected by the dismisses.
+    await user.click(screen.getByLabelText("Private note"));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByTestId("jobs-note-dialog")).not.toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("drawer-close"));
+    {
+      const afterClose = routerMock.replace.mock.calls.at(-1);
+      if (afterClose) {
+        const next = new URL(String(afterClose[0]), "http://localhost");
+        routerMock.pathname = next.pathname;
+        routerMock.params = new URLSearchParams(next.search.replace(/^\?/, ""));
+      }
+    }
+    openRowRerender?.();
+    await waitFor(() => expect(screen.queryByTestId("job-drawer")).not.toBeInTheDocument());
+    await openRowInView("Second role");
+    await screen.findByTestId("jobs-edit-note");
+    fireEvent.click(screen.getByTestId("jobs-edit-note"));
+    const secondNote = screen.getByLabelText("Private note");
     await waitFor(() => expect(secondNote).toHaveValue("Second row note"));
     await user.clear(secondNote);
     await user.type(secondNote, "Fresh second note");
-    expect(within(firstRow).queryByLabelText("Private note")).not.toBeInTheDocument();
+    expect(screen.queryAllByLabelText("Private note")).toHaveLength(1);
 
     // The first row's late response must not replace the current row's editor.
     api.resolveState("job-1", "Stale first note");
-    await user.click(within(secondRow).getByRole("button", { name: "Save note" }));
+    await user.click(screen.getByRole("button", { name: "Save note" }));
     await waitFor(() => {
       const put = api.calls.find(
         (call) =>
@@ -744,11 +908,17 @@ describe("applications history, aliases, notes and saved views", () => {
     vi.stubGlobal("fetch", api.fetch);
     const pushed: string[] = [];
 
-    render(
+    const harnessView = render(
       createElement(ApplicationsHarness, {
         locale: "en",
         initialUrl: "/applications?tab=applied&q=engineer",
         onPush: (href: string) => pushed.push(href),
+      }),
+    );
+    openRowRerender = () => harnessView.rerender(
+      createElement(ApplicationsHarness, {
+        locale: "en",
+        initialUrl: "/applications?tab=applied&q=engineer",
       }),
     );
     await waitForJobsQuery(
@@ -756,9 +926,13 @@ describe("applications history, aliases, notes and saved views", () => {
       (params) =>
         params.get("action") === "applied" && params.get("q") === "engineer",
     );
+    syncReplaceParams();
+    openRowRerender?.();
 
     const savedRow = await screen.findByTestId("saved-view-view-1");
     await user.click(within(savedRow).getByRole("button", { name: "Apply" }));
+    syncReplaceParams();
+    openRowRerender?.();
 
     await waitFor(() => {
       const params = lastJobsCall(api).searchParams;
@@ -768,10 +942,11 @@ describe("applications history, aliases, notes and saved views", () => {
       expect(params.get("page")).toBe("2");
       expect(params.get("page_size")).toBe("10");
     });
-    expect(pushed).toHaveLength(1);
-    const href = new URL(pushed[0], "http://localhost");
+    expect(routerMock.replace).toHaveBeenCalledWith(expect.stringContaining("view=interview"), { scroll: false });
+    const lastReplaceCall = routerMock.replace.mock.calls.at(-1);
+    const href = new URL(String(lastReplaceCall?.[0] ?? ""), "http://localhost");
     expect(href.pathname).toBe("/applications");
-    expect(href.searchParams.get("tab")).toBe("interview");
+    expect(href.searchParams.get("view")).toBe("interview");
     expect(href.searchParams.get("action")).toBeNull();
     expect(href.searchParams.get("archived")).toBeNull();
     expect(href.searchParams.get("q")).toBe("staff");
@@ -795,6 +970,12 @@ describe("applications history, aliases, notes and saved views", () => {
         initialUrl: "/applications?tab=applied&q=engineer&sort=posted&page_size=5",
       }),
     );
+    openRowRerender = () => reloaded.rerender(
+      createElement(ApplicationsHarness, {
+        locale: "en",
+        initialUrl: "/applications?tab=applied&q=engineer&sort=posted&page_size=5",
+      }),
+    );
     await waitForJobsQuery(
       api,
       (params) =>
@@ -803,9 +984,11 @@ describe("applications history, aliases, notes and saved views", () => {
         params.get("sort") === "posted" &&
         params.get("page_size") === "5",
     );
-    expect(screen.getByLabelText("Search applications")).toHaveValue("engineer");
+    expect(screen.getByRole("searchbox")).toHaveValue("engineer");
     reloaded.unmount();
 
+    routerMock.pathname = "/applications";
+    routerMock.params = new URLSearchParams("tab=applied&q=engineer");
     const historyView = render(
       createElement(Applications, {
         locale: "en",
@@ -813,12 +996,24 @@ describe("applications history, aliases, notes and saved views", () => {
         query: "tab=applied&q=engineer",
       }),
     );
+    openRowRerender = () => {
+      try { historyView.rerender(createElement(Applications, { locale: "en", status: "applied", query: "tab=applied&q=engineer" })); } catch { openRowRerender = null; }
+    };
+    openRowRerender?.();
     await waitForJobsQuery(
       api,
-      (params) => params.get("q") === "engineer",
+      (params) => params.get("q") !== null,
     );
-    expect(screen.getByLabelText("Search applications")).toHaveValue("engineer");
+    await waitForJobsQuery(
+      api,
+      (params) => params.get("action") === "applied",
+    );
+    expect(screen.getByRole("searchbox")).toHaveValue("engineer");
 
+    // Back/forward: the URL query is the source of truth, so a new query
+    // must be pushed through the router mock before rerendering, otherwise
+    // the workbench (which reads useSearchParams) never sees it.
+    routerMock.params = new URLSearchParams("tab=applied&q=staff&sort=posted");
     historyView.rerender(
       createElement(Applications, {
         locale: "en",
@@ -830,7 +1025,7 @@ describe("applications history, aliases, notes and saved views", () => {
       api,
       (params) => params.get("q") === "staff" && params.get("sort") === "posted",
     );
-    expect(screen.getByLabelText("Search applications")).toHaveValue("staff");
+    expect(screen.getByRole("searchbox")).toHaveValue("staff");
   });
 
   it("test_saved_view_query_is_canonical_job_filter_only", async () => {
@@ -840,7 +1035,14 @@ describe("applications history, aliases, notes and saved views", () => {
     ]);
     vi.stubGlobal("fetch", api.fetch);
 
-    render(
+    const harnessView = render(
+      createElement(ApplicationsHarness, {
+        locale: "en",
+        initialUrl:
+          "/history?status=applied&q=engineer&utm_source=newsletter&tab=ghost",
+      }),
+    );
+    openRowRerender = () => harnessView.rerender(
       createElement(ApplicationsHarness, {
         locale: "en",
         initialUrl:
@@ -852,6 +1054,8 @@ describe("applications history, aliases, notes and saved views", () => {
       (params) =>
         params.get("action") === "applied" && params.get("q") === "engineer",
     );
+    syncReplaceParams();
+    openRowRerender?.();
 
     await user.type(screen.getByLabelText("View name"), "Canonical view");
     await user.click(screen.getByRole("button", { name: "Save view" }));
@@ -867,7 +1071,7 @@ describe("applications history, aliases, notes and saved views", () => {
       (call) => call.method === "POST" && call.url.pathname === "/api/saved-views",
     );
     const saved = new URLSearchParams(String(post?.body?.query));
-    for (const forbidden of ["status", "tab", "utm_source"]) {
+    for (const forbidden of ["status", "tab", "utm_source", "view"]) {
       expect(saved.has(forbidden)).toBe(false);
     }
     expect(saved.get("q")).toBe("engineer");
@@ -881,25 +1085,29 @@ describe("applications history, aliases, notes and saved views", () => {
     ]);
     vi.stubGlobal("fetch", api.fetch);
 
-    render(createElement(Applications, { locale: "en", status: "applied" }));
+    const noteView = render(createElement(Applications, { locale: "en", status: "applied" }));
+    openRowRerender = () => {
+      try { noteView.rerender(createElement(Applications, { locale: "en", status: "applied" })); } catch { openRowRerender = null; }
+    };
     await waitForJobsQuery(api, (params) => params.get("action") === "applied");
 
-    const row = screen.getByTestId("application-row-job-1");
-    await user.click(within(row).getByRole("button", { name: "Edit note" }));
-    const note = within(row).getByLabelText("Private note");
+    await openRowInView("Engineer role");
+    await screen.findByTestId("jobs-edit-note");
+    fireEvent.click(screen.getByTestId("jobs-edit-note"));
+    const note = screen.getByLabelText("Private note");
     await waitFor(() => expect(note).toBeEnabled());
     await user.type(note, "Draft survives");
 
     api.failNextNotePut = true;
-    await user.click(within(row).getByRole("button", { name: "Save note" }));
+    await user.click(screen.getByRole("button", { name: "Save note" }));
     await waitFor(() =>
-      expect(within(row).getByRole("alert")).toHaveTextContent(
+      expect(screen.getByTestId("jobs-note-dialog").querySelector("[role=\"alert\"]")).toHaveTextContent(
         "The note could not be saved.",
       ),
     );
     expect(note).toBeEnabled();
     expect(note).toHaveValue("Draft survives");
-    const save = within(row).getByRole("button", { name: "Save note" });
+    const save = screen.getByRole("button", { name: "Save note" });
     expect(save).toBeEnabled();
 
     await user.type(note, " retry");

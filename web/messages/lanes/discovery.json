@@ -108,7 +108,15 @@
     "discovery.scheduleSaved": "Schedule saved",
     "discovery.scheduleFailed": "The schedule could not be saved.",
     "discovery.triggersTitle": "Recent firings",
-    "discovery.triggersEmpty": "No scheduled firings yet."
+    "discovery.triggersEmpty": "No scheduled firings yet.",
+    "discovery.lifecycleTitle": "Run timeline",
+    "discovery.lifecycleQueued": "Queued",
+    "discovery.lifecycleRunning": "Active",
+    "discovery.lifecyclePaused": "Paused",
+    "discovery.lifecycleFinished": "Finished",
+    "discovery.lifecycleAria": "Run lifecycle from {from} to {to}, currently {status}",
+    "discovery.usageAria": "{label}: {percent}% of the limit used, {used} of {limit}",
+    "discovery.percentOfLimit": "{percent}% of limit"
   },
   "ru": {
     "discovery.title": "Поиск",
@@ -219,7 +227,15 @@
     "discovery.scheduleSaved": "Расписание сохранено",
     "discovery.scheduleFailed": "Расписание не сохранилось.",
     "discovery.triggersTitle": "Недавние срабатывания",
-    "discovery.triggersEmpty": "Срабатываний расписания ещё не было."
+    "discovery.triggersEmpty": "Срабатываний расписания ещё не было.",
+    "discovery.lifecycleTitle": "Хронология запуска",
+    "discovery.lifecycleQueued": "В очереди",
+    "discovery.lifecycleRunning": "Выполняется",
+    "discovery.lifecyclePaused": "Пауза",
+    "discovery.lifecycleFinished": "Завершено",
+    "discovery.lifecycleAria": "Ход запуска с {from} по {to}, сейчас: {status}",
+    "discovery.usageAria": "{label}: {percent}% лимита использовано, {used} из {limit}",
+    "discovery.percentOfLimit": "{percent}% лимита"
   },
   "he": {
     "discovery.title": "גילוי",
@@ -330,6 +346,14 @@
     "discovery.scheduleSaved": "לוח הזמנים נשמר",
     "discovery.scheduleFailed": "לוח הזמנים לא נשמר.",
     "discovery.triggersTitle": "הפעלות אחרונות",
-    "discovery.triggersEmpty": "עוד לא היו הפעלות של לוח הזמנים."
+    "discovery.triggersEmpty": "עוד לא היו הפעלות של לוח הזמנים.",
+    "discovery.lifecycleTitle": "ציר הזמן של הריצה",
+    "discovery.lifecycleQueued": "בתור",
+    "discovery.lifecycleRunning": "פעילה",
+    "discovery.lifecyclePaused": "מושהית",
+    "discovery.lifecycleFinished": "הסתיימה",
+    "discovery.lifecycleAria": "מהלך הריצה מ-{from} עד {to}, כעת {status}",
+    "discovery.usageAria": "{label}: נוצלו {percent}% מהמכסה, {used} מתוך {limit}",
+    "discovery.percentOfLimit": "{percent}% מהמכסה"
   }
 }

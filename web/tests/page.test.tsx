@@ -82,6 +82,26 @@ function job(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function evaluation(overrides: Record<string, unknown> = {}) {
+  return {
+    posting_id: "job-1",
+    score: 84,
+    raw_score: 0.84,
+    model_fit: 0.9,
+    freshness: 0.95,
+    criteria: [{ name: "Platform ownership", met: true, note: "Owns the platform." }],
+    evidence: [{ source: "posting", quote: "Build the platform." }],
+    missing_requirements: [],
+    reasoning: "Strong fit.",
+    tailoring: "Highlight platform work.",
+    model: "deepseek-chat",
+    provider: "openai",
+    profile_version: 1,
+    updated_at: "2026-12-01T00:00:00Z",
+    ...overrides,
+  };
+}
+
 const emptyPage = {
   items: [],
   total: 0,
@@ -90,16 +110,48 @@ const emptyPage = {
   has_next: false,
 };
 
+function scoreResult(id: string, overrides: Record<string, unknown> = {}) {
+  return {
+    posting_id: id,
+    score: 84,
+    raw_score: 0.84,
+    model_fit: 0.9,
+    freshness: 0.95,
+    criteria: [{ name: "Platform ownership", met: true, note: "Owns the platform." }],
+    evidence: [{ source: "posting", quote: "Build the platform." }],
+    missing_requirements: [],
+    reasoning: "Strong fit.",
+    tailoring: "Highlight platform work.",
+    model: "deepseek-chat",
+    provider: "openai",
+    profile_version: 1,
+    updated_at: "2026-12-01T00:00:00Z",
+    usage: {
+      prompt_tokens: 10,
+      completion_tokens: 20,
+      total_tokens: 30,
+      cost_usd: "0.001",
+      measured: true,
+    },
+    cost_usd: "0.001",
+    created_at: "2026-12-01T00:00:00Z",
+    ...overrides,
+  };
+}
+
 type FetchOptions = {
   account?: AccountFixture;
   onboarding?: () => Response | Promise<Response>;
-  jobs?: () => Response | Promise<Response>;
+  jobs?: (call: number, input: RequestInfo | URL) => Response | Promise<Response>;
   stats?: () => Response | Promise<Response>;
+  details?: (id: string) => Response | Promise<Response>;
+  score?: (id: string) => Response | Promise<Response>;
+  bulkScore?: (body: unknown, signal?: AbortSignal | null) => Response | Promise<Response>;
 };
 
 function installFetch(options: FetchOptions = {}) {
   const fixture = options.account ?? "owner";
-  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+  const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith("/api/account")) {
       switch (fixture) {
@@ -129,13 +181,50 @@ function installFetch(options: FetchOptions = {}) {
         ? options.stats()
         : Promise.resolve(jsonResponse({ total: 0, scored: 0, min_score: null, max_score: null, avg_score: null }));
     }
+    if (url.endsWith("/api/jobs/score") && init?.method === "POST") {
+      return options.bulkScore
+        ? options.bulkScore(init.body ? JSON.parse(String(init.body)) : null, init.signal)
+        : Promise.resolve(jsonResponse({ results: [], errors: [] }));
+    }
     if (url.includes("/api/jobs?")) {
-      return options.jobs ? options.jobs() : Promise.resolve(jsonResponse(emptyPage));
+      const call = fetchMock.mock.calls.filter(
+        ([candidate]) => String(candidate).includes("/api/jobs?"),
+      ).length;
+      return options.jobs ? options.jobs(call, input) : Promise.resolve(jsonResponse(emptyPage));
+    }
+    const scoreMatch = url.match(/\/api\/jobs\/([^/?]+)\/score$/);
+    if (scoreMatch && init?.method === "POST") {
+      return options.score
+        ? options.score(scoreMatch[1])
+        : Promise.resolve(jsonResponse({ detail: "unavailable" }, 503));
+    }
+    const detailMatch = url.match(/\/api\/jobs\/([^/?]+)$/);
+    if (detailMatch) {
+      return options.details
+        ? options.details(detailMatch[1])
+        : Promise.resolve(
+            jsonResponse({
+              item: job({ id: detailMatch[1] }),
+              previous_id: null,
+              next_id: null,
+              evaluation: null,
+            }),
+          );
     }
     return new Promise<Response>(() => undefined);
   });
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
+}
+
+function bulkCalls(fetchMock: ReturnType<typeof vi.fn>) {
+  return fetchMock.mock.calls.filter(
+    ([input, init]) => String(input).endsWith("/api/jobs/score") && init?.method === "POST",
+  );
+}
+
+function listCalls(fetchMock: ReturnType<typeof vi.fn>) {
+  return fetchMock.mock.calls.filter(([input]) => String(input).includes("/api/jobs?")).length;
 }
 
 beforeEach(() => {
@@ -170,7 +259,7 @@ describe("home account boundary", () => {
     );
     expect(screen.getAllByText("Administration").length).toBeGreaterThan(0);
     await waitFor(() =>
-      expect(screen.getByRole("heading", { level: 2, name: "Decision briefing" })).toBeInTheDocument(),
+      expect(screen.getByRole("heading", { level: 2, name: "Your next step" })).toBeInTheDocument(),
     );
   });
 
@@ -221,62 +310,475 @@ describe("home account boundary", () => {
   });
 });
 
-describe("today briefing", () => {
-  it("test_initialized_user_sees_an_honest_empty_briefing_and_source_action", async () => {
+describe("today dashboard", () => {
+  it("test_empty_pipeline_offers_collecting_jobs_and_zeroed_progress", async () => {
     installFetch();
     render(<Home locale="en" />);
 
     await waitFor(() => expect(screen.getByTestId("today-queue")).toBeInTheDocument());
-    await waitFor(() => expect(screen.getByTestId("today-empty")).toBeInTheDocument());
-    expect(screen.getByTestId("today-empty")).toHaveTextContent("No jobs yet");
-    expect(screen.getByTestId("briefing-counts")).toHaveTextContent("Open0");
-    expect(screen.getByTestId("briefing-counts")).toHaveTextContent("Scored0");
-    expect(screen.getByTestId("next-action")).toHaveTextContent("Next action");
-    expect(screen.getAllByRole("link", { name: "Connect job sources" })[0]).toHaveAttribute(
-      "href",
-      "/settings?tab=sources",
+    await waitFor(() =>
+      expect(screen.getByTestId("next-step")).toHaveTextContent("Collect your first jobs"),
     );
-    expect(screen.getAllByRole("link", { name: "Open jobs" })[0]).toHaveAttribute("href", "/jobs");
+    expect(screen.getByRole("link", { name: /Collect jobs/ })).toHaveAttribute("href", "/ingest");
+    expect(screen.getByTestId("progress-strip")).toHaveTextContent(
+      "Collected0Matched0Applied0In progress0",
+    );
+    expect(screen.queryAllByTestId("match-card")).toHaveLength(0);
     expect(screen.queryByTestId("sample-job")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("briefing-job")).not.toBeInTheDocument();
   });
 
-  it("test_live_jobs_render_cards_with_honest_scores_and_live_counts", async () => {
+  it("test_live_jobs_render_three_match_cards_with_tone_and_reason", async () => {
+    const jobs = [
+      job({ id: "a", title: "Staff Engineer", score: 84.4 }),
+      job({ id: "b", title: "Mid Engineer", score: 72, company: "Beta" }),
+      job({ id: "c", title: "Unscored Role", score: null, company: "Gamma" }),
+      job({ id: "d", title: "Fourth Role", score: 40, company: "Delta" }),
+    ];
+    installFetch({
+      jobs: () =>
+        Promise.resolve(
+          jsonResponse({ items: jobs, total: 12, page: 1, page_size: 5, has_next: true }),
+        ),
+      stats: () => Promise.resolve(jsonResponse({ total: 12, scored: 7, applied: 3, in_progress: 2 })),
+      details: (id) => Promise.resolve(
+        jsonResponse({
+          item: job({ id }),
+          previous_id: null,
+          next_id: null,
+          evaluation: evaluation({ posting_id: id }),
+        }),
+      ),
+    });
+    render(<Home locale="en" />);
+
+    await waitFor(() => expect(screen.getAllByTestId("match-card")).toHaveLength(3));
+    expect(screen.getByText("Staff Engineer")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Score 84 out of 100, tier next" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Score 72 out of 100, tier next" })).toBeInTheDocument();
+    expect(screen.getByText("New")).toBeInTheDocument();
+    expect(screen.queryByText("Fourth Role")).not.toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /^Score 84 / }).parentElement).toHaveAttribute(
+      "data-tier",
+      "next",
+    );
+    expect(screen.getByRole("img", { name: /^Score 72 / }).parentElement).toHaveAttribute(
+      "data-tier",
+      "next",
+    );
+    expect(screen.getByText("New").className).toContain("bg-blue-600");
+    expect(screen.getByRole("link", { name: "Staff Engineer" })).toHaveAttribute(
+      "href",
+      "/jobs?job=a",
+    );
+    await waitFor(() => expect(screen.getAllByTestId("match-reason").length).toBeGreaterThan(0));
+    expect(screen.getAllByText("Platform ownership").length).toBe(2);
+    for (const [id, title] of [["a", "Staff Engineer"], ["b", "Mid Engineer"], ["c", "Unscored Role"]] as const) {
+      const card = screen.getByRole("link", { name: title }).closest('[data-testid="match-card"]');
+      expect(card).not.toBeNull();
+      const reviewLinks = card ? Array.from(card.querySelectorAll("a")).filter((a) => a.textContent?.includes("Review")) : [];
+      expect(reviewLinks).toHaveLength(1);
+      const primary = reviewLinks[0];
+      expect(primary).toHaveAttribute("href", `/jobs?job=${id}`);
+    }
+    expect(screen.getByTestId("progress-strip")).toHaveTextContent(
+      "Collected12Matched7Applied3In progress2",
+    );
+    expect(screen.getByTestId("next-step")).toHaveTextContent("5 unscored postings remain");
+  });
+
+  it("test_partial_scores_keep_match_available_with_remaining_count", async () => {
     installFetch({
       jobs: () =>
         Promise.resolve(
           jsonResponse({
             items: [
-              job({ id: "a", title: "Staff Engineer", score: 84.4 }),
-              job({ id: "b", title: "Unscored Role", score: null, company: "Beta" }),
+              job({ id: "scored", title: "Scored Engineer", score: 84 }),
+              job({ id: "unscored-1", title: "First Unscored", score: null }),
+              job({ id: "unscored-2", title: "Second Unscored", score: null }),
             ],
-            total: 12,
+            total: 104,
             page: 1,
-            page_size: 5,
+            page_size: 20,
             has_next: true,
           }),
         ),
-      stats: () => Promise.resolve(jsonResponse({ total: 12, scored: 7 })),
+      stats: () => Promise.resolve(jsonResponse({ total: 104, scored: 1 })),
+      details: (id) =>
+        Promise.resolve(
+          jsonResponse({
+            item: job({ id }),
+            previous_id: null,
+            next_id: null,
+            evaluation: evaluation({ posting_id: id }),
+          }),
+        ),
     });
     render(<Home locale="en" />);
 
-    await waitFor(() => expect(screen.getAllByTestId("briefing-job")).toHaveLength(2));
-    expect(screen.getByText("Staff Engineer")).toBeInTheDocument();
-    expect(screen.getByText("84% match")).toBeInTheDocument();
-    expect(screen.getByText("Unscored Role")).toBeInTheDocument();
-    expect(screen.getByText("Not scored")).toBeInTheDocument();
-    expect(screen.getByTestId("briefing-counts")).toHaveTextContent("Open12");
-    expect(screen.getByTestId("briefing-counts")).toHaveTextContent("Scored7");
-    expect(screen.getAllByText("Posting date unknown").length).toBe(2);
-    expect(screen.getAllByText("Build the platform that carries every product team.")).toHaveLength(2);
-    expect(screen.getByRole("link", { name: "Staff Engineer" })).toHaveAttribute(
-      "target",
-      "_blank",
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Match your top jobs/ })).toBeInTheDocument(),
     );
-    expect(screen.getByRole("link", { name: "Review in Triage" })).toHaveAttribute(
-      "href",
-      "/triage",
+    expect(screen.getByTestId("next-step")).toHaveTextContent("103 unscored postings remain");
+    expect(screen.queryByRole("link", { name: /Review your best match/ })).not.toBeInTheDocument();
+  });
+
+  it("test_matching_uses_one_bulk_request_and_refreshes_server_data", async () => {
+    let bulkCompleted = false;
+    const fetchMock = installFetch({
+      jobs: () =>
+        Promise.resolve(
+          jsonResponse({
+            items: bulkCompleted
+              ? [
+                  job({ id: "refreshed", title: "Refreshed Server Title", score: 77 }),
+                  job({ id: "a", title: "Staff Engineer", score: 84 }),
+                  job({ id: "b", title: "Second Engineer", score: 84 }),
+                ]
+              : [
+                  job({ id: "a", title: "Staff Engineer", score: null }),
+                  job({ id: "b", title: "Second Engineer", score: null }),
+                ],
+            total: 3,
+            page: 1,
+            page_size: 20,
+            has_next: false,
+          }),
+        ),
+      stats: () => Promise.resolve(jsonResponse({ total: 2, scored: 0 })),
+      bulkScore: () => {
+        bulkCompleted = true;
+        return Promise.resolve(
+          jsonResponse({
+            results: [scoreResult("a"), scoreResult("b")],
+            errors: [],
+          }),
+        );
+      },
+    });
+    render(<Home locale="en" />);
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Match your top jobs/ })).toBeInTheDocument(),
     );
+    const callsBeforeClick = listCalls(fetchMock);
+
+    await userEvent.click(screen.getByRole("button", { name: /Match your top jobs/ }));
+
+    await waitFor(() => expect(bulkCalls(fetchMock)).toHaveLength(1));
+    const bulkIndex = fetchMock.mock.calls.findIndex(
+      ([input, init]) => String(input).endsWith("/api/jobs/score") && init?.method === "POST",
+    );
+    expect(bulkIndex).toBeGreaterThanOrEqual(callsBeforeClick + 1);
+    const bulkBody = JSON.parse(String(bulkCalls(fetchMock)[0][1].body));
+    expect(bulkBody).toEqual({ kind: "ids", ids: ["a", "b"] });
+    expect(bulkCalls(fetchMock)).toHaveLength(1);
+    await waitFor(() => expect(screen.getByText("Refreshed Server Title")).toBeInTheDocument());
+    expect(listCalls(fetchMock)).toBeGreaterThan(callsBeforeClick + 1);
+    expect(screen.queryByText("Matching…")).not.toBeInTheDocument();
+  });
+
+  it("test_server_refresh_does_not_regress_bulk_confirmed_scores", async () => {
+    let bulkCompleted = false;
+    let refreshCalls = 0;
+    installFetch({
+      jobs: () => {
+        if (bulkCompleted) {
+          refreshCalls += 1;
+        }
+        return Promise.resolve(
+          jsonResponse({
+            items: bulkCompleted
+              ? [
+                  job({ id: "a", title: "Staff Engineer", score: 84 }),
+                  job({ id: "b", title: "Second Engineer", score: 84 }),
+                ]
+              : [
+                  job({ id: "a", title: "Staff Engineer", score: null }),
+                  job({ id: "b", title: "Second Engineer", score: null }),
+                ],
+            total: 2,
+            page: 1,
+            page_size: 20,
+            has_next: false,
+          }),
+        );
+      },
+      stats: () => Promise.resolve(jsonResponse({ total: 2, scored: 0 })),
+      bulkScore: () => {
+        bulkCompleted = true;
+        return Promise.resolve(
+          jsonResponse({
+            results: [scoreResult("a"), scoreResult("b")],
+            errors: [],
+          }),
+        );
+      },
+    });
+    render(<Home locale="en" />);
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Match your top jobs/ })).toBeInTheDocument(),
+    );
+    await userEvent.click(screen.getByRole("button", { name: /Match your top jobs/ }));
+
+    await waitFor(() => expect(refreshCalls).toBeGreaterThan(0));
+    await waitFor(() =>
+      expect(screen.getAllByRole("img", { name: "Score 84 out of 100, tier next" })).toHaveLength(2),
+    );
+    expect(screen.queryByText("New")).not.toBeInTheDocument();
+  });
+
+  it("test_failed_refresh_after_bulk_surfaces_retry_without_losing_confirmed_scores", async () => {
+    let bulkCompleted = false;
+    let refreshAttempts = 0;
+    installFetch({
+      jobs: (call) => {
+        if (bulkCompleted && call > 2) {
+          refreshAttempts += 1;
+          if (refreshAttempts === 1) {
+            return Promise.resolve(jsonResponse({ detail: "refresh unavailable" }, 503));
+          }
+        }
+        return Promise.resolve(
+          jsonResponse({
+            items: [
+              job({ id: "a", title: "Staff Engineer", score: bulkCompleted ? 84 : null }),
+              job({ id: "b", title: "Second Engineer", score: bulkCompleted ? 84 : null }),
+            ],
+            total: 2,
+            page: 1,
+            page_size: 20,
+            has_next: false,
+          }),
+        );
+      },
+      stats: () => Promise.resolve(jsonResponse({ total: 2, scored: 0 })),
+      bulkScore: () => {
+        bulkCompleted = true;
+        return Promise.resolve(
+          jsonResponse({
+            results: [scoreResult("a"), scoreResult("b")],
+            errors: [],
+          }),
+        );
+      },
+    });
+    render(<Home locale="en" />);
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Match your top jobs/ })).toBeInTheDocument(),
+    );
+    await userEvent.click(screen.getByRole("button", { name: /Match your top jobs/ }));
+
+    await waitFor(() =>
+      expect(screen.getByText("Server scoring finished, but Today could not refresh.")).toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: /Retry refresh/ })).toBeInTheDocument();
+    expect(screen.getAllByRole("img", { name: "Score 84 out of 100, tier next" })).toHaveLength(2);
+    expect(screen.getByText("2 of 2 postings matched")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /Retry refresh/ }));
+
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Server scoring finished, but Today could not refresh."),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText("2 of 2 postings matched")).toBeInTheDocument();
+  });
+
+  it("test_exhausted_discovery_window_is_reported_instead_of_a_false_idle", async () => {
+    const scoredItems = Array.from({ length: 600 }, (_, index) =>
+      job({ id: `scored-${index}`, title: `Scored ${index}`, score: 50, action: "open" }),
+    );
+    installFetch({
+      jobs: (_call, input) => {
+        const url = String(input);
+        if (url.includes("sort=recent")) {
+          return Promise.resolve(
+            jsonResponse({
+              items: scoredItems,
+              total: 600,
+              page: 1,
+              page_size: 100,
+              has_next: true,
+            }),
+          );
+        }
+        return Promise.resolve(
+          jsonResponse({
+            items: scoredItems.slice(0, 20),
+            total: 600,
+            page: 1,
+            page_size: 20,
+            has_next: true,
+          }),
+        );
+      },
+      stats: () => Promise.resolve(jsonResponse({ total: 600, scored: 100 })),
+      bulkScore: () => Promise.resolve(jsonResponse({ results: [], errors: [] })),
+    });
+    render(<Home locale="en" />);
+
+    const button = await screen.findByRole("button", { name: /Match your top jobs/ });
+    await userEvent.click(button);
+
+    await waitFor(() =>
+      expect(screen.getByText(/could not find the next batch in the scanned window/i)).toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: /Retry refresh/ })).toBeInTheDocument();
+    expect(screen.getByTestId("next-step")).toHaveTextContent("500 unscored postings remain");
+  });
+
+  it("test_stats_unavailable_uses_the_bulk_batch_count", async () => {
+    installFetch({
+      jobs: () =>
+        Promise.resolve(
+          jsonResponse({
+            items: [job({ score: 55 })],
+            total: 4,
+            page: 1,
+            page_size: 20,
+            has_next: false,
+          }),
+        ),
+      stats: () => Promise.resolve(jsonResponse({ detail: "boom" }, 500)),
+    });
+    render(<Home locale="en" />);
+
+    await waitFor(() => expect(screen.getByTestId("match-card")).toBeInTheDocument());
+    expect(screen.getByTestId("next-step")).toHaveTextContent("Score up to 20 postings at a time");
+  });
+
+  it("test_partial_bulk_failure_is_itemized_and_retry_re_sends_only_failed_ids", async () => {
+    let bulkAttempts = 0;
+    const fetchMock = installFetch({
+      jobs: () =>
+        Promise.resolve(
+          jsonResponse({
+            items: [
+              job({ id: "successful", title: "Successful Role", score: null }),
+              job({ id: "failed", title: "Failed Role", score: null }),
+            ],
+            total: 2,
+            page: 1,
+            page_size: 20,
+            has_next: false,
+          }),
+        ),
+      stats: () => Promise.resolve(jsonResponse({ total: 2, scored: 0 })),
+      bulkScore: () => {
+        bulkAttempts += 1;
+        return Promise.resolve(
+          jsonResponse(
+            bulkAttempts === 1
+              ? {
+                  results: [scoreResult("successful")],
+                  errors: [{ posting_id: "failed", status: 503, detail: "Provider unavailable" }],
+                }
+              : { results: [scoreResult("failed")], errors: [] },
+          ),
+        );
+      },
+    });
+    render(<Home locale="en" />);
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Match your top jobs/ })).toBeInTheDocument(),
+    );
+    await userEvent.click(screen.getByRole("button", { name: /Match your top jobs/ }));
+
+    await waitFor(() =>
+      expect(screen.getByText("Failed Role — Provider unavailable")).toBeInTheDocument(),
+    );
+    expect(screen.getByText("1 of 2 postings matched")).toBeInTheDocument();
+    expect(bulkCalls(fetchMock)).toHaveLength(1);
+
+    await userEvent.click(screen.getByRole("button", { name: /Retry failed postings/ }));
+
+    await waitFor(() => expect(bulkCalls(fetchMock)).toHaveLength(2));
+    expect(JSON.parse(String(bulkCalls(fetchMock)[1][1].body))).toEqual({
+      kind: "ids",
+      ids: ["failed"],
+    });
+    await waitFor(() =>
+      expect(screen.queryByText("Failed Role — Provider unavailable")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("test_matching_disables_double_submit_and_ignores_a_stale_response", async () => {
+    let releaseStale: ((response: Response) => void) | undefined;
+    let bulkAttempts = 0;
+    const fetchMock = installFetch({
+      jobs: () =>
+        Promise.resolve(
+          jsonResponse({
+            items: [job({ id: "a", title: "Staff Engineer", score: null })],
+            total: 1,
+            page: 1,
+            page_size: 20,
+            has_next: false,
+          }),
+        ),
+      stats: () => Promise.resolve(jsonResponse({ total: 1, scored: 0 })),
+      bulkScore: () => {
+        bulkAttempts += 1;
+        if (bulkAttempts === 1) {
+          return new Promise<Response>((resolve) => {
+            releaseStale = resolve;
+          });
+        }
+        return Promise.resolve(jsonResponse({ results: [scoreResult("a")], errors: [] }));
+      },
+    });
+    const { unmount } = render(<Home locale="en" />);
+
+    const button = await screen.findByRole("button", { name: /Match your top jobs/ });
+    await userEvent.click(button);
+    await waitFor(() => expect(bulkCalls(fetchMock)).toHaveLength(1));
+    expect(button).toBeDisabled();
+
+    await userEvent.click(button);
+    expect(bulkCalls(fetchMock)).toHaveLength(1);
+
+    expect(button).toBeDisabled();
+    unmount();
+    releaseStale?.(jsonResponse({ results: [scoreResult("a", { score: 91 })], errors: [] }));
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+    render(<Home locale="en" />);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /Match your top jobs/ }),
+      ).not.toBeDisabled(),
+    );
+    expect(screen.queryByText("1 of 1 postings matched")).not.toBeInTheDocument();
+  });
+
+  it("test_bulk_configuration_failure_is_actionable_and_keeps_match_available", async () => {
+    installFetch({
+      jobs: () =>
+        Promise.resolve(
+          jsonResponse({
+            items: [job({ id: "a", title: "Staff Engineer", score: null })],
+            total: 1,
+            page: 1,
+            page_size: 20,
+            has_next: false,
+          }),
+        ),
+      stats: () => Promise.resolve(jsonResponse({ total: 1, scored: 0 })),
+      bulkScore: () => Promise.resolve(jsonResponse({ detail: "No model is configured" }, 422)),
+    });
+    render(<Home locale="en" />);
+
+    const button = await screen.findByRole("button", { name: /Match your top jobs/ });
+    await userEvent.click(button);
+
+    await waitFor(() =>
+      expect(screen.getByText("Matching needs setup: No model is configured")).toBeInTheDocument(),
+    );
+    expect(button).not.toBeDisabled();
   });
 
   it("test_jobs_failure_is_retryable_without_losing_the_page", async () => {
@@ -291,15 +793,17 @@ describe("today briefing", () => {
     });
     render(<Home locale="en" />);
 
-    await waitFor(() => expect(screen.getByTestId("briefing-error")).toBeInTheDocument());
-    expect(screen.getByTestId("briefing-error")).toHaveTextContent("Jobs could not load");
+    await waitFor(() =>
+      expect(screen.getByTestId("next-step")).toHaveTextContent("Jobs could not load"),
+    );
 
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(screen.getByTestId("today-empty")).toBeInTheDocument());
-    expect(screen.queryByTestId("briefing-error")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId("next-step")).toHaveTextContent("Collect your first jobs"),
+    );
   });
 
-  it("test_stats_failure_keeps_total_and_marks_scored_unknown", async () => {
+  it("test_stats_failure_keeps_total_and_marks_matched_unknown", async () => {
     installFetch({
       jobs: () =>
         Promise.resolve(
@@ -315,9 +819,9 @@ describe("today briefing", () => {
     });
     render(<Home locale="en" />);
 
-    await waitFor(() => expect(screen.getByTestId("briefing-job")).toBeInTheDocument());
-    expect(screen.getByTestId("briefing-counts")).toHaveTextContent("Open4");
-    expect(screen.getByTestId("briefing-counts")).toHaveTextContent("Scored—");
+    await waitFor(() => expect(screen.getByTestId("match-card")).toBeInTheDocument());
+    expect(screen.getByTestId("progress-strip")).toHaveTextContent("Collected4Matched—");
+    expect(screen.getByTestId("next-step")).toHaveTextContent("Match your top jobs");
   });
 
   it("test_sample_data_is_marked_synthetic_and_never_fetches_jobs", async () => {
@@ -338,7 +842,7 @@ describe("today briefing", () => {
     const sample = screen.getByTestId("sample-job");
     expect(sample).toHaveTextContent("Sample data");
     expect(sample).toHaveTextContent(/synthetic/i);
-    expect(screen.getByRole("link", { name: /Replace sample data/ })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /Upload your CV/ })).toHaveAttribute(
       "href",
       "/onboarding",
     );
@@ -391,13 +895,15 @@ describe("localized home", () => {
     expect(screen.queryAllByText("Недоступно в этой сборке")).toHaveLength(0);
     expect(document.documentElement.dir).toBe("ltr");
     await waitFor(() =>
-      expect(screen.getByRole("heading", { level: 2, name: "Сводка решений" })).toBeInTheDocument(),
+      expect(screen.getByRole("heading", { level: 2, name: "Ваш следующий шаг" })).toBeInTheDocument(),
     );
-    await waitFor(() => expect(screen.getByText("Вакансий пока нет")).toBeInTheDocument());
-    expect(screen.getByText("Открыто")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId("next-step")).toHaveTextContent("Соберите первые вакансии"),
+    );
+    expect(screen.getByText("Собрано")).toBeInTheDocument();
   });
 
-  it("test_hebrew_home_uses_rtl_and_hebrew_briefing", async () => {
+  it("test_hebrew_home_uses_rtl_and_hebrew_dashboard", async () => {
     installFetch({ account: "pending" });
     render(<Home locale="he" />);
 
@@ -406,9 +912,11 @@ describe("localized home", () => {
     expect(document.documentElement.dir).toBe("rtl");
     expect(document.documentElement.lang).toBe("he");
     await waitFor(() =>
-      expect(screen.getByRole("heading", { level: 2, name: "תקציר החלטות" })).toBeInTheDocument(),
+      expect(screen.getByRole("heading", { level: 2, name: "הצעד הבא שלך" })).toBeInTheDocument(),
     );
-    await waitFor(() => expect(screen.getByText("אין עדיין משרות")).toBeInTheDocument());
-    expect(screen.getByText("פתוחות")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId("next-step")).toHaveTextContent("אספו את המשרות הראשונות"),
+    );
+    expect(screen.getByText("נאספו")).toBeInTheDocument();
   });
 });

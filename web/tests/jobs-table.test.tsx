@@ -55,6 +55,11 @@ const i18nState = vi.hoisted(() => ({
     "jobs.drawer.weight": "{score} of {weight}",
     "jobs.drawer.description": "Posting details",
     "jobs.drawer.detailsUnavailable": "Criteria and evidence are not available for this posting yet.",
+    "jobs.drawer.dealbreaker_title": "Dealbreaker",
+    "jobs.drawer.dealbreaker_copy": "This role asks for {missing} — outside your declared experience.",
+    "jobs.drawer.copy_summary": "Copy summary",
+    "jobs.drawer.copy_summary_done": "Summary copied",
+    "jobs.drawer.copy_summary_failed": "Could not copy summary",
     "jobs.status.open": "Open",
     "jobs.status.saved": "Saved",
     "jobs.status.applied": "Applied",
@@ -531,6 +536,23 @@ async function openColumnsMenu(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByTestId("columns-toggle"));
 }
 
+async function openRowActions(user: ReturnType<typeof userEvent.setup>, row: HTMLElement) {
+  const trigger = within(row).getByRole("button", { name: "Actions" });
+  await user.click(trigger);
+  return screen.getByRole("menu");
+}
+
+async function clickRowAction(
+  user: ReturnType<typeof userEvent.setup>,
+  row: HTMLElement,
+  action: JobAction,
+) {
+  await openRowActions(user, row);
+  const item = document.querySelector<HTMLElement>(`[data-job-action="${action}"]`) as HTMLElement;
+  await user.click(item);
+  return item;
+}
+
 const originalMatchMedia = window.matchMedia;
 
 function installBreakpointMedia(initial: boolean) {
@@ -606,20 +628,20 @@ describe("jobs table, cards and drawer equivalence", () => {
     const titles = new Map(pageJobs.map((record) => [record.id, record.title]));
 
     const firstRow = table.querySelector<HTMLElement>('[data-job-id="j-senior-react"]') as HTMLElement;
-    const tableActionSet = actionKeysIn(firstRow);
+    expect(actionKeysIn(firstRow)).toEqual([]);
+    await openRowActions(user, firstRow);
+    const tableActionSet = actionKeysIn(document.body);
     expect(tableActionSet).toEqual(expect.arrayContaining(ROW_ACTIONS));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     for (const id of jobIdsIn(table)) {
       const row = table.querySelector(`[data-job-id="${id}"]`) as HTMLElement;
       expect(row).toBeTruthy();
-      expect(actionKeysIn(row)).toEqual(expect.arrayContaining(ROW_ACTIONS));
-      for (const action of actionKeysIn(row)) {
-        expect(CANONICAL_ACTIONS).toContain(action);
-      }
+      expect(actionKeysIn(row)).toEqual([]);
+      expect(within(row).getByRole("button", { name: "Actions" })).toBeInTheDocument();
+      expect(row.querySelectorAll("[data-quick-action]")).toHaveLength(3);
+      expect(row.querySelector("[data-open-job]")).toBeNull();
       // Opening the drawer is not a job action; the original site is separate.
-      expect(row.querySelector("[data-open-job]")).toBeTruthy();
-      const original = row.querySelector<HTMLAnchorElement>("[data-open-original]");
-      expect(original).toBeTruthy();
-      expect(original?.getAttribute("href")).toMatch(/^https:\/\//);
       // Every row checkbox is labelled with the record it selects (JOB-05).
       const checkbox = row.querySelector<HTMLElement>('[role="checkbox"]');
       expect(checkbox).toBeTruthy();
@@ -632,9 +654,13 @@ describe("jobs table, cards and drawer equivalence", () => {
     expect(jobIdsIn(cards)).toEqual(pageIds);
     for (const id of jobIdsIn(cards)) {
       const card = cards.querySelector(`[data-job-id="${id}"]`) as HTMLElement;
-      expect(actionKeysIn(card)).toEqual(tableActionSet);
-      expect(card.querySelector("[data-open-job]")).toBeTruthy();
-      expect(card.querySelector("[data-open-original]")).toBeTruthy();
+      expect(actionKeysIn(card)).toEqual([]);
+      expect(card.querySelector("[data-open-job]")).toBeNull();
+      expect(card.querySelectorAll("[data-quick-action]")).toHaveLength(3);
+      const cardMenu = await openRowActions(user, card);
+      expect(actionKeysIn(document.body)).toEqual(expect.arrayContaining(ROW_ACTIONS));
+      expect(cardMenu.querySelector("[data-open-original]")).toBeTruthy();
+      await user.keyboard("{Escape}");
     }
 
     // Cards must not nest interactive elements inside one another (JOB-16).
@@ -651,15 +677,15 @@ describe("jobs table, cards and drawer equivalence", () => {
     expect(jobIdsIn(compact)).toEqual(pageIds);
     for (const id of jobIdsIn(compact)) {
       const row = compact.querySelector(`[data-job-id="${id}"]`) as HTMLElement;
-      expect(actionKeysIn(row)).toEqual(tableActionSet);
+      expect(actionKeysIn(row)).toEqual([]);
     }
 
-    // Per-row actions emit the canonical state name and the clicked DTO.
-    const saveInCompact = compact.querySelector<HTMLElement>(
-      '[data-job-id="j-product-designer"] [data-job-action="saved"]',
-    );
+    // Per-row actions in the menu emit the canonical state name and DTO.
+    const compactRow = compact.querySelector<HTMLElement>(
+      '[data-job-id="j-product-designer"]',
+    ) as HTMLElement;
+    const saveInCompact = await clickRowAction(user, compactRow, "saved");
     expect(saveInCompact).toBeTruthy();
-    await user.click(saveInCompact as HTMLElement);
     expect(view.spies.onRowAction).toHaveBeenCalledWith(
       "saved",
       expect.objectContaining({ id: "j-product-designer" }),
@@ -669,7 +695,7 @@ describe("jobs table, cards and drawer equivalence", () => {
     rerenderTable(view, { presentation: "table" });
     const liveTable = screen.getByTestId("jobs-table");
     await user.click(
-      liveTable.querySelector('[data-job-id="j-staff-platform"] [data-open-job]') as HTMLElement,
+      liveTable.querySelector('[data-job-id="j-staff-platform"]') as HTMLElement,
     );
     expect(view.spies.onOpenJobChange).toHaveBeenCalledWith("j-staff-platform");
     expect(navigation.replace).toHaveBeenCalledWith("/jobs?job=j-staff-platform", { scroll: false });
@@ -686,16 +712,24 @@ describe("jobs table, cards and drawer equivalence", () => {
     expect(drawer).toHaveAttribute("data-testid", "job-drawer");
     expect(drawer).toHaveAccessibleName(/Staff Platform Engineer/);
     expect(within(drawer).getByText("Staff Platform Engineer")).toBeInTheDocument();
+    await user.click(within(drawer).getByRole("tab", { name: "Evidence" }));
     expect(within(drawer).getByText("Own the internal developer platform")).toBeInTheDocument();
+    await user.click(within(drawer).getByRole("tab", { name: "Match" }));
     expect(within(drawer).getByText("Platform scope")).toBeInTheDocument();
 
     // Drawer exposes the full canonical action vocabulary; original-site
     // opening stays a separate link and never becomes a job action.
-    const drawerActions = actionKeysIn(drawer);
+    await user.click(within(drawer).getByRole("button", { name: "More actions" }));
+    const drawerActions = Array.from(new Set([
+      ...actionKeysIn(drawer),
+      ...actionKeysIn(document.body),
+    ]));
     expect(drawerActions).toEqual(expect.arrayContaining(CANONICAL_ACTIONS));
     for (const action of drawerActions) {
       expect(CANONICAL_ACTIONS).toContain(action);
     }
+    await user.keyboard("{Escape}");
+    await user.click(within(drawer).getByRole("tab", { name: "Posting" }));
     const drawerOriginal = drawer.querySelector<HTMLAnchorElement>("[data-open-original]");
     expect(drawerOriginal?.getAttribute("href")).toBe(staffPlatform.url);
     expect(drawerOriginal).toHaveAttribute("target", "_blank");
@@ -706,6 +740,34 @@ describe("jobs table, cards and drawer equivalence", () => {
     expect(view.spies.onOpenJobChange).toHaveBeenCalledWith("j-product-designer");
     await user.click(within(drawer).getByTestId("drawer-previous"));
     expect(view.spies.onOpenJobChange).toHaveBeenCalledWith("j-senior-react");
+  });
+
+  it("opens a row directly and performs quick actions without a separate Open button", async () => {
+    const user = userEvent.setup();
+    const view = renderTable();
+    const row = screen.getByTestId("jobs-table").querySelector<HTMLElement>(
+      '[data-job-id="j-senior-react"]',
+    ) as HTMLElement;
+
+    expect(row.querySelector("[data-open-job]")).toBeNull();
+    await user.click(within(row).getByText("Senior Frontend Engineer"));
+    expect(view.spies.onOpenJobChange).toHaveBeenCalledWith("j-senior-react");
+    expect(navigation.replace).toHaveBeenCalledWith("/jobs?job=j-senior-react", { scroll: false });
+
+    for (const [action, label] of [
+      ["saved", "Save"],
+      ["applied", "Mark applied"],
+      ["skipped", "Skip"],
+    ] as const) {
+      const button = within(row).getByRole("button", { name: `${label}: Senior Frontend Engineer` });
+      expect(button).toHaveAttribute("data-quick-action", action);
+      await user.click(button);
+      expect(view.spies.onRowAction).toHaveBeenCalledWith(
+        action,
+        expect.objectContaining({ id: "j-senior-react" }),
+      );
+    }
+    expect(view.spies.onOpenJobChange).toHaveBeenCalledTimes(1);
   });
 
   it("drawer nav is disabled at the edges and closes back to the list URL", async () => {
@@ -733,7 +795,7 @@ describe("jobs table, cards and drawer equivalence", () => {
 
     const trigger = screen
       .getByTestId("jobs-table")
-      .querySelector<HTMLElement>('[data-job-id="j-senior-react"] [data-open-job]');
+      .querySelector<HTMLElement>('[data-job-id="j-senior-react"]');
     trigger?.focus();
 
     rerenderTable(view, {
@@ -753,6 +815,7 @@ describe("jobs table, cards and drawer equivalence", () => {
   });
 
   it("drawer opens an off-page deep link without inventing a table row", async () => {
+    const user = userEvent.setup();
     renderTable({
       openJobId: offPageJob.id,
       drawerJob: offPageJob,
@@ -763,12 +826,14 @@ describe("jobs table, cards and drawer equivalence", () => {
 
     const drawer = await screen.findByRole("dialog");
     expect(drawer).toHaveAccessibleName(/Principal Engineer/);
+    await user.click(within(drawer).getByRole("tab", { name: "Evidence" }));
     expect(within(drawer).getByText("Lead a group of platform teams")).toBeInTheDocument();
     expect(jobIdsIn(screen.getByTestId("jobs-table"))).not.toContain(offPageJob.id);
     expect(navigation.replace).not.toHaveBeenCalled();
   });
 
   it("drawer is honest about unscored jobs and criteria without evidence", async () => {
+    const user = userEvent.setup();
     const view = renderTable({
       openJobId: "j-senior-react",
       drawerJob: seniorReact,
@@ -777,6 +842,7 @@ describe("jobs table, cards and drawer equivalence", () => {
     });
 
     const drawer = await screen.findByRole("dialog");
+    await user.click(within(drawer).getByRole("tab", { name: "Evidence" }));
     for (const quote of [
       "6+ years building production web applications",
       "Deep TypeScript and React expertise",
@@ -785,7 +851,9 @@ describe("jobs table, cards and drawer equivalence", () => {
     ]) {
       expect(within(drawer).getByText(quote)).toBeInTheDocument();
     }
+    await user.click(within(drawer).getByRole("tab", { name: "Summary" }));
     expect(within(drawer).getByText("Lead with the accessibility work from your last role.")).toBeInTheDocument();
+    await user.click(within(drawer).getByRole("tab", { name: "Match" }));
     const missing = drawer.querySelectorAll('[data-missing="true"]');
     expect(missing.length).toBe(1);
     expect(within(drawer).getByText("Remote in EU timezones")).toBeInTheDocument();
@@ -796,6 +864,7 @@ describe("jobs table, cards and drawer equivalence", () => {
       drawerDetails: staffPlatformDetails,
     });
     const duplicateDrawer = await screen.findByRole("dialog");
+    await user.click(within(duplicateDrawer).getByRole("tab", { name: "Posting" }));
     const duplicate = within(duplicateDrawer).getByTestId("drawer-duplicate");
     expect(duplicate.textContent?.trim()).not.toBe("");
 
@@ -807,6 +876,7 @@ describe("jobs table, cards and drawer equivalence", () => {
       nextJobId: "j-data-engineer",
     });
     const unscored = await screen.findByRole("dialog");
+    await user.click(within(unscored).getByRole("tab", { name: "Summary" }));
     const unscoredNotice = within(unscored).getByTestId("drawer-unscored");
     expect(unscoredNotice.textContent?.trim()).not.toBe("");
     expect(unscoredNotice.textContent).not.toMatch(/\b0\s*%/);
@@ -1131,6 +1201,42 @@ describe("jobs mobile affordances", () => {
     }
   });
 
+  it("keeps action and navigation shortcuts off interactive controls", async () => {
+    const user = userEvent.setup();
+    const onOpenJobChange = vi.fn();
+    const onRowAction = vi.fn();
+    render(
+      <JobDrawer
+        locale="en"
+        job={seniorReact}
+        details={seniorReactDetails}
+        previousJobId={null}
+        nextJobId="j-staff-platform"
+        onOpenJobChange={onOpenJobChange}
+        onRowAction={onRowAction}
+      />,
+    );
+
+    const drawer = await screen.findByRole("dialog");
+    const close = within(drawer).getByTestId("drawer-close");
+    await user.click(within(drawer).getByRole("tab", { name: "Posting" }));
+    const openOriginal = drawer.querySelector<HTMLElement>("[data-open-original]");
+    expect(openOriginal).toBeTruthy();
+
+    close.focus();
+    await user.keyboard("j");
+    expect(onOpenJobChange).not.toHaveBeenCalled();
+    expect(onRowAction).not.toHaveBeenCalled();
+
+    close.focus();
+    await user.keyboard("a");
+    expect(onRowAction).not.toHaveBeenCalled();
+
+    close.focus();
+    await user.keyboard("{Escape}");
+    expect(onOpenJobChange).toHaveBeenCalledWith(null);
+  });
+
   it("renders all criteria with their evidence and flags missing evidence", async () => {
     render(
       <JobDrawer
@@ -1145,12 +1251,16 @@ describe("jobs mobile affordances", () => {
     );
 
     const drawer = await screen.findByRole("dialog");
+    await userEvent.click(within(drawer).getByRole("tab", { name: "Match" }));
     const criteria = within(drawer).getAllByTestId("drawer-criterion");
     expect(criteria).toHaveLength(seniorReactDetails.criteria.length);
+    await userEvent.click(within(drawer).getByRole("tab", { name: "Evidence" }));
     expect(within(drawer).getAllByTestId("drawer-evidence")).toHaveLength(
       seniorReactDetails.evidence.length,
     );
+    await userEvent.click(within(drawer).getByRole("tab", { name: "Summary" }));
     expect(within(drawer).getByTestId("drawer-evaluation").textContent).toMatch(/87/);
+    await userEvent.click(within(drawer).getByRole("tab", { name: "Match" }));
     const missing = within(drawer).getByText("Remote in EU timezones").closest("[data-missing]");
     expect(missing).toHaveAttribute("data-missing", "true");
   });
@@ -1207,9 +1317,12 @@ describe("jobs spec regressions", () => {
       '[data-job-id="j-senior-react"]',
     ) as HTMLElement;
 
-    const save = row.querySelector<HTMLElement>('[data-job-action="saved"]') as HTMLElement;
-    save.focus();
-    await user.keyboard("{Enter}");
+    const menu = await openRowActions(user, row);
+    expect(menu.querySelector<HTMLElement>('[data-job-action="saved"]')).toBeTruthy();
+    const menuItem = document.querySelector<HTMLElement>(
+      '[data-job-action="saved"]',
+    ) as HTMLElement;
+    await user.click(menuItem);
     expect(view.spies.onRowAction).toHaveBeenCalledWith(
       "saved",
       expect.objectContaining({ id: "j-senior-react" }),
@@ -1284,7 +1397,7 @@ describe("jobs spec regressions", () => {
     await user.click(
       screen
         .getByTestId("jobs-table")
-        .querySelector('[data-job-id="j-staff-platform"] [data-open-job]') as HTMLElement,
+        .querySelector('[data-job-id="j-staff-platform"]') as HTMLElement,
     );
     expect(navigation.replace).toHaveBeenCalledWith(
       "/jobs?q=react&sort=posted&job=j-staff-platform",
@@ -1429,9 +1542,13 @@ describe("jobs spec regressions", () => {
       ...Array.from(table.querySelectorAll<HTMLElement>('tbody input[role="checkbox"]')),
     ];
     for (const checkbox of checkboxes) {
-      expect(checkbox).toHaveAttribute("data-touch-target", "44");
-      expect(checkbox.className).toMatch(/(min-h-11|size-11)/);
-      expect(checkbox.className).toMatch(/(min-w-11|size-11)/);
+      // Normal 16px box; the 44px touch target lives on the wrapping control.
+      expect(checkbox.className).toMatch(/size-4\b/);
+      expect(checkbox.className).not.toMatch(/min-h-11|min-w-11|size-11/);
+      const hitArea = checkbox.closest<HTMLElement>("[data-touch-target='44']");
+      expect(hitArea).toBeTruthy();
+      expect(hitArea?.className).toMatch(/(min-h-11|size-11)/);
+      expect(hitArea?.className).toMatch(/(min-w-11|size-11)/);
     }
   });
 
@@ -1443,6 +1560,7 @@ describe("jobs spec regressions", () => {
       drawerDetails: seniorReactDetails,
     });
     const drawer = await screen.findByRole("dialog");
+    await user.click(within(drawer).getByRole("tab", { name: "Match" }));
     const missing = within(drawer)
       .getByText("Remote in EU timezones")
       .closest('[data-testid="drawer-criterion"]');
@@ -1450,8 +1568,10 @@ describe("jobs spec regressions", () => {
     expect(missing).toHaveAttribute("data-met", "unknown");
     const met = within(drawer).getByText("Seniority").closest('[data-testid="drawer-criterion"]');
     expect(met).toHaveAttribute("data-met", "true");
+    await user.click(within(drawer).getByRole("button", { name: /^Show all / }));
     expect(within(drawer).getByText("No evidence recorded")).toBeInTheDocument();
 
+    await user.click(within(drawer).getByRole("tab", { name: "Posting" }));
     await user.click(drawer.querySelector('[data-similar-job="j-staff-platform"]') as HTMLElement);
     expect(view.spies.onOpenJobChange).toHaveBeenCalledWith("j-staff-platform");
 
@@ -1461,6 +1581,7 @@ describe("jobs spec regressions", () => {
       drawerDetails: staffPlatformDetails,
     });
     const duplicateDrawer = await screen.findByRole("dialog");
+    await user.click(within(duplicateDrawer).getByRole("tab", { name: "Posting" }));
     expect(within(duplicateDrawer).getByTestId("drawer-duplicate")).toHaveTextContent(
       "j-senior-react",
     );
@@ -1563,6 +1684,7 @@ describe("jobs final spec regressions", () => {
       />,
     );
     const drawer = await screen.findByRole("dialog");
+    await user.click(within(drawer).getByRole("tab", { name: "Posting" }));
     await user.click(drawer.querySelector('[data-similar-job="j-staff-platform"]') as HTMLElement);
     expect(onOpenSimilarJob).toHaveBeenCalledWith("j-staff-platform");
     expect(onOpenJobChange).not.toHaveBeenCalled();
@@ -1595,6 +1717,116 @@ describe("jobs selection toggle regressions", () => {
     rerenderTable(view, { selection: [] });
     expect(header().indeterminate).toBe(false);
     expect(screen.queryByTestId("bulk-bar")).not.toBeInTheDocument();
+  });
+});
+
+describe("jobs table polished data-grid", () => {
+  it("renders a fixed-layout grid with a scrollable, sticky and outlined header", () => {
+    renderTable();
+    const root = screen.getByTestId("jobs-table");
+    expect(root).toHaveAttribute("data-grid", "true");
+    expect(screen.getByRole("table")).toHaveClass("table-fixed");
+    const scroller = screen.getByTestId("jobs-grid-scroll");
+    expect(scroller.className).toMatch(/overflow-x-auto|overflow-auto/);
+    expect(scroller.querySelector("table")).toBeTruthy();
+    const header = scroller.querySelector("thead");
+    expect(header?.className).toMatch(/sticky/);
+    expect(header?.className).toMatch(/border-b/);
+    expect(header?.className).toMatch(/bg-background|bg-muted/);
+    for (const cell of Array.from(header?.querySelectorAll("th") ?? [])) {
+      expect(cell.className).toMatch(/align-middle/);
+    }
+    const firstRow = root.querySelector("tbody tr[data-job-id]") as HTMLElement;
+    expect(firstRow.className).toMatch(/align-middle/);
+    expect(firstRow.className).toMatch(/hover:/);
+    expect(firstRow.className).toMatch(/focus-visible:/);
+  });
+
+  it("keeps offscreen columns reachable through a labelled scroll region", async () => {
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private readonly callback: () => void) {}
+      observe(element: HTMLElement) {
+        Object.defineProperty(element, "scrollWidth", { configurable: true, value: 1000 });
+        Object.defineProperty(element, "clientWidth", { configurable: true, value: 300 });
+        this.callback();
+      }
+      unobserve() {}
+      disconnect() {}
+    });
+    renderTable();
+
+    const scroller = screen.getByTestId("jobs-grid-scroll");
+    expect(scroller).toHaveAttribute("role", "region");
+    expect(scroller).toHaveAttribute("tabindex", "0");
+    expect(await screen.findByTestId("jobs-scroll-hint")).toHaveTextContent("Scroll horizontally for more columns");
+  });
+
+  it("truncates text cells to one line and keeps the full value reachable", () => {
+    renderTable({
+      jobs: [
+        posting({
+          id: "j-long",
+          title: "Senior Frontend Engineer with a very long title that wraps",
+          company: "A very long company name that also wraps",
+          location: "A very long location name",
+        }),
+      ],
+      total: 1,
+    });
+    const row = screen
+      .getByTestId("jobs-table")
+      .querySelector("tbody tr[data-job-id='j-long']") as HTMLElement;
+    for (const column of ["role", "company", "location"] as const) {
+      const cell = row.querySelector(`[data-cell='${column}']`);
+      expect(cell).toBeTruthy();
+      expect(cell?.className).toContain("truncate");
+      const tooltip =
+        cell?.getAttribute("title") ??
+        cell?.querySelector<HTMLElement>("[title]")?.getAttribute("title");
+      expect(tooltip).toContain(cell?.textContent?.trim() ?? "");
+    }
+  });
+
+  it("marks selected rows, aligns posted and score numerically, and shows sort only on sortable headers", () => {
+    renderTable({ selection: ["j-senior-react"] });
+    const root = screen.getByTestId("jobs-table");
+    const row = root.querySelector(
+      "tbody tr[data-job-id='j-senior-react']",
+    ) as HTMLElement;
+    expect(row).toHaveAttribute("aria-selected", "true");
+    expect(row.className).toMatch(/data-\[aria-selected|aria-selected/);
+    const posted = row.querySelector("[data-cell='posted']") as HTMLElement;
+    expect(posted.className).toMatch(/tabular-nums/);
+    const score = row.querySelector("[data-cell='score']") as HTMLElement;
+    expect(score.className).toMatch(/tabular-nums/);
+    const postedHeader = root.querySelector('th[data-column="posted"]') as HTMLElement;
+    expect(postedHeader.querySelector("[data-sort-indicator]")).toBeTruthy();
+    const roleHeader = root.querySelector('th[data-column="role"]') as HTMLElement;
+    expect(roleHeader.querySelector("[data-sort-indicator]")).toBeNull();
+    const handle = postedHeader.querySelector("[data-resize-column='posted']") as HTMLElement;
+    expect(handle).toBeTruthy();
+    expect(roleHeader.contains(handle)).toBe(false);
+  });
+
+  it("separates density padding and preserves semantic targets for actions", async () => {
+    const user = userEvent.setup();
+    const view = renderTable();
+    const comfortable = screen.getByTestId("jobs-table");
+    const comfortableCell = comfortable.querySelector(
+      "tbody [data-cell='role']",
+    ) as HTMLElement;
+    expect(comfortableCell.className).toMatch(/py-2/);
+    await user.click(screen.getByTestId("density-compact"));
+    rerenderTable(view, { preferences: { columns: ALL_COLUMNS, density: "compact" } });
+    const compactCell = screen
+      .getByTestId("jobs-table")
+      .querySelector("tbody [data-cell='role']") as HTMLElement;
+    expect(compactCell.className).toMatch(/py-0\.5/);
+    const row = screen
+      .getByTestId("jobs-table")
+      .querySelector("tbody tr[data-job-id]") as HTMLElement;
+    const menuButton = within(row).getByRole("button", { name: "Actions" });
+    expect(menuButton).toHaveAttribute("data-touch-target", "44");
   });
 });
 

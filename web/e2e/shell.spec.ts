@@ -126,10 +126,8 @@ test("desktop 1400: rail persistence, role, health, theme, locale and screenshot
   const railNavigation = rail
     .getByRole("navigation", { name: "Primary" })
     .boundingBox();
-  const railFooter = page.locator(".shell-rail-footer").boundingBox();
   const toggleBox = await railToggle.boundingBox();
   expect((await railNavigation)?.y ?? 0).toBeGreaterThan(toggleBox?.y ?? 0);
-  expect((await railFooter)?.y ?? 0).toBeGreaterThan((await railNavigation)?.y ?? 0);
   await expect(page.getByTestId("account-role")).toContainText("Owner · Administrator");
   await expect(page.getByRole("status")).toContainText("Ready");
   const primary = page.getByRole("navigation", { name: "Primary" });
@@ -144,10 +142,8 @@ test("desktop 1400: rail persistence, role, health, theme, locale and screenshot
   await expect.poll(async () => Math.round(await railWidth(page))).toBe(56);
   const collapsedToggle = page.getByRole("button", { name: "Expand navigation" });
   const collapsedNav = rail.getByRole("navigation", { name: "Primary" }).boundingBox();
-  const collapsedFooter = page.locator(".shell-rail-footer").boundingBox();
   const collapsedToggleBox = await collapsedToggle.boundingBox();
   expect((await collapsedNav)?.y ?? 0).toBeGreaterThan(collapsedToggleBox?.y ?? 0);
-  expect((await collapsedFooter)?.y ?? 0).toBeGreaterThan((await collapsedNav)?.y ?? 0);
   await screenshot(page, "shell-desktop-1400-collapsed.png");
 
   await page.reload();
@@ -156,9 +152,12 @@ test("desktop 1400: rail persistence, role, health, theme, locale and screenshot
   await page.keyboard.press("Control+b");
   await expect(rail).toHaveAttribute("data-collapsed", "false");
   await expect.poll(async () => Math.round(await railWidth(page))).toBe(240);
-  await expect(page.getByRole("list", { name: "Keyboard shortcuts" })).toContainText(
-    "G then O",
+  await expect(rail.getByRole("button", { name: "Discover" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
   );
+  await rail.getByRole("button", { name: "Discover" }).click();
+  await expect(rail.getByRole("link", { name: "Collect" })).toBeVisible();
 
   await page.getByRole("button", { name: "Dark", exact: true }).click();
   await expect(page.locator("html")).toHaveClass(/dark/);

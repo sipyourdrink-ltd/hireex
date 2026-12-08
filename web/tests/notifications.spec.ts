@@ -2,6 +2,8 @@ import { createElement } from "react";
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { hydrateRoot, type Root } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const routerMock = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
@@ -80,6 +82,7 @@ type SettingsShape = {
 type State = {
   settings: SettingsShape;
   dismissFailures: number;
+  settingsFailures: number;
   unreadCount: number;
   emailConfigured: boolean;
 };
@@ -92,6 +95,7 @@ function installFetch(
       JSON.stringify(options.settings ?? DEFAULT_SETTINGS),
     ) as SettingsShape,
     dismissFailures: options.dismissFailures ?? 0,
+    settingsFailures: options.settingsFailures ?? 0,
     unreadCount: options.unreadCount ?? 2,
     emailConfigured: options.emailConfigured ?? false,
   };
@@ -122,6 +126,10 @@ function installFetch(
       return jsonResponse(state.settings);
     }
     if (url.endsWith("/api/notifications/settings") && method === "PUT") {
+      if (state.settingsFailures > 0) {
+        state.settingsFailures -= 1;
+        return jsonResponse({ detail: "settings down" }, 503);
+      }
       state.settings = {
         topics: body?.topics as SettingsShape["topics"],
         quiet_hours: body?.quiet_hours as SettingsShape["quiet_hours"],
@@ -322,6 +330,100 @@ describe("notification center", () => {
     ).toHaveLength(2);
   });
 
+  it("test_title_click_marks_the_notification_read", async () => {
+    const user = userEvent.setup();
+    const { calls } = installFetch();
+    render(createElement(NotificationsPage, { locale: "en" }));
+
+    const list = await screen.findByTestId("notification-list");
+    const first = within(list).getAllByTestId("notification-item")[0];
+    expect(first).toHaveAttribute("data-unread", "true");
+
+    // Exactly one control bears the mark-read name: the title button itself.
+    expect(
+      screen.getAllByRole("button", { name: "Mark Notification 1 as read" }),
+    ).toHaveLength(1);
+
+    await user.click(within(first).getByText("Notification 1"));
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) =>
+            call.method === "POST" &&
+            call.url.endsWith(
+              "/api/notifications/00000000-0000-0000-0000-000000000001/read",
+            ),
+        ),
+      ).toBe(true),
+    );
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId("notification-list"))
+          .getAllByTestId("notification-item")[0],
+      ).toHaveAttribute("data-unread", "false"),
+    );
+  });
+
+  it("test_topic_toggle_autosaves_without_clicking_save", async () => {
+    const user = userEvent.setup();
+    const { calls } = installFetch();
+    render(createElement(NotificationsPage, { locale: "en" }));
+
+    await screen.findByTestId("notification-list");
+
+    const toggle = screen.getByRole("switch", { name: "Good matches In app" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    await user.click(toggle);
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) => call.method === "PUT" && call.url.endsWith("/api/notifications/settings"),
+        ),
+      ).toBe(true),
+    );
+    const put = calls.find(
+      (call) => call.method === "PUT" && call.url.endsWith("/api/notifications/settings"),
+    );
+    expect(put?.body).toMatchObject({
+      topics: { good_match: { in_app: true, email: false } },
+    });
+    expect(await screen.findByTestId("notifications-settings-saved")).toHaveTextContent(
+      "Preferences saved.",
+    );
+  });
+
+  it("test_failed_autosave_rolls_back_and_shows_an_error", async () => {
+    const user = userEvent.setup();
+    const { calls } = installFetch({ settingsFailures: 1 });
+    render(createElement(NotificationsPage, { locale: "en" }));
+
+    await screen.findByTestId("notification-list");
+
+    const toggle = screen.getByRole("switch", { name: "Good matches In app" });
+    await user.click(toggle);
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) => call.method === "PUT" && call.url.endsWith("/api/notifications/settings"),
+        ),
+      ).toBe(true),
+    );
+    expect(
+      await screen.findByTestId("notifications-settings-save-error"),
+    ).toHaveTextContent(
+      "Preferences were not saved. Check the values and try again.",
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("switch", { name: "Good matches In app" }),
+      ).toHaveAttribute("aria-checked", "false"),
+    );
+    expect(screen.queryByTestId("notifications-settings-saved")).toBeNull();
+  });
+
   it("test_mark_all_read_and_load_more_use_the_real_endpoints", async () => {
     const user = userEvent.setup();
     const { calls } = installFetch();
@@ -385,15 +487,15 @@ describe("notification center", () => {
     await user.click(screen.getByRole("button", { name: "Save preferences" }));
     await waitFor(() =>
       expect(
-        calls.some(
-          (call) =>
-            call.method === "PUT" && call.url.endsWith("/api/notifications/settings"),
+        calls.filter(
+          (call) => call.method === "PUT" && call.url.endsWith("/api/notifications/settings"),
         ),
-      ).toBe(true),
+      ).toHaveLength(2),
     );
-    const put = calls.find(
+    const puts = calls.filter(
       (call) => call.method === "PUT" && call.url.endsWith("/api/notifications/settings"),
     );
+    const put = puts[puts.length - 1];
     expect(put?.body).toMatchObject({
       topics: { good_match: { in_app: true, email: false } },
       quiet_hours: { start_minute: 1380, end_minute: 480, timezone: "Asia/Jerusalem" },
@@ -423,8 +525,62 @@ describe("notification center", () => {
     expect(screen.queryByTestId("notification-list")).toBeNull();
   });
 
-  it("test_load_failure_is_explicit_in_every_locale", async () => {
-    const failing = vi.fn(async (input: RequestInfo | URL) => {
+  it("test_stream_mode_hydrates_server_html_and_upgrades_live_after_mount", async () => {
+    installFetch({ unreadSequence: [3] });
+    vi.stubGlobal("EventSource", undefined);
+    const html = renderToString(createElement(NotificationsPage, { locale: "en" }));
+    vi.stubGlobal("EventSource", FakeEventSource);
+
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    document.body.appendChild(container);
+    const serverMode = container.querySelector(
+      '[data-testid="notifications-stream-mode"]',
+    );
+    expect(serverMode).toHaveTextContent("Checking periodically");
+
+    const errors: unknown[] = [];
+    const errorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation((...args: unknown[]) => errors.push(args));
+    let root: Root | undefined;
+    try {
+      await act(async () => {
+        root = hydrateRoot(container, createElement(NotificationsPage, { locale: "en" }));
+      });
+      expect(container.querySelector('[data-testid="notifications-stream-mode"]')).toBe(
+        serverMode,
+      );
+      expect(
+        (errors as unknown[]).filter((args) =>
+          (args as unknown[]).some(
+            (arg: unknown) =>
+              typeof arg === "string" &&
+              (arg.includes("Hydration failed") ||
+                arg.includes("hydration-mismatch") ||
+                arg.includes("did not match") ||
+                arg.includes("Text content does not match")),
+          ),
+        ),
+      ).toEqual([]);
+
+      await waitFor(() =>
+        expect(screen.getByTestId("notifications-stream-mode")).toHaveTextContent("Live"),
+      );
+      const source = FakeEventSource.instances[0];
+      expect(source.url).toContain("/api/notifications/stream");
+      act(() => source.emit("unread", { unread: 7 }));
+      expect(screen.getByTestId("notification-unread-badge")).toHaveTextContent("7 unread");
+    } finally {
+      errorSpy.mockRestore();
+      if (root) {
+        await act(async () => root?.unmount());
+      }
+      container.remove();
+    }
+  });
+
+  it("test_load_failure_is_explicit_in_every_locale", async () => {    const failing = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith("/api/account")) {
         return jsonResponse({ role: "owner" });

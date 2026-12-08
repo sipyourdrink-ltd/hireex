@@ -1,0 +1,177 @@
+"use client";
+
+import { ChevronDown } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+
+import type { JobsFilterControls } from "@/components/active-filter-chips";
+import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+
+const MIN = 0;
+const MAX = 100;
+
+interface ScoreRangePopoverProps {
+  controls: JobsFilterControls;
+  noMatches?: boolean;
+}
+
+export function ScoreRangePopover({ controls, noMatches = false }: ScoreRangePopoverProps) {
+  const { filter, updateParams, clearAll } = controls;
+  const [minDraft, setMinDraft] = useState(() =>
+    filter.min_score != null ? String(filter.min_score) : "",
+  );
+  const [maxDraft, setMaxDraft] = useState(() =>
+    filter.max_score != null ? String(filter.max_score) : "",
+  );
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    },
+    [],
+  );
+
+  const active = filter.min_score != null || filter.max_score != null;
+  const label = active
+    ? `Score ${filter.min_score ?? MIN}-${filter.max_score ?? MAX}`
+    : "Score 0-100";
+
+  function parseBound(raw: string): number | null {
+    const trimmed = raw.trim();
+    if (trimmed === "") return null;
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) return null;
+    return Math.min(MAX, Math.max(MIN, Math.round(parsed)));
+  }
+
+  function commit(nextMin: string, nextMax: string) {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      const min = parseBound(nextMin);
+      const max = parseBound(nextMax);
+      updateParams((params) => {
+        if (min === null || min === MIN) {
+          params.delete("min_score");
+        } else {
+          params.set("min_score", String(min));
+        }
+        if (max === null || max === MAX) {
+          params.delete("max_score");
+        } else {
+          params.set("max_score", String(max));
+        }
+        params.delete("page");
+      });
+    }, 200);
+  }
+
+  function reset() {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    setMinDraft("");
+    setMaxDraft("");
+    updateParams((params) => {
+      params.delete("min_score");
+      params.delete("max_score");
+      params.delete("page");
+    });
+  }
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        data-testid="score-range-popover-trigger"
+        aria-label="Filter by score range"
+        className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium hover:bg-accent ${
+          active ? "text-foreground" : "text-muted-foreground"
+        }`}
+      >
+        {label}
+        <ChevronDown className="size-3" />
+      </PopoverTrigger>
+      <PopoverContent className="w-64 p-3" align="start">
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span className="font-medium text-foreground">Score</span>
+            <span>
+              {active ? `${filter.min_score ?? MIN}-${filter.max_score ?? MAX}` : "0-100"}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <label className="flex flex-1 flex-col gap-1 text-[11px] text-muted-foreground">
+              Min
+              <Input
+                type="number"
+                inputMode="numeric"
+                min={MIN}
+                max={MAX}
+                aria-label="Minimum score"
+                value={minDraft}
+                onChange={(event) => {
+                  setMinDraft(event.target.value);
+                  commit(event.target.value, maxDraft);
+                }}
+              />
+            </label>
+            <span aria-hidden="true" className="pt-4 text-muted-foreground">
+              –
+            </span>
+            <label className="flex flex-1 flex-col gap-1 text-[11px] text-muted-foreground">
+              Max
+              <Input
+                type="number"
+                inputMode="numeric"
+                min={MIN}
+                max={MAX}
+                aria-label="Maximum score"
+                value={maxDraft}
+                onChange={(event) => {
+                  setMaxDraft(event.target.value);
+                  commit(minDraft, event.target.value);
+                }}
+              />
+            </label>
+          </div>
+          <div className="flex justify-between text-[10px] text-muted-foreground">
+            <span>{MIN}</span>
+            <span>{MAX}</span>
+          </div>
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={reset}
+              className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-accent"
+            >
+              Reset
+            </button>
+          </div>
+          {noMatches ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mt-1 grid gap-1.5 border-t pt-2 text-[11px]"
+            >
+              <p className="text-destructive">No rows in this score window.</p>
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={reset}
+                  className="rounded border px-2 py-1 text-xs font-medium text-foreground hover:bg-accent"
+                >
+                  Clear this filter
+                </button>
+                <button
+                  type="button"
+                  onClick={clearAll}
+                  className="rounded border px-2 py-1 text-xs font-medium text-foreground hover:bg-accent"
+                >
+                  Clear all filters
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}

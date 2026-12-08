@@ -346,6 +346,40 @@ describe("discovery runs", () => {
     });
   });
 
+  it("test_start_with_defaults_uses_lite_limits_without_editing_fields", async () => {
+    const user = userEvent.setup();
+    const { calls } = installFetch({ runs: [] });
+    render(createElement(DiscoveryPage, { locale: "en" }));
+
+    expect(await screen.findByTestId("discovery-no-run")).toBeInTheDocument();
+    expect(screen.getByLabelText("Wall time (seconds)")).toHaveValue("3600");
+    expect(screen.getByLabelText("Network calls")).toHaveValue("500");
+    expect(screen.getByLabelText("Tokens")).toHaveValue("200000");
+
+    await user.click(screen.getByRole("button", { name: "Start with defaults" }));
+
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId("discovery-current")).getByText("Queued"),
+      ).toBeInTheDocument(),
+    );
+    const posted = calls.find(
+      (call) => call.method === "POST" && call.url.endsWith("/api/discovery/runs"),
+    );
+    expect(posted?.body).toEqual({
+      mode: "lite",
+      limits: { max_wall_seconds: 3600, max_network_calls: 500, max_tokens: 200000 },
+    });
+    // Same execute/worker path as the form start (no second run model).
+    expect(
+      calls.some(
+        (call) =>
+          call.method === "POST" &&
+          call.url.endsWith("/api/discovery/runs/99999999-9999-9999-9999-999999999999/execute"),
+      ),
+    ).toBe(true);
+  });
+
   it("test_pause_resume_and_stop_change_the_run_with_reason", async () => {
     const user = userEvent.setup();
     const { calls, getSchedule } = installFetch({

@@ -97,6 +97,17 @@ export type JobEvaluation = Omit<
   "usage" | "cost_usd" | "created_at"
 >;
 
+export type BulkScoreFailure = {
+  posting_id: string;
+  status: number;
+  detail: string;
+};
+
+export type BulkScoreResult = {
+  results: ScoreResult[];
+  errors: BulkScoreFailure[];
+};
+
 export type JobDetailDTO = {
   item: JobPostingDTO;
   previous_id: string | null;
@@ -380,6 +391,44 @@ export function parseScoreResult(body: unknown): ScoreResult {
     cost_usd: (body.cost_usd as number | string | null) ?? null,
     created_at: body.created_at,
   };
+}
+
+function isBulkFailure(value: unknown): value is BulkScoreFailure {
+  return (
+    isRecord(value) &&
+    typeof value.posting_id === "string" &&
+    typeof value.status === "number" &&
+    Number.isInteger(value.status) &&
+    value.status >= 0 &&
+    typeof value.detail === "string"
+  );
+}
+
+function parseBulkScoreResponse(body: unknown, requestedIds: readonly string[]): BulkScoreResult {
+  if (
+    !isRecord(body) ||
+    Object.keys(body).length !== 2 ||
+    !Array.isArray(body.results) ||
+    !Array.isArray(body.errors) ||
+    !body.errors.every(isBulkFailure)
+  ) {
+    throw new JobsRequestError(502, "invalid_payload", body);
+  }
+  const results = body.results.map((result: unknown) => parseScoreResult(result));
+  const resultIds = new Set(results.map((result) => result.posting_id));
+  const errorIds = new Set(body.errors.map((failure) => failure.posting_id));
+  const requestedIdSet = new Set(requestedIds);
+  if (
+    resultIds.size !== results.length ||
+    errorIds.size !== body.errors.length ||
+    body.errors.some((failure) => resultIds.has(failure.posting_id)) ||
+    requestedIds.length !== resultIds.size + errorIds.size ||
+    requestedIds.some((id) => !resultIds.has(id) && !errorIds.has(id)) ||
+    [...resultIds, ...errorIds].some((id) => !requestedIdSet.has(id))
+  ) {
+    throw new JobsRequestError(502, "invalid_payload", body);
+  }
+  return { results, errors: body.errors as BulkScoreFailure[] };
 }
 
 function parseDetail(body: unknown): JobDetailDTO {
@@ -668,6 +717,34 @@ export async function scoreJob(
     options,
   );
   return parseScoreResult(body);
+}
+
+export const MAX_SCORE_BATCH = 20;
+
+/** Score a bounded selection of postings in one bulk request. */
+export async function scoreJobs(
+  ids: readonly string[],
+  options: RequestOptions = {},
+): Promise<BulkScoreResult> {
+  if (
+    ids.length === 0 ||
+    ids.length > MAX_SCORE_BATCH ||
+    ids.some((id) => typeof id !== "string" || id.length === 0) ||
+    new Set(ids).size !== ids.length
+  ) {
+    throw new JobsRequestError(400, "invalid_request", ids);
+  }
+  const body = await send(
+    `${API_BASE}${JOBS_PATH}/score`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind: "ids", ids }),
+      signal: options.signal ?? undefined,
+    },
+    options,
+  );
+  return parseBulkScoreResponse(body, ids);
 }
 
 /** Mint a signed all-matching selection token for one filter. */

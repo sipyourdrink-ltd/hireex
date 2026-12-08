@@ -1,18 +1,18 @@
 import type { Metadata } from "next";
 
-import AgentDataPage from "@/components/agent-data";
+import AgentWorkbenchPage from "@/components/agent-workbench";
 import { t } from "@/i18n";
-import laneCopy from "@/messages/lanes/agent-data.json";
+import laneCopy from "@/messages/lanes/agent-workbench.json";
 
 export const metadata: Metadata = {
-  title: `${laneCopy.en["agent.title"]} — ${t("en", "app.name")}`,
-  description: laneCopy.en["agent.lede"],
+  title: `${laneCopy.en["agentWorkbench.title"]} — ${t("en", "app.name")}`,
+  description: laneCopy.en["agentWorkbench.lede"],
   alternates: {
     canonical: "/agent",
     languages: { en: "/agent", ru: "/ru/agent", he: "/he/agent" },
   },
 };
 
-export default function EnglishAgentData() {
-  return <AgentDataPage locale="en" />;
+export default function EnglishAgent() {
+  return <AgentWorkbenchPage locale="en" />;
 }

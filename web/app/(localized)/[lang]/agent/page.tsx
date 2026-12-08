@@ -1,9 +1,9 @@
 import { notFound } from "next/navigation";
 
-import AgentDataPage from "@/components/agent-data";
+import AgentWorkbenchPage from "@/components/agent-workbench";
 import { isLocale } from "@/i18n";
 
-export default async function LocalizedAgentData({
+export default async function LocalizedAgent({
   params,
 }: {
   params: Promise<{ lang: string }>;
@@ -12,5 +12,5 @@ export default async function LocalizedAgentData({
   if (!isLocale(lang) || lang === "en") {
     notFound();
   }
-  return <AgentDataPage locale={lang} />;
+  return <AgentWorkbenchPage locale={lang} />;
 }

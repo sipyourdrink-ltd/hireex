@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 
+import { JobsLoading } from "@/components/jobs-page";
 import { TriageQueue } from "@/components/triage";
 import { t } from "@/i18n";
 
@@ -16,5 +18,9 @@ export const metadata: Metadata = {
 };
 
 export default function EnglishTriagePage() {
-  return <TriageQueue locale="en" pageSize={20} />;
+  return (
+    <Suspense fallback={<JobsLoading locale="en" />}>
+      <TriageQueue locale="en" pageSize={20} />
+    </Suspense>
+  );
 }

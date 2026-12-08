@@ -1,10 +1,34 @@
 import type { Metadata } from "next";
+import { Geist, Instrument_Serif, JetBrains_Mono } from "next/font/google";
 import type { ReactNode } from "react";
 
 import { t } from "@/i18n";
 import { BOOTSTRAP_SCRIPT } from "@/lib/bootstrap";
+import { ExperienceProvider } from "@/lib/use-experience";
 
 import "../globals.css";
+
+const geistSans = Geist({
+  subsets: ["latin"],
+  variable: "--font-geist-sans",
+  display: "swap",
+});
+
+const instrumentSerif = Instrument_Serif({
+  weight: "400",
+  subsets: ["latin"],
+  variable: "--font-instrument-serif",
+  display: "swap",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  variable: "--font-jetbrains-mono",
+  display: "swap",
+});
+
+const fontVariables = `${geistSans.variable} ${instrumentSerif.variable} ${jetbrainsMono.variable}`;
+
 
 const LANGUAGES = { en: "/", ru: "/ru", he: "/he" } as const;
 
@@ -19,11 +43,11 @@ export const metadata: Metadata = {
 
 export default function EnglishRootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    <html lang="en" dir="ltr" suppressHydrationWarning>
+    <html lang="en" dir="ltr" className={fontVariables} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: BOOTSTRAP_SCRIPT }} />
       </head>
-      <body>{children}</body>
+      <body><ExperienceProvider>{children}</ExperienceProvider></body>
     </html>
   );
 }

@@ -12,6 +12,7 @@ import {
 import {
   Bell,
   CircleAlert,
+  ChevronDown,
   CircleCheck,
   CloudOff,
   LoaderCircle,
@@ -19,6 +20,7 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Search,
   Sun,
   Monitor,
   X,
@@ -35,6 +37,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { CommandPalette, type PaletteCommand } from "@/components/command-palette";
+import { PipelinePlayer } from "@/components/pipeline-player";
 import {
   direction as directionFor,
   formatDate,
@@ -47,12 +50,15 @@ import {
   type MessageKey,
 } from "@/i18n";
 import { API_BASE } from "@/lib/api-base";
+import { experienceCopy } from "@/lib/experience";
 import { SHELL_STORAGE_KEYS } from "@/lib/shell-storage";
+import { useExperience } from "@/lib/use-experience";
 import {
   isActivePath,
+  NAVIGATION_GROUPS,
   navigationFor,
   navigationShortcuts,
-  shortcutTokens,
+  type NavigationGroupId,
   type NavigationItem,
   type ShellUser,
 } from "@/components/navigation";
@@ -229,19 +235,31 @@ function HealthIndicator({ locale }: { locale: Locale }) {
           cache: "no-store",
           signal: requestController.signal,
         });
-        let ready = false;
+        let body: unknown = null;
+        let parsed = false;
         try {
-          const body: unknown = await response.json();
-          ready =
-            response.ok &&
-            typeof body === "object" &&
-            body !== null &&
-            (body as { ready?: unknown }).ready === true;
+          body = await response.json();
+          parsed = true;
         } catch {
-          ready = false;
+          parsed = false;
         }
         if (!cancelled) {
-          setState(ready ? "ready" : "not-ready");
+          // Only a well-formed JSON { ready: boolean } is the app's own
+          // readiness verdict (e.g. 200 {ready:true} / 503 {ready:false}).
+          // Any other outcome — a non-OK proxy/upstream failure, an
+          // unparsable body, or a body without a readiness claim — is
+          // reported as offline.
+          const validVerdict =
+            parsed &&
+            typeof body === "object" &&
+            body !== null &&
+            typeof (body as { ready?: unknown }).ready === "boolean";
+          if (validVerdict) {
+            const ready = (body as { ready: boolean }).ready;
+            setState(ready && response.ok ? "ready" : "not-ready");
+          } else {
+            setState("offline");
+          }
           markChecked();
         }
       } catch (error) {
@@ -305,6 +323,7 @@ function HealthIndicator({ locale }: { locale: Locale }) {
   return (
     <div
       className="shell-health"
+      data-testid="shell-health"
       data-health-state={state}
       role="status"
       aria-live="polite"
@@ -375,107 +394,124 @@ function Navigation({
   items,
   pathname,
   onNavigate,
+  railCollapsed = false,
 }: {
   locale: Locale;
   items: NavigationItem[];
   pathname: string;
   onNavigate: (href: string) => void;
+  railCollapsed?: boolean;
 }) {
+  const [folded, setFolded] = useState<Set<NavigationGroupId>>(() => {
+    const next = new Set<NavigationGroupId>();
+    for (const group of NAVIGATION_GROUPS) {
+      const holdsActive = items.some(
+        (item) => item.group === group.id && isActivePath(item, pathname),
+      );
+      if (!group.defaultExpanded && !holdsActive) {
+        next.add(group.id);
+      }
+    }
+    return next;
+  });
+
+  const toggleGroup = (id: NavigationGroupId) => {
+    setFolded((current) => {
+      const next = new Set(current);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const groups = NAVIGATION_GROUPS.map((group) => ({
+    group,
+    items: items.filter((item) => item.group === group.id),
+  })).filter((entry) => entry.items.length > 0);
+
   return (
     <nav aria-label={t(locale, "nav.primary")} className="shell-nav">
-      <ul className="shell-nav-list">
-        {items.map((item) => {
-          const Icon = item.icon;
-          const label = t(locale, item.labelKey);
-          if (!item.available) {
-            const reason = t(locale, item.reasonKey ?? "nav.unavailable");
-            return (
-              <li key={item.id} className="shell-nav-item">
-                <span
-                  className="shell-nav-link shell-nav-link--disabled"
-                  aria-disabled="true"
-                  title={reason}
-                >
-                  <Icon className="shell-nav-icon" aria-hidden />
-                  <span className="shell-nav-text">
-                    <span className="shell-nav-label">{label}</span>
-                    <span className="shell-nav-reason">{reason}</span>
-                  </span>
-                </span>
-              </li>
-            );
-          }
-          const href = localePath(locale, item.href);
-          const active = isActivePath(item, pathname);
-          return (
-            <li key={item.id} className="shell-nav-item">
-              <Link
-                className="shell-nav-link"
-                href={href}
-                aria-current={active ? "page" : undefined}
-                title={label}
-                onClick={(event) => {
-                  if (
-                    event.defaultPrevented ||
-                    event.button !== 0 ||
-                    event.metaKey ||
-                    event.ctrlKey ||
-                    event.shiftKey ||
-                    event.altKey
-                  ) {
-                    return;
-                  }
-                  event.preventDefault();
-                  onNavigate(href);
-                }}
-              >
-                <Icon className="shell-nav-icon" aria-hidden />
-                <span className="shell-nav-text">
-                  <span className="shell-nav-label">{label}</span>
-                </span>
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
-    </nav>
-  );
-}
-
-function ShortcutHelp({
-  locale,
-  shortcuts,
-}: {
-  locale: Locale;
-  shortcuts: { chord: string; labelKey: MessageKey }[];
-}) {
-  const then = t(locale, "shortcuts.then");
-  return (
-    <ul className="shell-shortcuts" aria-label={t(locale, "shortcuts.list")}>
-      {shortcuts.map((shortcut) => {
-        const tokens = shortcutTokens(shortcut.chord);
+      {groups.map(({ group, items: groupItems }) => {
+        const expanded = railCollapsed || !folded.has(group.id);
+        const label = t(locale, group.labelKey);
+        const panelId = `shell-nav-group-${group.id}`;
         return (
-          <li key={shortcut.chord}>
-            {tokens.length > 1 ? (
-              <>
-                <kbd>{tokens[0].toUpperCase()}</kbd> {then} <kbd>{tokens[1].toUpperCase()}</kbd>
-              </>
-            ) : (
-              <kbd>{tokens[0]?.toUpperCase() ?? ""}</kbd>
+          <div key={group.id} className="shell-nav-group" data-collapsed={!expanded}>
+            {railCollapsed ? null : (
+              <button
+                type="button"
+                className="control shell-nav-group-header"
+                aria-expanded={expanded}
+                aria-controls={panelId}
+                title={label}
+                onClick={() => toggleGroup(group.id)}
+              >
+                <span className="shell-nav-group-label">{label}</span>
+                <ChevronDown className="shell-nav-group-chevron" aria-hidden />
+              </button>
             )}
-            <span>{t(locale, shortcut.labelKey)}</span>
-          </li>
+            <ul id={panelId} className="shell-nav-list" hidden={!expanded}>
+              {groupItems.map((item) => {
+                const Icon = item.icon;
+                const itemLabel = t(locale, item.labelKey);
+                if (!item.available) {
+                  const reason = t(locale, item.reasonKey ?? "nav.unavailable");
+                  return (
+                    <li key={item.id} className="shell-nav-item">
+                      <span
+                        className="shell-nav-link shell-nav-link--disabled"
+                        aria-disabled="true"
+                        title={reason}
+                      >
+                        <Icon className="shell-nav-icon" aria-hidden />
+                        <span className="shell-nav-text">
+                          <span className="shell-nav-label">{itemLabel}</span>
+                          <span className="shell-nav-reason">{reason}</span>
+                        </span>
+                      </span>
+                    </li>
+                  );
+                }
+                const href = localePath(locale, item.href);
+                const active = isActivePath(item, pathname);
+                return (
+                  <li key={item.id} className="shell-nav-item">
+                    <Link
+                      className="shell-nav-link"
+                      href={href}
+                      aria-current={active ? "page" : undefined}
+                      title={itemLabel}
+                      onClick={(event) => {
+                        if (
+                          event.defaultPrevented ||
+                          event.button !== 0 ||
+                          event.metaKey ||
+                          event.ctrlKey ||
+                          event.shiftKey ||
+                          event.altKey
+                        ) {
+                          return;
+                        }
+                        event.preventDefault();
+                        onNavigate(href);
+                      }}
+                    >
+                      <Icon className="shell-nav-icon" aria-hidden />
+                      <span className="shell-nav-text">
+                        <span className="shell-nav-label">{itemLabel}</span>
+                      </span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
         );
       })}
-      <li>
-        <kbd>Ctrl/Cmd</kbd> + <kbd>B</kbd>
-        <span>{t(locale, "shortcuts.toggleNavigation")}</span>
-      </li>
-      <li>
-        <kbd>Ctrl/Cmd</kbd> + <kbd>K</kbd>
-        <span>{t(locale, "palette.title")}</span>
-      </li>
-    </ul>
+    </nav>
   );
 }
 
@@ -507,7 +543,13 @@ export function AppShell({
   const collapsed = railState === "collapsed";
   const locale: Locale = localeFromPath(activePath);
 
+  const experience = useExperience();
   const items = useMemo(() => navigationFor(user), [user]);
+  const [allToolsOpen, setAllToolsOpen] = useState(false);
+  const guidedMode = experience.mode === "guided" && !experience.isError;
+  const primaryStepIds = new Set(["today", "ingest", "score", "triage"]);
+  const guidedPrimaryItems = items.filter((item) => primaryStepIds.has(item.id));
+  const guidedAllToolsItems = items.filter((item) => !primaryStepIds.has(item.id));
   const shortcuts = useMemo(() => navigationShortcuts(user), [user]);
   const go = useCallback(
     (href: string) => {
@@ -707,12 +749,23 @@ export function AppShell({
                     </button>
                   </DialogClose>
                 </div>
-                <Navigation
-                  locale={locale}
-                  items={items}
-                  pathname={activePath}
-                  onNavigate={drawerNavigation}
-                />
+                {guidedMode ? (
+                  <div className="grid gap-3">
+                    <Navigation locale={locale} items={guidedPrimaryItems} pathname={activePath} onNavigate={drawerNavigation} />
+                    <section data-testid="all-tools">
+                      <button type="button" className="control shell-nav-group-header" aria-expanded={allToolsOpen} aria-controls="all-tools-drawer-panel" onClick={() => setAllToolsOpen((open) => !open)}>
+                        <span className="shell-nav-group-label">{experienceCopy(locale, "experience.allTools")}</span>
+                      </button>
+                      {allToolsOpen ? (
+                        <div id="all-tools-drawer-panel" className="grid gap-3">
+                          <Navigation locale={locale} items={guidedAllToolsItems} pathname={activePath} onNavigate={drawerNavigation} />
+                        </div>
+                      ) : null}
+                    </section>
+                  </div>
+                ) : (
+                  <Navigation locale={locale} items={items} pathname={activePath} onNavigate={drawerNavigation} />
+                )}
                 <p className="shell-drawer-note">{t(locale, "nav.drawerNote")}</p>
               </DialogContent>
             </Dialog>
@@ -720,9 +773,21 @@ export function AppShell({
               <span className="shell-brand-name">{t(locale, "app.name")}</span>
             </Link>
           </div>
+          <div className="shell-header-pipeline">
+            <PipelinePlayer locale={locale} />
+          </div>
           <div className="shell-header-actions">
             <HealthIndicator locale={locale} />
             <ThemeControl locale={locale} theme={theme} onChoose={chooseTheme} />
+            <button
+              type="button"
+              className="control shell-icon-button"
+              aria-label={t(locale, "palette.search")}
+              title={t(locale, "palette.search")}
+              onClick={() => setPaletteOpen(true)}
+            >
+              <Search className="size-4" aria-hidden />
+            </button>
             <label className="shell-language">
               <span className="sr-only">{t(locale, "shell.language")}</span>
               <select
@@ -769,7 +834,7 @@ export function AppShell({
       />
 
       <div className="shell-body">
-        <aside className="app-rail shell-desktop-only" data-testid="app-rail" data-collapsed={collapsed}>
+        <aside className="app-rail shell-desktop-only" data-testid="app-rail" data-collapsed={collapsed} data-experience-mode={experience.mode}>
           <div className="shell-rail-header">
             <button
               ref={railToggleRef}
@@ -795,11 +860,59 @@ export function AppShell({
             </button>
           </div>
           <div id="primary-rail-navigation" className="shell-rail-content">
-            <Navigation locale={locale} items={items} pathname={activePath} onNavigate={go} />
+            {guidedMode ? (
+              <div className="grid gap-3">
+                <Navigation
+                  locale={locale}
+                  items={guidedPrimaryItems}
+                  pathname={activePath}
+                  onNavigate={go}
+                  railCollapsed={collapsed}
+                />
+                <section data-testid="all-tools">
+                  <button
+                    type="button"
+                    className="control shell-nav-group-header"
+                    aria-expanded={allToolsOpen}
+                    aria-controls="all-tools-panel"
+                    onClick={() => setAllToolsOpen((open) => !open)}
+                  >
+                    <span className="shell-nav-group-label">{experienceCopy(locale, "experience.allTools")}</span>
+                  </button>
+                  {allToolsOpen ? (
+                    <div id="all-tools-panel" className="grid gap-3">
+                      <p className="text-xs text-muted-foreground">{experienceCopy(locale, "experience.allToolsLede")}</p>
+                      <Navigation
+                        locale={locale}
+                        items={guidedAllToolsItems}
+                        pathname={activePath}
+                        onNavigate={go}
+                        railCollapsed={collapsed}
+                      />
+                    </div>
+                  ) : null}
+                </section>
+              </div>
+            ) : (
+              <Navigation
+                locale={locale}
+                items={items}
+                pathname={activePath}
+                onNavigate={go}
+                railCollapsed={collapsed}
+              />
+            )}
           </div>
-          <div className="shell-rail-footer">
-            <ShortcutHelp locale={locale} shortcuts={shortcuts} />
-          </div>
+          {experience.mode === "power" && !experience.isError ? (
+            <div data-testid="power-tools" className="grid gap-2">
+              <p className="text-sm font-medium">{experienceCopy(locale, "experience.power.title")}</p>
+              <p className="text-xs text-muted-foreground">{experienceCopy(locale, "experience.power.lede")}</p>
+              <Navigation locale={locale} items={items.filter((item) => ["stats", "operator", "data"].includes(item.id))} pathname={activePath} onNavigate={go} railCollapsed={collapsed} />
+            </div>
+          ) : null}
+          {experience.isError ? (
+            <p role="alert" className="text-xs text-destructive">{experienceCopy(locale, "experience.sync.error")}</p>
+          ) : null}
         </aside>
 
         <main id="main-content" tabIndex={-1} className="shell-main">

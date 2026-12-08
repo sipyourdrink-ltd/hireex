@@ -1,6 +1,7 @@
 import enCatalog from "./messages/en.json";
 import heCatalog from "./messages/he.json";
 import ruCatalog from "./messages/ru.json";
+import wave2Catalogs from "./messages/lanes/wave2.json";
 import {
   LOCALE_RUNTIME_SOURCE,
   localeCore,
@@ -22,13 +23,13 @@ export const readLocaleCookie = localeCore.readLocaleCookie;
 export const localePath = localeCore.localePath;
 export const resolveLocale = localeCore.resolveLocale;
 
-export type MessageKey = keyof typeof enCatalog;
+export type MessageKey = keyof typeof enCatalog | keyof typeof wave2Catalogs.en;
 type PluralForms = Partial<Record<Intl.LDMLPluralRule, string>>;
 export type MessageValue = string | PluralForms;
 export type Catalog = Record<string, MessageValue>;
 export type MessageValues = Record<string, string | number>;
 
-type CatalogEntries = { [K in keyof typeof enCatalog]: MessageValue };
+type CatalogEntries = { [K in MessageKey]: MessageValue };
 
 /**
  * Native endonyms and the brand name are deliberately identical in every
@@ -54,9 +55,9 @@ export const LOCALE_COOKIE = localeCore.LOCALE_COOKIE;
 const LOCALE_COOKIE_MAX_AGE_SECONDS = 31_536_000;
 
 const catalogs = {
-  en: enCatalog,
-  ru: ruCatalog,
-  he: heCatalog,
+  en: { ...enCatalog, ...wave2Catalogs.en },
+  ru: { ...ruCatalog, ...wave2Catalogs.ru },
+  he: { ...heCatalog, ...wave2Catalogs.he },
 } satisfies Record<Locale, CatalogEntries>;
 
 export { catalogs };

@@ -724,19 +724,19 @@ function PageHeader({ locale, title, lede }: { locale: Locale; title: LaneKey; l
   );
 }
 
-export default function StatsPage({ locale }: { locale: Locale }) {
+export default function StatsPage({
+  locale,
+  embedded = false,
+}: {
+  locale: Locale;
+  embedded?: boolean;
+}) {
   const account = useAccount();
   const [window, setWindow] = useState<StatsWindow>("30d");
   const [reloadToken, setReloadToken] = useState(0);
   const state = useStats(window, reloadToken);
 
-  return (
-    <AppShell
-      locale={locale}
-      user={account.user}
-      accountStatus={account.status}
-      currentPath={localePath(locale, "/stats")}
-    >
+  const body = (
       <div className="mx-auto grid w-full max-w-6xl gap-6" data-testid="stats-page">
         <PageHeader locale={locale} title="stats.title" lede="stats.lede" />
         <WindowSelector locale={locale} value={window} onChange={setWindow} />
@@ -761,6 +761,20 @@ export default function StatsPage({ locale }: { locale: Locale }) {
           </>
         ) : null}
       </div>
+  );
+
+  if (embedded) {
+    return body;
+  }
+
+  return (
+    <AppShell
+      locale={locale}
+      user={account.user}
+      accountStatus={account.status}
+      currentPath={localePath(locale, "/stats")}
+    >
+      {body}
     </AppShell>
   );
 }
@@ -771,7 +785,13 @@ type CollectState =
   | { kind: "done"; view: IngestRunView }
   | { kind: "error" };
 
-export function IngestPage({ locale }: { locale: Locale }) {
+export function IngestPage({
+  locale,
+  embedded = false,
+}: {
+  locale: Locale;
+  embedded?: boolean;
+}) {
   const account = useAccount();
   const [window, setWindow] = useState<StatsWindow>("30d");
   const [reloadToken, setReloadToken] = useState(0);
@@ -798,13 +818,7 @@ export function IngestPage({ locale }: { locale: Locale }) {
   const newest = state.kind === "ready" ? state.data.ingest.newest_collected_at : null;
   const runView = collect.kind === "done" ? collect.view : null;
 
-  return (
-    <AppShell
-      locale={locale}
-      user={account.user}
-      accountStatus={account.status}
-      currentPath={localePath(locale, "/ingest")}
-    >
+  const body = (
       <div className="mx-auto grid w-full max-w-5xl gap-6" data-testid="ingest-page">
         <PageHeader locale={locale} title="ingest.title" lede="ingest.lede" />
 
@@ -983,6 +997,20 @@ export function IngestPage({ locale }: { locale: Locale }) {
           </>
         ) : null}
       </div>
+  );
+
+  if (embedded) {
+    return body;
+  }
+
+  return (
+    <AppShell
+      locale={locale}
+      user={account.user}
+      accountStatus={account.status}
+      currentPath={localePath(locale, "/ingest")}
+    >
+      {body}
     </AppShell>
   );
 }
@@ -999,7 +1027,13 @@ function rescoreError(status: number): LaneKey {
   return "score.rescoreFailed";
 }
 
-export function ScorePage({ locale }: { locale: Locale }) {
+export function ScorePage({
+  locale,
+  embedded = false,
+}: {
+  locale: Locale;
+  embedded?: boolean;
+}) {
   const account = useAccount();
   const [window, setWindow] = useState<StatsWindow>("30d");
   const [reloadToken, setReloadToken] = useState(0);
@@ -1037,13 +1071,7 @@ export function ScorePage({ locale }: { locale: Locale }) {
 
   const scores = state.kind === "ready" ? state.data.scores : null;
 
-  return (
-    <AppShell
-      locale={locale}
-      user={account.user}
-      accountStatus={account.status}
-      currentPath={localePath(locale, "/score")}
-    >
+  const body = (
       <div className="mx-auto grid w-full max-w-6xl gap-6" data-testid="score-page">
         <PageHeader locale={locale} title="score.title" lede="score.lede" />
         <WindowSelector locale={locale} value={window} onChange={setWindow} />
@@ -1174,6 +1202,20 @@ export function ScorePage({ locale }: { locale: Locale }) {
           </>
         ) : null}
       </div>
+  );
+
+  if (embedded) {
+    return body;
+  }
+
+  return (
+    <AppShell
+      locale={locale}
+      user={account.user}
+      accountStatus={account.status}
+      currentPath={localePath(locale, "/score")}
+    >
+      {body}
     </AppShell>
   );
 }

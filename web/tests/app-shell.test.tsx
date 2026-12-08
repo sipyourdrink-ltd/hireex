@@ -55,7 +55,9 @@ function readyResponse(ready = true) {
 }
 
 function installFetch() {
-  const fetchMock = vi.fn(() => new Promise<Response>(() => undefined));
+  const fetchMock = vi.fn<(url: unknown) => Promise<Response>>(
+    () => new Promise<Response>(() => undefined),
+  );
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
@@ -72,6 +74,10 @@ function renderShell(
 }
 
 let fetchMock: ReturnType<typeof installFetch>;
+
+function healthCallCount(): number {
+  return fetchMock.mock.calls.filter(([url]) => url === "/api/healthz").length;
+}
 const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
 
 beforeEach(() => {
@@ -136,25 +142,45 @@ describe("application shell", () => {
     const navigate = vi.fn();
     const { unmount } = renderShell({ navigate, user: owner });
 
+    expect(screen.getByTestId("pipeline-player")).toHaveAccessibleName(
+      "Discovery and matching controls",
+    );
     const primary = screen.getByRole("navigation", { name: "Primary" });
     const ordered = navigationFor(owner).map((item) => t("en", item.labelKey));
     expect(ordered).toEqual([
       "Today",
-      "Triage",
       "Jobs",
-      "Applications",
-      "Discovery",
-      "Agent data",
-      "Insights",
-      "Ingest",
-      "Scoring",
+      "Agent",
+      "Progress",
       "Notifications",
-      "Data & privacy",
-      "Account",
-      "Operator",
       "Settings",
+      "Privacy",
+      "Account",
+      "System",
       "Administration",
     ]);
+    for (const group of ["Today", "Work", "Discover", "Insights", "Account"]) {
+      expect(within(primary).getByRole("button", { name: group })).toBeInTheDocument();
+    }
+    expect(within(primary).getByRole("button", { name: "Today" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(within(primary).getByRole("button", { name: "Work" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    for (const group of ["Discover", "Insights", "Account"]) {
+      expect(within(primary).getByRole("button", { name: group })).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+      await user.click(within(primary).getByRole("button", { name: group }));
+      expect(within(primary).getByRole("button", { name: group })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
+    }
     expect(
       within(primary)
         .getAllByRole("listitem")
@@ -165,11 +191,8 @@ describe("application shell", () => {
       "aria-current",
       "page",
     );
-    expect(within(primary).getAllByRole("link")).toHaveLength(15);
-    expect(within(primary).getByRole("link", { name: /Triage/ })).toHaveAttribute(
-      "href",
-      "/triage",
-    );
+    expect(within(primary).getAllByRole("link")).toHaveLength(10);
+    expect(within(primary).queryByRole("link", { name: /Review/ })).not.toBeInTheDocument();
     expect(within(primary).getByRole("link", { name: /Settings/ })).toHaveAttribute(
       "href",
       "/settings",
@@ -178,10 +201,7 @@ describe("application shell", () => {
       "href",
       "/jobs",
     );
-    expect(within(primary).getByRole("link", { name: /Applications/ })).toHaveAttribute(
-      "href",
-      "/applications",
-    );
+    expect(within(primary).queryByRole("link", { name: /Applications/ })).not.toBeInTheDocument();
     expect(within(primary).queryAllByText("Not available in this build")).toHaveLength(0);
     expect(within(primary).getByText("Administration")).toBeInTheDocument();
     expect(screen.getByTestId("account-role")).toHaveTextContent(
@@ -208,29 +228,27 @@ describe("application shell", () => {
     expect(screen.getByTestId("app-rail")).toHaveAttribute("data-collapsed", "false");
     expect(localStorage.getItem(RAIL_STORAGE_KEY)).toBe("expanded");
 
-    expect(navigationShortcuts(owner)).toEqual([
+    const shortcuts = navigationShortcuts(owner);
+    expect(shortcuts).toEqual(expect.arrayContaining([
       { chord: "g o", href: "/", labelKey: "nav.today" },
-      { chord: "g t", href: "/triage", labelKey: "nav.triage" },
       { chord: "g j", href: "/jobs", labelKey: "nav.jobs" },
+      { chord: "g t", href: "/triage", labelKey: "nav.triage" },
       { chord: "g a", href: "/applications", labelKey: "nav.applications" },
       { chord: "g d", href: "/discovery", labelKey: "nav.discovery" },
-      { chord: "g e", href: "/agent", labelKey: "nav.agent" },
-      { chord: "g i", href: "/stats", labelKey: "nav.insights" },
       { chord: "g n", href: "/ingest", labelKey: "nav.ingest" },
       { chord: "g c", href: "/score", labelKey: "nav.score" },
+      { chord: "g e", href: "/agent", labelKey: "nav.agent" },
+      { chord: "g i", href: "/stats", labelKey: "nav.insights" },
       { chord: "g b", href: "/notifications", labelKey: "nav.notifications" },
+      { chord: "g s", href: "/settings", labelKey: "nav.settings" },
       { chord: "g p", href: "/data", labelKey: "nav.data" },
       { chord: "g u", href: "/account", labelKey: "nav.account" },
       { chord: "g r", href: "/operator", labelKey: "nav.operator" },
-      { chord: "g s", href: "/settings", labelKey: "nav.settings" },
       { chord: "g m", href: "/admin", labelKey: "nav.admin" },
-    ]);
-    expect(screen.getByRole("list", { name: "Keyboard shortcuts" })).toHaveTextContent(
-      "G then O",
-    );
-    expect(screen.getByRole("list", { name: "Keyboard shortcuts" })).toHaveTextContent(
-      "G then J",
-    );
+    ]));
+    expect(new Set(shortcuts.map((shortcut) => shortcut.chord)).size).toBe(shortcuts.length);
+    expect(screen.queryByRole("list", { name: "Keyboard shortcuts" })).not.toBeInTheDocument();
+    expect(document.querySelector(".shell-rail-footer")).toBeNull();
 
     fireEvent.keyDown(document, { key: "g" });
     fireEvent.keyDown(document, { key: "j" });
@@ -261,55 +279,54 @@ describe("application shell", () => {
     expect(document.querySelectorAll("[autoplay]")).toHaveLength(0);
   });
 
+  it("test_command_palette_has_a_visible_header_trigger", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    const trigger = screen.getByRole("button", { name: "Search commands" });
+    expect(trigger).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(trigger);
+    expect(
+      screen.getByRole("dialog", { name: "Command palette" }),
+    ).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
   it("test_navigation_is_ordered_role_gated_and_only_real_routes_are_links", () => {
     expect(navigationFor(owner).map((item) => item.id)).toEqual([
       "today",
-      "triage",
       "jobs",
-      "applications",
-      "discovery",
       "agent",
       "insights",
-      "ingest",
-      "score",
       "notifications",
+      "settings",
       "data",
       "account",
       "operator",
-      "settings",
       "admin",
     ]);
     expect(navigationFor(member).map((item) => item.id)).toEqual([
       "today",
-      "triage",
       "jobs",
-      "applications",
-      "discovery",
       "agent",
       "insights",
-      "ingest",
-      "score",
       "notifications",
+      "settings",
       "data",
       "account",
-      "settings",
     ]);
     expect(navigationFor(owner).at(-1)?.labelKey).toBe("nav.admin");
     expect(navigationFor(owner).filter((item) => item.available).map((item) => item.href)).toEqual([
       "/",
-      "/triage",
       "/jobs",
-      "/applications",
-      "/discovery",
       "/agent",
       "/stats",
-      "/ingest",
-      "/score",
       "/notifications",
+      "/settings",
       "/data",
       "/account",
       "/operator",
-      "/settings",
       "/admin",
     ]);
     for (const item of navigationFor(owner).filter((entry) => !entry.available)) {
@@ -318,15 +335,23 @@ describe("application shell", () => {
 
     renderShell();
     const primary = screen.getByRole("navigation", { name: "Primary" });
+    const visible = within(primary).getAllByRole("link");
+    expect(visible.map((link) => link.getAttribute("href"))).toEqual([
+      "/",
+      "/jobs",
+    ]);
+    for (const group of ["Discover", "Insights", "Account"]) {
+      fireEvent.click(within(primary).getByRole("button", { name: group }));
+    }
     const links = within(primary).getAllByRole("link");
-    expect(links).toHaveLength(15);
+    expect(links).toHaveLength(10);
     expect(links[0]).toHaveAttribute("href", "/");
     expect(links[0]).toHaveAttribute("aria-current", "page");
-    expect(links[1]).toHaveAttribute("href", "/triage");
-    expect(links[2]).toHaveAttribute("href", "/jobs");
-    expect(links[3]).toHaveAttribute("href", "/applications");
-    expect(links[13]).toHaveAttribute("href", "/settings");
-    expect(links[14]).toHaveAttribute("href", "/admin");
+    expect(links[1]).toHaveAttribute("href", "/jobs");
+    expect(links[2]).toHaveAttribute("href", "/agent");
+    expect(links[3]).toHaveAttribute("href", "/stats");
+    expect(links[8]).toHaveAttribute("href", "/operator");
+    expect(links[9]).toHaveAttribute("href", "/admin");
     for (const disabled of primary.querySelectorAll('[aria-disabled="true"]')) {
       expect(disabled.tagName).not.toBe("A");
       expect(disabled.textContent).toContain("Not available in this build");
@@ -413,10 +438,10 @@ describe("application shell", () => {
       configurable: true,
       get: () => visibility,
     });
-    fetchMock.mockResolvedValue(readyResponse());
+    fetchMock.mockImplementation(() => Promise.resolve(readyResponse()));
 
     renderShell();
-    const health = screen.getByRole("status");
+    const health = screen.getByTestId("shell-health");
     expect(health).toHaveTextContent("Checking");
     expect(health).not.toHaveTextContent("Ready");
     expect(fetchMock).toHaveBeenCalledWith("/api/healthz", expect.objectContaining({ cache: "no-store" }));
@@ -430,37 +455,37 @@ describe("application shell", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10_000);
     });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(healthCallCount()).toBe(2);
 
-    visibility = "hidden";
-    document.dispatchEvent(new Event("visibilitychange"));
     await act(async () => {
+      visibility = "hidden";
+      document.dispatchEvent(new Event("visibilitychange"));
       await vi.advanceTimersByTimeAsync(30_000);
     });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(healthCallCount()).toBe(2);
 
-    visibility = "visible";
-    document.dispatchEvent(new Event("visibilitychange"));
     await act(async () => {
+      visibility = "visible";
+      document.dispatchEvent(new Event("visibilitychange"));
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(healthCallCount()).toBe(3);
   });
 
   it("test_health_timestamp_only_appears_after_a_completed_check", async () => {
     vi.useFakeTimers();
-    fetchMock.mockResolvedValue(readyResponse());
+    fetchMock.mockImplementation(() => Promise.resolve(readyResponse()));
     renderShell();
 
-    expect(screen.getByRole("status")).toHaveTextContent("Checking");
+    expect(screen.getByTestId("shell-health")).toHaveTextContent("Checking");
     expect(screen.queryByText(/Last checked/)).not.toBeInTheDocument();
 
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(screen.getByRole("status")).toHaveTextContent("Ready");
+    expect(screen.getByTestId("shell-health")).toHaveTextContent("Ready");
     const timestamp = document.querySelector(".shell-health-time time");
     expect(timestamp).toHaveAttribute("dateTime");
     expect(timestamp).toHaveAttribute(
@@ -471,42 +496,62 @@ describe("application shell", () => {
         year: "numeric",
       }).format(new Date()),
     );
-    expect(screen.getByRole("status")).toHaveTextContent("Last checked now");
+    expect(screen.getByTestId("shell-health")).toHaveTextContent("Last checked now");
   });
 
   it("test_health_timestamp_is_localized_for_hebrew", async () => {
     vi.useFakeTimers();
-    fetchMock.mockResolvedValue(readyResponse());
+    fetchMock.mockImplementation(() => Promise.resolve(readyResponse()));
     renderShell({ locale: "he", currentPath: "/he" });
 
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(screen.getByRole("status")).toHaveTextContent("בדיקה אחרונה");
-    expect(screen.getByRole("status")).toHaveTextContent("מוכן");
+    expect(screen.getByTestId("shell-health")).toHaveTextContent("בדיקה אחרונה");
+    expect(screen.getByTestId("shell-health")).toHaveTextContent("מוכן");
   });
 
   it("test_health_reports_not_ready_and_offline_without_inventing_health", async () => {
     vi.useFakeTimers();
-    fetchMock.mockResolvedValue(readyResponse(false));
+    fetchMock.mockImplementation(() => Promise.resolve(readyResponse(false)));
     const { unmount } = renderShell();
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(screen.getByRole("status")).toHaveTextContent("Not ready");
-    expect(screen.getByRole("status")).not.toHaveTextContent("Ready");
+    expect(screen.getByTestId("shell-health")).toHaveTextContent("Not ready");
+    expect(screen.getByTestId("shell-health")).not.toHaveTextContent("Ready");
 
     unmount();
-    fetchMock.mockRejectedValueOnce(new TypeError("network down"));
+    fetchMock.mockImplementation((url) =>
+      String(url) === "/api/healthz"
+        ? Promise.reject(new TypeError("network down"))
+        : new Promise<Response>(() => undefined),
+    );
     renderShell();
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(screen.getByRole("status")).toHaveTextContent("Offline");
-    expect(screen.getByRole("status")).toHaveTextContent("Last checked");
+    expect(screen.getByTestId("shell-health")).toHaveTextContent("Offline");
+    expect(screen.getByTestId("shell-health")).toHaveTextContent("Last checked");
+  });
+
+  it("test_health_proxy_plain_text_500_maps_to_offline_not_not_ready", async () => {
+    vi.useFakeTimers();
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(new Response("Bad Gateway", { status: 500 })),
+    );
+    renderShell();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const health = screen.getByTestId("shell-health");
+    expect(health).toHaveTextContent("Offline");
+    expect(health).not.toHaveTextContent("Not ready");
+    expect(health).toHaveTextContent("Last checked");
   });
 
   it("test_health_does_not_poll_a_hidden_tab_on_mount", async () => {
@@ -520,7 +565,7 @@ describe("application shell", () => {
       await vi.advanceTimersByTimeAsync(30_000);
     });
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(screen.getByRole("status")).toHaveTextContent("Checking");
+    expect(screen.getByTestId("shell-health")).toHaveTextContent("Checking");
   });
 
   it("test_theme_and_locale_choices_persist_without_a_mixed_document", async () => {
@@ -612,10 +657,8 @@ describe("application shell", () => {
       "Учётная запись: Владелец · Администратор",
     );
     expect(screen.getByRole("button", { name: "Свернуть навигацию" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Проверка");
-    expect(screen.getByRole("list", { name: "Сочетания клавиш" })).toHaveTextContent(
-      "затем",
-    );
+    expect(screen.getByTestId("shell-health")).toHaveTextContent("Проверка");
+    expect(primary).toBeInTheDocument();
     unmount();
 
     renderShell({ locale: "he", currentPath: "/he" });
@@ -626,11 +669,11 @@ describe("application shell", () => {
       "/he",
     );
     expect(within(hebrewNav).queryAllByText("לא זמין בבנייה הזו")).toHaveLength(0);
-    expect(within(hebrewNav).getByText("מועמדויות")).toBeInTheDocument();
+    expect(within(hebrewNav).getByText("סוכן")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "דלג לתוכן" })).toBeInTheDocument();
     expect(screen.getByTestId("account-role")).toHaveTextContent("בעלים · מנהל");
     expect(screen.getByRole("button", { name: "כיווץ הניווט" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("בבדיקה");
+    expect(screen.getByTestId("shell-health")).toHaveTextContent("בבדיקה");
   });
 
   it("test_notifications_link_to_the_inbox", () => {
@@ -723,11 +766,11 @@ describe("application shell", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(screen.getByRole("status")).toHaveTextContent("Offline");
+    expect(screen.getByTestId("shell-health")).toHaveTextContent("Offline");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10_000);
     });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(healthCallCount()).toBe(2);
   });
 
   it("test_stored_theme_is_reapplied_but_locale_never_recolors_english_path", async () => {

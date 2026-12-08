@@ -230,9 +230,26 @@ export function PricingPage({
 
   useEffect(() => {
     const controller = new AbortController();
-    void load(controller.signal);
+    const run = async () => {
+      try {
+        const next = await fetchPricing(controller.signal);
+        if (controller.signal.aborted) {
+          return;
+        }
+        setDocument(next);
+        setState("ready");
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") {
+          return;
+        }
+        if (!controller.signal.aborted) {
+          setState("error");
+        }
+      }
+    };
+    void run();
     return () => controller.abort();
-  }, [load]);
+  }, []);
 
   const choose = async (plan: PricingPlan) => {
     setChoosing(plan.key);

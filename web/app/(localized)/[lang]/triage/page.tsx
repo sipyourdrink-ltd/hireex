@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { Suspense } from "react";
 
+import { JobsLoading } from "@/components/jobs-page";
 import { TriageQueue } from "@/components/triage";
 import { isLocale, t } from "@/i18n";
 
@@ -35,5 +37,9 @@ export default async function LocalizedTriagePage({
   if (!isLocale(lang) || lang === "en") {
     notFound();
   }
-  return <TriageQueue locale={lang} pageSize={20} />;
+  return (
+    <Suspense fallback={<JobsLoading locale={lang} />}>
+      <TriageQueue locale={lang} pageSize={20} />
+    </Suspense>
+  );
 }

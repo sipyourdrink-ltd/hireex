@@ -17,6 +17,9 @@ import laneCopy from "@/messages/lanes/account.json";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { AppShell } from "@/components/app-shell";
+import { ExperienceSwitch } from "@/components/experience-switch";
+import { experienceCopy } from "@/lib/experience";
+import { useExperience } from "@/lib/use-experience";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -49,6 +52,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatDate, localePath, type Locale, type MessageValues } from "@/i18n";
 import { useAccount } from "@/lib/account";
 import { API_BASE } from "@/lib/api-base";
+import { listJobs, type JobPostingDTO } from "@/lib/jobs-api";
 
 const CONFIRMATION = "DELETE MY DATA";
 const UUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
@@ -388,6 +392,43 @@ function DeletionSection({ locale }: { locale: Locale }) {
 
 function FeedbackSection({ locale }: { locale: Locale }) {
   const [postingId, setPostingId] = useState("");
+  const [jobs, setJobs] = useState<JobPostingDTO[]>([]);
+  const [jobsState, setJobsState] = useState<"loading" | "ready" | "empty" | "error">("loading");
+  const [jobsQuery, setJobsQuery] = useState("");
+  const [jobsOpen, setJobsOpen] = useState(false);
+  const [manualEntry, setManualEntry] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+    listJobs(
+      { page: 1, page_size: 20, sort: "recent", direction: "desc" },
+      { signal: controller.signal },
+    )
+      .then((page) => {
+        if (cancelled) {
+          return;
+        }
+        setJobs(page.items);
+        setJobsState(page.items.length === 0 ? "empty" : "ready");
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setJobsState("error");
+        }
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, []);
+
+  const selectedJob = jobs.find((job) => job.id === postingId) ?? null;
+  const filteredJobs = jobsQuery.trim() === ""
+    ? jobs
+    : jobs.filter((job) =>
+        `${job.title} ${job.company}`.toLowerCase().includes(jobsQuery.trim().toLowerCase()),
+      );
   const [verdict, setVerdict] = useState<"fit" | "not_fit">("not_fit");
   const [reason, setReason] = useState("");
   const [sending, setSending] = useState(false);
@@ -450,6 +491,8 @@ function FeedbackSection({ locale }: { locale: Locale }) {
       setExisting(total);
       setPostingId("");
       setReason("");
+      setJobsQuery("");
+      setManualEntry(false);
     } catch (error) {
       setOutcome({
         kind: error instanceof ApiError && error.status === 404 ? "notFound" : "failed",
@@ -477,14 +520,104 @@ function FeedbackSection({ locale }: { locale: Locale }) {
         >
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="grid gap-1.5">
-              <Label htmlFor="privacy-feedback-posting">{tc(locale, "privacy.feedbackPosting")}</Label>
-              <Input
-                id="privacy-feedback-posting"
-                value={postingId}
-                className="min-h-11 font-mono text-xs sm:min-h-8"
-                placeholder="00000000-0000-0000-0000-000000000000"
-                onChange={(event) => setPostingId(event.target.value)}
-              />
+              <Label htmlFor="privacy-feedback-job">Recent job</Label>
+              {manualEntry ? (
+                <Input
+                  id="privacy-feedback-posting"
+                  value={postingId}
+                  className="min-h-11 font-mono text-xs sm:min-h-8"
+                  placeholder="00000000-0000-0000-0000-000000000000"
+                  aria-label={tc(locale, "privacy.feedbackPosting")}
+                  onChange={(event) => setPostingId(event.target.value)}
+                />
+              ) : (
+                <div className="relative grid gap-1.5">
+                  <Input
+                    id="privacy-feedback-job"
+                    role="combobox"
+                    aria-expanded={jobsOpen}
+                    aria-label="Recent job"
+                    value={selectedJob ? `${selectedJob.title} — ${selectedJob.company}` : jobsQuery}
+                    placeholder="Search recent jobs"
+                    autoComplete="off"
+                    onFocus={() => setJobsOpen(true)}
+                    onChange={(event) => {
+                      setJobsQuery(event.target.value);
+                      setPostingId("");
+                      setJobsOpen(true);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        setJobsOpen(false);
+                      }
+                    }}
+                  />
+                  <Input
+                    type="search"
+                    aria-label="Search recent jobs"
+                    value={jobsQuery}
+                    placeholder="Search recent jobs"
+                    onFocus={() => setJobsOpen(true)}
+                    onChange={(event) => {
+                      setJobsQuery(event.target.value);
+                      setPostingId("");
+                      setJobsOpen(true);
+                    }}
+                  />
+                  {jobsOpen ? (
+                    <div className="absolute z-10 mt-16 w-full rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
+                      {jobsState === "loading" ? (
+                        <p role="status" className="px-2 py-1.5 text-sm text-muted-foreground">Loading recent jobs…</p>
+                      ) : null}
+                      {jobsState === "empty" ? (
+                        <p data-testid="privacy-feedback-jobs-empty" className="px-2 py-1.5 text-sm text-muted-foreground">No recent jobs yet. Enter a posting ID manually below.</p>
+                      ) : null}
+                      {jobsState === "error" ? (
+                        <p data-testid="privacy-feedback-jobs-error" role="alert" className="px-2 py-1.5 text-sm text-destructive">Recent jobs could not be loaded. Check your connection and try again.</p>
+                      ) : null}
+                      {jobsState === "ready" && filteredJobs.length === 0 ? (
+                        <p className="px-2 py-1.5 text-sm text-muted-foreground">No recent jobs match your search.</p>
+                      ) : null}
+                      {jobsState === "ready"
+                        ? filteredJobs.map((job) => (
+                          <button
+                            key={job.id}
+                            type="button"
+                            role="option"
+                            aria-selected={postingId === job.id}
+                            className="block w-full rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent"
+                            onClick={() => {
+                              setPostingId(job.id);
+                              setJobsOpen(false);
+                            }}
+                          >
+                            <span className="block font-medium">{job.title}</span>
+                            <span className="block text-xs text-muted-foreground">{job.company}</span>
+                          </button>
+                        ))
+                        : null}
+                    </div>
+                  ) : null}
+                </div>
+              )}
+              <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={manualEntry}
+                  onChange={(event) => {
+                    setManualEntry(event.target.checked);
+                    if (event.target.checked) {
+                      setJobsOpen(false);
+                    }
+                  }}
+                />
+                Enter a posting ID manually
+              </label>
+              {selectedJob ? (
+                <p className="text-xs text-muted-foreground" data-testid="privacy-feedback-selected">
+                  Selected: {selectedJob.title} — {selectedJob.company} ({selectedJob.id})
+                </p>
+              ) : null}
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="privacy-feedback-verdict">{tc(locale, "privacy.feedbackVerdict")}</Label>
@@ -676,6 +809,7 @@ function timezoneLabel(): string {
 
 export function AccountPage({ locale }: { locale: Locale }) {
   const account = useAccount();
+  const experience = useExperience();
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [reloadToken, setReloadToken] = useState(0);
   const [view, setView] = useState<AccountView | null>(null);
@@ -685,8 +819,6 @@ export function AccountPage({ locale }: { locale: Locale }) {
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
-    setStatus("loading");
-    setProfileMissing(false);
     Promise.all([
       fetchJson("/account", { signal: controller.signal }),
       fetchJson("/settings/profile", { signal: controller.signal }).catch(() => null),
@@ -877,6 +1009,15 @@ export function AccountPage({ locale }: { locale: Locale }) {
                 </p>
               </CardFooter>
             </Card>
+
+            <section data-testid="account-experience" className="grid gap-3">
+              <ExperienceSwitch value={experience.mode} onChange={(mode) => void experience.setExperienceMode(mode)} locale={locale} disabled={experience.status === "loading"} />
+              {experience.isError ? (
+                <p role="alert" className="text-sm text-destructive">
+                  {experienceCopy(locale, "experience.sync.error")}
+                </p>
+              ) : null}
+            </section>
 
             <Card>
               <CardHeader>

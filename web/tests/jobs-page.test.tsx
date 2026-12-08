@@ -22,7 +22,7 @@ vi.mock("next/link", () => ({
   ),
 }));
 
-import JobsPage from "@/components/jobs-page";
+import JobsPage, { JobsWorkbench } from "@/components/jobs-page";
 import {
   JobsRequestError,
   getJobDetail,
@@ -246,6 +246,19 @@ function renderPage() {
   return render(<JobsPage locale="en" />);
 }
 
+async function clickRowApplied(
+  user: ReturnType<typeof userEvent.setup>,
+  row: HTMLElement,
+) {
+  await user.click(within(row).getByRole("button", { name: "Actions" }));
+  const menu = await screen.findByRole("menu");
+  const item = within(menu).getByRole("menuitemcheckbox", {
+    name: "Mark applied",
+  });
+  await user.click(item);
+  await waitFor(() => expect(menu).not.toBeVisible());
+}
+
 describe("jobs page", () => {
   it("renders real list data and keeps the filter in the URL", async () => {
     const calls = installFetch();
@@ -296,7 +309,7 @@ describe("jobs page", () => {
     const row = screen
       .getByTestId("jobs-table")
       .querySelector('[data-job-id="j-1"]') as HTMLElement;
-    await user.click(within(row).getByText("Mark applied"));
+    await clickRowApplied(user, row);
 
     await waitFor(() => expect(calls.actions).toHaveLength(1));
     expect(calls.actions[0]).toEqual({
@@ -319,7 +332,7 @@ describe("jobs page", () => {
     const row = screen
       .getByTestId("jobs-table")
       .querySelector('[data-job-id="j-1"]') as HTMLElement;
-    await user.click(within(row).getByText("Mark applied"));
+    await clickRowApplied(user, row);
     expect(await screen.findByTestId("jobs-action-error")).toBeInTheDocument();
     expect(screen.queryByTestId("jobs-undo")).not.toBeInTheDocument();
     expect(calls.actions).toHaveLength(1);
@@ -332,7 +345,7 @@ describe("jobs page", () => {
     const conflictRow = screen
       .getByTestId("jobs-table")
       .querySelector('[data-job-id="j-1"]') as HTMLElement;
-    await user.click(within(conflictRow).getByText("Mark applied"));
+    await clickRowApplied(user, conflictRow);
     await screen.findByTestId("jobs-undo");
     await user.click(screen.getByTestId("jobs-undo"));
     const conflict = await screen.findByTestId("jobs-action-error");
@@ -452,8 +465,10 @@ describe("jobs page final spec regressions", () => {
   it("shows details-unavailable for a scored job instead of unscored claims", async () => {
     navigation.params = new URLSearchParams("job=j-1");
     installFetch();
+    const user = userEvent.setup();
     renderPage();
     const drawer = await screen.findByRole("dialog");
+    await user.click(within(drawer).getByRole("tab", { name: "Summary" }));
     expect(within(drawer).getByTestId("drawer-evaluation")).toHaveTextContent("87");
     expect(within(drawer).getByTestId("drawer-details-unavailable")).toBeInTheDocument();
     expect(within(drawer).queryByTestId("drawer-unscored")).not.toBeInTheDocument();
@@ -604,13 +619,18 @@ describe("jobs scoring flow", () => {
       detail: { item: first, previous_id: null, next_id: null, evaluation: evaluationBody },
     });
     renderPage();
+    const user = userEvent.setup();
     const drawer = await screen.findByRole("dialog");
     expect(within(drawer).queryByTestId("drawer-details-unavailable")).not.toBeInTheDocument();
+    await user.click(within(drawer).getByRole("tab", { name: "Match" }));
     expect(within(drawer).getByTestId("drawer-criterion")).toHaveTextContent("React depth");
+    await user.click(within(drawer).getByRole("tab", { name: "Evidence" }));
     expect(within(drawer).getByTestId("drawer-evidence")).toHaveTextContent("Build the workspace.");
-    expect(within(drawer).getByText("Kubernetes")).toBeInTheDocument();
+    await user.click(within(drawer).getByRole("tab", { name: "Match" }));
+    expect(within(drawer).getByTestId("drawer-missing")).toHaveTextContent("Kubernetes");
+    await user.click(within(drawer).getByRole("tab", { name: "Summary" }));
     expect(within(drawer).getByText("Lead with the design-system work.")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("drawer-score")).toHaveAccessibleName("Rescore");
+    expect(within(drawer).queryByTestId("drawer-unscored")).not.toBeInTheDocument();
   });
 
   it("scores the current posting through the real endpoint and updates the drawer", async () => {
@@ -619,20 +639,23 @@ describe("jobs scoring flow", () => {
     const user = userEvent.setup();
     renderPage();
     const drawer = await screen.findByRole("dialog");
+    await user.click(within(drawer).getByRole("tab", { name: "Summary" }));
     expect(within(drawer).getByTestId("drawer-evaluation")).toHaveTextContent("87");
 
     await user.click(within(drawer).getByTestId("drawer-score"));
     await waitFor(() => expect(calls.score).toHaveLength(1));
     expect(calls.score[0]).toMatch(/\/jobs\/j-1\/score$/);
 
+    expect(within(drawer).getByTestId("drawer-raw-score")).toHaveTextContent("95");
+    expect(within(drawer).getByTestId("drawer-freshness")).toHaveTextContent("70");
+    expect(await within(drawer).findByTestId("drawer-evaluation")).toHaveTextContent("90");
+    await user.click(within(drawer).getByRole("tab", { name: "Match" }));
     expect(await within(drawer).findByTestId("drawer-criterion")).toHaveTextContent(
       "React depth",
     );
-    expect(within(drawer).getByTestId("drawer-evaluation")).toHaveTextContent("90");
-    expect(within(drawer).getByTestId("drawer-raw-score")).toHaveTextContent("95");
-    expect(within(drawer).getByTestId("drawer-freshness")).toHaveTextContent("70");
-    expect(within(drawer).getByText("Kubernetes")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("drawer-missing")).toHaveTextContent("Kubernetes");
     expect(within(drawer).queryByTestId("drawer-score-error")).not.toBeInTheDocument();
+    await user.click(within(drawer).getByRole("tab", { name: "Summary" }));
     const rescore = within(drawer).getByTestId("drawer-score");
     expect(rescore).toBeEnabled();
     expect(rescore).toHaveAccessibleName("Rescore");
@@ -671,5 +694,33 @@ describe("jobs scoring flow", () => {
     expect(within(drawer).getByTestId("drawer-evaluation")).toHaveTextContent("87");
     expect(within(drawer).getByTestId("drawer-score")).toBeEnabled();
     expect(within(drawer).queryByTestId("drawer-criterion")).not.toBeInTheDocument();
+  });
+});
+
+describe("shared jobs workbench consolidation", () => {
+  it("pins a filter view from the route and switches it inside the same table", async () => {
+    navigation.params = new URLSearchParams();
+    const calls = installFetch();
+    const user = userEvent.setup();
+    render(<JobsWorkbench locale="en" basePath="/triage" initialView="review" rootPath="/jobs" />);
+
+    await screen.findByText("Senior Frontend Engineer");
+    expect(screen.getByTestId("jobs-table")).toBeInTheDocument();
+    expect(calls.list[0]).toContain("archived=false");
+    expect(calls.list[0]).toContain("action=open");
+
+    await user.click(screen.getByRole("tab", { name: "Applied" }));
+    expect(navigation.replace).toHaveBeenCalledWith("/triage?view=applied", { scroll: false });
+  });
+
+  it("keeps the canonical /jobs route on an unfiltered default view", async () => {
+    navigation.params = new URLSearchParams();
+    const calls = installFetch();
+    render(<JobsWorkbench locale="en" basePath="/jobs" initialView="all" rootPath="/jobs" />);
+
+    await screen.findByText("Senior Frontend Engineer");
+    expect(screen.getByTestId("jobs-table")).toBeInTheDocument();
+    expect(calls.list[0]).not.toContain("archived=false");
+    expect(calls.list[0]).not.toContain("action=open");
   });
 });
