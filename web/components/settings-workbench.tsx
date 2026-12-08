@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { CircleAlert, CircleCheck, RefreshCw, Search, X } from "lucide-react";
 
 import laneCopy from "@/messages/lanes/settings.json";
+import onboardingPathCopy from "@/messages/lanes/onboarding-path.json";
 
 import { AppShell } from "@/components/app-shell";
 import { Badge } from "@/components/ui/badge";
@@ -61,6 +62,9 @@ type Reasoning = (typeof REASONING)[number];
 type TabId = (typeof TABS)[number];
 type BoardKey = (typeof BOARD_SOURCES)[number];
 type LaneKey = keyof (typeof laneCopy)["en"];
+type StartCopyKey = keyof (typeof onboardingPathCopy)["en"];
+const OPENROUTER_KEYS_PAGE =
+  "https://openrouter.ai/sign-in?redirect_url=%2Fworkspace-redirect%2Fkeys";
 
 /**
  * New copy ships in a lane catalog until the coordinator merges it into
@@ -69,6 +73,14 @@ type LaneKey = keyof (typeof laneCopy)["en"];
 function tc(locale: Locale, key: LaneKey, values: MessageValues = {}): string {
   const catalog = laneCopy[locale] as Partial<Record<LaneKey, string>>;
   const template = catalog[key] ?? laneCopy.en[key];
+  return template.replace(/\{(\w+)\}/g, (_match, name: string) =>
+    String(values[name] ?? ""),
+  );
+}
+
+function tp(locale: Locale, key: StartCopyKey, values: MessageValues = {}): string {
+  const catalog = onboardingPathCopy[locale] as Partial<Record<StartCopyKey, string>>;
+  const template = catalog[key] ?? onboardingPathCopy.en[key];
   return template.replace(/\{(\w+)\}/g, (_match, name: string) =>
     String(values[name] ?? ""),
   );
@@ -158,6 +170,35 @@ type AiForm = {
   apiKey: string;
 };
 
+type RecommendedModel = {
+  id: string;
+  context_length: number;
+};
+
+type KeyAllowance = {
+  configured: boolean;
+  checked: boolean;
+  status: "ok" | "unauthorized" | "unreachable" | "not_configured";
+  limit_usd: number | null;
+  limit_remaining_usd: number | null;
+  requests_today: number;
+  requests_per_minute: number;
+  is_free_tier: boolean | null;
+};
+
+type Recommendation = {
+  models: RecommendedModel[];
+  recommended_model: string | null;
+  key: KeyAllowance;
+};
+
+type StartStatus =
+  | { kind: "idle" }
+  | { kind: "checking" }
+  | { kind: "invalid" }
+  | { kind: "error"; reason: "save" | "network" }
+  | { kind: "ready"; catalog: boolean };
+
 type PreferencesForm = {
   followedCompanies: string;
   followedKeywords: string;
@@ -237,8 +278,53 @@ function parseSettings(body: unknown): UserSettings | null {
   };
 }
 
-function parseSources(body: unknown): SourceState[] | null {
-  if (!Array.isArray(body)) {
+function finiteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function parseRecommendation(body: unknown): Recommendation | null {
+  if (!isRecord(body) || !Array.isArray(body.models) || !isRecord(body.key)) {
+    return null;
+  }
+  const models: RecommendedModel[] = [];
+  for (const entry of body.models) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.id !== "string" ||
+      typeof entry.context_length !== "number"
+    ) {
+      return null;
+    }
+    models.push({ id: entry.id, context_length: entry.context_length });
+  }
+  const key = body.key;
+  const status = key.status;
+  if (
+    status !== "ok" &&
+    status !== "unauthorized" &&
+    status !== "unreachable" &&
+    status !== "not_configured"
+  ) {
+    return null;
+  }
+  return {
+    models,
+    recommended_model: typeof body.recommended_model === "string" ? body.recommended_model : null,
+    key: {
+      configured: key.configured === true,
+      checked: key.checked === true,
+      status,
+      limit_usd: finiteNumber(key.limit_usd),
+      limit_remaining_usd: finiteNumber(key.limit_remaining_usd),
+      requests_today: typeof key.requests_today === "number" ? key.requests_today : 50,
+      requests_per_minute:
+        typeof key.requests_per_minute === "number" ? key.requests_per_minute : 20,
+      is_free_tier: typeof key.is_free_tier === "boolean" ? key.is_free_tier : null,
+    },
+  };
+}
+
+function parseSources(body: unknown): SourceState[] | null {  if (!Array.isArray(body)) {
     return null;
   }
   const sources: SourceState[] = [];
@@ -358,6 +444,9 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
   const [aiForm, setAiForm] = useState<AiForm | null>(null);
   const [aiStatus, setAiStatus] = useState<SectionStatus>({ kind: "idle" });
   const [testStatus, setTestStatus] = useState<TestStatus>({ kind: "idle" });
+  const [startKey, setStartKey] = useState("");
+  const [startStatus, setStartStatus] = useState<StartStatus>({ kind: "idle" });
+  const [recommendation, setRecommendation] = useState<Recommendation | null>(null);
 
   const [settings, setSettings] = useState<UserSettings | null>(null);
   const [sources, setSources] = useState<SourceState[] | null>(null);
@@ -678,6 +767,59 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
     node?.focus();
     node?.scrollIntoView?.({ block: "center" });
   }, [hit]);
+
+  const checkStartKey = async () => {
+    if (!aiForm) {
+      return;
+    }
+    const key = startKey.trim();
+    if (!key) {
+      setStartStatus({ kind: "invalid" });
+      return;
+    }
+    setStartStatus({ kind: "checking" });
+    try {
+      const saved = await request("/llm/settings", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          provider: "own_key",
+          api_key: key,
+          model: aiForm.model.trim() || DEFAULT_OWN_KEY_MODEL,
+        }),
+      });
+      const view = saved.response.ok ? parseLlm(saved.body) : null;
+      if (!view) {
+        setStartStatus({ kind: "error", reason: "save" });
+        return;
+      }
+      setStartKey("");
+
+      let next = view;
+      let rec: Recommendation | null = null;
+      const answer = await request("/llm/recommend", { method: "GET" });
+      if (answer.response.ok) {
+        rec = parseRecommendation(answer.body);
+      }
+      if (rec?.recommended_model && rec.recommended_model !== view.model) {
+        const applied = await request("/llm/settings", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ model: rec.recommended_model }),
+        });
+        const appliedView = applied.response.ok ? parseLlm(applied.body) : null;
+        if (appliedView) {
+          next = appliedView;
+        }
+      }
+      setLlm(next);
+      setAiForm(toAiForm(next));
+      setRecommendation(rec);
+      setStartStatus({ kind: "ready", catalog: rec !== null });
+    } catch {
+      setStartStatus({ kind: "error", reason: "network" });
+    }
+  };
 
   const saveAi = async () => {
     if (!aiForm) {
@@ -1079,6 +1221,159 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                   <CardDescription>{t(locale, "settings.aiDescription")}</CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-4">
+                  <div className="grid gap-3 rounded-lg border bg-muted/30 p-4" data-testid="openrouter-start">
+                    <div className="grid gap-1">
+                      <h3 className="text-sm font-semibold">
+                        {tp(locale, "onboardingPath.title")}
+                      </h3>
+                      <p className="text-xs text-muted-foreground">
+                        {tp(locale, "onboardingPath.lede")}
+                      </p>
+                    </div>
+                    <div className="grid gap-2">
+                      <Label htmlFor="settings-openrouter-key">
+                        {tp(locale, "onboardingPath.keyLabel")}
+                      </Label>
+                      <div className="flex flex-col gap-2 sm:flex-row">
+                        <Input
+                          id="settings-openrouter-key"
+                          className="h-11 flex-1 sm:h-8"
+                          type="password"
+                          value={startKey}
+                          onChange={(event) => {
+                            setStartKey(event.target.value);
+                            setStartStatus({ kind: "idle" });
+                          }}
+                          placeholder={tp(locale, "onboardingPath.keyPlaceholder")}
+                          autoComplete="new-password"
+                          aria-describedby="settings-openrouter-key-hint"
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          className="min-h-11 shrink-0 sm:min-h-8"
+                          onClick={() => void checkStartKey()}
+                          disabled={startStatus.kind === "checking"}
+                        >
+                          {startStatus.kind === "checking"
+                            ? tp(locale, "onboardingPath.checking")
+                            : tp(locale, "onboardingPath.check")}
+                        </Button>
+                      </div>
+                      <p
+                        id="settings-openrouter-key-hint"
+                        className="text-xs text-muted-foreground"
+                      >
+                        {tp(locale, "onboardingPath.keyHint")}{" "}
+                        <a
+                          className="underline underline-offset-2"
+                          href={OPENROUTER_KEYS_PAGE}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {tp(locale, "onboardingPath.getKey")}
+                        </a>
+                      </p>
+                    </div>
+                    {startStatus.kind === "invalid" ? (
+                      <p className="text-sm text-destructive" role="alert">
+                        {tp(locale, "onboardingPath.invalidKey")}
+                      </p>
+                    ) : null}
+                    {startStatus.kind === "error" ? (
+                      <p className="flex items-center gap-1.5 text-sm text-destructive" role="alert">
+                        <CircleAlert className="size-4" aria-hidden />
+                        {tp(locale, "onboardingPath.saveFailed")}
+                      </p>
+                    ) : null}
+                    {startStatus.kind === "ready" ? (
+                      <div className="grid gap-2 text-sm" role="status">
+                        <p className="flex items-center gap-1.5 font-medium">
+                          <CircleCheck className="size-4" aria-hidden />
+                          {tp(locale, "onboardingPath.checked")}
+                        </p>
+                        {!startStatus.catalog || !recommendation ? (
+                          <p className="text-xs text-muted-foreground">
+                            {tp(locale, "onboardingPath.catalogUnavailable")}
+                          </p>
+                        ) : null}
+                        {recommendation?.key.status === "unauthorized" ? (
+                          <p className="text-sm text-destructive" role="alert">
+                            {tp(locale, "onboardingPath.keyUnauthorized")}
+                          </p>
+                        ) : null}
+                        {recommendation?.key.status === "unreachable" ? (
+                          <p className="text-sm text-muted-foreground">
+                            {tp(locale, "onboardingPath.keyUnreachable")}
+                          </p>
+                        ) : null}
+                        {recommendation?.key.status === "ok" ? (
+                          <>
+                            <p>
+                              {tp(locale, "onboardingPath.budget", {
+                                requests: formatNumber(locale, recommendation.key.requests_today),
+                                rate: formatNumber(locale, recommendation.key.requests_per_minute),
+                              })}
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              {recommendation.key.limit_usd !== null &&
+                              recommendation.key.limit_remaining_usd !== null
+                                ? tp(locale, "onboardingPath.limit", {
+                                    remaining: formatNumber(
+                                      locale,
+                                      recommendation.key.limit_remaining_usd,
+                                      { minimumFractionDigits: 2, maximumFractionDigits: 4 },
+                                    ),
+                                    limit: formatNumber(locale, recommendation.key.limit_usd, {
+                                      minimumFractionDigits: 2,
+                                      maximumFractionDigits: 4,
+                                    }),
+                                  })
+                                : recommendation.key.limit_usd === null &&
+                                    recommendation.key.limit_remaining_usd === null
+                                  ? tp(locale, "onboardingPath.noLimit")
+                                  : tp(locale, "onboardingPath.limitUnknown")}
+                            </p>
+                            {recommendation.key.requests_today <= 50 ? (
+                              <p className="text-xs text-muted-foreground">
+                                {tp(locale, "onboardingPath.budgetPurchaseHint")}
+                              </p>
+                            ) : null}
+                          </>
+                        ) : null}
+                        {recommendation && recommendation.models.length > 0 ? (
+                          <div className="grid gap-1">
+                            <p className="text-xs font-medium">
+                              {tp(locale, "onboardingPath.modelsTitle")}
+                            </p>
+                            <ul className="grid gap-1">
+                              {recommendation.models.map((model) => (
+                                <li
+                                  key={model.id}
+                                  className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs text-muted-foreground"
+                                >
+                                  <span className="font-mono">{model.id}</span>
+                                  <span>
+                                    {tp(locale, "onboardingPath.context", {
+                                      count: formatNumber(locale, model.context_length),
+                                    })}
+                                    {model.id === recommendation.recommended_model ? (
+                                      <span className="ml-2 font-medium text-foreground">
+                                        {tp(locale, "onboardingPath.recommended")}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ) : null}
+                        <p className="text-xs text-muted-foreground">
+                          {tp(locale, "onboardingPath.applied")}
+                        </p>
+                      </div>
+                    ) : null}
+                  </div>
                   <div className="grid gap-2">
                     <Label htmlFor="settings-provider">{t(locale, "settings.provider")}</Label>
                     <Select

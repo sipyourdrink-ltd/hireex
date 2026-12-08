@@ -10,7 +10,11 @@ answers ``422`` and an unreachable provider ``503`` before any call is made.
 
 from __future__ import annotations
 
-from typing import Any
+import asyncio
+import os
+import re
+from pathlib import Path
+from typing import Any, Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -44,6 +48,26 @@ from domain.llm import (
 
 router = APIRouter()
 
+OPENROUTER_KEY_ENDPOINT = "https://openrouter.ai/api/v1/auth/key"
+OPENROUTER_KEYS_PAGE = (
+    "https://openrouter.ai/sign-in?redirect_url=%2Fworkspace-redirect%2Fkeys"
+)
+HARNESS_BIN_ENV = "HIREEX_OPENROUTER_HARNESS"
+HARNESS_DEFAULT_BIN = Path("/Users/sasha/code/tooling/bin/openrouter-harness")
+HARNESS_TIMEOUT_SECONDS = 10.0
+HARNESS_MAX_OUTPUT_BYTES = 64 * 1024
+RECOMMENDED_MODEL_LIMIT = 5
+FREE_REQUESTS_PER_DAY = 50
+FREE_REQUESTS_PER_DAY_PURCHASED = 1000
+FREE_REQUESTS_PER_MINUTE = 20
+
+# ``<model-id>  ctx= 262144  tools=True  free``; only ids the settings store
+# accepts are kept, because the recommendation is written back as the model.
+_HARNESS_LINE = re.compile(
+    r"^(?P<id>[A-Za-z0-9][A-Za-z0-9._:/-]{0,119})\s+ctx=\s*(?P<ctx>\d+)\s+"
+    r"tools=(?P<tools>True|False)\b"
+)
+
 PROVIDER_LABELS: dict[ProviderName, str] = {
     "none": "No model",
     "local": "Local (Ollama)",
@@ -74,6 +98,194 @@ class ModelTestResult(BaseModel):
     model: str
     latency_ms: float
     usage: Usage
+
+
+class RecommendedModel(BaseModel):
+    id: str
+    tools: bool
+    context_length: int
+
+
+KeyStatus = Literal["ok", "unauthorized", "unreachable", "not_configured"]
+
+
+class KeyAllowance(BaseModel):
+    """What the user's OpenRouter key reports, never the key itself."""
+
+    configured: bool
+    checked: bool
+    status: KeyStatus
+    limit_usd: float | None
+    limit_remaining_usd: float | None
+    usage_usd: float | None
+    is_free_tier: bool | None
+    requests_today: int
+    requests_per_minute: int
+    basis: Literal["key", "default"]
+
+
+class ModelRecommendation(BaseModel):
+    models: list[RecommendedModel]
+    recommended_model: str | None
+    key: KeyAllowance
+    keys_url: str
+
+
+def _harness_path() -> Path:
+    return Path(os.environ.get(HARNESS_BIN_ENV) or HARNESS_DEFAULT_BIN)
+
+
+def parse_harness_catalog(output: str, limit: int) -> list[RecommendedModel]:
+    """Parse the harness's ``catalog list`` table; unknown lines are skipped."""
+
+    models: list[RecommendedModel] = []
+    seen: set[str] = set()
+    for line in output.splitlines():
+        match = _HARNESS_LINE.match(line.strip())
+        if match is None or match.group("tools") != "True":
+            continue
+        identifier = match.group("id")
+        if identifier in seen:
+            continue
+        seen.add(identifier)
+        models.append(
+            RecommendedModel(
+                id=identifier,
+                tools=True,
+                context_length=int(match.group("ctx")),
+            )
+        )
+        if len(models) >= limit:
+            break
+    return models
+
+
+async def _run_harness_catalog(limit: int) -> list[RecommendedModel]:
+    """Run the harness with a hard deadline and no inherited secret variables."""
+
+    binary = _harness_path()
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        raise HTTPException(
+            status_code=503,
+            detail="the free-model catalog tool is not installed",
+            headers={"Cache-Control": "no-store"},
+        )
+    environment = {
+        key: value for key, value in os.environ.items() if key != "OPENROUTER_API_KEY"
+    }
+    try:
+        process = await asyncio.create_subprocess_exec(
+            str(binary),
+            "catalog",
+            "list",
+            "--free-only",
+            "--require-tools",
+            "--limit",
+            str(limit),
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+            env=environment,
+        )
+    except OSError:
+        raise HTTPException(
+            status_code=503,
+            detail="the free-model catalog tool could not start",
+            headers={"Cache-Control": "no-store"},
+        ) from None
+    try:
+        stdout, _ = await asyncio.wait_for(
+            process.communicate(), timeout=HARNESS_TIMEOUT_SECONDS
+        )
+    except TimeoutError:
+        process.kill()
+        await process.wait()
+        raise HTTPException(
+            status_code=503,
+            detail="the free-model catalog check timed out",
+            headers={"Cache-Control": "no-store"},
+        ) from None
+    text = (stdout or b"")[:HARNESS_MAX_OUTPUT_BYTES].decode("utf-8", "replace")
+    models = parse_harness_catalog(text, limit)
+    if not models:
+        raise HTTPException(
+            status_code=503,
+            detail="the free-model catalog returned no tool-capable models",
+            headers={"Cache-Control": "no-store"},
+        )
+    return models
+
+
+def _optional_float(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _requests_today(is_free_tier: bool | None) -> int:
+    # OpenRouter reports ``is_free_tier`` as false once credits were purchased,
+    # which is the only signal a non-management key exposes about the lifetime
+    # purchase that raises the free-model daily ceiling.
+    return (
+        FREE_REQUESTS_PER_DAY_PURCHASED
+        if is_free_tier is False
+        else FREE_REQUESTS_PER_DAY
+    )
+
+
+def _unchecked_allowance(status: KeyStatus) -> KeyAllowance:
+    return KeyAllowance(
+        configured=status != "not_configured",
+        checked=False,
+        status=status,
+        limit_usd=None,
+        limit_remaining_usd=None,
+        usage_usd=None,
+        is_free_tier=None,
+        requests_today=FREE_REQUESTS_PER_DAY,
+        requests_per_minute=FREE_REQUESTS_PER_MINUTE,
+        basis="default",
+    )
+
+
+async def _check_openrouter_key(
+    api_key: str, transport: httpx.AsyncBaseTransport | None
+) -> KeyAllowance:
+    """Ask OpenRouter what this key may spend; failures never leak the key."""
+
+    headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
+    try:
+        async with httpx.AsyncClient(
+            transport=transport, timeout=HARNESS_TIMEOUT_SECONDS, follow_redirects=False
+        ) as client:
+            response = await client.get(OPENROUTER_KEY_ENDPOINT, headers=headers)
+    except httpx.HTTPError:
+        return _unchecked_allowance("unreachable")
+    if response.status_code in (401, 403):
+        return _unchecked_allowance("unauthorized")
+    if response.status_code != 200:
+        return _unchecked_allowance("unreachable")
+    try:
+        payload = response.json()
+    except ValueError:
+        return _unchecked_allowance("unreachable")
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, dict):
+        return _unchecked_allowance("unreachable")
+    free_tier = data.get("is_free_tier")
+    is_free_tier = free_tier if isinstance(free_tier, bool) else None
+    return KeyAllowance(
+        configured=True,
+        checked=True,
+        status="ok",
+        limit_usd=_optional_float(data.get("limit")),
+        limit_remaining_usd=_optional_float(data.get("limit_remaining")),
+        usage_usd=_optional_float(data.get("usage")),
+        is_free_tier=is_free_tier,
+        requests_today=_requests_today(is_free_tier),
+        requests_per_minute=FREE_REQUESTS_PER_MINUTE,
+        basis="key",
+    )
 
 
 def _store(request: Request) -> LlmSettingsStore:
@@ -269,6 +481,38 @@ async def test_model(
         model=result.model,
         latency_ms=result.latency_ms,
         usage=result.usage,
+    )
+
+
+@router.get("/api/llm/recommend", response_model=ModelRecommendation)
+async def recommend_models(
+    request: Request,
+    response: Response,
+    user: User = Depends(identity),
+) -> ModelRecommendation:
+    """Suggest tool-capable free models and report this key's free allowance.
+
+    The catalog is keyless; the allowance comes from the saved key through
+    OpenRouter's key endpoint. Neither the key nor any request header carrying
+    it is returned.
+    """
+
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        stored = _store(request).read(user.id)
+    except (ModelError, UnsafeLlmPath):
+        raise HTTPException(status_code=500, detail="model settings are unavailable") from None
+
+    models = await _run_harness_catalog(RECOMMENDED_MODEL_LIMIT)
+    if stored.provider == "own_key" and stored.api_key:
+        allowance = await _check_openrouter_key(stored.api_key, _transport(request))
+    else:
+        allowance = _unchecked_allowance("not_configured")
+    return ModelRecommendation(
+        models=models,
+        recommended_model=models[0].id if models else None,
+        key=allowance,
+        keys_url=OPENROUTER_KEYS_PAGE,
     )
 
 

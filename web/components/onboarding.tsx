@@ -5,7 +5,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { AppShell } from "@/components/app-shell";
-import { t, localePath, type Locale, type MessageKey } from "@/i18n";
+import onboardingPathCopy from "@/messages/lanes/onboarding-path.json";
+import { t, localePath, type Locale, type MessageKey, type MessageValues } from "@/i18n";
+import { API_BASE } from "@/lib/api-base";
 import { useAccount } from "@/lib/account";
 import {
   LLM_PROVIDERS,
@@ -39,6 +41,102 @@ import {
 type Screen = "loading" | "error" | "flow" | "completed";
 type DraftState = "idle" | "saving" | "saved" | "error" | "blocked";
 type Busy = "extract" | "skip" | "skipAll" | "finish" | "reset" | "rebase" | null;
+
+const DEFAULT_OWN_KEY_MODEL = "deepseek/deepseek-v4.1-flash-1017";
+const OPENROUTER_KEYS_PAGE =
+  "https://openrouter.ai/sign-in?redirect_url=%2Fworkspace-redirect%2Fkeys";
+
+type StartCopyKey = keyof (typeof onboardingPathCopy)["en"];
+
+type RecommendedModel = {
+  id: string;
+  context_length: number;
+};
+
+type KeyAllowance = {
+  checked: boolean;
+  status: "ok" | "unauthorized" | "unreachable" | "not_configured";
+  limit_usd: number | null;
+  limit_remaining_usd: number | null;
+  requests_today: number;
+  requests_per_minute: number;
+};
+
+type Recommendation = {
+  models: RecommendedModel[];
+  recommended_model: string | null;
+  key: KeyAllowance;
+};
+
+type StartStatus =
+  | { kind: "idle" }
+  | { kind: "checking" }
+  | { kind: "invalid" }
+  | { kind: "error" }
+  | { kind: "ready"; catalog: boolean };
+
+function tp(locale: Locale, key: StartCopyKey, values: MessageValues = {}): string {
+  const catalog = onboardingPathCopy[locale] as Partial<Record<StartCopyKey, string>>;
+  const template = catalog[key] ?? onboardingPathCopy.en[key];
+  return template.replace(/\{(\w+)\}/g, (_match, name: string) =>
+    String(values[name] ?? ""),
+  );
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function parseRecommendation(body: unknown): Recommendation | null {
+  const root = recordOf(body);
+  const key = recordOf(root?.key);
+  if (!root || !key || !Array.isArray(root.models)) {
+    return null;
+  }
+  const models: RecommendedModel[] = [];
+  for (const entry of root.models) {
+    const model = recordOf(entry);
+    if (!model || typeof model.id !== "string" || typeof model.context_length !== "number") {
+      return null;
+    }
+    models.push({ id: model.id, context_length: model.context_length });
+  }
+  const status = key.status;
+  if (
+    status !== "ok" &&
+    status !== "unauthorized" &&
+    status !== "unreachable" &&
+    status !== "not_configured"
+  ) {
+    return null;
+  }
+  return {
+    models,
+    recommended_model: typeof root.recommended_model === "string" ? root.recommended_model : null,
+    key: {
+      checked: key.checked === true,
+      status,
+      limit_usd: finiteNumber(key.limit_usd),
+      limit_remaining_usd: finiteNumber(key.limit_remaining_usd),
+      requests_today: typeof key.requests_today === "number" ? key.requests_today : 50,
+      requests_per_minute:
+        typeof key.requests_per_minute === "number" ? key.requests_per_minute : 20,
+    },
+  };
+}
+
+function formatMoney(locale: Locale, value: number): string {
+  return new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 4,
+  }).format(value);
+}
 
 type FormProfile = {
   fullName: string;
@@ -537,6 +635,9 @@ export default function Onboarding({ locale }: { locale: Locale }) {
   const [provider, setProvider] = useState<OnboardingProvider>("none");
   const [model, setModel] = useState("");
   const [providerTouched, setProviderTouched] = useState(false);
+  const [startKey, setStartKey] = useState("");
+  const [startStatus, setStartStatus] = useState<StartStatus>({ kind: "idle" });
+  const [recommendation, setRecommendation] = useState<Recommendation | null>(null);
   const [completedSteps, setCompletedSteps] = useState<OnboardingStep[]>([]);
   const [skippedSteps, setSkippedSteps] = useState<OnboardingStep[]>([]);
   const [draftState, setDraftState] = useState<DraftState>("idle");
@@ -936,6 +1037,59 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     setClientIssues(result.issues);
     if (result.issues.length === 0) {
       setFiles(result.accepted);
+    }
+  };
+
+  const checkStartKey = async () => {
+    const key = startKey.trim();
+    if (!key) {
+      setStartStatus({ kind: "invalid" });
+      return;
+    }
+    setStartStatus({ kind: "checking" });
+    try {
+      const saved = await fetch(`${API_BASE}/llm/settings`, {
+        method: "PUT",
+        cache: "no-store",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          provider: "own_key",
+          api_key: key,
+          model: model.trim() || DEFAULT_OWN_KEY_MODEL,
+        }),
+      });
+      if (!saved.ok) {
+        setStartStatus({ kind: "error" });
+        return;
+      }
+      const savedView = (await saved.json().catch(() => null)) as { model?: unknown } | null;
+      const savedModel =
+        savedView && typeof savedView.model === "string" ? savedView.model : DEFAULT_OWN_KEY_MODEL;
+      setStartKey("");
+
+      let selected = savedModel;
+      let rec: Recommendation | null = null;
+      const answer = await fetch(`${API_BASE}/llm/recommend`, { cache: "no-store" });
+      if (answer.ok) {
+        rec = parseRecommendation(await answer.json().catch(() => null));
+      }
+      if (rec?.recommended_model && rec.recommended_model !== savedModel) {
+        const applied = await fetch(`${API_BASE}/llm/settings`, {
+          method: "PUT",
+          cache: "no-store",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ model: rec.recommended_model }),
+        });
+        if (applied.ok) {
+          selected = rec.recommended_model;
+        }
+      }
+      setModel(selected);
+      setProviderTouched(true);
+      setRecommendation(rec);
+      setStartStatus({ kind: "ready", catalog: rec !== null });
+    } catch {
+      setStartStatus({ kind: "error" });
     }
   };
 
@@ -2212,6 +2366,116 @@ export default function Onboarding({ locale }: { locale: Locale }) {
             >
               <h2 id="ai-heading">{t(locale, "onboarding.aiHeading")}</h2>
               <p className="shell-lede">{t(locale, "onboarding.aiLede")}</p>
+              <fieldset className="onboarding-fieldset" data-testid="onboarding-one-tap">
+                <legend>{tp(locale, "onboardingPath.title")}</legend>
+                <p className="onboarding-hint">{tp(locale, "onboardingPath.lede")}</p>
+                <label className="onboarding-field">
+                  <span>{tp(locale, "onboardingPath.keyLabel")}</span>
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      className="control onboarding-input flex-1"
+                      type="password"
+                      value={startKey}
+                      onChange={(event) => {
+                        setStartKey(event.target.value);
+                        setStartStatus({ kind: "idle" });
+                      }}
+                      placeholder={tp(locale, "onboardingPath.keyPlaceholder")}
+                      autoComplete="new-password"
+                      aria-describedby="onboarding-path-key-hint"
+                    />
+                    <button
+                      type="button"
+                      className="control"
+                      onClick={() => void checkStartKey()}
+                      aria-busy={startStatus.kind === "checking" ? "true" : undefined}
+                      disabled={startStatus.kind === "checking"}
+                    >
+                      {startStatus.kind === "checking"
+                        ? tp(locale, "onboardingPath.checking")
+                        : tp(locale, "onboardingPath.check")}
+                    </button>
+                  </div>
+                  <span className="onboarding-hint" id="onboarding-path-key-hint">
+                    {tp(locale, "onboardingPath.keyHint")}{" "}
+                    <a href={OPENROUTER_KEYS_PAGE} target="_blank" rel="noreferrer">
+                      {tp(locale, "onboardingPath.getKey")}
+                    </a>
+                  </span>
+                </label>
+                {startStatus.kind === "invalid" ? (
+                  <p className="onboarding-hint" role="alert">
+                    {tp(locale, "onboardingPath.invalidKey")}
+                  </p>
+                ) : null}
+                {startStatus.kind === "error" ? (
+                  <p className="onboarding-hint" role="alert">
+                    {tp(locale, "onboardingPath.saveFailed")}
+                  </p>
+                ) : null}
+                {startStatus.kind === "ready" ? (
+                  <div className="onboarding-hint" role="status">
+                    <p>{tp(locale, "onboardingPath.checked")}</p>
+                    {!startStatus.catalog || !recommendation ? (
+                      <p>{tp(locale, "onboardingPath.catalogUnavailable")}</p>
+                    ) : null}
+                    {recommendation?.key.status === "unauthorized" ? (
+                      <p role="alert">{tp(locale, "onboardingPath.keyUnauthorized")}</p>
+                    ) : null}
+                    {recommendation?.key.status === "unreachable" ? (
+                      <p>{tp(locale, "onboardingPath.keyUnreachable")}</p>
+                    ) : null}
+                    {recommendation?.key.status === "ok" ? (
+                      <>
+                        <p>
+                          {tp(locale, "onboardingPath.budget", {
+                            requests: recommendation.key.requests_today,
+                            rate: recommendation.key.requests_per_minute,
+                          })}
+                        </p>
+                        <p>
+                          {recommendation.key.limit_usd !== null &&
+                          recommendation.key.limit_remaining_usd !== null
+                            ? tp(locale, "onboardingPath.limit", {
+                                remaining: formatMoney(
+                                  locale,
+                                  recommendation.key.limit_remaining_usd,
+                                ),
+                                limit: formatMoney(locale, recommendation.key.limit_usd),
+                              })
+                            : recommendation.key.limit_usd === null &&
+                                recommendation.key.limit_remaining_usd === null
+                              ? tp(locale, "onboardingPath.noLimit")
+                              : tp(locale, "onboardingPath.limitUnknown")}
+                        </p>
+                        {recommendation.key.requests_today <= 50 ? (
+                          <p>{tp(locale, "onboardingPath.budgetPurchaseHint")}</p>
+                        ) : null}
+                      </>
+                    ) : null}
+                    {recommendation && recommendation.models.length > 0 ? (
+                      <>
+                        <p>{tp(locale, "onboardingPath.modelsTitle")}</p>
+                        <ul>
+                          {recommendation.models.map((option) => (
+                            <li key={option.id}>
+                              <code>{option.id}</code>{" "}
+                              {tp(locale, "onboardingPath.context", {
+                                count: option.context_length,
+                              })}
+                              {option.id === recommendation.recommended_model
+                                ? ` — ${tp(locale, "onboardingPath.recommended")}`
+                                : ""}
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    ) : null}
+                    <p>{tp(locale, "onboardingPath.applied")}</p>
+                    <p>{tp(locale, "onboardingPath.ready")}</p>
+                  </div>
+                ) : null}
+              </fieldset>
               <label className="onboarding-field">
                 <span>{t(locale, "onboarding.providerLabel")}</span>
                 <select

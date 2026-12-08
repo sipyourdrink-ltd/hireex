@@ -420,6 +420,7 @@ async def test_unauthenticated_users_mutations_are_denied(identity_database: str
         ("users_login_lookup", "SELECT"),
         ("users_invitation_insert", "INSERT"),
         ("users_invitation_read", "SELECT"),
+        ("users_billing_worker_read", "SELECT"),
     }
     assert privileges == (False, False)
 
