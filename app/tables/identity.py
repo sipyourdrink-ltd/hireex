@@ -66,7 +66,7 @@ class User(Base):
     is_owner: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
-    email = Column(Text, nullable=True)
+    email: Mapped[str | None] = mapped_column(Text)
     role: Mapped[str] = mapped_column(
         String(16), nullable=False, default="member", server_default=text("'member'")
     )

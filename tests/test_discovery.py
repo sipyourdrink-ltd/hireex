@@ -53,16 +53,17 @@ def _upgrade_to_discovery_revision(url: str) -> None:
     config = Config(str(PROJECT_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(PROJECT_ROOT / "migrations"))
     config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
-    command.upgrade(config, "0009_discovery")
+    # 0013_auth adds the users.email/role/status columns the User ORM declares;
+    # 0009_discovery alone is too old and every session query fails there.
+    command.upgrade(config, "0013_auth")
 
 
 @pytest.fixture
 async def discovery_database(postgres_database: str) -> AsyncIterator[str]:
-    """Fresh schema upgraded through the discovery revision.
+    """Fresh schema upgraded through the auth revision that matches the ORM.
 
-    The repository's migration graph currently carries independent heads added
-    by concurrent lanes; pinning to the discovery-era revision keeps this suite
-    independent of that graph without editing migrations.
+    Pinning to a single revision (rather than ``heads``) keeps this suite
+    independent of concurrent migration lanes without editing migrations.
     """
 
     engine = create_async_engine(postgres_database, poolclass=NullPool)
