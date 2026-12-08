@@ -19,7 +19,7 @@ from uuid import UUID
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -50,13 +50,13 @@ def _alembic_root() -> Path:
 
 
 class _RuntimeRoleSession(AsyncSession):
-    """Session that re-adopts the validated runtime role after every boundary.
+    """Session that lazily re-adopts its runtime context after a transaction.
 
-    ``SET LOCAL ROLE`` belongs to one transaction, so a caller-driven commit or
-    rollback would otherwise return the next statement to the migration-owner
-    connection identity. Re-applying the role immediately after each commit and
-    rollback keeps later work unprivileged without changing the caller's normal
-    commit/rollback semantics.
+    ``SET LOCAL ROLE`` and ``app.current_user_id`` belong to one transaction, so
+    a caller commit or rollback clears them. Commit and rollback therefore only
+    mark the context dirty: normal session semantics (``in_transaction()`` false
+    and ``begin()`` allowed) are preserved. The next session statement or ORM
+    operation re-applies the role first, then the latest user identity.
     """
 
     def __init__(
@@ -69,20 +69,85 @@ class _RuntimeRoleSession(AsyncSession):
         super().__init__(*args, **kwargs)
         self._session_runtime_role = runtime_role
         self._session_runtime_user_id = runtime_user_id
+        self._context_dirty = False
+        self._applying_context = False
+        event.listen(
+            self.sync_session, "after_transaction_end", self._mark_context_dirty
+        )
 
-    async def _apply_runtime_context(self) -> None:
-        if self._session_runtime_role is not None:
-            await self.execute(text(f"SET LOCAL ROLE {self._session_runtime_role}"))
-        if self._session_runtime_user_id is not None:
-            await set_current_user(self, self._session_runtime_user_id)
+    def _mark_context_dirty(self, session: Any, transaction: Any) -> None:
+        self._context_dirty = True
+
+    async def _ensure_runtime_context(self) -> None:
+        if not self._context_dirty or self._applying_context:
+            return
+        self._applying_context = True
+        try:
+            if self._session_runtime_role is not None:
+                await super().execute(
+                    text(f"SET LOCAL ROLE {self._session_runtime_role}")
+                )
+            if self._session_runtime_user_id is not None:
+                await super().execute(
+                    text("SELECT set_config(:setting, :user_id, true)"),
+                    {
+                        "setting": _CURRENT_USER_SETTING,
+                        "user_id": str(self._session_runtime_user_id),
+                    },
+                )
+            self._context_dirty = False
+        finally:
+            self._applying_context = False
+
+    async def start_runtime_context(self) -> None:
+        self._context_dirty = True
+        await self._ensure_runtime_context()
+
+    async def execute(self, *args: Any, **kwargs: Any) -> Any:
+        await self._ensure_runtime_context()
+        return await super().execute(*args, **kwargs)
+
+    async def scalar(self, *args: Any, **kwargs: Any) -> Any:
+        await self._ensure_runtime_context()
+        return await super().scalar(*args, **kwargs)
+
+    async def get(self, *args: Any, **kwargs: Any) -> Any:
+        await self._ensure_runtime_context()
+        return await super().get(*args, **kwargs)
+
+    async def flush(self, objects: Any = None) -> None:
+        await self._ensure_runtime_context()
+        await super().flush(objects)
+    async def stream(self, *args: Any, **kwargs: Any) -> Any:
+        await self._ensure_runtime_context()
+        return await super().stream(*args, **kwargs)
+
+    async def refresh(self, *args: Any, **kwargs: Any) -> None:
+        await self._ensure_runtime_context()
+        await super().refresh(*args, **kwargs)
+
+    async def merge(self, *args: Any, **kwargs: Any) -> Any:
+        await self._ensure_runtime_context()
+        return await super().merge(*args, **kwargs)
+
+    async def delete(self, *args: Any, **kwargs: Any) -> None:
+        await self._ensure_runtime_context()
+        await super().delete(*args, **kwargs)
+
+
+    async def connection(self, *args: Any, **kwargs: Any) -> Any:
+        await self._ensure_runtime_context()
+        return await super().connection(*args, **kwargs)
 
     async def commit(self) -> None:
+        if self._context_dirty:
+            await self._ensure_runtime_context()
         await super().commit()
-        await self._apply_runtime_context()
+        self._context_dirty = True
 
     async def rollback(self) -> None:
         await super().rollback()
-        await self._apply_runtime_context()
+        self._context_dirty = True
 
 
 class Database:
@@ -116,12 +181,9 @@ class Database:
     async def session_scope(self, *, user_id: UUID | None = None) -> AsyncIterator[AsyncSession]:
         async with self._sessionmaker(runtime_user_id=user_id) as session:
             try:
-                if self._runtime_role is not None:
-                    # The role is validated to a lowercase identifier; SET LOCAL
-                    # ROLE has no bind-parameter form and resets on commit/rollback.
-                    await session.execute(text(f"SET LOCAL ROLE {self._runtime_role}"))
-                if user_id is not None:
-                    await set_current_user(session, user_id)
+                if not isinstance(session, _RuntimeRoleSession):
+                    raise RuntimeError("runtime session factory returned an unexpected type")
+                await session.start_runtime_context()
                 yield session
                 await session.commit()
             except BaseException:
@@ -169,8 +231,10 @@ async def close_database() -> None:
 
 
 async def set_current_user(session: AsyncSession, user_id: UUID) -> None:
-    """Stamp the transaction-local identity consumed by RLS policies."""
+    """Stamp and remember the latest transaction-local RLS identity."""
 
+    if isinstance(session, _RuntimeRoleSession):
+        session._session_runtime_user_id = user_id
     await session.execute(
         text("SELECT set_config(:setting, :user_id, true)"),
         {"setting": _CURRENT_USER_SETTING, "user_id": str(user_id)},

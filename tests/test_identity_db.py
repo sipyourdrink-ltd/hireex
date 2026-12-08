@@ -205,36 +205,9 @@ async def _reset_schema(url: str) -> None:
         await engine.dispose()
 
 
-async def _grant_app_role(url: str) -> None:
-    engine = create_async_engine(url, poolclass=NullPool)
-    try:
-        async with engine.begin() as connection:
-            await connection.execute(
-                text(
-                    f"""
-                    DO $$
-                    BEGIN
-                        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{APP_ROLE}') THEN
-                            CREATE ROLE {APP_ROLE} NOLOGIN;
-                        END IF;
-                    END
-                    $$;
-                    """
-                )
-            )
-            await connection.execute(text(f"GRANT USAGE ON SCHEMA public TO {APP_ROLE}"))
-            await connection.execute(text(f"GRANT SELECT, INSERT ON users TO {APP_ROLE}"))
-            await connection.execute(
-                text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON user_sessions TO {APP_ROLE}")
-            )
-    finally:
-        await engine.dispose()
-
-
 async def _prepare_database(url: str) -> None:
     await _reset_schema(url)
     await upgrade_head(url)
-    await _grant_app_role(url)
 
 
 @pytest.fixture

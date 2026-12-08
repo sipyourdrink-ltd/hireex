@@ -18,6 +18,12 @@ NOLOGIN ``hireex_app`` whose membership already includes the migration owner.
 Task 49 owns deployment role provisioning. The application never silently falls
 back to the migration-owner runtime identity when this cannot be provisioned;
 boot readiness stays false.
+
+Downgrade note: the ``hireex_app`` group role, its membership, and grants on the
+pre-existing identity/settings/profile tables intentionally survive a downgrade
+so those accepted application privileges are not revoked merely by rolling back
+jobs. The job tables, the definer function, and their object grants belong to
+this revision and disappear on downgrade; re-upgrade recreates and regrants them.
 """
 
 from __future__ import annotations
@@ -67,7 +73,7 @@ CREATE FUNCTION public.upsert_job_posting(
 ) RETURNS uuid
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, public, pg_temp
 AS $function$
 DECLARE
     v_existing public.job_postings%ROWTYPE;
@@ -193,14 +199,22 @@ def _provision_app_role(connection: sa.Connection) -> str:
             """
         )
     )
-    role_can_login = connection.execute(
-        sa.text("SELECT rolcanlogin FROM pg_roles WHERE rolname = :role"),
+    role_flags = connection.execute(
+        sa.text(
+            "SELECT rolcanlogin, rolsuper, rolbypassrls "
+            "FROM pg_roles WHERE rolname = :role"
+        ),
         {"role": APP_ROLE},
-    ).scalar_one()
-    if role_can_login:
+    ).one()
+    if role_flags[0]:
         raise RuntimeError(
             f"role {APP_ROLE} must be pre-provisioned as NOLOGIN; "
             "a pre-existing LOGIN role is refused"
+        )
+    if role_flags[1] or role_flags[2]:
+        raise RuntimeError(
+            f"role {APP_ROLE} must be pre-provisioned as NOLOGIN without "
+            "SUPERUSER or BYPASSRLS"
         )
     if owner != APP_ROLE:
         already_member = connection.execute(

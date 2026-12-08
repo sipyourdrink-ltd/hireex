@@ -190,7 +190,7 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 
 ### Task 13: Canonical job persistence and synthetic fixtures
 
-**Files:** `app/tables/jobs.py`, `app/db.py`, `app/main.py`, `domain/jobs.py`, `migrations/versions/0005_jobs.py`, `migrations/env.py`, `tests/test_job_persistence.py`, `tests/fixtures/jobs.json`, plus the migration-head assertions in `tests/test_profile.py` and `tests/test_settings.py`. Runtime sessions use the unprivileged application role after owner-run migrations.
+**Files:** `app/tables/jobs.py`, `app/db.py`, `app/main.py`, `domain/jobs.py`, `migrations/versions/0005_jobs.py`, `migrations/env.py`, `tests/test_job_persistence.py`, `tests/fixtures/jobs.json`, `tests/test_identity_db.py`, plus the migration-head assertions in `tests/test_profile.py` and `tests/test_settings.py`. Runtime sessions use the unprivileged application role after owner-run migrations.
 **Interfaces:** `JobPosting`, `UserJobState`; `normalize_posting(input) -> JobPosting`; `dedup_key(posting) -> str`.
 
 - [ ] RED: `test_posting_validation_and_dedup` asserts URL/http, description ≥10 chars, salary min≤max, NFKC/casefold/whitespace identity, first/last-seen and per-user action isolation.

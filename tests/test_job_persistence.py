@@ -28,6 +28,7 @@ from app.db import (
     configure_database,
     configured_database,
     session_scope,
+    set_current_user,
     upgrade_head,
 )
 from app.main import create_app
@@ -263,6 +264,25 @@ def test_salary_must_be_strictly_positive(synthetic_jobs: dict[str, object]) -> 
     rounded_up = _payload(synthetic_jobs, 0)
     rounded_up["salary_min"] = "0.006"
     assert normalize_posting(rounded_up).salary_min == Decimal("0.01")
+
+
+def test_salary_numeric_upper_bound(synthetic_jobs: dict[str, object]) -> None:
+    boundary = _payload(synthetic_jobs, 0)
+    boundary["salary_min"] = "9999999999.99"
+    boundary["salary_max"] = "9999999999.99"
+    parsed = normalize_posting(boundary)
+    assert parsed.salary_min == Decimal("9999999999.99")
+    assert parsed.salary_max == Decimal("9999999999.99")
+
+    overflow = _payload(synthetic_jobs, 0)
+    overflow["salary_max"] = "10000000000.00"
+    with pytest.raises((ValueError, ValidationError)):
+        normalize_posting(overflow)
+
+    rounded_overflow = _payload(synthetic_jobs, 0)
+    rounded_overflow["salary_max"] = "9999999999.995"
+    with pytest.raises((ValueError, ValidationError)):
+        normalize_posting(rounded_overflow)
 
 
 def test_same_source_id_keeps_identity_after_title_and_company_correction(
@@ -978,6 +998,117 @@ async def test_runtime_user_context_reapplied_after_commit_and_rollback(
         await session.commit()
 
 
+async def test_runtime_context_is_lazy_and_begin_after_commit_is_allowed(
+    jobs_database: str,
+) -> None:
+    url = jobs_database
+    user_id = await _create_user()
+    await close_database()
+    configure_database(url, runtime_role=APP_ROLE)
+
+    async with session_scope(user_id=user_id) as session:
+        await session.commit()
+        assert session.in_transaction() is False
+
+        async with session.begin():
+            assert await session.scalar(text("SELECT current_user")) == APP_ROLE
+            assert await session.scalar(
+                text("SELECT current_setting('app.current_user_id', true)")
+            ) == str(user_id)
+        assert session.in_transaction() is False
+
+        assert await session.scalar(text("SELECT current_user")) == APP_ROLE
+        await session.rollback()
+        assert session.in_transaction() is False
+
+
+async def test_late_user_context_reapplied_after_commit_and_rollback(
+    jobs_database: str, synthetic_jobs: dict[str, object]
+) -> None:
+    url = jobs_database
+    user_a = await _create_user()
+    user_b = await _create_user()
+    posting = _posting(synthetic_jobs, 1)
+
+    async with session_scope() as session:
+        row = await upsert_posting(session, posting)
+        posting_id = row.id
+        session.add_all(
+            [
+                UserJobStateRow(
+                    user_id=user_a,
+                    posting_id=posting_id,
+                    action="saved",
+                    archived=False,
+                ),
+                UserJobStateRow(
+                    user_id=user_b,
+                    posting_id=posting_id,
+                    action="applied",
+                    archived=False,
+                ),
+            ]
+        )
+
+    await close_database()
+    configure_database(url, runtime_role=APP_ROLE)
+
+    async with session_scope() as session:
+        await set_current_user(session, user_a)
+        await session.commit()
+        assert await session.scalar(
+            text("SELECT current_setting('app.current_user_id', true)")
+        ) == str(user_a)
+        visible_a = (await session.scalars(select(UserJobStateRow))).all()
+        assert [state.user_id for state in visible_a] == [user_a]
+
+        await session.rollback()
+        assert await session.scalar(
+            text("SELECT current_setting('app.current_user_id', true)")
+        ) == str(user_a)
+
+        await set_current_user(session, user_b)
+        await session.commit()
+        assert await session.scalar(
+            text("SELECT current_setting('app.current_user_id', true)")
+        ) == str(user_b)
+        visible_b = (await session.scalars(select(UserJobStateRow))).all()
+        assert [state.user_id for state in visible_b] == [user_b]
+
+        await session.rollback()
+        assert await session.scalar(
+            text("SELECT current_setting('app.current_user_id', true)")
+        ) == str(user_b)
+        cross_update = await session.execute(
+            update(UserJobStateRow)
+            .where(UserJobStateRow.user_id == user_a)
+            .values(action="rejected")
+        )
+        assert cross_update.rowcount == 0
+
+
+async def test_concurrent_same_dedup_key_upsert_yields_one_row(
+    jobs_database: str, synthetic_jobs: dict[str, object]
+) -> None:
+    url = jobs_database
+    posting = _posting(synthetic_jobs, 0)
+    await close_database()
+    configure_database(url, runtime_role=APP_ROLE)
+
+    async def upsert_once() -> object:
+        async with session_scope() as session:
+            row = await upsert_posting(session, posting)
+            return row.id
+
+    first_id, second_id = await asyncio.gather(upsert_once(), upsert_once())
+    assert first_id == second_id
+
+    async with session_scope() as session:
+        rows = (await session.scalars(select(JobPostingRow))).all()
+        assert len(rows) == 1
+        assert rows[0].id == first_id
+
+
 def _migration_module() -> Any:
     spec = importlib.util.spec_from_file_location(
         "task13_migration_0005",
@@ -1072,6 +1203,33 @@ async def test_missing_role_membership_fails_honestly_without_admin(
                 )
                 is False
             )
+    finally:
+        await engine.dispose()
+
+
+async def test_pre_existing_superuser_or_bypassrls_app_role_is_rejected(
+    jobs_database: str,
+) -> None:
+    module = _migration_module()
+    engine = create_async_engine(jobs_database, poolclass=NullPool)
+    try:
+        for enable, disable in (
+            (f"ALTER ROLE {APP_ROLE} SUPERUSER", f"ALTER ROLE {APP_ROLE} NOSUPERUSER"),
+            (f"ALTER ROLE {APP_ROLE} BYPASSRLS", f"ALTER ROLE {APP_ROLE} NOBYPASSRLS"),
+        ):
+            async with engine.begin() as connection:
+                await connection.execute(text(enable))
+            try:
+                async with engine.connect() as connection:
+                    with pytest.raises(RuntimeError, match="SUPERUSER or BYPASSRLS"):
+                        await connection.run_sync(
+                            lambda sync_connection: module._provision_app_role(
+                                sync_connection
+                            )
+                        )
+            finally:
+                async with engine.begin() as connection:
+                    await connection.execute(text(disable))
     finally:
         await engine.dispose()
 
@@ -1318,10 +1476,14 @@ async def test_jobs_migration_is_reversible_and_isolated(
     assert function["security_definer"] is True
     assert function["owner"] == function["migration_owner"]
     assert function["public_execute"] == 0
-    assert any(
-        "search_path=pg_catalog" in config and "public" in config
-        for config in function["config"]
+    search_path = next(
+        config for config in function["config"] if config.startswith("search_path=")
     )
+    assert [part.strip() for part in search_path.split("=", 1)[1].split(",")] == [
+        "pg_catalog",
+        "public",
+        "pg_temp",
+    ]
     assert await _role_exists(url) == (True, True)
     assert await _role_grants(url) == EXPECTED_ROLE_GRANTS
 

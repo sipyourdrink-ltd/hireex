@@ -43,6 +43,7 @@ JOB_ACTIONS: tuple[JobAction, ...] = (
 WORK_TYPES: tuple[WorkType, ...] = ("onsite", "hybrid", "remote")
 MIN_DESCRIPTION_CHARS = 10
 MAX_SOURCE_JOB_ID_LENGTH = 255
+MAX_SALARY = Decimal("9999999999.99")
 
 _WHITESPACE = re.compile(r"\s+")
 _SOURCE_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
@@ -140,6 +141,8 @@ def _canonical_money(value: object, name: str) -> Decimal | None:
         raise ValueError(f"{name} must be a number") from error
     if not amount.is_finite() or amount <= 0:
         raise ValueError(f"{name} must be a finite positive number")
+    if amount > MAX_SALARY:
+        raise ValueError(f"{name} exceeds the numeric(12,2) range")
     return amount
 
 
@@ -329,12 +332,13 @@ def normalize_posting(input: Mapping[str, object]) -> JobPosting:
 def dedup_key(posting: JobPosting) -> str:
     """A stable identity for a posting across duplicate ingestion.
 
-    A stable source job id is the primary discriminator: when it is present,
-    only source and that id participate, so sparse observations and title/company
-    corrections remain the same canonical posting. Without a source job id,
-    source, company, title, location and work mode participate so distinct no-id
-    postings do not collapse together. Presentation-only differences are removed
-    with NFKC, casefolding and whitespace collapsing.
+    Stable-id branch: when a source job id is present it is the primary
+    discriminator, so only source and that id participate. Sparse observations
+    and title/company corrections therefore remain the same canonical posting.
+    No-id branch: without a source job id, source, company, title, location and
+    work mode all participate so distinct no-id postings do not collapse
+    together. Presentation-only differences are removed with NFKC, casefolding
+    and whitespace collapsing.
     """
 
     parts: tuple[str, ...]
