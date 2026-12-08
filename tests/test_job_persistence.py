@@ -948,6 +948,7 @@ async def test_caller_commit_and_rollback_are_rejected_before_sql(
         assert [(state.user_id, state.action) for state in visible] == [
             (user_a, "applied")
         ]
+        assert await session.get(UserJobStateRow, (user_b, posting_id)) is None
 
     engine = create_async_engine(url, poolclass=NullPool)
     try:
@@ -1005,6 +1006,8 @@ async def test_nested_begin_fails_without_flushing_pending_owner_write(
     with pytest.raises(DBAPIError) as denied:
         async with session_scope(user_id=user_a) as session:
             session.add(pending)
+            with pytest.raises(RuntimeError, match="new session_scope"):
+                session.begin_nested()
             with pytest.raises(RuntimeError, match="new session_scope"):
                 async with session.begin():
                     pass
@@ -1088,6 +1091,65 @@ async def test_late_user_context_without_caller_boundaries(
             .values(action="rejected")
         )
         assert cross_update.rowcount == 0
+
+
+async def test_forced_private_scope_boundary_closes_session_safely(
+    jobs_database: str, synthetic_jobs: dict[str, object]
+) -> None:
+    url = jobs_database
+    user_a = await _create_user()
+    user_b = await _create_user()
+    posting = _posting(synthetic_jobs, 1)
+
+    async with session_scope() as session:
+        row = await upsert_posting(session, posting)
+        posting_id = row.id
+
+    await close_database()
+    configure_database(url, runtime_role=APP_ROLE)
+
+    async with session_scope(user_id=user_a) as session:
+        await session._commit_scope()
+        pending = UserJobStateRow(
+            user_id=user_b,
+            posting_id=posting_id,
+            action="saved",
+            archived=False,
+        )
+        session.add(pending)
+
+        with pytest.raises(RuntimeError, match="scope is closed"):
+            await session.execute(text("SELECT 1"))
+        with pytest.raises(RuntimeError, match="scope is closed"):
+            await session.get(JobPostingRow, posting_id)
+        with pytest.raises(RuntimeError, match="scope is closed"):
+            await session.flush()
+        with pytest.raises(RuntimeError, match="scope is closed"):
+            await session.commit()
+        with pytest.raises(RuntimeError, match="scope is closed"):
+            await session.rollback()
+        with pytest.raises(RuntimeError, match="scope is closed"):
+            session.begin()
+        with pytest.raises(RuntimeError, match="scope is closed"):
+            session.begin_nested()
+        with pytest.raises(RuntimeError, match="scope is closed"):
+            await session.connection()
+
+        assert pending in session.new
+
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            remaining = await connection.scalar(
+                text(
+                    "SELECT count(*) FROM user_job_states "
+                    "WHERE user_id = :user_id AND posting_id = :posting_id"
+                ),
+                {"user_id": user_b, "posting_id": posting_id},
+            )
+    finally:
+        await engine.dispose()
+    assert remaining == 0
 
 
 async def test_concurrent_same_dedup_key_upsert_yields_one_row(

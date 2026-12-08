@@ -70,9 +70,11 @@ class _RuntimeRoleSession(AsyncSession):
         self._session_runtime_role = runtime_role
         self._session_runtime_user_id = runtime_user_id
         self._scope_active = False
+        self._scope_closed = False
 
     def enter_scope(self) -> None:
         self._scope_active = True
+        self._scope_closed = False
 
     def exit_scope(self) -> None:
         self._scope_active = False
@@ -85,11 +87,21 @@ class _RuntimeRoleSession(AsyncSession):
         if self._session_runtime_user_id is not None:
             await set_current_user(self, self._session_runtime_user_id)
 
-    async def commit_scope(self) -> None:
-        await super().commit()
+    async def _commit_scope(self) -> None:
+        if self._scope_closed:
+            return
+        try:
+            await super().commit()
+        finally:
+            self._scope_closed = True
 
-    async def rollback_scope(self) -> None:
-        await super().rollback()
+    async def _rollback_scope(self) -> None:
+        if self._scope_closed:
+            return
+        try:
+            await super().rollback()
+        finally:
+            self._scope_closed = True
 
     def _reject_caller_boundary(self) -> None:
         raise RuntimeError(
@@ -97,22 +109,66 @@ class _RuntimeRoleSession(AsyncSession):
             "for a new transaction"
         )
 
+    def _reject_closed_scope(self) -> None:
+        if self._scope_closed:
+            raise RuntimeError("scope is closed; open a new session_scope")
+
+    async def execute(self, *args: Any, **kwargs: Any) -> Any:
+        self._reject_closed_scope()
+        return await super().execute(*args, **kwargs)
+
+    async def scalar(self, *args: Any, **kwargs: Any) -> Any:
+        self._reject_closed_scope()
+        return await super().scalar(*args, **kwargs)
+
+    async def get(self, *args: Any, **kwargs: Any) -> Any:
+        self._reject_closed_scope()
+        return await super().get(*args, **kwargs)
+
+    async def flush(self, objects: Any = None) -> None:
+        self._reject_closed_scope()
+        await super().flush(objects)
+
+    async def connection(self, *args: Any, **kwargs: Any) -> Any:
+        self._reject_closed_scope()
+        return await super().connection(*args, **kwargs)
+
+    async def stream(self, *args: Any, **kwargs: Any) -> Any:
+        self._reject_closed_scope()
+        return await super().stream(*args, **kwargs)
+
+    async def refresh(self, *args: Any, **kwargs: Any) -> None:
+        self._reject_closed_scope()
+        await super().refresh(*args, **kwargs)
+
+    async def merge(self, *args: Any, **kwargs: Any) -> Any:
+        self._reject_closed_scope()
+        return await super().merge(*args, **kwargs)
+
+    async def delete(self, *args: Any, **kwargs: Any) -> None:
+        self._reject_closed_scope()
+        await super().delete(*args, **kwargs)
+
     def begin(self) -> Any:
+        self._reject_closed_scope()
         if self._scope_active:
             self._reject_caller_boundary()
         return super().begin()
 
     def begin_nested(self) -> Any:
+        self._reject_closed_scope()
         if self._scope_active:
             self._reject_caller_boundary()
         return super().begin_nested()
 
     async def commit(self) -> None:
+        self._reject_closed_scope()
         if self._scope_active:
             self._reject_caller_boundary()
         await super().commit()
 
     async def rollback(self) -> None:
+        self._reject_closed_scope()
         if self._scope_active:
             self._reject_caller_boundary()
         await super().rollback()
@@ -156,10 +212,10 @@ class Database:
                 await session.start_runtime_context()
                 yield session
             except BaseException:
-                await session.rollback_scope()
+                await session._rollback_scope()
                 raise
             else:
-                await session.commit_scope()
+                await session._commit_scope()
             finally:
                 session.exit_scope()
 
@@ -204,7 +260,11 @@ async def close_database() -> None:
 
 
 async def set_current_user(session: AsyncSession, user_id: UUID) -> None:
-    """Stamp the transaction-local RLS identity and remember the latest value."""
+    """Stamp the transaction-local RLS identity and remember the latest value.
+
+    Callers must stamp the identity before any user-scoped read or write; the
+    scope only pre-stamps it when ``session_scope(user_id=...)`` is used.
+    """
 
     if isinstance(session, _RuntimeRoleSession):
         session._session_runtime_user_id = user_id
