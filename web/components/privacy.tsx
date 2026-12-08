@@ -15,6 +15,7 @@ import {
 
 import laneCopy from "@/messages/lanes/account.json";
 
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { AppShell } from "@/components/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -737,7 +738,22 @@ export function AccountPage({ locale }: { locale: Locale }) {
     >
       <div className="mx-auto grid w-full max-w-4xl gap-6" data-testid="account-page">
         <header className="grid gap-2">
-          <h1 className="text-2xl font-semibold tracking-tight">{tc(locale, "accountPage.title")}</h1>
+          <div className="flex items-center gap-4">
+            <Avatar className="size-16" aria-hidden="true">
+              <AvatarFallback className="bg-primary/10 text-xl font-semibold">
+                {(profile?.full_name ?? "?").trim().charAt(0).toUpperCase()}
+              </AvatarFallback>
+            </Avatar>
+            <div className="grid gap-1">
+              <Badge variant="secondary" className="w-fit">
+                {tc(locale, "accountPage.summary")}
+              </Badge>
+              <h1 className="text-2xl font-semibold tracking-tight">{profile?.full_name?.trim() || tc(locale, "accountPage.title")}</h1>
+              {profile?.headline ? (
+                <p className="text-sm text-muted-foreground">{profile.headline}</p>
+              ) : null}
+            </div>
+          </div>
           <p className="max-w-prose text-sm text-muted-foreground">{tc(locale, "accountPage.lede")}</p>
         </header>
 

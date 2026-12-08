@@ -362,9 +362,8 @@ describe("account page", () => {
     render(createElement(AccountPage, { locale: "ru" }));
 
     expect(
-      screen.getByRole("heading", { level: 1, name: "Аккаунт" }),
+      await screen.findByRole("heading", { level: 1, name: "Ada Lovelace" }),
     ).toBeInTheDocument();
-    expect(await screen.findByText("Ada Lovelace")).toBeInTheDocument();
     expect(screen.getByText("Самостоятельная установка")).toBeInTheDocument();
   });
 });
