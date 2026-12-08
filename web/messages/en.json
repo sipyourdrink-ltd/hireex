@@ -539,5 +539,8 @@
   "nav.notifications": "Notifications",
   "nav.data": "Data & privacy",
   "nav.account": "Account",
-  "nav.operator": "Operator"
+  "nav.operator": "Operator",
+  "onboarding.eyebrow": "Setup · 3 steps",
+  "onboarding.dropLabel": "Drop your CV here",
+  "onboarding.dropHint": "PDF or DOCX · or click to choose · or paste text below"
 }

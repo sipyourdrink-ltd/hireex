@@ -1067,7 +1067,75 @@ div[data-slot="dialog-overlay"].drawer-overlay {
  */
 @layer components {
   .onboarding-page {
-    max-inline-size: 900px;
+    max-inline-size: 1100px;
+  }
+
+  .onboarding-head {
+    display: grid;
+    gap: var(--space-1);
+    padding-inline-start: var(--space-3);
+    border-inline-start: 3px solid var(--primary);
+  }
+
+  .onboarding-head .shell-lede {
+    max-inline-size: 46rem;
+  }
+
+  .onboarding-eyebrow {
+    margin: 0;
+    color: var(--primary);
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .onboarding-workshop {
+    align-items: start;
+  }
+
+  @media (min-width: 960px) {
+    .onboarding-workshop.onboarding-step {
+      grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+      gap: var(--space-4);
+    }
+
+    .onboarding-workshop .onboarding-drop {
+      position: sticky;
+      top: var(--space-4);
+    }
+  }
+
+  .onboarding-drop .onboarding-file-picker {
+    min-block-size: 120px;
+    border-style: dashed;
+    border-width: 2px;
+    border-color: var(--primary);
+    background: var(--accent);
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+  }
+
+  .onboarding-drop .onboarding-file-picker:hover {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    border-color: var(--primary);
+  }
+
+  .onboarding-drop .onboarding-file-picker:hover .onboarding-file-picker-sub {
+    color: inherit;
+  }
+
+  .onboarding-file-picker-sub {
+    display: block;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+    font-weight: 400;
+  }
+
+  .onboarding-review .onboarding-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
   }
 
   .onboarding-progress {

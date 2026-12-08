@@ -545,5 +545,8 @@
   "nav.notifications": "התראות",
   "nav.data": "נתונים ופרטיות",
   "nav.account": "חשבון",
-  "nav.operator": "מפעיל"
+  "nav.operator": "מפעיל",
+  "onboarding.eyebrow": "הגדרה · 3 שלבים",
+  "onboarding.dropLabel": "גררו את קורות החיים לכאן",
+  "onboarding.dropHint": "PDF או DOCX · או לחצו לבחירה · או להדביק טקסט למטה"
 }

@@ -1463,10 +1463,11 @@ export default function Onboarding({ locale }: { locale: Locale }) {
 
       {screen === "flow" ? (
         <section className="shell-page onboarding-page" aria-labelledby="onboarding-heading">
-          <div>
+          <header className="onboarding-head">
+            <p className="onboarding-eyebrow">{t(locale, "onboarding.eyebrow")}</p>
             <h1 id="onboarding-heading">{t(locale, "onboarding.title")}</h1>
             <p className="shell-lede">{t(locale, "onboarding.lede")}</p>
-          </div>
+          </header>
 
           <nav aria-label={t(locale, "onboarding.progressLabel")}>
             <ol className="onboarding-progress" data-testid="onboarding-progress">
@@ -1623,12 +1624,12 @@ export default function Onboarding({ locale }: { locale: Locale }) {
 
           {activeStep === "profile" ? (
             <div
-              className="onboarding-step"
+              className="onboarding-step onboarding-workshop"
               data-testid="onboarding-step-profile"
               id="onboarding-step-profile"
               tabIndex={-1}
             >
-              <section className="shell-panel onboarding-panel" aria-labelledby="cv-heading">
+              <section className="shell-panel onboarding-panel onboarding-drop" aria-labelledby="cv-heading">
                 <h2 id="cv-heading">{t(locale, "onboarding.cvHeading")}</h2>
                 <p className="shell-lede">{t(locale, "onboarding.cvLede")}</p>
                 <label className="onboarding-field">
@@ -1643,7 +1644,10 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                       aria-describedby="cv-files-hint"
                     />
                     <span className="onboarding-file-picker-face" aria-hidden="true">
-                      {t(locale, "onboarding.filesLabel")}
+                      {t(locale, "onboarding.dropLabel")}
+                      <span className="onboarding-file-picker-sub">
+                        {t(locale, "onboarding.dropHint")}
+                      </span>
                     </span>
                   </span>
                 </label>
@@ -1784,7 +1788,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                 ) : null}
               </section>
 
-              <section className="shell-panel onboarding-panel" aria-labelledby="review-heading">
+              <section className="shell-panel onboarding-panel onboarding-review" aria-labelledby="review-heading">
                 <h2 id="review-heading">{t(locale, "onboarding.reviewHeading")}</h2>
                 <p className="shell-lede">{t(locale, "onboarding.reviewLede")}</p>
 

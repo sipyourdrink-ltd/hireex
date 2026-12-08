@@ -551,5 +551,8 @@
   "nav.notifications": "Уведомления",
   "nav.data": "Данные и приватность",
   "nav.account": "Аккаунт",
-  "nav.operator": "Оператор"
+  "nav.operator": "Оператор",
+  "onboarding.eyebrow": "Настройка · 3 шага",
+  "onboarding.dropLabel": "Перетащите CV сюда",
+  "onboarding.dropHint": "PDF или DOCX · или нажмите для выбора · или вставьте текст ниже"
 }
