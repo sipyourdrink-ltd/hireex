@@ -20,7 +20,6 @@ from uuid import UUID
 from sqlalchemy import (
     BigInteger,
     Boolean,
-    Column,
     DateTime,
     ForeignKey,
     Index,

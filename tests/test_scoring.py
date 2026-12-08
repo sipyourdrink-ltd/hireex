@@ -331,17 +331,22 @@ def _parse(content: str) -> Any:
     )
 
 
-def test_parse_rejects_fenced_trailing_and_malformed_json() -> None:
-    with pytest.raises(MalformedScoreOutput):
-        _parse(f"```json\n{_valid_content()}\n```")
-    with pytest.raises(MalformedScoreOutput):
-        _parse(f"{_valid_content()} trailing")
+def test_parse_rejects_malformed_json_but_unwraps_one_wrapper() -> None:
     with pytest.raises(MalformedScoreOutput):
         _parse("{not json")
     with pytest.raises(MalformedScoreOutput):
         _parse("")
     with pytest.raises(MalformedScoreOutput):
         _parse(json.dumps({"dimensions": {"skills": 5}}))
+    with pytest.raises(MalformedScoreOutput):
+        _parse(f"{_valid_content()} {_valid_content()}")
+
+    for wrapped in (
+        f"```json\n{_valid_content()}\n```",
+        f"Here is the score:\n{_valid_content()}\nHope this helps.",
+    ):
+        parsed = _parse(wrapped)
+        assert parsed.dimensions["skills"] == pytest.approx(9.0)
 
 
 def test_parse_rejects_ungrounded_evidence_and_accepts_exact_quote() -> None:

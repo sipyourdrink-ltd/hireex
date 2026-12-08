@@ -3,11 +3,14 @@
 A signal is an observation that may indicate hiring, not a posting. Adapters
 here only ever contact the canonical Hacker News search host or a funding RSS
 feed the caller named explicitly; constructing a registry performs no request.
-Mentions are extracted verbatim from the fetched text against the caller's own
-watched companies, and resolution is deterministic first: zero matches are
-unresolved, two or more distinct watched companies are ambiguous, and exactly
-one is resolved. A model classification is optional and can never promote an
-ambiguous or errored observation.
+The Hacker News adapter reads the public HN Algolia search index
+(``hn.algolia.com``, no API key) for stories matching the caller's query,
+plus the monthly ``Ask HN: Who is hiring?`` thread and the HN ``job`` items
+the index tags as job posts. It never contacts another host, never follows
+redirects, and honors robots.txt through the shared policy. Mentions are
+extracted verbatim from the fetched text against the caller's own watched
+companies; a company is only ever resolved to a persisted watched company,
+never guessed from a board URL or title text.
 """
 
 from __future__ import annotations
@@ -40,6 +43,12 @@ from domain.sources.base import (
 SIGNAL_CHANNELS: tuple[str, ...] = ("hn", "funding_rss")
 HN_ENDPOINT = "https://hn.algolia.com/api/v1/search_by_date"
 HN_ITEM = "https://news.ycombinator.com/item?id="
+# Bounded extra coverage for the HN channel only: the monthly
+# "Ask HN: Who is hiring?" thread and the index's own _tags=job items.
+HN_THREAD_AUTHOR = "whoishiring"
+HN_THREAD_QUERY = "Who is hiring"
+HN_JOB_TAG = "job"
+HN_SOURCE = "hn"
 MAX_QUERY_LENGTH = 200
 MAX_TEXT_LENGTH = 4000
 MAX_MENTIONS = 20
@@ -301,22 +310,38 @@ class HackerNewsSignalAdapter:
         if request.feed is not None:
             raise ValueError("hn does not accept a feed")
         query = request.query if request.query is not None else "hiring"
-        url = f"{HN_ENDPOINT}?" + urlencode(
-            {"query": query, "tags": "story", "hitsPerPage": self.runtime.page_size}
+        page_size = self.runtime.page_size
+        queries: tuple[tuple[str, str], ...] = (
+            (query, "story"),
+            (HN_THREAD_QUERY, f"story,author_{HN_THREAD_AUTHOR}"),
+            (query, HN_JOB_TAG),
         )
-        if not await self.runtime.robots.allows(url, self.channel):
-            raise SourceFailure(self.channel, "robots.txt disallows the requested path")
-        response = await self.runtime.fetcher.get(url, self.channel)
-        self._require_ok(response)
-        try:
-            payload = json.loads(response.body)
-        except (ValueError, UnicodeDecodeError):
-            raise SourceFailure(self.channel, "returned malformed JSON") from None
-        if not isinstance(payload, Mapping) or not isinstance(payload.get("hits"), list):
-            raise SourceFailure(self.channel, "returned an unexpected payload")
-        for hit in payload["hits"][: self.runtime.page_size]:
-            signal = self._signal(hit)
-            if signal is not None:
+        seen: set[str] = set()
+        for text, tags in queries:
+            if len(seen) >= page_size:
+                break
+            url = f"{HN_ENDPOINT}?" + urlencode(
+                {"query": text, "tags": tags, "hitsPerPage": page_size}
+            )
+            if not await self.runtime.robots.allows(url, self.channel):
+                raise SourceFailure(self.channel, "robots.txt disallows the requested path")
+            response = await self.runtime.fetcher.get(url, self.channel)
+            self._require_ok(response)
+            try:
+                payload = json.loads(response.body)
+            except (ValueError, UnicodeDecodeError):
+                raise SourceFailure(self.channel, "returned malformed JSON") from None
+            if not isinstance(payload, Mapping) or not isinstance(payload.get("hits"), list):
+                raise SourceFailure(self.channel, "returned an unexpected payload")
+            for hit in payload["hits"][:page_size]:
+                signal = self._signal(hit)
+                if signal is None:
+                    continue
+                object_id = signal.metadata.get("object_id")
+                if isinstance(object_id, str):
+                    if object_id in seen:
+                        continue
+                    seen.add(object_id)
                 yield signal
 
     def _require_ok(self, response: Any) -> None:
@@ -332,11 +357,17 @@ class HackerNewsSignalAdapter:
         title = text_field(hit.get("title"))
         if not isinstance(object_id, str) or title is None:
             return None
-        story_url = web_url(hit.get("url")) or f"{HN_ITEM}{object_id}"
+        raw_url = web_url(hit.get("url"))
+        story_url = raw_url or f"{HN_ITEM}{object_id}"
         extra = plain_text(text_field(hit.get("story_text")) or "")
         text_value = f"{title} {extra}".strip()[:MAX_TEXT_LENGTH]
         observed_at = parse_source_datetime(hit.get("created_at")) or self.runtime.clock()
         strength = DEFAULT_STRENGTH
+        raw_tags = hit.get("_tags")
+        tags = tuple(
+            tag for tag in raw_tags if isinstance(tag, str)
+        ) if isinstance(raw_tags, list) else ()
+        raw_text = text_field(hit.get("story_text"))
         return RawSignal(
             channel=self.channel,
             source_url=story_url,
@@ -344,7 +375,17 @@ class HackerNewsSignalAdapter:
             mentions=find_mentions(text_value, self.watched),
             strength=strength,
             observed_at=observed_at,
-            metadata={"object_id": object_id, "points": hit.get("points")},
+            metadata={
+                "object_id": object_id,
+                "points": hit.get("points"),
+                "title": title,
+                "author": text_field(hit.get("author")),
+                "url": raw_url,
+                "created_at": text_field(hit.get("created_at")),
+                "num_comments": hit.get("num_comments"),
+                "story_text": raw_text,
+                "tags": tags,
+            },
         )
 
 
@@ -528,6 +569,10 @@ def build_signal_registry(
 __all__ = [
     "DEFAULT_STRENGTH",
     "HN_ENDPOINT",
+    "HN_JOB_TAG",
+    "HN_SOURCE",
+    "HN_THREAD_AUTHOR",
+    "HN_THREAD_QUERY",
     "MAX_SIGNALS_PER_PAGE",
     "SIGNAL_CHANNELS",
     "ClassificationOutcome",

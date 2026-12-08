@@ -42,6 +42,10 @@ from app.tables.identity import User
 from app.tables.jobs import upsert_posting
 from domain.jobs import normalize_posting
 from domain.sources.signals import (
+    HN_ENDPOINT,
+    HN_ITEM,
+    HN_JOB_TAG,
+    HN_THREAD_AUTHOR,
     HackerNewsSignalAdapter,
     RawSignal,
     SignalFetchRequest,
@@ -492,6 +496,41 @@ async def test_signal_adapters_are_opt_in_and_make_no_construction_request() -> 
         if request.url.path.endswith("/robots.txt"):
             return httpx.Response(200, content=b"User-agent: *\nAllow: /\n")
         if request.url.host == "hn.algolia.com":
+            tags = request.url.params.get("tags", "")
+            if "author_" in tags:
+                return httpx.Response(
+                    200,
+                    json={
+                        "hits": [
+                            {
+                                "objectID": "10",
+                                "title": "Ask HN: Who is hiring? (December 2026)",
+                                "url": None,
+                                "author": HN_THREAD_AUTHOR,
+                                "created_at": "2026-12-01T16:01:40Z",
+                                "points": 240,
+                                "num_comments": 307,
+                                "_tags": ["story", f"author_{HN_THREAD_AUTHOR}"],
+                            }
+                        ]
+                    },
+                )
+            if tags == HN_JOB_TAG:
+                return httpx.Response(
+                    200,
+                    json={
+                        "hits": [
+                            {
+                                "objectID": "11",
+                                "title": "Acme Synthetic is hiring engineers",
+                                "url": "https://careers.example.test/acme/engineer",
+                                "author": "acme-poster",
+                                "created_at": "2026-12-08T08:00:00Z",
+                                "_tags": [HN_JOB_TAG, "author_acme-poster"],
+                            }
+                        ]
+                    },
+                )
             return httpx.Response(
                 200,
                 json={
@@ -500,7 +539,9 @@ async def test_signal_adapters_are_opt_in_and_make_no_construction_request() -> 
                             "objectID": "1",
                             "title": "Acme Synthetic is hiring engineers",
                             "url": "https://news.example.test/hn-story",
+                            "author": "acme-poster",
                             "created_at": "2026-12-08T08:00:00Z",
+                            "_tags": ["story"],
                         }
                     ]
                 },
@@ -525,13 +566,32 @@ async def test_signal_adapters_are_opt_in_and_make_no_construction_request() -> 
     )
     assert requests == []
     assert isinstance(registry.adapters["hn"], HackerNewsSignalAdapter)
+    assert HN_ENDPOINT == "https://hn.algolia.com/api/v1/search_by_date"
 
     summary = await registry.collect(
         [SignalFetchRequest(channel="hn", query="hiring")]
     )
-    assert len(summary.signals) == 1
-    assert summary.signals[0].mentions == ("Acme Synthetic",)
-    assert summary.signals[0].source_url == "https://news.example.test/hn-story"
+    assert {signal.metadata["object_id"] for signal in summary.signals} == {"1", "10", "11"}
+    by_id = {signal.metadata["object_id"]: signal for signal in summary.signals}
+    story = by_id["1"]
+    assert story.channel == "hn"
+    assert story.mentions == ("Acme Synthetic",)
+    assert story.source_url == "https://news.example.test/hn-story"
+    assert "Acme Synthetic is hiring engineers" in story.source_text
+    assert story.metadata["author"] == "acme-poster"
+    assert story.metadata["title"] == "Acme Synthetic is hiring engineers"
+    assert story.observed_at == datetime(2026, 12, 8, 8, tzinfo=UTC)
+    thread = by_id["10"]
+    assert thread.source_url == f"{HN_ITEM}10"
+    assert thread.metadata["author"] == HN_THREAD_AUTHOR
+    job = by_id["11"]
+    assert job.source_url == "https://careers.example.test/acme/engineer"
+    assert job.metadata["author"] == "acme-poster"
+    hn_queries = [request.url for request in requests if request.url.host == "hn.algolia.com"]
+    assert any(
+        "author_whoishiring" in url.params.get("tags", "") for url in hn_queries
+    )
+    assert any(url.params.get("tags") == HN_JOB_TAG for url in hn_queries)
 
     funding = await registry.collect(
         [
@@ -665,12 +725,103 @@ async def test_agent_routes_are_grounded_bounded_and_explicit(
         rows = list(csv.DictReader(io.StringIO(exported.text)))
         assert rows and {row["channel"] for row in rows} == {"hn"}
 
+        # Public HN collection needs no API key: the default factory in
+        # create_app is now present. The route is exercised below with a
+        # fake-transport factory so no live request is made in this test.
+        assert getattr(app.state, "signal_registry_factory", None) is not None
+
+        def _hn_handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/robots.txt"):
+                return httpx.Response(200, content=b"User-agent: *\nAllow: /\n")
+            assert request.url.host == "hn.algolia.com"
+            tags = request.url.params.get("tags", "")
+            payload = {
+                "hits": [
+                    {
+                        "objectID": "1",
+                        "title": "Acme Synthetic is hiring engineers",
+                        "url": "https://news.example.test/hn-story",
+                        "author": "acme-poster",
+                        "created_at": "2026-12-08T08:00:00Z",
+                        "_tags": ["story"],
+                    }
+                ]
+            }
+            if "author_" in tags:
+                payload = {
+                    "hits": [
+                        {
+                            "objectID": "10",
+                            "title": "Ask HN: Who is hiring? (December 2026)",
+                            "url": None,
+                            "author": HN_THREAD_AUTHOR,
+                            "created_at": "2026-12-01T16:01:40Z",
+                            "points": 240,
+                            "num_comments": 307,
+                            "_tags": ["story", f"author_{HN_THREAD_AUTHOR}"],
+                        }
+                    ]
+                }
+            elif tags == HN_JOB_TAG:
+                payload = {
+                    "hits": [
+                        {
+                            "objectID": "11",
+                            "title": "Globex Synthetic is hiring engineers",
+                            "url": "https://careers.example.test/globex/engineer",
+                            "author": "globex-poster",
+                            "created_at": "2026-12-08T08:00:00Z",
+                            "_tags": [HN_JOB_TAG],
+                        }
+                    ]
+                }
+            return httpx.Response(200, json=payload)
+
+        app.state.signal_registry_factory = lambda contact, watched: build_signal_registry(
+            contact,
+            watched,
+            transport=httpx.MockTransport(_hn_handler),
+            clock=lambda: NOW,
+        )
         collect = await client.post(
             "/api/agent/signals/collect", json={"channel": "hn", "query": "hiring"}
         )
         assert collect.status_code == 200, collect.text
-        assert collect.json()["status"] == "not_configured"
-        assert getattr(app.state, "signal_registry_factory", None) is None
+        body = collect.json()
+        assert body["status"] == "collected", body
+        # The Acme hit resolves to the persisted watched company; the others
+        # carry no mention of it and stay unresolved. Nothing is fabricated.
+        by_resolution = {item["resolution"]: item for item in body["signals"]}
+        assert by_resolution["resolved"]["company_id"] == company_id
+        unresolved = [
+            item for item in body["signals"] if item["resolution"] == "unresolved"
+        ]
+        assert len(unresolved) == 2
+        assert all(item["channel"] == "hn" for item in body["signals"])
+        listed = await client.get("/api/agent/signals", params={"channel": "hn"})
+        assert listed.status_code == 200, listed.text
+        listing = listed.json()
+        texts = " ".join(item["source_text"] for item in listing["items"])
+        assert "Acme Synthetic is hiring engineers" in texts
+        assert any(
+            item["source_url"] == "https://careers.example.test/globex/engineer"
+            for item in listing["items"]
+        )
+        assert {item["channel"] for item in listing["items"]} == {"hn"}
+
+        # Re-collecting the same stories creates no duplicates.
+        again = await client.post(
+            "/api/agent/signals/collect", json={"channel": "hn", "query": "hiring"}
+        )
+        assert again.status_code == 200, again.text
+        assert again.json()["observed"] == 0
+        assert again.json()["deduplicated"] >= 1
+
+        # An unknown channel is rejected by pydantic before any collection.
+        bad = await client.post(
+            "/api/agent/signals/collect", json={"channel": "web_search", "query": "hiring"}
+        )
+        assert bad.status_code == 422
 
 
 async def test_probe_and_signal_routes_honor_injected_clients(

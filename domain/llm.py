@@ -24,7 +24,10 @@ Four providers exist and each has a deliberately different trust boundary:
 
 Results are measured, not guessed: token counts and cost are copied only when
 the provider reports them, and an empty, malformed, truncated, redirected or
-error response raises instead of being reported as a success.
+error response raises instead of being reported as a success. Provider error
+details surfaced to the caller are sanitized to status/code/message only
+(bounded, secrets and prompts never included), so timeouts, truncations and
+provider refusals stay distinguishable without leaking request data.
 
 The secret file lives under the application's existing per-user settings data
 directory. It is written atomically with mode ``0600`` in a ``0700`` directory,
@@ -147,6 +150,7 @@ class ModelRequest(BaseModel):
     max_output_tokens: int = Field(default=1024, ge=1, le=MAX_OUTPUT_TOKENS)
     temperature: float = Field(default=0.0, ge=0.0, le=2.0, allow_inf_nan=False)
     reasoning: ReasoningEffort = "off"
+    json_object_mode: bool = False
 
     @field_validator("model")
     @classmethod
@@ -180,6 +184,12 @@ class ModelResult(BaseModel):
 
 
 class ModelClient(Protocol):
+    """Completion surface; only OpenRouter (own_key) honours ``json_object_mode``.
+
+    The local (Ollama) and Apple on-device clients ignore the flag and return
+    verbatim content; callers must not rely on JSON mode for those providers.
+    """
+
     provider: ProviderName
 
     async def complete(self, request: ModelRequest) -> ModelResult: ...
@@ -313,12 +323,74 @@ def _response_json(response: httpx.Response) -> dict[str, Any]:
     return payload
 
 
+MAX_PROVIDER_ERROR_CHARS = 200
+MAX_PROVIDER_ERROR_DETAIL_CHARS = 240
+_SECRET_PATTERNS = (
+    re.compile(r"sk-or-v1-[A-Za-z0-9_-]+"),
+    re.compile(r"(?i)bearer\s+\S+"),
+    re.compile(r"(?i)authorization\s*:\s*\S+"),
+)
+
+
+def _sanitize_provider_detail(value: object) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = " ".join(value.split())
+    for pattern in _SECRET_PATTERNS:
+        text = pattern.sub("[redacted]", text)
+    if len(text) > MAX_PROVIDER_ERROR_CHARS:
+        text = text[: MAX_PROVIDER_ERROR_CHARS - 3] + "..."
+    return text
+
+
+def _provider_error_details(payload: object, *, status: int | None = None) -> str:
+    """Bounded, secret-free status/code/message for a provider error body.
+
+    Only whitelisted fields are read; request payloads, prompts, headers and
+    stack traces are never surfaced.
+    """
+
+    parts: list[str] = []
+    if status is not None:
+        parts.append(f"status {status}")
+    if isinstance(payload, Mapping):
+        error = payload.get("error")
+        if isinstance(error, Mapping):
+            code = _sanitize_provider_detail(error.get("code"))
+            if code is not None:
+                parts.append(f"code {code}")
+            message = _sanitize_provider_detail(error.get("message"))
+            if message is not None:
+                parts.append(message)
+        elif isinstance(error, str):
+            message = _sanitize_provider_detail(error)
+            if message is not None:
+                parts.append(message)
+    elif isinstance(payload, str):
+        message = _sanitize_provider_detail(payload)
+        if message is not None:
+            parts.append(message)
+    if not parts:
+        if status is not None:
+            return f"model endpoint returned status {status}"
+        return "model endpoint reported an error"
+    detail = "model endpoint error: " + "; ".join(parts)
+    if len(detail) > MAX_PROVIDER_ERROR_DETAIL_CHARS:
+        detail = detail[: MAX_PROVIDER_ERROR_DETAIL_CHARS - 3] + "..."
+    return detail
+
+
 def _require_ok_response(response: httpx.Response) -> None:
     status = response.status_code
     if 300 <= status < 400:
         raise ModelResponseError("model endpoint redirected the request")
     if status != 200:
-        raise ModelResponseError(f"model endpoint returned status {status}")
+        payload: object | None = None
+        try:
+            payload = response.json() if len(response.content) <= MAX_RESPONSE_BYTES else None
+        except ValueError:
+            payload = None
+        raise ModelResponseError(_provider_error_details(payload, status=status))
 
 
 def _safe_int(value: object) -> int | None:
@@ -494,7 +566,12 @@ class LocalModelClient:
 
 
 class OwnKeyClient:
-    """OpenRouter client pinned to one HTTPS endpoint and one bearer key."""
+    """OpenRouter client pinned to one HTTPS endpoint and one bearer key.
+
+    Scoring requests opt into ``response_format: {"type": "json_object"}``
+    via ``ModelRequest.json_object_mode``; plain prompts such as the
+    healthcheck probe leave the flag off so they are unaffected.
+    """
 
     provider: ProviderName = "own_key"
 
@@ -526,6 +603,8 @@ class OwnKeyClient:
         }
         if request.reasoning != "off":
             payload["reasoning"] = {"effort": request.reasoning}
+        if request.json_object_mode:
+            payload["response_format"] = {"type": "json_object"}
 
         started = time.monotonic()
         response = await self._post(payload)
@@ -533,7 +612,7 @@ class OwnKeyClient:
         _require_ok_response(response)
         data = _response_json(response)
         if data.get("error") is not None:
-            raise ModelResponseError("model endpoint reported an error")
+            raise ModelResponseError(_provider_error_details(data))
 
         choices = data.get("choices")
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], Mapping):

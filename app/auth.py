@@ -230,7 +230,7 @@ def set_session_cookies(response: Response, token: str, csrf: str, expires_at: d
         httponly=True,
         samesite="lax",
     )
-    response.set_cookie(  # type: ignore[attr-defined]
+    response.set_cookie(
         CSRF_COOKIE,
         csrf,
         max_age=max_age,

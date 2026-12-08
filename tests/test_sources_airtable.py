@@ -1,8 +1,12 @@
-"""Airtable shared-view adapter: key requirement, API records and registry.
+"""Airtable shared-view adapter: live import requires a key.
 
 Every HTTP interaction is a fake transport with synthetic rows. The Airtable
-REST API itself is not contacted; only the request shape and record mapping are
-exercised, because a live call requires the owner's real API key.
+REST API itself is not contacted; only the request shape and record mapping
+are exercised, because a live call requires the owner's real API key.
+Anonymous live import is not shipped: ``airtable.com/robots.txt`` disallows
+the ``/app*/shr*`` shared-view page and the signed ``readSharedViewData``
+endpoint answers 302/401 without the page-issued policy, so no compliant
+anonymous path exists.
 """
 
 from __future__ import annotations
@@ -109,7 +113,7 @@ def test_shared_view_url_derives_base_view_and_table() -> None:
             parse_shared_view_url(bad)
 
 
-async def test_fetch_without_api_key_refuses_with_setup_instructions() -> None:
+async def test_fetch_without_api_key_fails_offline_with_zero_network_calls() -> None:
     web = FakeWeb()
     registry = make_registry(web, FakeClock())
 
@@ -122,6 +126,40 @@ async def test_fetch_without_api_key_refuses_with_setup_instructions() -> None:
     assert "API key" in message
     assert "AIRTABLE_API_KEY" in message
     assert "https://airtable.com/create/tokens" in message
+    assert web.requests == []
+
+
+async def test_malformed_feed_url_maps_to_source_failure_not_500(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(API_KEY_ENV, "pat_test_key")
+    web = FakeWeb()
+    registry = make_registry(web, FakeClock())
+
+    with pytest.raises(SourceFailure) as caught:
+        async for _ in registry.stream(
+            FetchRequest(source="airtable", feed="https://evil.example/not-a-view")
+        ):
+            pass
+
+    assert caught.value.source == "airtable"
+    assert "invalid" in str(caught.value).casefold()
+    assert web.requests == []
+
+
+async def test_malformed_env_url_maps_to_source_failure_not_500(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(API_KEY_ENV, "pat_test_key")
+    monkeypatch.setenv("AIRTABLE_SHARED_VIEW_URL", "https://evil.example/not-a-view")
+    web = FakeWeb()
+    registry = make_registry(web, FakeClock())
+
+    with pytest.raises(SourceFailure) as caught:
+        async for _ in registry.stream(FetchRequest(source="airtable")):
+            pass
+
+    assert "invalid" in str(caught.value).casefold()
     assert web.requests == []
 
 
@@ -226,3 +264,104 @@ async def test_registry_rejects_unknown_sources() -> None:
     with pytest.raises(ValueError, match="unknown source"):
         await registry.collect([FetchRequest(source="monster", slug="x")])
     assert web.requests == []
+
+
+async def test_api_records_with_lone_surrogates_are_skipped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(API_KEY_ENV, "pat_test_key")
+    web = FakeWeb()
+    surrogate = "\ud800"
+    web.route(
+        JOBS_URL,
+        {
+            "records": [
+                record(
+                    "rec-bad-title",
+                    **{
+                        "job title": f"Bad{surrogate}Title",
+                        "company name": "Acme",
+                        "posting URL": "https://acme.example/1",
+                    },
+                ),
+                record(
+                    "rec-bad-company",
+                    **{
+                        "job title": "Good Role",
+                        "company name": f"Bad{surrogate}Co",
+                        "posting URL": "https://acme.example/2",
+                    },
+                ),
+                record(
+                    "rec-bad-tag",
+                    **{
+                        "job title": "Clean Role",
+                        "company name": "Acme",
+                        "tags/industries": [f"bad{surrogate}tag"],
+                        "posting URL": "https://acme.example/3",
+                    },
+                ),
+                record(
+                    "rec-bad-url",
+                    **{
+                        "job title": "Link Role",
+                        "company name": "Acme",
+                        "posting URL": f"https://acme.example/{surrogate}",
+                    },
+                ),
+                record(
+                    "rec-good",
+                    **{
+                        "job title": "Kept Role",
+                        "company name": "Acme",
+                        "tags/industries": ["internet"],
+                        "posting URL": "https://acme.example/4",
+                    },
+                ),
+            ]
+        },
+    )
+    registry = make_registry(web, FakeClock())
+
+    report = await registry.collect([FetchRequest(source="airtable")])
+
+    assert report.failures == ()
+    assert [posting.title for posting in report.postings] == ["Kept Role"]
+    posting = report.postings[0]
+    for value in (
+        posting.title,
+        posting.company,
+        posting.url,
+        posting.description,
+        *posting.keywords,
+    ):
+        value.encode("utf-8")
+
+
+async def test_keyed_records_preserve_ipv6_brackets_in_posting_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(API_KEY_ENV, "pat_test_key")
+    web = FakeWeb()
+    web.route(
+        JOBS_URL,
+        {
+            "records": [
+                record(
+                    "rec-ipv6",
+                    **{
+                        "job title": "IPv6 Role",
+                        "company name": "Acme",
+                        "posting URL": "https://[::1]:8080/job",
+                    },
+                )
+            ]
+        },
+    )
+    registry = make_registry(web, FakeClock())
+
+    report = await registry.collect([FetchRequest(source="airtable")])
+
+    assert report.failures == ()
+    assert len(report.postings) == 1
+    assert report.postings[0].url == "https://[::1]:8080/job"

@@ -48,6 +48,7 @@ SourceName = Literal[
 ]
 StepId = Literal["profile", "sources", "ai"]
 LlmProvider = Literal["none", "ollama", "openai", "anthropic", "google"]
+ExperienceMode = Literal["guided", "standard", "power"]
 
 SOURCE_NAMES: tuple[str, ...] = (
     "greenhouse",
@@ -60,6 +61,7 @@ SOURCE_NAMES: tuple[str, ...] = (
 )
 STEP_NAMES: tuple[str, ...] = ("profile", "sources", "ai")
 LLM_PROVIDERS: tuple[str, ...] = ("none", "ollama", "openai", "anthropic", "google")
+EXPERIENCE_MODES: tuple[str, ...] = ("guided", "standard", "power")
 DEFAULT_DEDUP_THRESHOLD = 0.97
 MIN_DEDUP_THRESHOLD = 0.97
 MAX_NAME_LENGTH = 200
@@ -390,6 +392,7 @@ class UserSettings(BaseModel):
     auto_pipeline: StrictBool = False
     onboarding: OnboardingState = Field(default_factory=OnboardingState)
     saved_views: list[SavedView] = Field(default_factory=list)
+    experience_mode: ExperienceMode = "standard"
 
     @field_validator("saved_views")
     @classmethod
@@ -514,6 +517,16 @@ class SettingsPatch(BaseModel):
     auto_pipeline: StrictBool | None = None
     onboarding: OnboardingPatch | None = None
     saved_views: list[SavedView] | None = None
+    experience_mode: ExperienceMode | None = None
+
+    @field_validator("experience_mode", mode="before")
+    @classmethod
+    def _experience_mode_is_not_null(cls, value: object) -> object:
+        if value is None:
+            raise ValueError(
+                "experience_mode must not be null; omit the field to preserve the current mode"
+            )
+        return value
 
     @field_validator("sources")
     @classmethod
@@ -596,6 +609,8 @@ def apply_patch(current: UserSettings, patch: SettingsPatch) -> UserSettings:
         document["onboarding"] = merged_onboarding
     if "saved_views" in changes:
         document["saved_views"] = changes["saved_views"] or []
+    if "experience_mode" in changes:
+        document["experience_mode"] = changes["experience_mode"]
     if document["onboarding"].get("llm_provider") in (None, "none"):
         document["onboarding"]["llm_model"] = None
 

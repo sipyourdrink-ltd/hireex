@@ -26,13 +26,14 @@ import hmac
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
-from sqlalchemy import func, select, text, tuple_, update
+from sqlalchemy import ColumnElement, func, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import CursorResult
 
 from app.db import session_scope
 from app.tables.notifications import (
@@ -468,7 +469,7 @@ class NotificationService:
             preferences = _preferences_from_row(
                 await session.get(NotificationPreferencesRow, user_id)
             )
-            channels = preferences.channels(topic)  # type: ignore[arg-type]
+            channels = preferences.channels(topic)
             if topic == "digest" and preferences.digest_frequency == "off":
                 return RecordOutcome(status="opted_out")
             if not channels.in_app and not channels.email:
@@ -519,11 +520,11 @@ class NotificationService:
                 email_after=email_after,
                 created_at=moment,
             )
-            statement = statement.on_conflict_do_nothing(
+            returning_statement = statement.on_conflict_do_nothing(
                 index_elements=["user_id", "dedup_key"],
                 index_where=text("dedup_key IS NOT NULL AND dismissed_at IS NULL"),
             ).returning(NotificationRow.id)
-            notification_id = (await session.execute(statement)).scalar_one_or_none()
+            notification_id = (await session.execute(returning_statement)).scalar_one_or_none()
             if notification_id is None:
                 return RecordOutcome(status="duplicate")
 
@@ -718,7 +719,7 @@ class NotificationService:
         target = (
             NotificationRow.read_at if column == "read_at" else NotificationRow.dismissed_at
         )
-        condition = NotificationRow.dismissed_at.is_(None)
+        condition: ColumnElement[bool] = NotificationRow.dismissed_at.is_(None)
         if column == "read_at":
             condition = condition & NotificationRow.read_at.is_(None)
         async with session_scope(user_id=user_id) as session:
@@ -727,7 +728,7 @@ class NotificationService:
                 .where(NotificationRow.user_id == user_id, condition)
                 .values({target: moment})
             )
-            return int(result.rowcount or 0)
+            return int(cast("CursorResult[Any]", result).rowcount or 0)
 
     # -- signed unsubscribe ------------------------------------------------
 

@@ -20,7 +20,7 @@ import contextlib
 import json
 import os
 import tempfile
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -209,13 +209,25 @@ class Trigger:
     status: Literal["queued"] = "queued"
 
 
+EligiblePredicate = Callable[[UUID], "Awaitable[bool]"]
+
+
 @dataclass
 class Scheduler:
-    """Enqueue due scheduled runs through the shared discovery entrypoint."""
+    """Enqueue due scheduled runs through the shared discovery entrypoint.
+
+    ``eligible`` is an optional per-user predicate (the SettingsStore
+    ``auto_pipeline`` master switch in the app wiring). When supplied, users
+    for whom it returns False are skipped without advancing their schedule
+    bookkeeping — their due time stays put until they opt back in. When
+    omitted, the legacy behavior (schedule alone decides) is preserved for
+    direct Scheduler users in tooling/tests.
+    """
 
     store: ScheduleStore
     discovery: DiscoveryService
     clock: Callable[[], datetime] = _utcnow
+    eligible: EligiblePredicate | None = None
 
     def moment(self, now: datetime | None = None) -> datetime:
         return _moment(now if now is not None else self.clock())
@@ -266,6 +278,8 @@ class Scheduler:
         moment = self.moment(now)
         triggers: list[Trigger] = []
         for user_id, schedule in await self.due(now=moment):
+            if self.eligible is not None and not await self.eligible(user_id):
+                continue
             run = await self.discovery.start(user_id, mode=schedule.mode, now=moment)
             record = TriggerRecord(at=moment, run_id=run.id)
             triggers.append(Trigger(user_id=user_id, at=moment, run_id=run.id))

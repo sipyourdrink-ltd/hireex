@@ -139,7 +139,7 @@ def _discover_plugins() -> None:
             continue
         for entry in candidates:
             try:
-                register_adapter(entry)  # type: ignore[arg-type]
+                register_adapter(entry)
             except (TypeError, ValueError):
                 logger.warning("job-source plugin %s declared an invalid entry", module.name)
 

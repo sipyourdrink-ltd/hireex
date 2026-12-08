@@ -201,6 +201,7 @@ async def test_routes_start_control_stream_and_reconnect(
         control_poll_seconds=0.0,
     )
     app.state.discovery_service = service
+    app.state.automation_runner = None  # manual execute stays plain here
     app.state.discovery_clock = clock
     app.state.discovery_stream_poll_seconds = 0.0
 

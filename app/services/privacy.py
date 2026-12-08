@@ -27,12 +27,13 @@ import os
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import select, text
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.db import session_scope
@@ -401,7 +402,7 @@ class PrivacyService:
             },
             "secrets_included": False,
         }
-        return _redact(jsonable_encoder(document))
+        return cast(dict[str, Any], _redact(jsonable_encoder(document)))
 
     async def delete(self, user_id: UUID, *, confirm: str) -> DeletionResult:
         confirmation_error = _confirmation_error(confirm)
@@ -446,7 +447,7 @@ class PrivacyService:
                 text(f"DELETE FROM {table} WHERE {column} = :user_id"),
                 {"user_id": user_id},
             )
-            return result.rowcount or 0
+            return cast("CursorResult[Any]", result).rowcount or 0
 
     async def add_feedback(self, user_id: UUID, request: FeedbackRequest) -> FeedbackResult:
         async with session_scope(user_id=user_id) as session:

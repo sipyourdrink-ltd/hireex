@@ -54,8 +54,13 @@ from app.routes.scoring import router as scoring_router
 from app.routes.settings import router as settings_router
 from app.routes.setup import router as setup_router
 from app.routes.stats import router as stats_router
+from app.services.automation import AutomationRunner
 from app.services.billing import BillingConfig
+from app.services.discovery import DiscoveryService
+from app.services.scheduler import Scheduler, ScheduleStore
 from app.settings_store import SettingsStore, default_settings_data_dir
+from domain.llm import LlmSettingsStore
+from domain.sources.signals import build_signal_registry
 
 logger = logging.getLogger("hireex.boot")
 
@@ -160,9 +165,16 @@ def _lifespan(
 
         owns_database = await _verify_database(readiness, settings.database_url)
         app.state.owns_database = owns_database
+        runner = getattr(app.state, "automation_runner", None)
+        # Never start background collection/scoring when the database could
+        # not be verified; static/web readiness is not required for backend work.
+        if isinstance(runner, AutomationRunner) and readiness.migrations and readiness.database:
+            await runner.start()
         try:
             yield
         finally:
+            if isinstance(runner, AutomationRunner):
+                await runner.stop()
             if owns_database:
                 await close_database()
 
@@ -373,6 +385,10 @@ def create_app(
     app.state.onboarding_embedding_timeout = 5.0
     app.state.onboarding_embedding_refresh = None
     app.state.owns_database = False
+    # Public HN collection needs no API key: the registry reads the public HN
+    # Algolia search index through the shared robots/budget machinery, exactly
+    # like an explicitly injected test double. A test may still replace it.
+    app.state.signal_registry_factory = build_signal_registry
     # Authenticated mode uses the real session verifier; Lite keeps its explicit
     # local identity. No bearer string is trusted on its own.
     app.state.credential_verifier = (
@@ -380,7 +396,35 @@ def create_app(
         if verifier is not None or settings.local_single_user
         else session_verifier
     )
-    app.state.billing = BillingConfig.from_mapping(os.environ)
+    app.state.billing = BillingConfig.from_mapping(dict(os.environ))
+    # Automatic Discovery + Match. The same service instance is shared with
+    # the discovery router (which falls back to a fresh service only when
+    # ``discovery_service`` is unset), and the scheduler drains here.
+    automation_service = DiscoveryService(settings_store)
+
+    # Type the predicate on UUID to satisfy the Scheduler contract cleanly.
+    from uuid import UUID as _UUID
+
+    async def _auto_pipeline_eligible(uid: _UUID) -> bool:
+        s = await settings_store.get(uid)
+        return bool(s.auto_pipeline)
+
+    automation_scheduler = Scheduler(
+        store=ScheduleStore(resolved_data_dir),
+        discovery=automation_service,
+        eligible=_auto_pipeline_eligible,
+    )
+    app.state.discovery_service = automation_service
+    app.state.discovery_scheduler = automation_scheduler
+    app.state.schedule_store = automation_scheduler.store
+    app.state.automation_runner = AutomationRunner(
+        discovery=automation_service,
+        settings_store=settings_store,
+        profile_store=profile_store,
+        llm_store=LlmSettingsStore(resolved_data_dir),
+        scheduler=automation_scheduler,
+        local_single_user=settings.local_single_user,
+    )
 
     app.add_middleware(
         StaticExportMiddleware,

@@ -16,6 +16,7 @@ alone, and successful results are returned alongside the failures.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -66,6 +67,7 @@ from domain.scoring import (
 from domain.undo import TokenError
 
 MAX_SCORE_BATCH = 20
+MAX_SCORE_CONCURRENCY = 10
 _FORBIDDEN_FILTER_KEYS = frozenset({"blocked_companies"})
 Resolver = Callable[[str, int], Sequence[str]]
 
@@ -220,7 +222,10 @@ async def score_posting(
 
     result = await client.complete(
         build_score_request(
-            profile, posting, model=_configured_model(settings)
+            profile,
+            posting,
+            model=_configured_model(settings),
+            reasoning=settings.reasoning,
         )
     )
     parsed = parse_model_output(
@@ -307,13 +312,14 @@ async def score_ids(
     for identifier in ids:
         if identifier not in unique:
             unique.append(identifier)
-    results: list[ScoreResult] = []
-    errors: list[ScoreFailure] = []
-    for posting_id in unique[:MAX_SCORE_BATCH]:
-        try:
-            async with session_scope(user_id=user_id) as session:
-                results.append(
-                    await score_posting(
+    selected = unique[:MAX_SCORE_BATCH]
+    semaphore = asyncio.Semaphore(MAX_SCORE_CONCURRENCY)
+
+    async def _score_one(posting_id: UUID) -> ScoreResult | ScoreFailure:
+        async with semaphore:
+            try:
+                async with session_scope(user_id=user_id) as session:
+                    return await score_posting(
                         session,
                         user_id=user_id,
                         posting_id=posting_id,
@@ -322,9 +328,18 @@ async def score_ids(
                         settings=settings,
                         client=client,
                     )
-                )
-        except (ScoringError, ModelError, UnknownScoreJob) as error:
-            errors.append(_failure(posting_id, error))
+            except (ScoringError, ModelError, UnknownScoreJob) as error:
+                return _failure(posting_id, error)
+
+    # TaskGroup bounds fan-out to the semaphore and, on outer cancellation or
+    # an unexpected per-item exception, cancels siblings and awaits them, so
+    # no orphan scoring task survives. gather preserves input order, so the
+    # result/error mapping stays deterministic.
+    async with asyncio.TaskGroup() as group:
+        tasks = [group.create_task(_score_one(posting_id)) for posting_id in selected]
+    outcomes = [task.result() for task in tasks]
+    results = [item for item in outcomes if isinstance(item, ScoreResult)]
+    errors = [item for item in outcomes if isinstance(item, ScoreFailure)]
     return BulkScoreResult(results=results, errors=errors)
 
 
@@ -356,6 +371,7 @@ async def select_token_ids(
 
 __all__ = [
     "MAX_SCORE_BATCH",
+    "MAX_SCORE_CONCURRENCY",
     "BulkScoreResult",
     "ScoreFailure",
     "build_client",

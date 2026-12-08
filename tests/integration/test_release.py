@@ -2,9 +2,15 @@
 
 These tests use synthetic `docker` and `curl` stubs, so they run without a Docker
 engine. They exercise the real `install.sh` control flow: platform and checksum
-refusal, no overwrite of an existing container or volume, and a health/static
-check before success. Workflow assertions prove the image workflow builds both
-architectures without pushing.
+refusal, strict pinned-digest validation and selection (in memory, no temp
+file), archive-load digest semantics, ownership-safe volume/container cleanup,
+bounded health probes, opt-in same-volume upgrade, health/static checks before
+success. Workflow tests execute the release gate body against `gh`/`git`
+fixtures, proving whole-name matching, latest-run-per-job semantics, and that
+stale success cannot mask a newer failure. Workflow assertions also prove the
+image workflow builds both architectures without pushing, and the release
+workflow validates the tag and requires green CI on the exact tagged SHA
+before login/build publish.
 """
 
 from __future__ import annotations
@@ -19,6 +25,9 @@ import pytest
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = PROJECT_ROOT / "install.sh"
 WORKFLOWS = PROJECT_ROOT / ".github" / "workflows"
+
+VALID_DIGEST = "sha256:" + "a" * 64
+OTHER_DIGEST = "sha256:" + "b" * 64
 
 DOCKER_STUB = textwrap.dedent(
     """\
@@ -57,13 +66,27 @@ DOCKER_STUB = textwrap.dedent(
         image)
             case "$*" in
                 *Architecture*) cat "$state/image_platform" 2>/dev/null || echo amd64 ;;
-                *RepoDigests*) echo "hireex/hireex@sha256:deadbeef" ;;
+                *RepoDigests*)
+                    if [ -n "${STUB_REPO_DIGEST:-}" ]; then
+                        printf '%s\\n' "$STUB_REPO_DIGEST"
+                    fi
+                    ;;
             esac
             exit 0
             ;;
         run)
             [ -e "$state/run_fails" ] && exit 1
             echo "container-id"
+            exit 0
+            ;;
+        buildx)
+            if [ -e "$state/no_buildx" ]; then
+                exit 1
+            fi
+            if [ "$1" = "imagetools" ] && [ "$2" = "inspect" ]; then
+                printf 'Name: ghcr.io/sipyourdrink-ltd/hireex-oss:v0.1.0\\n'
+                printf 'Digest: %s\\n' "${STUB_MANIFEST_DIGEST:-}"
+            fi
             exit 0
             ;;
         *)
@@ -159,6 +182,10 @@ def test_installer_rejects_wrong_platform(
     result = _install(environment)
     assert result.returncode != 0
     assert "unsupported platform riscv64" in result.stderr
+    assert "docker pull" not in _calls(
+        stub_environment[1]
+    )
+    assert "docker load" not in _calls(stub_environment[1])
 
 
 def test_installer_rejects_wrong_archive_checksum(
@@ -215,7 +242,9 @@ def test_installer_reports_a_failed_container_start(
     assert result.returncode != 0
     assert "could not be started" in result.stderr
     calls = _calls(state)
-    assert "docker rm -f hireex" in calls
+    # This run's docker run failed, so the container could not be created by
+    # this run and must never be deleted by cleanup.
+    assert "docker rm -f" not in calls
     assert "docker volume rm hireex-lite-data" in calls
 
 
@@ -228,9 +257,573 @@ def test_installer_success_prints_the_ready_url_for_the_selected_platform(
     assert result.returncode == 0, result.stderr
     assert "Open http://localhost:8080" in result.stdout
     calls = _calls(state)
-    assert "docker pull --platform linux/arm64" in calls
+    assert (
+        "docker pull --platform linux/arm64 "
+        "ghcr.io/sipyourdrink-ltd/hireex-oss:v0.1.0"
+    ) in calls
     assert "docker volume create hireex-lite-data" in calls
     assert "-p 127.0.0.1:8080:8080" in calls
+    # A successful install is never torn down.
+    assert "docker rm -f" not in calls
+    assert "docker volume rm" not in calls
+
+
+def test_installer_defaults_to_published_version_not_latest() -> None:
+    installer = INSTALLER.read_text(encoding="utf-8")
+    assert "VERSION=${HIREEX_VERSION:-v0.1.0}" in installer
+    assert "VERSION=${HIREEX_VERSION:-latest}" not in installer
+
+
+def test_installer_accepts_a_multiarch_manifest_digest(
+    stub_environment: tuple[dict[str, str], Path],
+) -> None:
+    environment, _state = stub_environment
+    environment["HIREEX_IMAGE_DIGEST"] = VALID_DIGEST
+    environment["STUB_REPO_DIGEST"] = (
+        f"ghcr.io/sipyourdrink-ltd/hireex-oss@{OTHER_DIGEST}"
+    )
+    environment["STUB_MANIFEST_DIGEST"] = VALID_DIGEST
+    result = _install(environment)
+    assert result.returncode == 0, result.stderr
+
+
+def test_installer_accepts_a_whole_repo_digest_match(
+    stub_environment: tuple[dict[str, str], Path],
+) -> None:
+    environment, _state = stub_environment
+    environment["HIREEX_IMAGE_DIGEST"] = VALID_DIGEST
+    environment["STUB_REPO_DIGEST"] = (
+        f"ghcr.io/sipyourdrink-ltd/hireex-oss@{VALID_DIGEST}\n"
+        f"ghcr.io/other/image@{OTHER_DIGEST}"
+    )
+    result = _install(environment)
+    assert result.returncode == 0, result.stderr
+
+
+def test_installer_uses_no_predictable_temp_file_for_digest_comparison() -> None:
+    installer = INSTALLER.read_text(encoding="utf-8")
+    assert "TMPDIR" not in installer
+    assert "hireex-digest-check" not in installer
+    assert "$$" not in installer
+    assert "/tmp/" not in installer
+
+
+@pytest.mark.parametrize(
+    "bad_digest",
+    [
+        "sha256:" + "a" * 63,  # truncated
+        "sha256:" + "a" * 65,  # too long
+        "sha256:" + "A" * 64,  # uppercase hex
+        "sha256:" + "g" * 64,  # non-hex
+        "a" * 64,  # missing sha256: prefix
+        "SHA256:" + "a" * 64,  # uppercase prefix
+        "sha256:manifest",  # placeholder
+    ],
+)
+def test_installer_rejects_malformed_image_digest_before_any_pull_or_load(
+    stub_environment: tuple[dict[str, str], Path], bad_digest: str
+) -> None:
+    environment, state = stub_environment
+    environment["HIREEX_IMAGE_DIGEST"] = bad_digest
+    environment["STUB_MANIFEST_DIGEST"] = VALID_DIGEST
+    environment["STUB_REPO_DIGEST"] = (
+        f"ghcr.io/sipyourdrink-ltd/hireex-oss@{VALID_DIGEST}"
+    )
+    # Archive request must also fail validation before any image is loaded:
+    # point at a real file with the (unused) placeholder checksum.
+    archive = __import__("pathlib").Path(str(state)) / "x.tar"
+    archive.write_bytes(b"not-a-real-image")
+    environment["HIREEX_ARCHIVE"] = str(archive)
+    environment["HIREEX_CHECKSUM"] = "0" * 64
+    result = _install(environment)
+    assert result.returncode != 0
+    assert "HIREEX_IMAGE_DIGEST" in result.stderr or "digest" in result.stderr
+    calls = _calls(state)
+    assert "docker pull" not in calls
+    assert "docker load" not in calls
+    assert "docker run" not in calls
+
+
+def test_installer_rejects_a_substring_of_the_real_digest(
+    stub_environment: tuple[dict[str, str], Path],
+) -> None:
+    environment, state = stub_environment
+    # A well-formed digest that is merely a substring (prefix) of the
+    # pulled image's real RepoDigest must not match.
+    environment["HIREEX_IMAGE_DIGEST"] = "sha256:" + "a" * 32
+    environment["STUB_REPO_DIGEST"] = (
+        f"ghcr.io/sipyourdrink-ltd/hireex-oss@{VALID_DIGEST}"
+    )
+    environment["STUB_MANIFEST_DIGEST"] = OTHER_DIGEST
+    result = _install(environment)
+    assert result.returncode != 0
+    assert "docker run" not in _calls(state)
+
+
+def test_installer_rejects_well_formed_but_wrong_repo_and_manifest_digest(
+    stub_environment: tuple[dict[str, str], Path],
+) -> None:
+    environment, state = stub_environment
+    environment["HIREEX_IMAGE_DIGEST"] = VALID_DIGEST
+    environment["STUB_REPO_DIGEST"] = (
+        f"ghcr.io/sipyourdrink-ltd/hireex-oss@{OTHER_DIGEST}"
+    )
+    environment["STUB_MANIFEST_DIGEST"] = OTHER_DIGEST
+    result = _install(environment)
+    assert result.returncode != 0
+    assert "docker run" not in _calls(state)
+
+
+def test_installer_archive_digest_fails_honestly_against_remote_manifest(
+    stub_environment: tuple[dict[str, str], Path], tmp_path: Path
+) -> None:
+    environment, state = stub_environment
+    import hashlib
+
+    archive = tmp_path / "hireex-image.tar"
+    archive.write_bytes(b"not-a-real-image")
+    environment["HIREEX_ARCHIVE"] = str(archive)
+    environment["HIREEX_CHECKSUM"] = hashlib.sha256(
+        b"not-a-real-image"
+    ).hexdigest()
+    environment["HIREEX_IMAGE_DIGEST"] = VALID_DIGEST
+    # Remote manifest claims the pinned digest but the loaded image exposes no
+    # RepoDigest — remote manifest is not proof of the loaded archive bits.
+    environment["STUB_REPO_DIGEST"] = ""
+    environment["STUB_MANIFEST_DIGEST"] = VALID_DIGEST
+    result = _install(environment)
+    assert result.returncode != 0, "archive+digest must not be treated as proven"
+    assert "docker pull" not in _calls(state)
+
+
+def test_installer_archive_digest_no_buildx_mismatch_still_fails(
+    stub_environment: tuple[dict[str, str], Path], tmp_path: Path
+) -> None:
+    environment, state = stub_environment
+    import hashlib
+
+    archive = tmp_path / "hireex-image.tar"
+    archive.write_bytes(b"not-a-real-image")
+    environment["HIREEX_ARCHIVE"] = str(archive)
+    environment["HIREEX_CHECKSUM"] = hashlib.sha256(
+        b"not-a-real-image"
+    ).hexdigest()
+    environment["HIREEX_IMAGE_DIGEST"] = VALID_DIGEST
+    environment["STUB_REPO_DIGEST"] = (
+        f"ghcr.io/sipyourdrink-ltd/hireex-oss@{OTHER_DIGEST}"
+    )
+    (state / "no_buildx").touch()
+    result = _install(environment)
+    assert result.returncode != 0
+    assert "docker pull" not in _calls(state)
+
+
+def test_installer_archive_digest_verifies_loaded_image_not_remote_manifest(
+    stub_environment: tuple[dict[str, str], Path], tmp_path: Path
+) -> None:
+    environment, state = stub_environment
+    import hashlib
+
+    archive = tmp_path / "hireex-image.tar"
+    archive.write_bytes(b"not-a-real-image")
+    environment["HIREEX_ARCHIVE"] = str(archive)
+    environment["HIREEX_CHECKSUM"] = hashlib.sha256(
+        b"not-a-real-image"
+    ).hexdigest()
+    environment["HIREEX_IMAGE_DIGEST"] = VALID_DIGEST
+    environment["STUB_REPO_DIGEST"] = (
+        f"ghcr.io/sipyourdrink-ltd/hireex-oss@{VALID_DIGEST}"
+    )
+    result = _install(environment)
+    assert result.returncode == 0, result.stderr
+    calls = _calls(state)
+    assert "docker load" in calls
+    assert "docker pull" not in calls
+
+
+def test_installer_pulls_by_digest_when_pinned(
+    stub_environment: tuple[dict[str, str], Path],
+) -> None:
+    environment, state = stub_environment
+    environment["HIREEX_IMAGE_DIGEST"] = VALID_DIGEST
+    environment["STUB_REPO_DIGEST"] = (
+        f"ghcr.io/sipyourdrink-ltd/hireex-oss@{VALID_DIGEST}"
+    )
+    result = _install(environment)
+    assert result.returncode == 0, result.stderr
+    calls = _calls(state)
+    assert (
+        "docker pull --platform linux/amd64 "
+        f"ghcr.io/sipyourdrink-ltd/hireex-oss@{VALID_DIGEST}"
+    ) in calls
+
+
+def test_installer_archive_stays_tag_based_not_digest_pull(
+    stub_environment: tuple[dict[str, str], Path], tmp_path: Path
+) -> None:
+    environment, state = stub_environment
+    archive = tmp_path / "hireex-image.tar"
+    archive.write_bytes(b"not-a-real-image")
+    import hashlib
+
+    environment["HIREEX_ARCHIVE"] = str(archive)
+    environment["HIREEX_CHECKSUM"] = hashlib.sha256(
+        b"not-a-real-image"
+    ).hexdigest()
+    result = _install(environment)
+    assert result.returncode == 0, result.stderr
+    calls = _calls(state)
+    assert "docker load" in calls
+    assert "docker pull" not in calls
+
+
+def test_installer_reuse_volume_opt_in_succeeds_without_recreating(
+    stub_environment: tuple[dict[str, str], Path],
+) -> None:
+    environment, state = stub_environment
+    (state / "volume_exists").touch()
+    environment["HIREEX_REUSE_VOLUME"] = "1"
+    result = _install(environment)
+    assert result.returncode == 0, result.stderr
+    calls = _calls(state)
+    assert "docker volume create hireex-lite-data" not in calls
+    assert "docker volume rm" not in calls
+    assert "docker rm -f" not in calls
+
+
+def test_installer_reuse_volume_still_refuses_existing_container(
+    stub_environment: tuple[dict[str, str], Path],
+) -> None:
+    environment, state = stub_environment
+    (state / "container_exists").touch()
+    environment["HIREEX_REUSE_VOLUME"] = "1"
+    result = _install(environment)
+    assert result.returncode != 0
+    assert "already exists" in result.stderr
+    assert "docker run" not in _calls(state)
+
+
+def test_installer_refuses_existing_volume_by_default(
+    stub_environment: tuple[dict[str, str], Path],
+) -> None:
+    environment, state = stub_environment
+    (state / "volume_exists").touch()
+    environment.pop("HIREEX_REUSE_VOLUME", None)
+    result = _install(environment)
+    assert result.returncode != 0
+    assert "already exists" in result.stderr
+
+
+def test_installer_reused_volume_is_never_deleted_on_cleanup(
+    stub_environment: tuple[dict[str, str], Path],
+) -> None:
+    environment, state = stub_environment
+    (state / "volume_exists").touch()
+    (state / "unhealthy").touch()
+    environment["HIREEX_REUSE_VOLUME"] = "1"
+    result = _install(environment)
+    assert result.returncode != 0
+    calls = _calls(state)
+    assert "docker rm -f hireex" in calls
+    assert "docker volume rm" not in calls
+
+
+@pytest.mark.parametrize(
+    "bad_timeout", ["abc", "0", "-5", "1.5", "12s", " 10", "10 ", "999999999999999999999"]
+)
+def test_installer_rejects_malformed_health_timeout_before_any_docker_work(
+    stub_environment: tuple[dict[str, str], Path], bad_timeout: str
+) -> None:
+    environment, state = stub_environment
+    environment["HIREEX_HEALTH_TIMEOUT"] = bad_timeout
+    result = _install(environment)
+    assert result.returncode != 0
+    assert "HIREEX_HEALTH_TIMEOUT" in result.stderr
+    calls = _calls(state)
+    assert "docker volume create" not in calls
+    assert "docker run" not in calls
+    assert "docker pull" not in calls
+
+
+def test_installer_traps_int_and_term_for_cleanup() -> None:
+    installer = INSTALLER.read_text(encoding="utf-8")
+    assert "trap" in installer
+    assert "INT" in installer
+    assert "TERM" in installer
+
+
+def test_installer_bounds_every_curl_with_connect_and_max_time() -> None:
+    installer = INSTALLER.read_text(encoding="utf-8")
+    executable = [
+        line
+        for line in installer.splitlines()
+        if "curl -fsS" in line and not line.strip().startswith("#")
+    ]
+    assert len(executable) == 2, executable
+    for line in executable:
+        assert "--connect-timeout" in line
+        assert "--max-time" in line
+
+
+def test_installer_requires_http_200_and_readiness_markers() -> None:
+    installer = INSTALLER.read_text(encoding="utf-8")
+    # curl -f makes any non-200 response a failure for both endpoints.
+    assert installer.count("curl -fsS") >= 2
+    assert '"ready": *true' in installer
+    assert "Hireex" in installer
+
+
+REQUIRED_JOBS = (
+    "Backend lint, types and tests",
+    "Migrations on fresh PostgreSQL 17",
+    "Frontend lint, types, tests and static export",
+    "Clean-room provenance scanner and shell syntax",
+    "Build and smoke (amd64)",
+    "Build and smoke (arm64)",
+)
+
+GH_STUB = textwrap.dedent(
+    """\
+    #!/bin/sh
+    state="${STUB_STATE:?}"
+    echo "gh $*" >> "$state/calls.log"
+    case "$*" in
+        *"check-runs"*)
+            cat "$state/checks.txt" 2>/dev/null
+            ;;
+    esac
+    exit 0
+    """
+)
+
+GIT_STUB = textwrap.dedent(
+    """\
+    #!/bin/sh
+    state="${STUB_STATE:?}"
+    echo "git $*" >> "$state/calls.log"
+    case "$*" in
+        "rev-list"*) echo "0123456789abcdef0123456789abcdef01234567" ;;
+    esac
+    exit 0
+    """
+)
+
+FAKE_SHA = "0123456789abcdef0123456789abcdef01234567"
+
+
+def _extract_gate_body() -> str:
+    """Extract the executable `run:` body of the release gate step from YAML."""
+    workflow = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+    marker = "Require green CI on the exact tagged commit"
+    assert marker in workflow
+    section = workflow.split(marker, 1)[1]
+    run_marker = "\n        run: |"
+    assert run_marker in section
+    block = section.split(run_marker, 1)[1]
+    lines: list[str] = []
+    for line in block.splitlines():
+        if line.startswith("          "):
+            lines.append(line[len("          "):])
+        elif line.strip() == "":
+            lines.append("")
+        else:
+            break
+    return "\n".join(lines) + "\n"
+
+
+def _run_gate(tmp_path: Path, checks: str) -> subprocess.CompletedProcess[str]:
+    state = tmp_path / "gate-state"
+    state.mkdir()
+    (state / "checks.txt").write_text(checks, encoding="utf-8")
+    bin_dir = tmp_path / "gate-bin"
+    bin_dir.mkdir()
+    _write_executable(bin_dir / "gh", GH_STUB)
+    _write_executable(bin_dir / "git", GIT_STUB)
+    body = _extract_gate_body().replace(
+        "${{ github.repository }}", "owner/repo"
+    )
+    script = tmp_path / "gate.sh"
+    script.write_text(body, encoding="utf-8")
+    environment = os.environ.copy()
+    environment.update(
+        {
+            "PATH": f"{bin_dir}:{environment.get('PATH', '')}",
+            "STUB_STATE": str(state),
+            "TAG": "v0.1.0",
+            "GH_TOKEN": "test-only-not-a-real-token",
+        }
+    )
+    return subprocess.run(
+        ["bash", str(script)],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+
+def _check_lines(entries: list[tuple[str, str]]) -> str:
+    """entries: (name, status_conclusion) lines at fixed times."""
+    return "".join(f"{name} {status_conclusion}\n" for name, status_conclusion in entries)
+
+
+def _timestamped(entries: list[tuple[str, str, str, str]]) -> str:
+    """entries: (name, status, conclusion, started_at) lines."""
+    return "".join(
+        f"{name} {status} {conclusion} {started_at}\n"
+        for name, status, conclusion, started_at in entries
+    )
+
+
+EARLY = "2026-12-01T00:00:00Z"
+LATE = "2026-12-02T00:00:00Z"
+
+
+def test_release_gate_parses_and_quotes_the_tagged_sha() -> None:
+    import yaml
+
+    document = yaml.safe_load(
+        (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+    )
+    step = next(
+        s
+        for s in document["jobs"]["image"]["steps"]
+        if s.get("name") == "Require green CI on the exact tagged commit"
+    )
+    run = step["run"]
+    assert "git rev-list -n1" in run
+    assert "/commits/${SHA}/" in run
+    assert "check-runs" in run
+    # The whole-name loop must not use unquoted word-splitting.
+    assert "for job in $REQUIRED" not in run
+
+
+def test_release_gate_reduces_to_latest_run_per_job() -> None:
+    import yaml
+
+    document = yaml.safe_load(
+        (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+    )
+    step = next(
+        s
+        for s in document["jobs"]["image"]["steps"]
+        if s.get("name") == "Require green CI on the exact tagged commit"
+    )
+    run = step["run"]
+    assert "started_at" in run or "updated_at" in run
+
+
+def test_release_gate_passes_when_all_required_checks_are_green(
+    tmp_path: Path,
+) -> None:
+    checks = _timestamped(
+        [(name, "completed", "success", EARLY) for name in REQUIRED_JOBS]
+    )
+    result = _run_gate(tmp_path, checks)
+    assert result.returncode == 0, result.stderr
+    assert "all required checks succeeded" in result.stdout
+
+
+def test_release_gate_fails_when_a_required_check_is_missing_or_unhappy(
+    tmp_path: Path,
+) -> None:
+    # One check omitted and one present but not successful must both fail.
+    checks = _timestamped(
+        [
+            (name, "completed", "success", EARLY)
+            for name in REQUIRED_JOBS
+            if name != "Build and smoke (arm64)"
+        ]
+    )
+    checks += _timestamped(
+        [("Build and smoke (amd64)", "completed", "failure", LATE)]
+    )
+    result = _run_gate(tmp_path, checks)
+    assert result.returncode != 0
+
+
+def test_release_gate_stale_success_does_not_mask_newer_failure(
+    tmp_path: Path,
+) -> None:
+    # Old success lines first by started_at, then a newer failure for the
+    # same job — latest wins, so the gate must fail.
+    checks = _timestamped(
+        [(name, "completed", "success", EARLY) for name in REQUIRED_JOBS]
+    )
+    checks += _timestamped(
+        [("Build and smoke (arm64)", "completed", "failure", LATE)]
+    )
+    result = _run_gate(tmp_path, checks)
+    assert result.returncode != 0, result.stdout + result.stderr
+
+
+def test_release_gate_newer_success_replaces_older_failure(
+    tmp_path: Path,
+) -> None:
+    # Older failure by started_at, then the latest successful run — gate passes.
+    checks = _timestamped(
+        [("Build and smoke (arm64)", "completed", "failure", EARLY)]
+    )
+    checks += _timestamped(
+        [(name, "completed", "success", LATE) for name in REQUIRED_JOBS]
+    )
+    result = _run_gate(tmp_path, checks)
+    assert result.returncode == 0, result.stderr
+
+
+def test_release_gate_wide_name_older_success_then_newer_failure_fails(
+    tmp_path: Path,
+) -> None:
+    # Backend (4-word) and Migrations (4-word) names: an older success must
+    # not mask a newer failure. Field-keyed sorting misaligns on wide names.
+    checks = _timestamped(
+        [(name, "completed", "success", EARLY) for name in REQUIRED_JOBS]
+    )
+    checks += _timestamped(
+        [
+            (
+                "Backend lint, types and tests",
+                "completed",
+                "failure",
+                LATE,
+            ),
+            (
+                "Migrations on fresh PostgreSQL 17",
+                "completed",
+                "failure",
+                LATE,
+            ),
+        ]
+    )
+    result = _run_gate(tmp_path, checks)
+    assert result.returncode != 0, result.stdout + result.stderr
+
+
+def test_release_gate_wide_name_older_failure_then_newer_success_passes(
+    tmp_path: Path,
+) -> None:
+    checks = _timestamped(
+        [
+            (
+                "Backend lint, types and tests",
+                "completed",
+                "failure",
+                EARLY,
+            ),
+            (
+                "Migrations on fresh PostgreSQL 17",
+                "completed",
+                "failure",
+                EARLY,
+            ),
+        ]
+    )
+    checks += _timestamped(
+        [(name, "completed", "success", LATE) for name in REQUIRED_JOBS]
+    )
+    result = _run_gate(tmp_path, checks)
+    assert result.returncode == 0, result.stderr
 
 
 def test_image_workflow_builds_both_architectures_without_pushing() -> None:
@@ -243,6 +836,53 @@ def test_image_workflow_builds_both_architectures_without_pushing() -> None:
     assert "docker/login-action" not in workflow
     assert "scripts/lite_smoke.sh" in workflow
     assert "password" not in workflow.lower()
+
+
+def test_release_workflow_publishes_multi_arch_image_to_project_ghcr() -> None:
+    workflow = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+    assert "types: [published]" in workflow
+    assert "packages: write" in workflow
+    assert "contents: read" in workflow
+    assert "file: ./Dockerfile" in workflow
+    assert "steps.image.outputs.digest" in workflow
+    assert "GITHUB_STEP_SUMMARY" in workflow
+    assert "linux/amd64,linux/arm64" in workflow
+    assert "push: true" in workflow
+    assert "ghcr.io/sipyourdrink-ltd/hireex-oss" in workflow
+    assert "github.event.release.tag_name" in workflow
+    assert "docker/login-action@v3" in workflow
+
+
+def test_release_workflow_validates_tag_and_requires_green_checks_on_tagged_sha() -> None:
+    workflow = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+    # M1: tag validated as a Docker tag before build.
+    assert "A-Za-z0-9_][A-Za-z0-9._-]" in workflow or "A-Za-z0-9._-" in workflow
+    # I1: exact SHA resolution + check-runs gate with all required jobs.
+    assert "git rev-list -n1" in workflow
+    assert "check-runs" in workflow
+    assert "GITHUB_TOKEN" in workflow
+    for job in (
+        "Backend lint, types and tests",
+        "Migrations on fresh PostgreSQL 17",
+        "Frontend lint, types, tests and static export",
+        "Clean-room provenance scanner and shell syntax",
+        "Build and smoke (amd64)",
+        "Build and smoke (arm64)",
+    ):
+        assert job in workflow, job
+    # Gate runs before login/build so a failure cannot publish.
+    login_pos = workflow.index("docker/login-action")
+    build_pos = workflow.index("docker/build-push-action")
+    gate_pos = workflow.index("git rev-list -n1")
+    assert gate_pos < login_pos
+    assert gate_pos < build_pos
+    tag_pos = workflow.index("A-Za-z0-9._-")
+    assert tag_pos < build_pos
+
+
+def test_installer_defaults_to_the_project_ghcr_image() -> None:
+    installer = INSTALLER.read_text(encoding="utf-8")
+    assert "IMAGE=${HIREEX_IMAGE:-ghcr.io/sipyourdrink-ltd/hireex-oss}" in installer
 
 
 def test_ci_workflow_runs_lint_types_tests_and_the_scanner() -> None:

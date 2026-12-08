@@ -465,8 +465,8 @@ async def test_model(
         ],
         model=stored.model,
         num_ctx=stored.num_ctx,
-        reasoning=stored.reasoning,
-        max_output_tokens=16,
+        reasoning="off",
+        max_output_tokens=64,
     )
     try:
         result = await client.complete(probe)

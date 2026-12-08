@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -222,13 +222,16 @@ async def _jobs_section(
         by_source=[
             SourceCount(
                 source=str(row.source),
-                count=int(row.count),
+                count=int(row._mapping["count"]),
                 last_collected_at=row.last_collected_at,
             )
             for row in source_rows
         ],
         by_action=[
-            ActionCount(action=str(row.action), count=int(row.count)) for row in action_rows
+            ActionCount(
+                action=str(row.action), count=int(row._mapping["count"])
+            )
+            for row in action_rows
         ],
     )
 
@@ -326,7 +329,7 @@ async def _scores_section(
             ModelCost(
                 model=str(row.model),
                 provider=str(row.provider),
-                count=int(row.count),
+                count=int(row._mapping["count"]),
                 total_tokens=int(row.tokens),
                 cost_usd=_float(row.cost),
             )
@@ -374,8 +377,8 @@ async def _ingest_section(
         )
     ).all()
 
-    first = {row.day: int(row.count) for row in first_rows}
-    last = {row.day: int(row.count) for row in last_rows}
+    first = {row.day: int(row._mapping["count"]) for row in first_rows}
+    last = {row.day: int(row._mapping["count"]) for row in last_rows}
     merged = [
         DayActivity(day=day, first_seen=first.get(day, 0), last_seen=last.get(day, 0))
         for day in sorted(set(first) | set(last))
@@ -383,7 +386,9 @@ async def _ingest_section(
     return IngestSection(newest_collected_at=newest, by_day=merged)
 
 
-async def _runs(session: AsyncSession, *, user_id: UUID, since: datetime | None) -> list[DiscoveryRunSummary]:
+async def _runs(
+    session: AsyncSession, *, user_id: UUID, since: datetime | None
+) -> list[DiscoveryRunSummary]:
     conditions = [_RUNS.c.user_id == user_id]
     if since is not None:
         conditions.append(_RUNS.c.created_at >= since)
@@ -426,7 +431,7 @@ async def _runs(session: AsyncSession, *, user_id: UUID, since: datetime | None)
 async def pipeline_stats(
     request: Request,
     response: Response,
-    window: StatsWindow = Query(default="30d"),
+    window: Annotated[StatsWindow, Query()] = "30d",
     user: User = Depends(identity),
 ) -> StatsView:
     response.headers["Cache-Control"] = "no-store"

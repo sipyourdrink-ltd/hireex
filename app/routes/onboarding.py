@@ -439,6 +439,22 @@ def _settings_pending(profile_version: int | None) -> HTTPException:
     )
 
 
+def _schedule_pending(profile_version: int | None) -> HTTPException:
+    message = (
+        "Onboarding settings are saved, but the automatic Discovery schedule "
+        "is still pending. Retry the same commit; the existing draft is preserved."
+    )
+    return HTTPException(
+        status_code=503,
+        detail={
+            "error": "onboarding_schedule_pending",
+            "profile_version": profile_version,
+            "detail": message,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 def _plain_name(name: str) -> bool:
     return bool(
         name
@@ -905,6 +921,7 @@ async def commit_onboarding(
     }
     if effective_sources is not None:
         patch_kwargs["sources"] = effective_sources
+        patch_kwargs["auto_pipeline"] = True
     try:
         settings_patch = SettingsPatch(**patch_kwargs)
     except ValidationError as error:
@@ -956,6 +973,29 @@ async def commit_onboarding(
         raise _settings_pending(
             profile_snapshot.version if profile_snapshot is not None else None
         ) from None
+
+    if effective_sources is not None:
+        # Automatic by default after source setup: enable the lite schedule
+        # so the background worker is due immediately, never one interval
+        # later. Skip/no-source onboarding keeps the honest disabled state.
+        from app.routes.discovery import scheduler_for
+        from app.services.scheduler import SchedulePatch
+
+        try:
+            scheduler = scheduler_for(request)
+            now = datetime.now(UTC)
+            await scheduler.configure(
+                user.id,
+                SchedulePatch(enabled=True, mode="lite", next_run_at=now),
+                now=now,
+            )
+        except Exception:
+            # Schedule enable is retryable: settings may already be durable,
+            # but the draft must be preserved and success must not be claimed.
+            # Committing again (same payload) will finish the schedule step.
+            raise _schedule_pending(
+                profile_snapshot.version if profile_snapshot is not None else None
+            ) from None
 
     draft_store.clear(user.id)
 

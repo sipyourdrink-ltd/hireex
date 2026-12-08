@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Mapping
 from datetime import datetime
 
+from domain.jobs import WorkType
 from domain.sources.base import (
     _SLUG,
     NO_SALARY,
@@ -96,7 +97,7 @@ class SmartRecruitersAdapter:
             return None
         location = raw.get("location")
         location_text = None
-        work_type = None
+        work_type: WorkType | None = None
         if isinstance(location, Mapping):
             location_text = text_field(location.get("fullLocation"))
             if location.get("hybrid") is True:

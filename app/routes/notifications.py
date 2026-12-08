@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
+from collections.abc import AsyncIterator
 from datetime import datetime
 from time import monotonic
 from typing import Annotated
@@ -190,7 +191,7 @@ async def stream_notifications(
 
     service = _service(request)
 
-    async def events() -> object:
+    async def events() -> AsyncIterator[str]:
         deadline = monotonic() + seconds
         while True:
             unread = await service.unread_count(user.id)

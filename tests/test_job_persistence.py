@@ -1563,6 +1563,7 @@ async def test_jobs_migration_is_reversible_and_isolated(
         ("job_duplicate_links_public_read", "SELECT"),
         ("job_duplicate_links_owner_link", "ALL"),
         ("user_job_states_self", "ALL"),
+        ("user_job_states_admin_delete", "DELETE"),
     }
 
     function = await _function_state(url)
@@ -1622,6 +1623,7 @@ async def test_jobs_migration_is_reversible_and_isolated(
         ("job_duplicate_links_public_read", "SELECT"),
         ("job_duplicate_links_owner_link", "ALL"),
         ("user_job_states_self", "ALL"),
+        ("user_job_states_admin_delete", "DELETE"),
     }
     restored = await _function_state(url)
     assert restored is not None

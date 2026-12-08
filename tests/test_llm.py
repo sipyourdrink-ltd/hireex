@@ -530,7 +530,8 @@ async def test_model_routing_privacy_and_ssrf(
     assert fake.requests[0].url == httpx.URL(OPENROUTER_ENDPOINT)
     assert fake.requests[0].headers["authorization"] == f"Bearer {SECRET_KEY}"
     assert fake.bodies[0]["model"] == DEFAULT_OWN_KEY_MODEL
-    assert fake.bodies[0]["reasoning"] == {"effort": "high"}
+    assert "reasoning" not in fake.bodies[0]
+    assert fake.bodies[0]["max_tokens"] >= 64
 
     rejected = await client.put(
         "/api/llm/settings",
@@ -709,6 +710,35 @@ async def test_secrets_do_not_leak_into_logs_or_exported_settings(
 
     exported = (await client.get("/api/settings")).json()
     assert SECRET_KEY not in json.dumps(exported)
+
+
+async def test_healthcheck_probe_disables_reasoning_with_a_64_token_budget(
+    llm_api: tuple[Any, httpx.AsyncClient],
+) -> None:
+    app, client = llm_api
+    fake = RecordingTransport(
+        _responder({"/api/v1/chat/completions": (200, _openrouter_payload())})
+    )
+    app.state.llm_transport = fake
+
+    saved = await client.put(
+        "/api/llm/settings",
+        json={
+            "provider": "own_key",
+            "model": DEFAULT_OWN_KEY_MODEL,
+            "reasoning": "high",
+            "api_key": SECRET_KEY,
+        },
+    )
+    assert saved.status_code == 200
+    assert saved.json()["reasoning"] == "high"
+
+    tested = await client.post("/api/llm/test")
+    assert tested.status_code == 200
+    assert fake.calls == 1
+    probe = fake.bodies[0]
+    assert probe["max_tokens"] >= 64
+    assert "reasoning" not in probe
 
 
 # ---------------------------------------------------------------------------

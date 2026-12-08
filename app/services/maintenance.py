@@ -25,13 +25,15 @@ import fcntl
 import json
 import os
 import tempfile
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
+from sqlalchemy.engine import CursorResult
 
 from app.db import session_scope
 from app.persistence import remove_file, user_directory
@@ -107,7 +109,7 @@ def _meta_directory(data_dir: Path) -> Path:
 
 
 @contextlib.contextmanager
-def _locked(lock_path: Path):
+def _locked(lock_path: Path) -> Iterator[None]:
     lock_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
     try:
@@ -242,7 +244,7 @@ async def _delete_batched(
                 text(_BATCH_DELETE.format(table=table, predicate=predicate)),
                 {**params, "batch": batch},
             )
-            removed = result.rowcount or 0
+            removed = cast("CursorResult[Any]", result).rowcount or 0
         total += removed
         if removed < batch:
             break

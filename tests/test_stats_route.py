@@ -25,7 +25,9 @@ from test_job_persistence import jobs_database as jobs_database
 NOW = datetime.now(UTC)
 
 
-def _payload(source_job_id: str, *, source: str = "greenhouse", collected_at: datetime = NOW) -> dict[str, Any]:
+def _payload(
+    source_job_id: str, *, source: str = "greenhouse", collected_at: datetime = NOW
+) -> dict[str, Any]:
     return {
         "source": source,
         "source_job_id": source_job_id,
@@ -174,10 +176,16 @@ async def test_stats_reports_real_per_user_pipeline_state(
     other = await _create_user()
 
     greenhouse = await _seed_posting(
-        owner, normalize_posting(_payload("gh-1", source="greenhouse", collected_at=NOW - timedelta(days=20)))
+        owner,
+        normalize_posting(
+            _payload("gh-1", source="greenhouse", collected_at=NOW - timedelta(days=20))
+        ),
     )
     remoteok = await _seed_posting(
-        owner, normalize_posting(_payload("rok-1", source="remoteok", collected_at=NOW - timedelta(days=1)))
+        owner,
+        normalize_posting(
+            _payload("rok-1", source="remoteok", collected_at=NOW - timedelta(days=1))
+        ),
     )
     await _set_state(owner, greenhouse, "applied")
     await _set_state(owner, remoteok, "rejected", archived=True)

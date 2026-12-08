@@ -20,6 +20,7 @@ isolated to that request while the other sources continue.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, suppress
@@ -73,6 +74,8 @@ from domain.sources import (
     SourceRefused,
     build_registry,
 )
+
+logger = logging.getLogger("hireex.discovery")
 
 RunMode = Literal["lite", "standard"]
 
@@ -213,13 +216,22 @@ def _budget_used(registry: object) -> int:
 
 @dataclass(frozen=True, slots=True)
 class ExecutionOutcome:
-    """The durable run plus what this slice actually collected."""
+    """The durable run plus what this slice actually collected.
+
+    ``posting_ids`` is provenance: exactly the canonical posting ids this
+    execution ingested (deduped, order-preserved). ``executed`` is True only
+    when this caller performed the execution; activation losers, terminal
+    no-ops and unowned active runs all report ``executed=False`` so a peer's
+    completed run never triggers a second auto-match.
+    """
 
     run: DiscoveryRun
     postings_collected: int = 0
     accepted: int = 0
     requests_made: int = 0
     failures: tuple[SourceFailureInfo, ...] = ()
+    posting_ids: tuple[UUID, ...] = ()
+    executed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,6 +252,7 @@ class _Progress:
     invalid: int = 0
     failures: list[SourceFailureInfo] = field(default_factory=list)
     requests_made: int = 0
+    posting_ids: list[UUID] = field(default_factory=list)
 
 
 class _Abort(Exception):
@@ -315,6 +328,18 @@ class DiscoveryService:
         self.post_processor = post_processor
         self._registry_factory = registry_factory
         self._ingest_factory = ingest_factory
+        # Ownership guard (service-local): (user, run) ids this instance has
+        # *successfully* claimed/activated/resumed. Only owned runs may
+        # execute; unowned active runs return executed=False. The durable
+        # activation itself is the cross-process arbiter — only one caller
+        # can win a claim/activate transition, so a second service instance
+        # can never gain ownership of a run the first one already activated.
+        import weakref
+
+        self._claimed_executions: set[tuple[UUID, UUID]] = set()
+        self._execution_locks: weakref.WeakValueDictionary[tuple[object, object], asyncio.Lock] = (
+            weakref.WeakValueDictionary()
+        )
         self._contact = contact
 
     # ------------------------------------------------------------------ control
@@ -349,7 +374,9 @@ class DiscoveryService:
         moment = _moment(now)
         async with session_scope(user_id=user_id) as session:
             row = await persist_pause(session, user_id, run_id, now=moment)
-            return to_domain(row, now=moment)
+            paused = to_domain(row, now=moment)
+        self._claimed_executions.discard((user_id, run_id))
+        return paused
 
     async def resume(
         self, user_id: UUID, run_id: UUID, *, now: datetime | None = None
@@ -359,7 +386,9 @@ class DiscoveryService:
             row = await activate_run(
                 session, user_id, run_id, now=moment, lease_seconds=self.lease_seconds
             )
-            return to_domain(row, now=moment)
+            granted = to_domain(row, now=moment)
+        self._claimed_executions.add((user_id, run_id))
+        return granted
 
     async def stop(
         self,
@@ -375,7 +404,9 @@ class DiscoveryService:
             row = await stop_run(
                 session, user_id, run_id, actor=cast(Any, actor), reason=reason, now=moment
             )
-            return to_domain(row, now=moment)
+            stopped = to_domain(row, now=moment)
+        self._claimed_executions.discard((user_id, run_id))
+        return stopped
 
     async def history(
         self,
@@ -455,48 +486,111 @@ class DiscoveryService:
             return await reclaim_expired_leases(session, now=moment)
 
     async def claim_queued(
-        self, *, user_id: UUID | None = None, now: datetime | None = None
+        self,
+        *,
+        user_id: UUID | None = None,
+        now: datetime | None = None,
+        eligible: Callable[[UUID], Awaitable[bool]] | None = None,
     ) -> DiscoveryRun | None:
-        """Claim the oldest queued run FIFO and take its lease atomically."""
+        """Claim the oldest queued run FIFO and take its lease atomically.
+
+        When ``eligible`` is given, ineligible users' runs are skipped in
+        bounded selection (at most a small window) so the worker never
+        repeatedly claims a disabled user's run in a hot loop. Ineligible
+        rows are left queued and untouched; the window is bounded and, when
+        exhausted without a claim, returns None.
+        """
 
         moment = _moment(now)
         filters = [DiscoveryRunRow.status == "queued"]
         if user_id is not None:
             filters.append(DiscoveryRunRow.user_id == user_id)
+        if eligible is None:
+            async with session_scope(user_id=user_id) as session:
+                row = await session.scalar(
+                    select(DiscoveryRunRow)
+                    .where(*filters)
+                    .order_by(DiscoveryRunRow.created_at, DiscoveryRunRow.id)
+                    .limit(1)
+                    .with_for_update(skip_locked=True)
+                )
+                if row is None:
+                    return None
+                activated = await activate_run(
+                    session,
+                    row.user_id,
+                    row.id,
+                    now=moment,
+                    lease_seconds=self.lease_seconds,
+                )
+                granted = to_domain(activated, now=moment)
+            self._claimed_executions.add((row.user_id, row.id))
+            return granted
+
         async with session_scope(user_id=user_id) as session:
-            row = await session.scalar(
-                select(DiscoveryRunRow)
-                .where(*filters)
-                .order_by(DiscoveryRunRow.created_at, DiscoveryRunRow.id)
-                .limit(1)
-                .with_for_update(skip_locked=True)
-            )
-            if row is None:
+            rows = (
+                await session.scalars(
+                    select(DiscoveryRunRow)
+                    .where(*filters)
+                    .order_by(DiscoveryRunRow.created_at, DiscoveryRunRow.id)
+                    .limit(25)
+                    .with_for_update(skip_locked=True)
+                )
+            ).all()
+            chosen = None
+            for row in rows:
+                if await eligible(row.user_id):
+                    chosen = row
+                    break
+            if chosen is None:
                 return None
             activated = await activate_run(
                 session,
-                row.user_id,
-                row.id,
+                chosen.user_id,
+                chosen.id,
                 now=moment,
                 lease_seconds=self.lease_seconds,
             )
-            return to_domain(activated, now=moment)
+            granted = to_domain(activated, now=moment)
+            chosen_id = (chosen.user_id, chosen.id)
+        self._claimed_executions.add(chosen_id)
+        return granted
 
     # ---------------------------------------------------------------- execution
 
     async def execute(self, user_id: UUID, run_id: UUID) -> ExecutionOutcome:
+        lock = self._execution_locks.get((user_id, run_id))
+        if lock is None:
+            lock = asyncio.Lock()
+            self._execution_locks[(user_id, run_id)] = lock
+        async with lock:
+            return await self._execute_locked(user_id, run_id)
+
+    async def _execute_locked(self, user_id: UUID, run_id: UUID) -> ExecutionOutcome:
         row = await self.fetch_row(user_id, run_id)
         if row is None:
             raise RunNotFound(run_id)
         if row.status == "queued":
             try:
                 row = await self._activate(user_id, run_id)
+                self._claimed_executions.add((user_id, run_id))
             except InvalidTransition:
-                row = await self.fetch_row(user_id, run_id)
-                if row is None:
+                latest = await self.fetch_row(user_id, run_id)
+                if latest is None:
                     raise RunNotFound(run_id) from None
+                return ExecutionOutcome(
+                    to_domain(latest, now=self.clock()), executed=False
+                )
         if row.status != "active":
-            return ExecutionOutcome(to_domain(row, now=self.clock()))
+            self._claimed_executions.discard((user_id, run_id))
+            return ExecutionOutcome(to_domain(row, now=self.clock()), executed=False)
+        if (user_id, run_id) not in self._claimed_executions:
+            # Unowned active run: another instance/process won activation.
+            logger.debug(
+                "unowned active run; returning executed=False",
+                extra={"user_id": str(user_id), "run_id": str(run_id), "status": row.status},
+            )
+            return ExecutionOutcome(to_domain(row, now=self.clock()), executed=False)
 
         settings = await self.settings.get(user_id)
         requests, skipped = source_requests(settings)
@@ -733,6 +827,9 @@ class DiscoveryService:
         progress.exact_duplicates += result.exact_duplicates
         progress.linked += result.linked
         progress.invalid += result.invalid
+        for item in result.postings:
+            if item.posting_id not in progress.posting_ids:
+                progress.posting_ids.append(item.posting_id)
         await self._append_event(
             user_id,
             run_id,
@@ -759,9 +856,10 @@ class DiscoveryService:
             try:
                 row = await fail_run(session, user_id, run_id, reason=reason, now=moment)
             except InvalidTransition:
-                row = await get_run(session, user_id, run_id)
-                if row is None:
+                got = await get_run(session, user_id, run_id)
+                if got is None:
                     raise RunNotFound(run_id) from None
+                row = got
             return to_domain(row, now=moment)
 
     async def _finish(self, user_id: UUID, run_id: UUID, progress: _Progress) -> ExecutionOutcome:
@@ -781,13 +879,17 @@ class DiscoveryService:
         run = await self.get_run(user_id, run_id)
         if run is None:
             raise RunNotFound(run_id)
-        return ExecutionOutcome(
+        outcome = ExecutionOutcome(
             run=run,
             postings_collected=progress.raw_count,
             accepted=progress.accepted,
             requests_made=progress.requests_made,
             failures=tuple(progress.failures),
+            posting_ids=tuple(progress.posting_ids),
+            executed=True,
         )
+        self._claimed_executions.discard((user_id, run_id))
+        return outcome
 
     async def _finish_limited(
         self,

@@ -8,7 +8,7 @@ dependency and operates only on that user's runs under row-level security.
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -173,10 +173,17 @@ def scheduler_for(request: Request) -> Scheduler:
         return existing
     root = getattr(request.app.state, "schedule_store", None)
     store = root if isinstance(root, ScheduleStore) else ScheduleStore(_store(request).data_dir)
+    settings_store = _store(request)
+
+    async def _eligible(user_id: UUID) -> bool:
+        settings = await settings_store.get(user_id)
+        return bool(settings.auto_pipeline)
+
     return Scheduler(
         store=store,
         discovery=service_for(request),
         clock=getattr(request.app.state, "discovery_clock", None) or _now_callable,
+        eligible=_eligible,
     )
 
 
@@ -187,7 +194,7 @@ def _now_callable() -> datetime:
 def _default_mode(request: Request) -> RunMode:
     configured = getattr(request.app.state, "discovery_default_mode", None)
     if configured in ("lite", "standard"):
-        return configured
+        return cast(RunMode, configured)
     settings = request.app.state.settings
     return "lite" if getattr(settings, "local_single_user", False) else "standard"
 
@@ -327,7 +334,12 @@ async def execute_run(
     _no_store(response)
     service = service_for(request)
     try:
-        outcome: ExecutionOutcome = await service.execute(user.id, run_id)
+        runner = getattr(request.app.state, "automation_runner", None)
+        execute = getattr(runner, "execute_with_auto_match", None)
+        if callable(execute):
+            outcome: ExecutionOutcome = await execute(user.id, run_id)
+        else:
+            outcome = await service.execute(user.id, run_id)
     except RunNotFound:
         raise _not_found(run_id) from None
     except InvalidTransition as error:

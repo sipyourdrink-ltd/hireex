@@ -2,10 +2,12 @@
 
 The model is asked for a narrow, evidence-bound evaluation of one posting against
 the caller's profile. It never sees a CV: only the sanitized profile document and
-the posting's own text are placed in the prompt. Its answer must be one strict
-JSON object; code fences, trailing content, unknown fields, wrong types and
-out-of-range axes are refused rather than repaired, except that numeric axes are
-clamped to their documented 0..10 range.
+the posting's own text are placed in the prompt. Scoring requests use JSON-object
+response mode and honour the caller's stored reasoning preference. The answer
+must be exactly one JSON object; one code fence or surrounding prose wrapper is
+stripped, while unknown fields, wrong types and out-of-range axes are refused
+rather than repaired, except that numeric axes are clamped to their documented
+0..10 range.
 
 Every evidence quote must be an exact substring of the source it names
 (``posting`` text or the serialized ``profile``), so a plausible-sounding but
@@ -31,7 +33,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from domain.llm import ModelMessage, ModelRequest, Usage
+from domain.llm import ModelMessage, ModelRequest, ReasoningEffort, Usage
 from domain.profile import CandidateProfile
 
 DimensionName = Literal["skills", "seniority", "location", "compensation"]
@@ -110,7 +112,7 @@ class Criterion(BaseModel):
 class ModelScorePayload(BaseModel):
     """The exact JSON object the model must return."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
     dimensions: dict[DimensionName, float]
     criteria: list[Criterion] = Field(default_factory=list, max_length=MAX_CRITERIA)
@@ -265,9 +267,18 @@ quotes and do not paraphrase them inside the quote field.
 
 
 def build_score_request(
-    profile: CandidateProfile, posting: Any, *, model: str | None = None
+    profile: CandidateProfile,
+    posting: Any,
+    *,
+    model: str | None = None,
+    reasoning: ReasoningEffort = "low",
 ) -> ModelRequest:
-    """One deterministic request carrying only the profile, posting, and model."""
+    """One deterministic request carrying only the profile, posting, and model.
+
+    ``reasoning`` defaults to ``low`` for backward compatibility; callers with a
+    stored preference (``app.services.scoring.score_posting``) pass
+    ``settings.reasoning`` explicitly so the saved choice is honoured.
+    """
 
     user_content = (
         "PROFILE_JSON:\n"
@@ -283,7 +294,8 @@ def build_score_request(
         model=model,
         temperature=0.0,
         max_output_tokens=4096,
-        reasoning="low",
+        reasoning=reasoning,
+        json_object_mode=True,
     )
 
 
@@ -318,22 +330,95 @@ def _ground_evidence(
     return grounded
 
 
+_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
+
+
+def _has_complete_json_value(segment: str) -> bool:
+    """True when ``segment`` already parses as one complete JSON value."""
+
+    try:
+        json.JSONDecoder(parse_constant=_reject_constant).raw_decode(segment)
+    except (ValueError, TypeError):
+        return False
+    return True
+
+
+def _extract_json_object(text: str) -> str:
+    """Return the single JSON object in ``text``, unwrapping one fence/prose shell.
+
+    At most one fence is unwrapped. A prefix or suffix may be harmless prose,
+    but any prefix containing JSON structural characters (``[``, ``]``, ``,``)
+    or that already parses as a complete JSON value -- or a suffix carrying a
+    second object -- is rejected, so two answers or array junk are never
+    silently stripped.
+    """
+
+    candidates: list[str] = [text]
+    fences = list(_FENCE_RE.finditer(text))
+    if len(fences) == 1:
+        candidates = [fences[0].group(1)]
+        outside = (text[: fences[0].start()] + text[fences[0].end() :]).strip()
+        if outside:
+            if _has_complete_json_value(outside):
+                raise MalformedScoreOutput("model output must be exactly one JSON object")
+            if "{" in outside and "}" in outside:
+                start = outside.find("{")
+                end = outside.rfind("}")
+                if start >= 0 and end > start:
+                    try:
+                        json.loads(outside[start : end + 1], parse_constant=_reject_constant)
+                    except (ValueError, TypeError):
+                        pass
+                    else:
+                        raise MalformedScoreOutput(
+                            "model output must be exactly one JSON object"
+                        )
+    for candidate in candidates:
+        start = candidate.find("{")
+        end = candidate.rfind("}")
+        if start < 0 or end < start:
+            continue
+        prefix = candidate[:start].strip()
+        if prefix and (
+            any(mark in prefix for mark in "[],") or _has_complete_json_value(prefix)
+        ):
+            raise MalformedScoreOutput("model output must be exactly one JSON object")
+        snippet = candidate[start : end + 1]
+        try:
+            raw = json.loads(snippet, parse_constant=_reject_constant)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(raw, dict):
+            continue
+        # A second JSON value after the first object means two answers.
+        trailing = candidate[end + 1 :].strip()
+        if trailing:
+            if _has_complete_json_value(trailing):
+                raise MalformedScoreOutput("model output must be exactly one JSON object")
+            if any(mark in trailing for mark in "[{"):
+                try:
+                    json.loads(trailing, parse_constant=_reject_constant)
+                except (ValueError, TypeError):
+                    pass
+                else:
+                    raise MalformedScoreOutput("model output must be exactly one JSON object")
+        return snippet
+    raise MalformedScoreOutput("model output is not exactly one JSON object")
+
+
 def parse_model_output(
     content: str, *, posting_text: str, profile_text: str
 ) -> ParsedScore:
-    """Strict parse: one JSON object, no fences/trailing text, grounded evidence."""
+    """Parse exactly one grounded JSON object, unwrapping one fence/prose shell."""
 
     if not isinstance(content, str):
         raise MalformedScoreOutput("model output is not text")
     text = content.strip()
     if not text:
         raise MalformedScoreOutput("model output is empty")
-    if "```" in text:
-        raise MalformedScoreOutput("model output must not be fenced")
-    if not (text.startswith("{") and text.endswith("}")):
-        raise MalformedScoreOutput("model output must be exactly one JSON object")
+    snippet = _extract_json_object(text)
     try:
-        raw = json.loads(text, parse_constant=_reject_constant)
+        raw = json.loads(snippet, parse_constant=_reject_constant)
     except (ValueError, TypeError):
         raise MalformedScoreOutput("model output is not valid JSON") from None
     if not isinstance(raw, dict):

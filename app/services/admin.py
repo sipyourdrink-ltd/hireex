@@ -17,12 +17,14 @@ appends one audit row; there is no update or delete path for audit records.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from pydantic import BaseModel
 from sqlalchemy import func, select, text, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.auth import generate_secret, hash_secret, stamp_identity
 from app.db import session_scope
@@ -210,7 +212,7 @@ async def list_users(
 ) -> UserPage:
     page, page_size = _page_bounds(page, page_size)
     moment = datetime.now(UTC)
-    filters = []
+    filters: list[ColumnElement[bool]] = []
     if search:
         filters.append(User.email.ilike(_like(search), escape="\\"))
     if status_filter == "active":
@@ -235,8 +237,8 @@ async def list_users(
                 .limit(page_size)
             )
         ).all()
-        counts = {
-            row.user_id: row.count
+        counts: dict[UUID, int] = {
+            row[0]: int(row[1])
             for row in (
                 await session.execute(
                     select(UserSession.user_id, func.count().label("count"))
@@ -332,7 +334,7 @@ async def purge_user(actor: User, user_id: UUID) -> dict[str, Any]:
             target_user_id=user_id,
             detail={"deleted": result.get("deleted", {})},
         )
-    return result
+    return result if isinstance(result, dict) else {"result": result}
 
 
 async def revoke_session(actor: User, session_id: UUID) -> AdminSession:
@@ -367,7 +369,7 @@ async def revoke_user_sessions(actor: User, user_id: UUID) -> int:
             .where(UserSession.user_id == user_id, UserSession.revoked_at.is_(None))
             .values(revoked_at=datetime.now(UTC))
         )
-        count = int(result.rowcount or 0)
+        count = int(cast(CursorResult[Any], result).rowcount or 0)
         await _audit(
             session,
             actor,

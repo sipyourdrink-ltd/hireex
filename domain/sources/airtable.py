@@ -1,21 +1,33 @@
 """The Airtable shared-view adapter for owner-curated job lists.
 
-A public Airtable shared view has no anonymous CSV or JSON endpoint: reading it
-requires the REST API and an API key. The adapter derives the base, view and
-table identifiers from the shared-view URL the owner supplied and lists records
-through ``api.airtable.com/v0``; it never scrapes the HTML page and never invents
-a CSV endpoint. Without a key it refuses with a user-safe instruction instead of
-guessing. Field names come from the owner's table, so the columns are matched
-case-insensitively and only the documented job-list columns are read.
+Reading a public Airtable shared view through the REST API requires a
+personal access token (``AIRTABLE_API_KEY``). The adapter derives the base,
+view and table identifiers from the shared-view URL the owner supplied and
+lists records through ``api.airtable.com/v0``. Anonymous live import is not
+shipped: Airtable's ``robots.txt`` disallows the ``/app*/shr*`` shared-view
+page, and the signed ``readSharedViewData`` endpoint answers 302/401 without
+the page-issued policy, so no compliant anonymous path exists. Without a key
+the adapter refuses with user-safe setup instructions instead of guessing.
+
+The owner can also click "Download CSV" on the shared view page and paste
+that export back here. ``AirtableAdapter.from_csv`` parses such text without
+any key; the export has no header row, so the documented columns are read by
+position. Parsing is strict: malformed CSV raises ``csv.Error`` instead of
+being silently accepted. Field names from the API come from the owner's
+table, so those columns are matched case-insensitively and only the
+documented job-list columns are read.
 """
 
 from __future__ import annotations
 
+import csv
+import hashlib
 import os
 import re
 from collections.abc import AsyncIterator, Mapping
 from datetime import UTC, datetime
-from urllib.parse import quote, urlsplit
+from io import StringIO
+from urllib.parse import quote, urlsplit, urlunsplit
 
 from domain.sources.base import (
     NO_SALARY,
@@ -46,11 +58,28 @@ _SHARED_VIEW = re.compile(
 
 _TITLE_FIELDS = ("job title", "title", "position", "role")
 _COMPANY_FIELDS = ("company name", "company", "employer", "organization")
-_URL_FIELDS = ("posting url", "job url", "url", "link", "apply url")
-_TAG_FIELDS = ("tags/industries", "tags", "industries", "industry", "categories", "category")
-_DATE_FIELDS = ("date", "posted", "posted at", "posted date", "date posted")
+_URL_FIELDS = ("posting url", "position link", "job url", "url", "link", "apply url")
+_TAG_FIELDS = (
+    "tags/industries",
+    "company industry",
+    "tags",
+    "industries",
+    "industry",
+    "categories",
+    "category",
+)
+_DATE_FIELDS = ("discovered", "date", "posted", "posted at", "posted date", "date posted")
 
-_DATE_FORMATS = ("%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y", "%d/%m/%y", "%m/%d/%y")
+_DATE_FORMATS = (
+    "%Y-%m-%dT%H:%M:%S.%fZ",
+    "%Y-%m-%dT%H:%M:%SZ",
+    "%Y-%m-%dT%H:%M:%S%z",
+    "%Y-%m-%d",
+    "%d/%m/%Y",
+    "%m/%d/%Y",
+    "%d/%m/%y",
+    "%m/%d/%y",
+)
 
 
 def parse_shared_view_url(value: object) -> tuple[str, str, str]:
@@ -152,8 +181,158 @@ def parse_posted_date(value: object) -> datetime | None:
     return None
 
 
+_CSV_TAG_SPLIT = re.compile(r"\s*[,;]\s*")
+
+CSV_FIELD_SIZE_LIMIT = 5_000_000
+
+
+def _csv_cell(row: list[str], index: int) -> str:
+    if index < 0:
+        index += len(row)
+    if index < 0 or index >= len(row):
+        return ""
+    return row[index].strip()
+
+
+def _has_control(text: str) -> bool:
+    return any(ord(character) < 32 or ord(character) == 127 for character in text)
+
+
+def _encodable(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _canonical_url(url: str) -> str | None:
+    """Lowercase scheme/host for dedup identity; None if unencodable."""
+
+    if not _encodable(url):
+        return None
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        if ":" in host:
+            host = f"[{host}]"
+        port = parts.port
+        if (parts.scheme.lower(), port) in (("https", 443), ("http", 80)):
+            port = None
+        netloc = host
+        if port is not None:
+            netloc = f"{host}:{port}"
+        if parts.username is not None:
+            netloc = f"{parts.username}@{netloc}"
+        return urlunsplit(
+            (parts.scheme.lower(), netloc, parts.path, parts.query, parts.fragment)
+        )
+    except ValueError:
+        return url
+
+
 class AirtableAdapter:
     source = "airtable"
+
+    @staticmethod
+    def from_csv(
+        text: str,
+        *,
+        source: str = "airtable",
+        attribution: str = "Airtable shared view CSV",
+    ) -> list[RawPosting]:
+        """Parse a CSV downloaded from an Airtable shared view.
+
+        The export has no header row, so columns are read by position:
+        ``0`` date, ``1`` category, ``2`` job title, ``3`` company,
+        ``4..n-2`` tags/industries and the last column the posting URL. Rows
+        without a title or a public http(s) URL are skipped. Parsing is
+        strict: malformed CSV raises ``csv.Error``. The date is parsed
+        day-first, so ``8/12/2026`` is 8 December 2026.
+        """
+
+        if not isinstance(text, str):
+            raise TypeError("csv text must be a string")
+        cleaned = text.lstrip("\ufeff")
+        try:
+            previous_limit = csv.field_size_limit()
+            if previous_limit < CSV_FIELD_SIZE_LIMIT:
+                csv.field_size_limit(CSV_FIELD_SIZE_LIMIT)
+            reader = csv.reader(StringIO(cleaned), strict=True)
+            rows = list(reader)
+        finally:
+            if previous_limit < CSV_FIELD_SIZE_LIMIT:
+                csv.field_size_limit(previous_limit)
+        collected_at = datetime.now(UTC)
+        postings: list[RawPosting] = []
+        seen_urls: set[str] = set()
+        for row in rows:
+            if not any(cell.strip() for cell in row):
+                continue
+            if len(row) < 4:
+                continue
+            title = _csv_cell(row, 2)
+            # The headerless export puts the posting URL at index 5 when
+            # present; otherwise fall back to the last column. Extra trailing
+            # columns (large descriptions) are ignored for URL purposes.
+            raw_url = _csv_cell(row, 5) if len(row) > 5 else _csv_cell(row, -1)
+            if web_url(raw_url) is None:
+                raw_url = _csv_cell(row, -1)
+            url = web_url(raw_url)
+            if not title or url is None:
+                continue
+            if title.casefold() == raw_url.strip().casefold():
+                continue
+            canonical = _canonical_url(url)
+            if canonical is None:
+                continue
+            company = _csv_cell(row, 3) or "Airtable"
+            if _has_control(title) or _has_control(company) or _has_control(url):
+                continue
+            if not _encodable(title) or not _encodable(company) or not _encodable(url):
+                continue
+            tags: list[str] = []
+            bad_tag = False
+            for index in range(4, max(4, len(row) - 1)):
+                for tag in _CSV_TAG_SPLIT.split(row[index]):
+                    if tag.strip():
+                        if _has_control(tag) or not _encodable(tag):
+                            bad_tag = True
+                            break
+                        tags.append(tag.strip())
+                if bad_tag:
+                    break
+            if bad_tag:
+                continue
+            if canonical in seen_urls:
+                continue
+            seen_urls.add(canonical)
+            url = canonical
+            keywords = tuple(dict.fromkeys(tags))
+            description = (
+                f"{title}\n\nTags: {', '.join(keywords)}" if keywords else title
+            )
+            postings.append(
+                RawPosting(
+                    source=source,
+                    source_job_id=hashlib.sha256(url.encode("utf-8")).hexdigest()[:16],
+                    url=url,
+                    title=title,
+                    company=company,
+                    location=None,
+                    work_type=None,
+                    salary_min=NO_SALARY[0],
+                    salary_max=NO_SALARY[1],
+                    salary_currency=NO_SALARY[2],
+                    salary_period=NO_SALARY[3],
+                    keywords=keywords,
+                    description=description,
+                    attribution=attribution,
+                    posted_at=parse_posted_date(_csv_cell(row, 0)),
+                    collected_at=collected_at,
+                )
+            )
+        return postings
 
     def __init__(
         self,
@@ -183,7 +362,10 @@ class AirtableAdapter:
                 f"(create one at {TOKEN_URL})",
             )
         view_url = request.feed or self._shared_view_url or DEFAULT_SHARED_VIEW_URL
-        base_id, view_id, table_id = parse_shared_view_url(view_url)
+        try:
+            base_id, view_id, table_id = parse_shared_view_url(view_url)
+        except ValueError:
+            raise SourceFailure(self.source, "airtable shared view URL is invalid") from None
         page_size = min(self.runtime.page_size, MAX_PAGE_SIZE)
         probe = (
             f"{API_BASE}/{base_id}/{table_id}?view={quote(view_id)}&pageSize={page_size}"
@@ -227,11 +409,23 @@ class AirtableAdapter:
         if not isinstance(fields, Mapping):
             return None
         title = _joined_text(_field(fields, _TITLE_FIELDS))
-        url = web_url(_url_value(_field(fields, _URL_FIELDS)))
+        raw_url = _url_value(_field(fields, _URL_FIELDS))
+        url = web_url(raw_url)
         if title is None or url is None:
             return None
         company = _joined_text(_field(fields, _COMPANY_FIELDS)) or "Airtable"
         tags = _text_values(_field(fields, _TAG_FIELDS))
+        if (
+            _has_control(title)
+            or _has_control(company)
+            or _has_control(url)
+            or not _encodable(title)
+            or not _encodable(company)
+            or not _encodable(url)
+        ):
+            return None
+        if any(_has_control(tag) or not _encodable(tag) for tag in tags):
+            return None
         keywords = tuple(dict.fromkeys(tags))
         description = (
             f"{title}\n\nTags: {', '.join(keywords)}" if keywords else title

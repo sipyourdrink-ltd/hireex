@@ -32,7 +32,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, cast
 from uuid import UUID, uuid4
 
 import httpx
@@ -362,7 +362,7 @@ class LemonSqueezyProvider:
         if response.status_code >= 400:
             raise ProviderUnavailable("billing provider rejected the request")
         try:
-            return response.json()
+            return cast(dict[str, Any], response.json())
         except ValueError:
             raise ProviderUnavailable("billing provider returned an invalid answer") from None
 
@@ -425,7 +425,9 @@ class LemonSqueezyProvider:
         return url
 
 
-def provider_for(config: BillingConfig, *, transport: httpx.AsyncBaseTransport | None = None) -> BillingProvider:
+def provider_for(
+    config: BillingConfig, *, transport: httpx.AsyncBaseTransport | None = None
+) -> BillingProvider:
     if config.provider == "lemonsqueezy":
         if not config.configured:
             raise _not_configured()
@@ -888,7 +890,9 @@ async def charge_usage(user: User, amount_cents: int, reference: str) -> int:
     return from_wallet
 
 
-async def refund_usage(user: User, reference: str, *, description: str = "failed model refund") -> int:
+async def refund_usage(
+    user: User, reference: str, *, description: str = "failed model refund"
+) -> int:
     """Reverse a usage charge exactly once and return the refunded amount."""
 
     reference = _validate_reference(reference)

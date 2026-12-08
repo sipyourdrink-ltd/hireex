@@ -25,12 +25,13 @@ import unicodedata
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.tables.agent_data import (
@@ -462,7 +463,7 @@ async def unwatch_company(
             WatchedCompanyRow.id == company_id, WatchedCompanyRow.user_id == user_id
         )
     )
-    if result.rowcount == 0:
+    if cast("CursorResult[Any]", result).rowcount == 0:
         raise UnknownCompany(company_id)
 
 

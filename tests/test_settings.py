@@ -58,6 +58,7 @@ SETTINGS_FIELDS = {
     "auto_pipeline",
     "onboarding",
     "saved_views",
+    "experience_mode",
 }
 
 _ORIGINAL_SESSION_SCOPE = settings_store_module.session_scope
@@ -1247,3 +1248,125 @@ async def test_sources_api_reports_every_registry_entry(
     finally:
         unregister_adapter("zz_probe_available")
         unregister_adapter("zz_probe_unavailable")
+
+
+@pytest.mark.parametrize("mode", ["guided", "standard", "power"])
+def test_experience_mode_accepts_each_mode(mode: str) -> None:
+    assert UserSettings(experience_mode=mode).experience_mode == mode  # type: ignore[arg-type]
+    assert SettingsPatch.model_validate({"experience_mode": mode}).experience_mode == mode
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"experience_mode": "expert"},
+        {"experience_mode": ""},
+        {"experience_mode": "GUIDED"},
+        {"experience_mode": "standard "},
+        {"experience_mode": 1},
+        {"experience_mode": None},
+    ],
+)
+def test_experience_mode_rejects_invalid_values(payload: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        SettingsPatch.model_validate(payload)
+    with pytest.raises(ValidationError):
+        UserSettings.model_validate({**UserSettings().model_dump(), **payload})
+
+
+def test_experience_mode_defaults_to_standard_and_survives_apply_patch() -> None:
+    assert UserSettings().experience_mode == "standard"
+    seeded = apply_patch(
+        UserSettings(experience_mode="guided"),
+        SettingsPatch.model_validate({"dedup_threshold": 0.99}),
+    )
+    assert seeded.experience_mode == "guided"
+    assert seeded.dedup_threshold == pytest.approx(0.99)
+
+
+async def test_experience_mode_persists_across_store_recreation(
+    settings_database: str, tmp_path: Path
+) -> None:
+    user_id = await _create_user()
+    data_dir = tmp_path / "users"
+    store = SettingsStore(data_dir)
+    updated = await store.update(
+        user_id, SettingsPatch.model_validate({"experience_mode": "power"})
+    )
+    assert updated.experience_mode == "power"
+
+    recreated = SettingsStore(data_dir)
+    assert (await recreated.get(user_id)).experience_mode == "power"
+    mirror = json.loads(_mirror_path(data_dir, user_id).read_text(encoding="utf-8"))
+    assert mirror["experience_mode"] == "power"
+
+
+async def test_experience_mode_is_isolated_per_user_and_touches_nothing_else(
+    settings_database: str, tmp_path: Path
+) -> None:
+    first = await _create_user()
+    second = await _create_user()
+    store = SettingsStore(tmp_path / "users")
+
+    seeded = await store.update(
+        first,
+        SettingsPatch.model_validate(
+            {
+                "sources": {"greenhouse": True},
+                "dedup_threshold": 0.99,
+                "followed_companies": ["Acme"],
+                "onboarding": {
+                    "initialized": True,
+                    "completed_steps": ["profile"],
+                    "llm_provider": "ollama",
+                    "llm_model": "llama3.2",
+                },
+            }
+        ),
+    )
+    before = seeded.model_dump(mode="json")
+
+    changed = await store.update(
+        first, SettingsPatch.model_validate({"experience_mode": "guided"})
+    )
+    assert changed.experience_mode == "guided"
+    after = changed.model_dump(mode="json")
+    for field, value in before.items():
+        if field != "experience_mode":
+            assert after[field] == value, field
+
+    assert (await store.get(second)) == UserSettings()
+    assert (await store.get(second)).experience_mode == "standard"
+
+
+async def test_experience_mode_reaches_api_and_restart(
+    fresh_boot_database: str, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "users"
+    settings = Settings(database_url=fresh_boot_database)
+    app = create_app(settings, require_web=False, data_dir=data_dir)
+    transport = httpx.ASGITransport(app=app)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=transport, base_url="http://localhost") as client,
+    ):
+        assert (await client.get("/api/settings")).json()["experience_mode"] == "standard"
+        rejected = await client.put("/api/settings", json={"experience_mode": "expert"})
+        assert rejected.status_code == 422
+        rejected_null = await client.put("/api/settings", json={"experience_mode": None})
+        assert rejected_null.status_code == 422
+        accepted = await client.put("/api/settings", json={"experience_mode": "power"})
+        assert accepted.status_code == 200
+        assert accepted.json()["experience_mode"] == "power"
+        settings_after = (await client.get("/api/settings")).json()
+        assert settings_after["sources"] == accepted.json()["sources"]
+        assert accepted.json()["onboarding"]["llm_provider"] is None
+        assert accepted.json()["onboarding"]["llm_model"] is None
+
+    restarted = create_app(settings, require_web=False, data_dir=data_dir)
+    restarted_transport = httpx.ASGITransport(app=restarted)
+    async with (
+        restarted.router.lifespan_context(restarted),
+        httpx.AsyncClient(transport=restarted_transport, base_url="http://localhost") as client,
+    ):
+        assert (await client.get("/api/settings")).json()["experience_mode"] == "power"
