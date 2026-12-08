@@ -747,7 +747,7 @@ async def test_migration_head_is_0008_and_downgrade_is_clean(jobs_database: str)
     try:
         async with engine.connect() as connection:
             revision = await connection.scalar(text("SELECT version_num FROM alembic_version"))
-            assert revision == "0013_auth"
+            assert revision == "0014_billing"
             flags = (
                 await connection.execute(
                     text(
