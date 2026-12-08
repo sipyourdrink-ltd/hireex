@@ -26,6 +26,7 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 CURRENT_USER = "NULLIF(current_setting('app.current_user_id', true), '')::uuid"
+APP_ROLE = "hireex_app"
 UPSERT_ARGUMENTS = (
     "text, text, text, text, text, text, text, text, "
     "numeric, numeric, text, text, jsonb, text, text, "
@@ -106,25 +107,25 @@ AS $function$
         salary_min = CASE
             WHEN EXCLUDED.collected_at > existing.collected_at
                 AND (EXCLUDED.salary_min IS NOT NULL OR EXCLUDED.salary_max IS NOT NULL)
-                THEN EXCLUDED.salary_min
+                THEN COALESCE(EXCLUDED.salary_min, existing.salary_min)
             ELSE existing.salary_min
         END,
         salary_max = CASE
             WHEN EXCLUDED.collected_at > existing.collected_at
                 AND (EXCLUDED.salary_min IS NOT NULL OR EXCLUDED.salary_max IS NOT NULL)
-                THEN EXCLUDED.salary_max
+                THEN COALESCE(EXCLUDED.salary_max, existing.salary_max)
             ELSE existing.salary_max
         END,
         salary_currency = CASE
             WHEN EXCLUDED.collected_at > existing.collected_at
                 AND (EXCLUDED.salary_min IS NOT NULL OR EXCLUDED.salary_max IS NOT NULL)
-                THEN EXCLUDED.salary_currency
+                THEN COALESCE(EXCLUDED.salary_currency, existing.salary_currency)
             ELSE existing.salary_currency
         END,
         salary_period = CASE
             WHEN EXCLUDED.collected_at > existing.collected_at
                 AND (EXCLUDED.salary_min IS NOT NULL OR EXCLUDED.salary_max IS NOT NULL)
-                THEN EXCLUDED.salary_period
+                THEN COALESCE(EXCLUDED.salary_period, existing.salary_period)
             ELSE existing.salary_period
         END,
         description = CASE
@@ -136,10 +137,10 @@ $function$;
 """
 
 
-def _migration_owner() -> str:
+def _migration_owner() -> tuple[str, str]:
     bind = op.get_bind()
     owner = bind.execute(sa.text("SELECT current_user")).scalar_one()
-    return bind.dialect.identifier_preparer.quote(owner)
+    return owner, bind.dialect.identifier_preparer.quote(owner)
 
 
 def upgrade() -> None:
@@ -274,7 +275,7 @@ def upgrade() -> None:
     op.execute("ALTER TABLE user_job_states ENABLE ROW LEVEL SECURITY")
     op.execute("ALTER TABLE user_job_states FORCE ROW LEVEL SECURITY")
 
-    owner = _migration_owner()
+    owner, owner_identifier = _migration_owner()
     op.execute(
         """
         CREATE POLICY job_postings_public_read ON job_postings
@@ -286,7 +287,7 @@ def upgrade() -> None:
         f"""
         CREATE POLICY job_postings_owner_ingest ON job_postings
         FOR ALL
-        TO {owner}
+        TO {owner_identifier}
         USING (true)
         WITH CHECK (true)
         """
@@ -299,6 +300,36 @@ def upgrade() -> None:
         WITH CHECK (user_id = {CURRENT_USER})
         """
     )
+
+    op.execute(
+        f"""
+        DO $$
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{APP_ROLE}') THEN
+                CREATE ROLE {APP_ROLE} NOLOGIN;
+            END IF;
+        END
+        $$;
+        """
+    )
+    if owner != APP_ROLE:
+        op.execute(f"GRANT {APP_ROLE} TO {owner_identifier}")
+    op.execute(f"GRANT USAGE ON SCHEMA public TO {APP_ROLE}")
+    op.execute(f"GRANT SELECT, INSERT ON users TO {APP_ROLE}")
+    op.execute(
+        f"GRANT SELECT, INSERT, UPDATE, DELETE ON user_sessions TO {APP_ROLE}"
+    )
+    op.execute(
+        f"GRANT SELECT, INSERT, UPDATE, DELETE ON user_settings TO {APP_ROLE}"
+    )
+    op.execute(
+        f"GRANT SELECT, INSERT, UPDATE, DELETE ON user_profiles TO {APP_ROLE}"
+    )
+    op.execute(f"GRANT SELECT ON job_postings TO {APP_ROLE}")
+    op.execute(
+        f"GRANT SELECT, INSERT, UPDATE, DELETE ON user_job_states TO {APP_ROLE}"
+    )
+    op.execute(f"GRANT EXECUTE ON FUNCTION {UPSERT_FUNCTION} TO {APP_ROLE}")
 
 
 def downgrade() -> None:

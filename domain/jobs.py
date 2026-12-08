@@ -135,12 +135,12 @@ def _canonical_money(value: object, name: str) -> Decimal | None:
     if isinstance(value, bool):
         raise ValueError(f"{name} must be a number")
     try:
-        amount = Decimal(str(value))
+        amount = Decimal(str(value)).quantize(Decimal("0.01"))
     except (InvalidOperation, ValueError) as error:
         raise ValueError(f"{name} must be a number") from error
     if not amount.is_finite() or amount <= 0:
         raise ValueError(f"{name} must be a finite positive number")
-    return amount.quantize(Decimal("0.01"))
+    return amount
 
 
 def _canonical_currency(value: object) -> str | None:
@@ -330,11 +330,11 @@ def dedup_key(posting: JobPosting) -> str:
     """A stable identity for a posting across duplicate ingestion.
 
     A stable source job id is the primary discriminator: when it is present,
-    mutable location and work mode are excluded so a sparse or corrected later
-    observation remains the same canonical posting. Without a source job id,
-    location and work mode participate so distinct no-id postings with the same
-    company and title do not collapse together. Presentation-only differences are
-    removed with NFKC, casefolding and whitespace collapsing.
+    only source and that id participate, so sparse observations and title/company
+    corrections remain the same canonical posting. Without a source job id,
+    source, company, title, location and work mode participate so distinct no-id
+    postings do not collapse together. Presentation-only differences are removed
+    with NFKC, casefolding and whitespace collapsing.
     """
 
     parts: tuple[str, ...]
@@ -342,8 +342,6 @@ def dedup_key(posting: JobPosting) -> str:
         parts = (
             identity_text(posting.source),
             identity_text(posting.source_job_id),
-            identity_text(posting.company),
-            identity_text(posting.title),
         )
     else:
         parts = (

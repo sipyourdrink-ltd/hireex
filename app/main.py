@@ -39,6 +39,8 @@ from app.settings_store import SettingsStore, default_settings_data_dir
 
 logger = logging.getLogger("hireex.boot")
 
+RUNTIME_ROLE = "hireex_app"
+
 _PACKAGE_WEB_DIST = Path(__file__).resolve().parent / "web-dist"
 _REPO_WEB_DIST = Path(__file__).resolve().parents[1] / "web" / "out"
 
@@ -97,7 +99,7 @@ async def _verify_database(readiness: Readiness, database_url: str) -> bool:
     owns_database = False
     try:
         try:
-            configure_database(database_url)
+            configure_database(database_url, runtime_role=RUNTIME_ROLE)
         except RuntimeError as exc:
             if "already configured" in str(exc):
                 readiness.errors.append("database is already configured")

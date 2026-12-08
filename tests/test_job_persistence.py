@@ -6,6 +6,7 @@ import hashlib
 import json
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,15 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.db import session_scope, upgrade_head
+from app.config import Settings
+from app.db import (
+    Database,
+    close_database,
+    configured_database,
+    session_scope,
+    upgrade_head,
+)
+from app.main import create_app
 from app.tables.jobs import JobPostingRow, UserJobStateRow, upsert_posting
 from domain.jobs import JobPosting, UserJobState, dedup_key, normalize_posting
 from test_identity_db import (
@@ -81,24 +90,7 @@ def synthetic_jobs() -> dict[str, object]:
 
 @pytest.fixture
 async def jobs_database(identity_database: str) -> AsyncIterator[str]:
-    engine = create_async_engine(identity_database, poolclass=NullPool)
-    try:
-        async with engine.begin() as connection:
-            await connection.execute(
-                text(
-                    f"GRANT SELECT, INSERT, UPDATE, DELETE ON job_postings TO {APP_ROLE}"
-                )
-            )
-            await connection.execute(
-                text(
-                    f"GRANT SELECT, INSERT, UPDATE, DELETE ON user_job_states TO {APP_ROLE}"
-                )
-            )
-            await connection.execute(
-                text(f"GRANT EXECUTE ON FUNCTION {UPSERT_FUNCTION} TO {APP_ROLE}")
-            )
-    finally:
-        await engine.dispose()
+    # Migration 0005 owns the role and every grant; no out-of-band fixture grants.
     yield identity_database
 
 
@@ -259,11 +251,31 @@ def test_no_source_id_uses_location_and_work_type_in_identity(
 
 def test_salary_must_be_strictly_positive(synthetic_jobs: dict[str, object]) -> None:
     for field in ("salary_min", "salary_max"):
-        for value in (0, 0.0, -1):
+        for value in (0, 0.0, -1, "0.001", "0.004", "0.005"):
             payload = _payload(synthetic_jobs, 0)
             payload[field] = value
             with pytest.raises((ValueError, ValidationError)):
                 normalize_posting(payload)
+
+    rounded_up = _payload(synthetic_jobs, 0)
+    rounded_up["salary_min"] = "0.006"
+    assert normalize_posting(rounded_up).salary_min == Decimal("0.01")
+
+
+def test_same_source_id_keeps_identity_after_title_and_company_correction(
+    synthetic_jobs: dict[str, object],
+) -> None:
+    base = _posting(synthetic_jobs, 0)
+    corrected_payload = _payload(synthetic_jobs, 0)
+    corrected_payload["title"] = "Staff Backend Engineer"
+    corrected_payload["company"] = "Acme Synthetic Systems Renamed"
+    corrected_payload["collected_at"] = "2026-12-07T09:00:00Z"
+    corrected_payload["last_seen_at"] = "2026-12-07T09:00:00Z"
+    corrected = normalize_posting(corrected_payload)
+    assert base.source_job_id is not None
+    assert (corrected.title, corrected.company) != (base.title, base.company)
+
+    assert dedup_key(base) == dedup_key(corrected)
 
 
 async def test_duplicate_upsert_preserves_first_seen_and_source(
@@ -395,6 +407,98 @@ async def test_newer_complete_salary_group_refreshes_atomically(
     assert refreshed_snapshot["work_type"] == "hybrid"
 
 
+async def test_same_source_id_correction_refreshes_without_forking(
+    jobs_database: str, synthetic_jobs: dict[str, object]
+) -> None:
+    user_id = await _create_user()
+    base = _posting(synthetic_jobs, 0)
+    corrected_payload = _payload(synthetic_jobs, 0)
+    corrected_payload["title"] = "Staff Backend Engineer"
+    corrected_payload["company"] = "Acme Synthetic Systems Renamed"
+    corrected_payload["url"] = "https://boards.example.test/acme-synthetic/jobs/1001?corrected=1"
+    corrected_payload["attribution"] = "Corrected Synthetic Feed"
+    corrected_payload["description"] = (
+        "Corrected synthetic title and company for the same stable id."
+    )
+    corrected_payload["collected_at"] = "2026-12-07T09:00:00Z"
+    corrected_payload["last_seen_at"] = "2026-12-07T09:00:00Z"
+    corrected = normalize_posting(corrected_payload)
+    assert dedup_key(base) == dedup_key(corrected)
+
+    base_snapshot = await _upsert_snapshot(jobs_database, user_id, base)
+    corrected_snapshot = await _upsert_snapshot(jobs_database, user_id, corrected)
+
+    assert corrected_snapshot["id"] == base_snapshot["id"]
+    assert corrected_snapshot["title"] == "Staff Backend Engineer"
+    assert corrected_snapshot["company"] == "Acme Synthetic Systems Renamed"
+    assert corrected_snapshot["description"] == corrected.description
+    assert corrected_snapshot["first_seen_at"] == base_snapshot["first_seen_at"]
+    assert corrected_snapshot["url"] == base_snapshot["url"]
+    assert corrected_snapshot["attribution"] == base_snapshot["attribution"]
+    assert corrected_snapshot["collected_at"] == datetime(2026, 12, 7, 9, tzinfo=UTC)
+    assert corrected_snapshot["last_seen_at"] == datetime(2026, 12, 7, 9, tzinfo=UTC)
+
+    async with session_scope() as session:
+        rows = (await session.scalars(select(JobPostingRow))).all()
+        assert len(rows) == 1
+
+
+async def test_partial_newer_salary_preserves_known_bound(
+    jobs_database: str, synthetic_jobs: dict[str, object]
+) -> None:
+    user_id = await _create_user()
+    base_payload = _payload(synthetic_jobs, 0)
+    base_payload["salary_min"] = 100
+    base_payload["salary_max"] = 200
+    base = normalize_posting(base_payload)
+
+    partial_payload = _payload(synthetic_jobs, 0)
+    partial_payload["salary_min"] = 150
+    partial_payload["salary_max"] = None
+    partial_payload["collected_at"] = "2026-12-07T09:00:00Z"
+    partial_payload["last_seen_at"] = "2026-12-07T09:00:00Z"
+    partial = normalize_posting(partial_payload)
+    assert partial.salary_min == Decimal("150.00")
+    assert partial.salary_max is None
+
+    await _upsert_snapshot(jobs_database, user_id, base)
+    snapshot = await _upsert_snapshot(jobs_database, user_id, partial)
+
+    assert snapshot["salary_min"] == Decimal("150.00")
+    assert snapshot["salary_max"] == Decimal("200.00")
+    assert snapshot["salary_currency"] == "USD"
+    assert snapshot["salary_period"] == "year"
+
+
+async def test_impossible_merged_salary_range_is_rejected(
+    jobs_database: str, synthetic_jobs: dict[str, object]
+) -> None:
+    user_id = await _create_user()
+    base_payload = _payload(synthetic_jobs, 0)
+    base_payload["salary_min"] = 100
+    base_payload["salary_max"] = 200
+    base = normalize_posting(base_payload)
+    base_snapshot = await _upsert_snapshot(jobs_database, user_id, base)
+
+    impossible_payload = _payload(synthetic_jobs, 0)
+    impossible_payload["salary_min"] = 250
+    impossible_payload["salary_max"] = None
+    impossible_payload["collected_at"] = "2026-12-07T09:00:00Z"
+    impossible_payload["last_seen_at"] = "2026-12-07T09:00:00Z"
+    impossible = normalize_posting(impossible_payload)
+
+    with pytest.raises(DBAPIError) as rejected:
+        async with _app_role_session(jobs_database, user_id) as session:
+            await upsert_posting(session, impossible)
+    assert _sqlstate(rejected.value) == "23514"
+
+    async with session_scope() as session:
+        row = await session.get(JobPostingRow, base_snapshot["id"])
+        assert row is not None
+        assert row.salary_min == base.salary_min
+        assert row.salary_max == base.salary_max
+
+
 async def test_database_rejects_non_positive_salary(
     jobs_database: str, synthetic_jobs: dict[str, object]
 ) -> None:
@@ -523,17 +627,16 @@ async def test_shared_job_corpus_requires_security_definer_upsert(
         assert readable is not None
         assert readable.company == posting.company
 
-        blocked = await session.execute(
-            update(JobPostingRow)
-            .where(JobPostingRow.id == posting_id)
-            .values(title="Tampered by an unprivileged writer")
-        )
-        assert blocked.rowcount == 0
-
-        removed = await session.execute(
-            delete(JobPostingRow).where(JobPostingRow.id == posting_id)
-        )
-        assert removed.rowcount == 0
+    for statement in (
+        update(JobPostingRow)
+        .where(JobPostingRow.id == posting_id)
+        .values(title="Tampered by an unprivileged writer"),
+        delete(JobPostingRow).where(JobPostingRow.id == posting_id),
+    ):
+        with pytest.raises(DBAPIError) as denied:
+            async with _app_role_session(url, user_id) as session:
+                await session.execute(statement)
+        assert _sqlstate(denied.value) == "42501"
 
     blocked_key = hashlib.sha256(b"blocked-direct-insert").hexdigest()
     copy_values = {
@@ -563,18 +666,15 @@ async def test_shared_job_corpus_requires_security_definer_upsert(
             await session.execute(copy_statement, copy_values)
     assert _sqlstate(denied_insert.value) == "42501"
 
-    async with _app_role_session(url, user_id) as session:
-        await session.execute(text("SELECT set_config('app.job_ingest', 'on', true)"))
-        still_blocked = await session.execute(
-            update(JobPostingRow)
-            .where(JobPostingRow.id == posting_id)
-            .values(title="Tampered after forging the old marker")
-        )
-        assert still_blocked.rowcount == 0
-        still_removed = await session.execute(
-            delete(JobPostingRow).where(JobPostingRow.id == posting_id)
-        )
-        assert still_removed.rowcount == 0
+    with pytest.raises(DBAPIError) as forged_update:
+        async with _app_role_session(url, user_id) as session:
+            await session.execute(text("SELECT set_config('app.job_ingest', 'on', true)"))
+            await session.execute(
+                update(JobPostingRow)
+                .where(JobPostingRow.id == posting_id)
+                .values(title="Tampered after forging the old marker")
+            )
+    assert _sqlstate(forged_update.value) == "42501"
 
     with pytest.raises(DBAPIError) as forged_insert:
         async with _app_role_session(url, user_id) as session:
@@ -591,16 +691,80 @@ async def test_shared_job_corpus_requires_security_definer_upsert(
     assert second["title"] == _posting(synthetic_jobs, 1).title
 
     async with session_scope() as session:
-        granted = await session.scalar(
-            text("SELECT has_function_privilege(:role, :function, 'EXECUTE')"),
-            {"role": APP_ROLE, "function": UPSERT_FUNCTION},
+        grants = (
+            await session.execute(
+                text(
+                    "SELECT "
+                    "has_function_privilege(:role, :function, 'EXECUTE'), "
+                    "has_table_privilege(:role, 'job_postings', 'SELECT'), "
+                    "has_table_privilege(:role, 'job_postings', 'INSERT'), "
+                    "has_table_privilege(:role, 'job_postings', 'UPDATE'), "
+                    "has_table_privilege(:role, 'job_postings', 'DELETE'), "
+                    "has_table_privilege(:role, 'user_job_states', 'INSERT'), "
+                    "has_table_privilege(:role, 'user_job_states', 'UPDATE'), "
+                    "has_table_privilege(:role, 'user_job_states', 'DELETE'), "
+                    "has_table_privilege(:role, 'users', 'SELECT'), "
+                    "has_table_privilege(:role, 'user_sessions', 'UPDATE'), "
+                    "has_table_privilege(:role, 'user_settings', 'UPDATE'), "
+                    "has_table_privilege(:role, 'user_profiles', 'UPDATE')"
+                ),
+                {"role": APP_ROLE, "function": UPSERT_FUNCTION},
+            )
+        ).one()
+    assert tuple(grants) == (
+        True,
+        True,
+        False,
+        False,
+        False,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+    )
+
+
+def test_runtime_role_is_validated() -> None:
+    with pytest.raises(ValueError, match="runtime role"):
+        Database(
+            "postgresql+asyncpg://synthetic@127.0.0.1:1/hireex_test",
+            runtime_role="hireex_app; DROP ROLE postgres",
         )
-        insert_privilege = await session.scalar(
-            text("SELECT has_table_privilege(:role, 'job_postings', 'INSERT')"),
-            {"role": APP_ROLE},
-        )
-    assert granted is True
-    assert insert_privilege is True
+
+
+async def test_create_app_boots_with_runtime_role_and_security_definer(
+    jobs_database: str,
+    synthetic_jobs: dict[str, object],
+    tmp_path: Path,
+) -> None:
+    url = jobs_database
+    await close_database()
+    app = create_app(
+        Settings(database_url=url),
+        require_web=False,
+        data_dir=tmp_path / "users",
+    )
+    async with app.router.lifespan_context(app):
+        assert app.state.readiness.ready is True
+        async with configured_database().session_scope() as session:
+            assert await session.scalar(text("SELECT current_user")) == APP_ROLE
+            created = await upsert_posting(session, _posting(synthetic_jobs, 0))
+            posting_id = created.id
+            assert created.title == _posting(synthetic_jobs, 0).title
+
+        for statement in (
+            update(JobPostingRow)
+            .where(JobPostingRow.id == posting_id)
+            .values(title="Tampered through the runtime role"),
+            delete(JobPostingRow).where(JobPostingRow.id == posting_id),
+        ):
+            with pytest.raises(DBAPIError) as denied:
+                async with configured_database().session_scope() as session:
+                    await session.execute(statement)
+            assert _sqlstate(denied.value) == "42501"
 
 
 def _alembic_config(url: str) -> Config:
@@ -671,7 +835,9 @@ async def _function_state(url: str) -> dict[str, Any] | None:
                             current_user AS migration_owner,
                             (
                                 SELECT count(*)
-                                FROM aclexplode(p.proacl) AS acl
+                                FROM aclexplode(
+                                    COALESCE(p.proacl, acldefault('f', p.proowner))
+                                ) AS acl
                                 WHERE acl.grantee = 0
                                   AND acl.privilege_type = 'EXECUTE'
                             ) AS public_execute
@@ -694,6 +860,75 @@ async def _function_state(url: str) -> dict[str, Any] | None:
         "migration_owner": row[3],
         "public_execute": row[4],
     }
+
+
+async def _role_grants(url: str) -> tuple[bool, ...]:
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            row = (
+                await connection.execute(
+                    text(
+                        "SELECT "
+                        "has_function_privilege(:role, :function, 'EXECUTE'), "
+                        "has_table_privilege(:role, 'job_postings', 'SELECT'), "
+                        "has_table_privilege(:role, 'job_postings', 'INSERT'), "
+                        "has_table_privilege(:role, 'job_postings', 'UPDATE'), "
+                        "has_table_privilege(:role, 'job_postings', 'DELETE'), "
+                        "has_table_privilege(:role, 'user_job_states', 'SELECT'), "
+                        "has_table_privilege(:role, 'user_job_states', 'INSERT'), "
+                        "has_table_privilege(:role, 'user_job_states', 'UPDATE'), "
+                        "has_table_privilege(:role, 'user_job_states', 'DELETE'), "
+                        "has_table_privilege(:role, 'users', 'SELECT'), "
+                        "has_table_privilege(:role, 'users', 'INSERT'), "
+                        "has_table_privilege(:role, 'user_sessions', 'SELECT'), "
+                        "has_table_privilege(:role, 'user_sessions', 'UPDATE'), "
+                        "has_table_privilege(:role, 'user_settings', 'UPDATE'), "
+                        "has_table_privilege(:role, 'user_profiles', 'UPDATE')"
+                    ),
+                    {"role": APP_ROLE, "function": UPSERT_FUNCTION},
+                )
+            ).one()
+    finally:
+        await engine.dispose()
+    return tuple(bool(value) for value in row)
+
+
+async def _role_exists(url: str) -> tuple[bool, bool]:
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            row = (
+                await connection.execute(
+                    text(
+                        "SELECT count(*) = 1, bool_and(NOT rolcanlogin) "
+                        "FROM pg_roles WHERE rolname = :role"
+                    ),
+                    {"role": APP_ROLE},
+                )
+            ).one()
+    finally:
+        await engine.dispose()
+    return bool(row[0]), bool(row[1])
+
+
+EXPECTED_ROLE_GRANTS = (
+    True,
+    True,
+    False,
+    False,
+    False,
+    True,
+    True,
+    True,
+    True,
+    True,
+    True,
+    True,
+    True,
+    True,
+    True,
+)
 
 
 async def test_jobs_migration_is_reversible_and_isolated(
@@ -723,6 +958,8 @@ async def test_jobs_migration_is_reversible_and_isolated(
         "search_path=pg_catalog" in config and "public" in config
         for config in function["config"]
     )
+    assert await _role_exists(url) == (True, True)
+    assert await _role_grants(url) == EXPECTED_ROLE_GRANTS
 
     await asyncio.to_thread(_downgrade_to, url, "0004_profile_backup")
     revision, tables, rls, policies = await _schema_state(url)
@@ -733,6 +970,7 @@ async def test_jobs_migration_is_reversible_and_isolated(
     assert rls == {}
     assert policies == set()
     assert await _function_state(url) is None
+    assert await _role_exists(url) == (True, True)
 
     await upgrade_head(url)
     revision, tables, rls, policies = await _schema_state(url)
@@ -747,4 +985,7 @@ async def test_jobs_migration_is_reversible_and_isolated(
         ("job_postings_owner_ingest", "ALL"),
         ("user_job_states_self", "ALL"),
     }
-    assert await _function_state(url) is not None
+    restored = await _function_state(url)
+    assert restored is not None
+    assert restored["public_execute"] == 0
+    assert await _role_grants(url) == EXPECTED_ROLE_GRANTS
