@@ -4,10 +4,12 @@ Revision ID: 0005_jobs
 Revises: 0004_profile_backup
 Create Date: 2026-12-08
 
-``job_postings`` is a shared corpus readable by every authenticated user and
-writable only inside a transaction that stamps ``app.job_ingest = on``.
-``user_job_states`` is the per-user pivot and is constrained by row-level
-security to the identity stamped as ``app.current_user_id``.
+``job_postings`` is a shared corpus readable by every authenticated user. It is
+not directly writable by the application role: the only write path is the
+narrow, fixed ``public.upsert_job_posting`` SECURITY DEFINER function owned by
+the migration owner and guarded by an owner-only RLS policy. ``user_job_states``
+is the per-user pivot and is constrained by row-level security to the identity
+stamped as ``app.current_user_id``.
 """
 
 from __future__ import annotations
@@ -24,8 +26,120 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 CURRENT_USER = "NULLIF(current_setting('app.current_user_id', true), '')::uuid"
-JOB_INGEST = "current_setting('app.job_ingest', true) = 'on'"
+UPSERT_ARGUMENTS = (
+    "text, text, text, text, text, text, text, text, "
+    "numeric, numeric, text, text, jsonb, text, text, "
+    "timestamptz, timestamptz, timestamptz, timestamptz"
+)
+UPSERT_FUNCTION = f"public.upsert_job_posting({UPSERT_ARGUMENTS})"
 JOB_ACTIONS = "'open', 'saved', 'applied', 'interview', 'offer', 'rejected', 'skipped'"
+
+UPSERT_BODY = """
+CREATE FUNCTION public.upsert_job_posting(
+    p_dedup_key text,
+    p_source text,
+    p_source_job_id text,
+    p_url text,
+    p_title text,
+    p_company text,
+    p_location text,
+    p_work_type text,
+    p_salary_min numeric,
+    p_salary_max numeric,
+    p_salary_currency text,
+    p_salary_period text,
+    p_keywords jsonb,
+    p_description text,
+    p_attribution text,
+    p_posted_at timestamptz,
+    p_collected_at timestamptz,
+    p_first_seen_at timestamptz,
+    p_last_seen_at timestamptz
+) RETURNS uuid
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $function$
+    INSERT INTO public.job_postings AS existing (
+        dedup_key, source, source_job_id, url, title, company, location,
+        work_type, salary_min, salary_max, salary_currency, salary_period,
+        keywords, description, attribution, posted_at, collected_at,
+        first_seen_at, last_seen_at
+    )
+    VALUES (
+        p_dedup_key, p_source, p_source_job_id, p_url, p_title, p_company,
+        p_location, p_work_type, p_salary_min, p_salary_max, p_salary_currency,
+        p_salary_period, p_keywords, p_description, p_attribution, p_posted_at,
+        p_collected_at, p_first_seen_at, p_last_seen_at
+    )
+    ON CONFLICT (dedup_key) DO UPDATE SET
+        last_seen_at = GREATEST(existing.last_seen_at, EXCLUDED.last_seen_at),
+        collected_at = GREATEST(existing.collected_at, EXCLUDED.collected_at),
+        title = CASE
+            WHEN EXCLUDED.collected_at > existing.collected_at THEN EXCLUDED.title
+            ELSE existing.title
+        END,
+        company = CASE
+            WHEN EXCLUDED.collected_at > existing.collected_at THEN EXCLUDED.company
+            ELSE existing.company
+        END,
+        location = CASE
+            WHEN EXCLUDED.collected_at > existing.collected_at
+                THEN COALESCE(NULLIF(EXCLUDED.location, ''), existing.location)
+            ELSE existing.location
+        END,
+        work_type = CASE
+            WHEN EXCLUDED.collected_at > existing.collected_at THEN EXCLUDED.work_type
+            ELSE existing.work_type
+        END,
+        posted_at = CASE
+            WHEN EXCLUDED.collected_at > existing.collected_at
+                THEN COALESCE(EXCLUDED.posted_at, existing.posted_at)
+            ELSE existing.posted_at
+        END,
+        keywords = CASE
+            WHEN EXCLUDED.collected_at > existing.collected_at
+                AND jsonb_array_length(EXCLUDED.keywords) > 0
+                THEN EXCLUDED.keywords
+            ELSE existing.keywords
+        END,
+        salary_min = CASE
+            WHEN EXCLUDED.collected_at > existing.collected_at
+                AND (EXCLUDED.salary_min IS NOT NULL OR EXCLUDED.salary_max IS NOT NULL)
+                THEN EXCLUDED.salary_min
+            ELSE existing.salary_min
+        END,
+        salary_max = CASE
+            WHEN EXCLUDED.collected_at > existing.collected_at
+                AND (EXCLUDED.salary_min IS NOT NULL OR EXCLUDED.salary_max IS NOT NULL)
+                THEN EXCLUDED.salary_max
+            ELSE existing.salary_max
+        END,
+        salary_currency = CASE
+            WHEN EXCLUDED.collected_at > existing.collected_at
+                AND (EXCLUDED.salary_min IS NOT NULL OR EXCLUDED.salary_max IS NOT NULL)
+                THEN EXCLUDED.salary_currency
+            ELSE existing.salary_currency
+        END,
+        salary_period = CASE
+            WHEN EXCLUDED.collected_at > existing.collected_at
+                AND (EXCLUDED.salary_min IS NOT NULL OR EXCLUDED.salary_max IS NOT NULL)
+                THEN EXCLUDED.salary_period
+            ELSE existing.salary_period
+        END,
+        description = CASE
+            WHEN EXCLUDED.collected_at > existing.collected_at THEN EXCLUDED.description
+            ELSE existing.description
+        END
+    RETURNING existing.id
+$function$;
+"""
+
+
+def _migration_owner() -> str:
+    bind = op.get_bind()
+    owner = bind.execute(sa.text("SELECT current_user")).scalar_one()
+    return bind.dialect.identifier_preparer.quote(owner)
 
 
 def upgrade() -> None:
@@ -74,8 +188,8 @@ def upgrade() -> None:
             name="job_postings_description_check",
         ),
         sa.CheckConstraint(
-            "(salary_min IS NULL OR salary_min >= 0) "
-            "AND (salary_max IS NULL OR salary_max >= 0) "
+            "(salary_min IS NULL OR salary_min > 0) "
+            "AND (salary_max IS NULL OR salary_max > 0) "
             "AND (salary_min IS NULL OR salary_max IS NULL OR salary_min <= salary_max) "
             "AND ((salary_min IS NULL AND salary_max IS NULL) OR salary_currency IS NOT NULL) "
             "AND (salary_min IS NOT NULL OR salary_max IS NOT NULL OR salary_currency IS NULL) "
@@ -152,11 +266,15 @@ def upgrade() -> None:
         "user_job_states_posting_id_idx", "user_job_states", ["posting_id"]
     )
 
+    op.execute(UPSERT_BODY)
+    op.execute(f"REVOKE ALL ON FUNCTION {UPSERT_FUNCTION} FROM PUBLIC")
+
     op.execute("ALTER TABLE job_postings ENABLE ROW LEVEL SECURITY")
     op.execute("ALTER TABLE job_postings FORCE ROW LEVEL SECURITY")
     op.execute("ALTER TABLE user_job_states ENABLE ROW LEVEL SECURITY")
     op.execute("ALTER TABLE user_job_states FORCE ROW LEVEL SECURITY")
 
+    owner = _migration_owner()
     op.execute(
         """
         CREATE POLICY job_postings_public_read ON job_postings
@@ -166,17 +284,11 @@ def upgrade() -> None:
     )
     op.execute(
         f"""
-        CREATE POLICY job_postings_ingest_insert ON job_postings
-        FOR INSERT
-        WITH CHECK ({JOB_INGEST})
-        """
-    )
-    op.execute(
-        f"""
-        CREATE POLICY job_postings_ingest_update ON job_postings
-        FOR UPDATE
-        USING ({JOB_INGEST})
-        WITH CHECK ({JOB_INGEST})
+        CREATE POLICY job_postings_owner_ingest ON job_postings
+        FOR ALL
+        TO {owner}
+        USING (true)
+        WITH CHECK (true)
         """
     )
     op.execute(
@@ -190,9 +302,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute(f"DROP FUNCTION IF EXISTS {UPSERT_FUNCTION}")
     op.execute("DROP POLICY IF EXISTS user_job_states_self ON user_job_states")
-    op.execute("DROP POLICY IF EXISTS job_postings_ingest_update ON job_postings")
-    op.execute("DROP POLICY IF EXISTS job_postings_ingest_insert ON job_postings")
+    op.execute("DROP POLICY IF EXISTS job_postings_owner_ingest ON job_postings")
     op.execute("DROP POLICY IF EXISTS job_postings_public_read ON job_postings")
     op.drop_index("user_job_states_posting_id_idx", table_name="user_job_states")
     op.drop_table("user_job_states")

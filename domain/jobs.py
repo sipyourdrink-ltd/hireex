@@ -5,9 +5,9 @@ is deliberately strict: it rejects insecure or malformed URLs, too-short
 descriptions, impossible salary ranges, unsupported work types, malformed
 currency and timezone-less dates instead of storing a half-valid row. The
 identity used for deduplication is derived only from canonical source, source
-job id, company, title, location and work type text, so presentation-only
-differences (Unicode compatibility forms, case and whitespace) cannot create a
-second copy. It is never random.
+job id, company and title text, so presentation-only differences (Unicode
+compatibility forms, case and whitespace) and sparse later observations of
+mutable location or work mode cannot create a second copy. It is never random.
 
 ``UserJobState`` is the per-user pivot over a canonical posting: one of the
 declared actions plus an archive flag that is independent of that action. It
@@ -138,8 +138,8 @@ def _canonical_money(value: object, name: str) -> Decimal | None:
         amount = Decimal(str(value))
     except (InvalidOperation, ValueError) as error:
         raise ValueError(f"{name} must be a number") from error
-    if not amount.is_finite() or amount < 0:
-        raise ValueError(f"{name} must be a finite non-negative number")
+    if not amount.is_finite() or amount <= 0:
+        raise ValueError(f"{name} must be a finite positive number")
     return amount.quantize(Decimal("0.01"))
 
 
@@ -329,17 +329,28 @@ def normalize_posting(input: Mapping[str, object]) -> JobPosting:
 def dedup_key(posting: JobPosting) -> str:
     """A stable identity for a posting across duplicate ingestion.
 
-    Only identity-bearing fields participate. Presentation-only differences are
-    removed with NFKC, casefolding and whitespace collapsing, so the same
-    posting cannot acquire a second identity when a source repeats it.
+    A stable source job id is the primary discriminator: when it is present,
+    mutable location and work mode are excluded so a sparse or corrected later
+    observation remains the same canonical posting. Without a source job id,
+    location and work mode participate so distinct no-id postings with the same
+    company and title do not collapse together. Presentation-only differences are
+    removed with NFKC, casefolding and whitespace collapsing.
     """
 
-    parts = (
-        identity_text(posting.source),
-        identity_text(posting.source_job_id),
-        identity_text(posting.company),
-        identity_text(posting.title),
-        identity_text(posting.location),
-        identity_text(posting.work_type),
-    )
+    parts: tuple[str, ...]
+    if posting.source_job_id is not None:
+        parts = (
+            identity_text(posting.source),
+            identity_text(posting.source_job_id),
+            identity_text(posting.company),
+            identity_text(posting.title),
+        )
+    else:
+        parts = (
+            identity_text(posting.source),
+            identity_text(posting.company),
+            identity_text(posting.title),
+            identity_text(posting.location),
+            identity_text(posting.work_type),
+        )
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()

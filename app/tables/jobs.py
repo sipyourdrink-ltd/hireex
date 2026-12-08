@@ -1,39 +1,40 @@
 """Canonical shared postings and per-user job pivots.
 
-``job_postings`` is one shared corpus: all rows are readable, and only a
-trusted ingest transaction may insert or update them. ``user_job_states`` is the
-per-user pivot over that corpus; row-level security limits both visibility and
-writes to the identity stamped on the transaction. Neither table grants a user
-the right to rewrite another user's state or the canonical posting.
+``job_postings`` is one shared corpus: all rows are readable, and writes happen
+only through the narrow SECURITY DEFINER ``upsert_job_posting`` function created
+by migration ``0005_jobs``. Direct table writes remain denied by row-level
+security even when a forged transaction setting is present. ``user_job_states``
+is the per-user pivot over that corpus; row-level security limits both visibility
+and writes to the identity stamped on the transaction. Neither table grants a
+user the right to rewrite another user's state or the canonical posting.
 """
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import (
-    Boolean,
-    DateTime,
-    ForeignKey,
-    Index,
-    Numeric,
-    String,
-    Text,
-    func,
-    text,
-)
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Numeric, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.tables.base import Base
 from domain.jobs import JobPosting, dedup_key
 
-JOB_INGEST_SETTING = "app.job_ingest"
+UPSERT_SQL = text(
+    """
+    SELECT public.upsert_job_posting(
+        :dedup_key, :source, :source_job_id, :url, :title, :company, :location,
+        :work_type, :salary_min, :salary_max, :salary_currency, :salary_period,
+        CAST(:keywords AS jsonb), :description, :attribution, :posted_at,
+        :collected_at, :first_seen_at, :last_seen_at
+    )
+    """
+)
 
 
 class JobPostingRow(Base):
@@ -110,7 +111,7 @@ def _posting_values(posting: JobPosting) -> dict[str, object]:
         "salary_max": posting.salary_max,
         "salary_currency": posting.salary_currency,
         "salary_period": posting.salary_period,
-        "keywords": list(posting.keywords),
+        "keywords": json.dumps(list(posting.keywords), separators=(",", ":")),
         "description": posting.description,
         "attribution": posting.attribution,
         "posted_at": posting.posted_at,
@@ -121,44 +122,19 @@ def _posting_values(posting: JobPosting) -> dict[str, object]:
 
 
 async def upsert_posting(session: AsyncSession, posting: JobPosting) -> JobPostingRow:
-    """Insert a canonical posting or refresh the existing row by its stable key.
+    """Insert a canonical posting or merge it into the existing row.
 
-    The first observation and its original source URL/attribution are preserved;
-    later sightings advance ``last_seen_at`` monotonically and may refresh the
-    grounded content. The dedup key is computed by :func:`domain.jobs.dedup_key`
-    and is unique in the database, so a repeated ingest cannot create a copy.
+    The call goes through the fixed, SECURITY DEFINER ``upsert_job_posting``
+    function; direct table writes are not part of the application role's path.
+    The function preserves the first observation and original source URL and
+    attribution, keeps ``last_seen_at``/``collected_at`` monotonic, ignores stale
+    observations, and refuses to erase grounded optional fields with a sparse
+    newer payload. The dedup key is computed by :func:`domain.jobs.dedup_key` and
+    is unique, so a repeated ingest cannot create a copy.
     """
 
-    values = _posting_values(posting)
-    insert_statement = pg_insert(JobPostingRow).values(**values)
-    statement = insert_statement.on_conflict_do_update(
-        index_elements=[JobPostingRow.dedup_key],
-        set_={
-            "title": insert_statement.excluded.title,
-            "company": insert_statement.excluded.company,
-            "location": insert_statement.excluded.location,
-            "work_type": insert_statement.excluded.work_type,
-            "salary_min": insert_statement.excluded.salary_min,
-            "salary_max": insert_statement.excluded.salary_max,
-            "salary_currency": insert_statement.excluded.salary_currency,
-            "salary_period": insert_statement.excluded.salary_period,
-            "keywords": insert_statement.excluded.keywords,
-            "description": insert_statement.excluded.description,
-            "posted_at": insert_statement.excluded.posted_at,
-            "collected_at": insert_statement.excluded.collected_at,
-            "last_seen_at": func.greatest(
-                JobPostingRow.last_seen_at, insert_statement.excluded.last_seen_at
-            ),
-        },
-    ).returning(JobPostingRow)
-    row: JobPostingRow = (await session.scalars(statement)).one()
+    posting_id: UUID = (await session.execute(UPSERT_SQL, _posting_values(posting))).scalar_one()
+    row = await session.get(JobPostingRow, posting_id)
+    if row is None:
+        raise RuntimeError("upserted job posting is not visible")
     return row
-
-
-async def enable_job_ingest(session: AsyncSession) -> None:
-    """Stamp the trusted ingest context required by the shared-corpus policies."""
-
-    await session.execute(
-        text("SELECT set_config(:setting, 'on', true)"),
-        {"setting": JOB_INGEST_SETTING},
-    )
