@@ -1386,7 +1386,8 @@ async def _schema_state(
                         "FROM pg_class AS c "
                         "JOIN pg_namespace AS n ON n.oid = c.relnamespace "
                         "WHERE n.nspname = 'public' "
-                        "AND c.relname IN ('job_postings', 'user_job_states')"
+                        "AND c.relname IN "
+                        "('job_postings', 'user_job_states', 'job_duplicate_links')"
                     )
                 )
             ).all()
@@ -1397,7 +1398,8 @@ async def _schema_state(
                         text(
                             "SELECT policyname, cmd FROM pg_policies "
                             "WHERE schemaname = 'public' "
-                            "AND tablename IN ('job_postings', 'user_job_states')"
+                            "AND tablename IN "
+                            "('job_postings', 'user_job_states', 'job_duplicate_links')"
                         )
                     )
                 ).all()
@@ -1407,7 +1409,7 @@ async def _schema_state(
     return revision, tables, {row[0]: (row[1], row[2]) for row in rls_rows}, policies
 
 
-async def _function_state(url: str) -> dict[str, Any] | None:
+async def _function_state(url: str, name: str = "upsert_job_posting") -> dict[str, Any] | None:
     engine = create_async_engine(url, poolclass=NullPool)
     try:
         async with engine.connect() as connection:
@@ -1431,9 +1433,10 @@ async def _function_state(url: str) -> dict[str, Any] | None:
                         FROM pg_proc AS p
                         JOIN pg_namespace AS n ON n.oid = p.pronamespace
                         WHERE n.nspname = 'public'
-                          AND p.proname = 'upsert_job_posting'
+                          AND p.proname = :name
                         """
-                    )
+                    ),
+                    {"name": name},
                 )
             ).one_or_none()
     finally:
@@ -1474,6 +1477,29 @@ async def _role_grants(url: str) -> tuple[bool, ...]:
                         "has_table_privilege(:role, 'user_profiles', 'UPDATE')"
                     ),
                     {"role": APP_ROLE, "function": UPSERT_FUNCTION},
+                )
+            ).one()
+    finally:
+        await engine.dispose()
+    return tuple(bool(value) for value in row)
+
+
+LINK_FUNCTION = "public.link_job_duplicate(uuid, uuid, numeric)"
+
+
+async def _link_privileges(url: str) -> tuple[bool, bool, bool]:
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            row = (
+                await connection.execute(
+                    text(
+                        "SELECT "
+                        "has_function_privilege(:role, :function, 'EXECUTE'), "
+                        "has_table_privilege(:role, 'job_duplicate_links', 'SELECT'), "
+                        "has_table_privilege(:role, 'job_duplicate_links', 'INSERT')"
+                    ),
+                    {"role": APP_ROLE, "function": LINK_FUNCTION},
                 )
             ).one()
     finally:
@@ -1523,16 +1549,19 @@ async def test_jobs_migration_is_reversible_and_isolated(
 ) -> None:
     url = jobs_database
     revision, tables, rls, policies = await _schema_state(url)
-    assert revision == "0005_jobs"
+    assert revision == "0006_ingest"
     assert {"users", "user_settings", "user_profiles"} <= tables
-    assert {"job_postings", "user_job_states"} <= tables
+    assert {"job_postings", "user_job_states", "job_duplicate_links"} <= tables
     assert rls == {
         "job_postings": (True, True),
+        "job_duplicate_links": (True, True),
         "user_job_states": (True, True),
     }
     assert policies == {
         ("job_postings_public_read", "SELECT"),
         ("job_postings_owner_ingest", "ALL"),
+        ("job_duplicate_links_public_read", "SELECT"),
+        ("job_duplicate_links_owner_link", "ALL"),
         ("user_job_states_self", "ALL"),
     }
 
@@ -1552,6 +1581,21 @@ async def test_jobs_migration_is_reversible_and_isolated(
     assert await _role_exists(url) == (True, True)
     assert await _role_grants(url) == EXPECTED_ROLE_GRANTS
 
+    link_function = await _function_state(url, "link_job_duplicate")
+    assert link_function is not None
+    assert link_function["security_definer"] is True
+    assert link_function["owner"] == link_function["migration_owner"]
+    assert link_function["public_execute"] == 0
+    link_search_path = next(
+        config for config in link_function["config"] if config.startswith("search_path=")
+    )
+    assert [part.strip() for part in link_search_path.split("=", 1)[1].split(",")] == [
+        "pg_catalog",
+        "public",
+        "pg_temp",
+    ]
+    assert await _link_privileges(url) == (True, True, False)
+
     await asyncio.to_thread(_downgrade_to, url, "0004_profile_backup")
     revision, tables, rls, policies = await _schema_state(url)
     assert revision == "0004_profile_backup"
@@ -1565,18 +1609,36 @@ async def test_jobs_migration_is_reversible_and_isolated(
 
     await upgrade_head(url)
     revision, tables, rls, policies = await _schema_state(url)
-    assert revision == "0005_jobs"
-    assert {"job_postings", "user_job_states"} <= tables
+    assert revision == "0006_ingest"
+    assert {"job_postings", "user_job_states", "job_duplicate_links"} <= tables
     assert rls == {
         "job_postings": (True, True),
+        "job_duplicate_links": (True, True),
         "user_job_states": (True, True),
     }
     assert policies == {
         ("job_postings_public_read", "SELECT"),
         ("job_postings_owner_ingest", "ALL"),
+        ("job_duplicate_links_public_read", "SELECT"),
+        ("job_duplicate_links_owner_link", "ALL"),
         ("user_job_states_self", "ALL"),
     }
     restored = await _function_state(url)
     assert restored is not None
     assert restored["public_execute"] == 0
     assert await _role_grants(url) == EXPECTED_ROLE_GRANTS
+    assert "job_duplicate_links" in tables
+    restored_link = await _function_state(url, "link_job_duplicate")
+    assert restored_link is not None
+    assert restored_link["security_definer"] is True
+    assert restored_link["owner"] == restored_link["migration_owner"]
+    assert restored_link["public_execute"] == 0
+    restored_search_path = next(
+        config for config in restored_link["config"] if config.startswith("search_path=")
+    )
+    assert [part.strip() for part in restored_search_path.split("=", 1)[1].split(",")] == [
+        "pg_catalog",
+        "public",
+        "pg_temp",
+    ]
+    assert await _link_privileges(url) == (True, True, False)

@@ -23,7 +23,14 @@ import app.settings_store as settings_store_module
 from app.config import Settings, load_settings
 from app.db import Database, session_scope, set_current_user, upgrade_head
 from app.main import create_app
-from app.settings_store import SettingsPatch, SettingsStore, UnsafeSettingsPath, UserSettings
+from app.settings_store import (
+    SettingsPatch,
+    SettingsStore,
+    UnsafeSettingsPath,
+    UserSettings,
+    WorkspacePreferences,
+    apply_patch,
+)
 from app.tables.settings import UserSettingsRow
 from test_boot import boot_postgres as boot_postgres
 from test_boot import fresh_boot_database as fresh_boot_database
@@ -43,6 +50,7 @@ SETTINGS_FIELDS = {
     "dedup_threshold",
     "followed_companies",
     "followed_keywords",
+    "blocked_companies",
     "auto_pipeline",
     "onboarding",
 }
@@ -118,6 +126,7 @@ async def test_settings_are_private_validated_and_persistent(
     assert defaults.dedup_threshold == pytest.approx(0.97)
     assert defaults.followed_companies == []
     assert defaults.followed_keywords == []
+    assert defaults.blocked_companies == []
     assert defaults.auto_pipeline is False
     assert defaults.onboarding.initialized is False
     assert defaults.onboarding.completed_steps == []
@@ -427,7 +436,7 @@ async def test_user_settings_migration_is_reversible(settings_database: str) -> 
         return revision, tables
 
     revision, tables = await schema_state()
-    assert revision == "0005_jobs"
+    assert revision == "0006_ingest"
     assert "user_settings" in tables
 
     await asyncio.to_thread(_downgrade_to, url, "0001_identity")
@@ -438,7 +447,7 @@ async def test_user_settings_migration_is_reversible(settings_database: str) -> 
 
     await upgrade_head(url)
     revision, tables = await schema_state()
-    assert revision == "0005_jobs"
+    assert revision == "0006_ingest"
     assert "user_settings" in tables
 
 
@@ -1001,3 +1010,47 @@ async def test_writer_blocks_while_restore_holds_lock_and_final_mirror_matches(
     assert committed.sources.remoteok is True
     assert committed.sources.ashby is True
     assert json.loads(mirror.read_text(encoding="utf-8")) == committed.model_dump(mode="json")
+
+
+def test_workspace_preferences_are_bounded_queries_and_stoplists() -> None:
+    with pytest.raises(ValidationError):
+        SettingsPatch(followed_companies=["A", "B", "C", "D"])
+    with pytest.raises(ValidationError):
+        SettingsPatch(followed_keywords=["a", "b", "c", "d", "e", "f"])
+    with pytest.raises(ValidationError):
+        WorkspacePreferences(dedup_threshold=0.96)
+    with pytest.raises(ValidationError):
+        UserSettings.model_validate({"followed_companies": ["A", "B", "C", "D"]})
+
+    preferences = WorkspacePreferences(
+        followed_companies=["Acme", "Globex", "Initech"],
+        followed_keywords=["python", "postgresql", "fastapi", "remote", "backend"],
+        blocked_companies=["Acme"],
+        dedup_threshold=0.98,
+    )
+    assert len(preferences.query.companies) == 3
+    assert len(preferences.query.keywords) == 5
+    assert preferences.query.companies[0] == "Acme"
+    assert preferences.blocks("  acme  ") is True
+    assert preferences.blocks("Globex") is False
+    assert set(preferences.model_dump()) == {
+        "followed_companies",
+        "followed_keywords",
+        "blocked_companies",
+        "dedup_threshold",
+    }
+    assert not hasattr(preferences, "subscription")
+    assert not hasattr(preferences, "feed")
+
+    patch = SettingsPatch(
+        followed_companies=["Acme", "Globex", "Initech"],
+        followed_keywords=["python", "postgresql", "fastapi", "remote", "backend"],
+        blocked_companies=["Acme", "Initech"],
+    )
+    merged = apply_patch(UserSettings(), patch)
+    assert merged.blocked_companies == ["Acme", "Initech"]
+    assert WorkspacePreferences.from_settings(merged).query.companies == (
+        "Acme",
+        "Globex",
+        "Initech",
+    )

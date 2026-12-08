@@ -3,7 +3,8 @@
 A posting is a shared, source-attributed record of one public job. Normalization
 is deliberately strict: it rejects insecure or malformed URLs, too-short
 descriptions, impossible salary ranges, unsupported work types, malformed
-currency and timezone-less dates instead of storing a half-valid row. The
+currency and timezone-less dates instead of storing a half-valid row. The work
+type stays ``None`` when the source does not state one; no mode is invented. The
 identity used for deduplication is derived only from canonical source, source
 job id, company and title text, so presentation-only differences (Unicode
 compatibility forms, case and whitespace) and sparse later observations of
@@ -122,7 +123,9 @@ def _canonical_source(value: object) -> str:
     return text
 
 
-def _canonical_work_type(value: object) -> WorkType:
+def _canonical_work_type(value: object) -> WorkType | None:
+    if value is None:
+        return None
     text = unicodedata.normalize("NFKC", _as_text(value, "work type")).strip().casefold()
     canonical = _WORK_TYPE_ALIASES.get(_WHITESPACE.sub(" ", text))
     if canonical is None:
@@ -187,7 +190,7 @@ class JobPosting(BaseModel):
     title: str
     company: str
     location: str | None = None
-    work_type: WorkType
+    work_type: WorkType | None = None
     salary_min: Decimal | None = None
     salary_max: Decimal | None = None
     salary_currency: str | None = None
@@ -238,7 +241,7 @@ class JobPosting(BaseModel):
 
     @field_validator("work_type", mode="before")
     @classmethod
-    def _work_type(cls, value: object) -> WorkType:
+    def _work_type(cls, value: object) -> WorkType | None:
         return _canonical_work_type(value)
 
     @field_validator("salary_min", "salary_max", mode="before")

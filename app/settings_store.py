@@ -23,7 +23,9 @@ import contextlib
 import json
 import logging
 import os
+import re
 import tempfile
+import unicodedata
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -47,7 +49,11 @@ DEFAULT_DEDUP_THRESHOLD = 0.97
 MIN_DEDUP_THRESHOLD = 0.97
 MAX_NAME_LENGTH = 200
 MAX_NAMES = 200
+MAX_FOLLOWED_COMPANIES = 3
+MAX_FOLLOWED_KEYWORDS = 5
 MIRROR_FILE_NAME = "settings.json"
+
+_WHITESPACE = re.compile(r"\s+")
 
 logger = logging.getLogger("hireex.settings")
 
@@ -143,6 +149,7 @@ class UserSettings(BaseModel):
     dedup_threshold: Threshold = DEFAULT_DEDUP_THRESHOLD
     followed_companies: list[str] = Field(default_factory=list)
     followed_keywords: list[str] = Field(default_factory=list)
+    blocked_companies: list[str] = Field(default_factory=list)
     auto_pipeline: StrictBool = False
     onboarding: OnboardingState = Field(default_factory=OnboardingState)
 
@@ -151,10 +158,99 @@ class UserSettings(BaseModel):
     def _threshold_is_a_number(cls, value: object) -> object:
         return _validate_threshold(value)
 
-    @field_validator("followed_companies", "followed_keywords")
+    @field_validator("followed_companies", "followed_keywords", "blocked_companies")
     @classmethod
     def _valid_names(cls, value: Sequence[object]) -> list[str]:
         return _validate_names(value)
+
+    @field_validator("followed_companies")
+    @classmethod
+    def _limit_companies(cls, value: list[str]) -> list[str]:
+        if len(value) > MAX_FOLLOWED_COMPANIES:
+            raise ValueError(f"at most {MAX_FOLLOWED_COMPANIES} followed companies are allowed")
+        return value
+
+    @field_validator("followed_keywords")
+    @classmethod
+    def _limit_keywords(cls, value: list[str]) -> list[str]:
+        if len(value) > MAX_FOLLOWED_KEYWORDS:
+            raise ValueError(f"at most {MAX_FOLLOWED_KEYWORDS} followed keywords are allowed")
+        return value
+
+
+def _company_key(value: str) -> str:
+    text = unicodedata.normalize("NFKC", value)
+    return _WHITESPACE.sub(" ", text).casefold().strip()
+
+
+class QueryPreferences(BaseModel):
+    """Bounded company/keyword terms used only to build a source query."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    companies: tuple[str, ...] = ()
+    keywords: tuple[str, ...] = ()
+
+
+class WorkspacePreferences(BaseModel):
+    """Per-user preferences; following is a query preference, not a promise.
+
+    A followed company or keyword narrows what a future source query asks for.
+    It does not create a feed, a subscription, a filter or a notification, and
+    blocking a company removes it from this user's view without touching the
+    shared posting corpus or another user's visibility.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    followed_companies: list[str] = Field(default_factory=list)
+    followed_keywords: list[str] = Field(default_factory=list)
+    blocked_companies: list[str] = Field(default_factory=list)
+    dedup_threshold: Threshold = DEFAULT_DEDUP_THRESHOLD
+
+    @field_validator("dedup_threshold", mode="before")
+    @classmethod
+    def _threshold_is_a_number(cls, value: object) -> object:
+        return _validate_threshold(value)
+
+    @field_validator("followed_companies", "followed_keywords", "blocked_companies")
+    @classmethod
+    def _valid_names(cls, value: Sequence[object]) -> list[str]:
+        return _validate_names(value)
+
+    @field_validator("followed_companies")
+    @classmethod
+    def _limit_companies(cls, value: list[str]) -> list[str]:
+        if len(value) > MAX_FOLLOWED_COMPANIES:
+            raise ValueError(f"at most {MAX_FOLLOWED_COMPANIES} followed companies are allowed")
+        return value
+
+    @field_validator("followed_keywords")
+    @classmethod
+    def _limit_keywords(cls, value: list[str]) -> list[str]:
+        if len(value) > MAX_FOLLOWED_KEYWORDS:
+            raise ValueError(f"at most {MAX_FOLLOWED_KEYWORDS} followed keywords are allowed")
+        return value
+
+    @classmethod
+    def from_settings(cls, settings: UserSettings) -> WorkspacePreferences:
+        return cls(
+            followed_companies=list(settings.followed_companies),
+            followed_keywords=list(settings.followed_keywords),
+            blocked_companies=list(settings.blocked_companies),
+            dedup_threshold=settings.dedup_threshold,
+        )
+
+    @property
+    def query(self) -> QueryPreferences:
+        return QueryPreferences(
+            companies=tuple(self.followed_companies[:MAX_FOLLOWED_COMPANIES]),
+            keywords=tuple(self.followed_keywords[:MAX_FOLLOWED_KEYWORDS]),
+        )
+
+    def blocks(self, company: str) -> bool:
+        blocked = {_company_key(entry) for entry in self.blocked_companies}
+        return _company_key(company) in blocked
 
 
 class OnboardingPatch(BaseModel):
@@ -190,6 +286,7 @@ class SettingsPatch(BaseModel):
     dedup_threshold: Threshold | None = None
     followed_companies: list[str] | None = None
     followed_keywords: list[str] | None = None
+    blocked_companies: list[str] | None = None
     auto_pipeline: StrictBool | None = None
     onboarding: OnboardingPatch | None = None
 
@@ -210,12 +307,26 @@ class SettingsPatch(BaseModel):
             return None
         return _validate_threshold(value)
 
-    @field_validator("followed_companies", "followed_keywords")
+    @field_validator("followed_companies", "followed_keywords", "blocked_companies")
     @classmethod
     def _valid_names(cls, value: Sequence[object] | None) -> list[str] | None:
         if value is None:
             return None
         return _validate_names(value)
+
+    @field_validator("followed_companies")
+    @classmethod
+    def _limit_companies(cls, value: list[str] | None) -> list[str] | None:
+        if value is not None and len(value) > MAX_FOLLOWED_COMPANIES:
+            raise ValueError(f"at most {MAX_FOLLOWED_COMPANIES} followed companies are allowed")
+        return value
+
+    @field_validator("followed_keywords")
+    @classmethod
+    def _limit_keywords(cls, value: list[str] | None) -> list[str] | None:
+        if value is not None and len(value) > MAX_FOLLOWED_KEYWORDS:
+            raise ValueError(f"at most {MAX_FOLLOWED_KEYWORDS} followed keywords are allowed")
+        return value
 
 
 def default_settings_data_dir() -> Path:
@@ -241,7 +352,7 @@ def apply_patch(current: UserSettings, patch: SettingsPatch) -> UserSettings:
             if changes["dedup_threshold"] is not None
             else DEFAULT_DEDUP_THRESHOLD
         )
-    for name in ("followed_companies", "followed_keywords"):
+    for name in ("followed_companies", "followed_keywords", "blocked_companies"):
         if name in changes:
             document[name] = changes[name] or []
     if "auto_pipeline" in changes:

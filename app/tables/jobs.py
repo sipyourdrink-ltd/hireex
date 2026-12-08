@@ -2,8 +2,9 @@
 
 ``job_postings`` is one shared corpus: all rows are readable, and writes happen
 only through the narrow SECURITY DEFINER ``upsert_job_posting`` function created
-by migration ``0005_jobs``. Direct table writes remain denied by row-level
-security even when a forged transaction setting is present. ``user_job_states``
+by migration ``0005_jobs``; near-duplicate pointers are written only through
+``link_job_duplicate`` from ``0006_ingest``. Direct table writes remain denied by
+row-level security even when a forged transaction setting is present. ``user_job_states``
 is the per-user pivot over that corpus; row-level security limits both visibility
 and writes to the identity stamped on the transaction. Neither table grants a
 user the right to rewrite another user's state or the canonical posting.
@@ -56,7 +57,7 @@ class JobPostingRow(Base):
     title: Mapped[str] = mapped_column(Text, nullable=False)
     company: Mapped[str] = mapped_column(Text, nullable=False)
     location: Mapped[str | None] = mapped_column(Text)
-    work_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    work_type: Mapped[str | None] = mapped_column(String(16))
     salary_min: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     salary_max: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     salary_currency: Mapped[str | None] = mapped_column(String(3))
@@ -70,6 +71,28 @@ class JobPostingRow(Base):
     collected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class JobDuplicateLinkRow(Base):
+    """A near-duplicate pointer written only through the definer function."""
+
+    __tablename__ = "job_duplicate_links"
+    __table_args__ = (Index("job_duplicate_links_duplicate_of_idx", "duplicate_of"),)
+
+    posting_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("job_postings.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    duplicate_of: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("job_postings.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    similarity: Mapped[Decimal] = mapped_column(Numeric(5, 4), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
 
 
 class UserJobStateRow(Base):
@@ -138,3 +161,33 @@ async def upsert_posting(session: AsyncSession, posting: JobPosting) -> JobPosti
     if row is None:
         raise RuntimeError("upserted job posting is not visible")
     return row
+
+
+LINK_DUPLICATE_SQL = text(
+    """
+    SELECT public.link_job_duplicate(:posting_id, :duplicate_of, :similarity)
+    """
+)
+
+
+async def link_duplicate(
+    session: AsyncSession, posting_id: UUID, duplicate_of: UUID, similarity: float
+) -> bool:
+    """Record one near-duplicate pointer through the narrow definer function.
+
+    The database enforces a distinct, non-self pair and the 0.97 similarity
+    floor; a repeated call is idempotent and returns ``False`` when the link
+    already existed.
+    """
+
+    created: bool = (
+        await session.execute(
+            LINK_DUPLICATE_SQL,
+            {
+                "posting_id": posting_id,
+                "duplicate_of": duplicate_of,
+                "similarity": similarity,
+            },
+        )
+    ).scalar_one()
+    return created
