@@ -974,7 +974,10 @@ async def test_profile_rows_are_rls_private(profile_database: str, tmp_path: Pat
     finally:
         await engine.dispose()
     assert rls == (True, True)
-    assert policies == {("user_profiles_self", "ALL")}
+    assert policies == {
+        ("user_profiles_self", "ALL"),
+        ("user_profiles_admin_delete", "DELETE"),
+    }
 
     assert (await store.get(first)).profile.headline == "First user"
     assert (await store.get(second)).profile.headline == "Second user"
@@ -1015,7 +1018,7 @@ async def test_profile_migration_is_reversible(profile_database: str) -> None:
         return revision, tables
 
     revision, tables = await schema_state()
-    assert revision == "0010_scoring_hash"
+    assert revision == "0013_auth"
     assert {"users", "user_settings", "user_profiles"} <= tables
 
     await asyncio.to_thread(_downgrade_to, url, "0002_user_settings")
@@ -1026,7 +1029,7 @@ async def test_profile_migration_is_reversible(profile_database: str) -> None:
 
     await upgrade_head(url)
     revision, tables = await schema_state()
-    assert revision == "0010_scoring_hash"
+    assert revision == "0013_auth"
     assert {"users", "user_settings", "user_profiles"} <= tables
 
 

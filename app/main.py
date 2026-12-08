@@ -24,14 +24,16 @@ from sqlalchemy import text
 from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from app.auth import CredentialVerifier
+from app.auth import CredentialVerifier, session_verifier
 from app.config import Settings
 from app.db import close_database, configure_database, configured_database, upgrade_head
 from app.middleware import HostAllowlistMiddleware
 from app.profile_store import ProfileStore
 from app.routes.account import router as account_router
 from app.routes.actions import router as actions_router
+from app.routes.admin import router as admin_router
 from app.routes.agent_data import router as agent_data_router
+from app.routes.auth import router as auth_router
 from app.routes.discovery import router as discovery_router
 from app.routes.events import router as events_router
 from app.routes.ingest import router as ingest_router
@@ -40,6 +42,7 @@ from app.routes.llm import router as llm_router
 from app.routes.notifications import router as notifications_router
 from app.routes.onboarding import OnboardingDraftStore
 from app.routes.onboarding import router as onboarding_router
+from app.routes.operator import router as operator_router
 from app.routes.posting_fields import router as posting_fields_router
 from app.routes.privacy import router as privacy_router
 from app.routes.profile import router as profile_router
@@ -48,6 +51,7 @@ from app.routes.saved_views import router as saved_views_router
 from app.routes.scoring import router as scoring_router
 from app.routes.settings import router as settings_router
 from app.routes.setup import router as setup_router
+from app.routes.stats import router as stats_router
 from app.settings_store import SettingsStore, default_settings_data_dir
 
 logger = logging.getLogger("hireex.boot")
@@ -366,9 +370,13 @@ def create_app(
     app.state.onboarding_embedding_timeout = 5.0
     app.state.onboarding_embedding_refresh = None
     app.state.owns_database = False
-    # Authenticated mode stays closed until the multi-user auth work supplies a
-    # real credential verifier; no bearer string is trusted on its own.
-    app.state.credential_verifier = verifier
+    # Authenticated mode uses the real session verifier; Lite keeps its explicit
+    # local identity. No bearer string is trusted on its own.
+    app.state.credential_verifier = (
+        verifier
+        if verifier is not None or settings.local_single_user
+        else session_verifier
+    )
 
     app.add_middleware(
         StaticExportMiddleware,
@@ -384,8 +392,11 @@ def create_app(
     app.include_router(profile_router)
     app.include_router(profile_import_router)
     app.include_router(onboarding_router)
+    app.include_router(operator_router)
     app.include_router(actions_router)
+    app.include_router(admin_router)
     app.include_router(agent_data_router)
+    app.include_router(auth_router)
     app.include_router(discovery_router)
     app.include_router(events_router)
     app.include_router(ingest_router)
@@ -393,6 +404,7 @@ def create_app(
     app.include_router(posting_fields_router)
     app.include_router(privacy_router)
     app.include_router(saved_views_router)
+    app.include_router(stats_router)
     app.include_router(scoring_router)
     app.include_router(jobs_router)
 

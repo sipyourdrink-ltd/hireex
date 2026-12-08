@@ -1,0 +1,59 @@
+name: Image (build and smoke, no push)
+
+on:
+  pull_request:
+    paths:
+      - "Dockerfile"
+      - "compose.lite.yml"
+      - "deploy/lite/**"
+      - "scripts/lite_smoke.sh"
+      - "app/**"
+      - "domain/**"
+      - "migrations/**"
+      - "web/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/image.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and smoke (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux/amd64
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux/arm64
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image for ${{ matrix.platform }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ matrix.platform }}
+          load: true
+          push: false
+          tags: hireex:ci-${{ matrix.arch }}
+          cache-from: type=gha,scope=hireex-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=hireex-${{ matrix.arch }}
+      - name: Smoke test ${{ matrix.platform }}
+        run: sh scripts/lite_smoke.sh hireex:ci-${{ matrix.arch }} ${{ matrix.platform }}
+      - name: Inspect image metadata
+        run: |
+          docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Id}}' hireex:ci-${{ matrix.arch }}
+          docker image inspect --format '{{json .Config.ExposedPorts}}' hireex:ci-${{ matrix.arch }}

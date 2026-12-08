@@ -27,7 +27,7 @@ RunStatus = Literal[
     "limit_reached",
     "failed",
 ]
-StopActor = Literal["user", "system", "limit"]
+StopActor = Literal["user", "system", "limit", "admin"]
 EventKind = Literal[
     "created",
     "transitioned",

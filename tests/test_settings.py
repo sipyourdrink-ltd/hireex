@@ -340,7 +340,10 @@ async def test_user_settings_rows_are_rls_private(settings_database: str, tmp_pa
     finally:
         await engine.dispose()
     assert rls == (True, True)
-    assert policies == {("user_settings_self", "ALL")}
+    assert policies == {
+        ("user_settings_self", "ALL"),
+        ("user_settings_admin_delete", "DELETE"),
+    }
     assert privileges == (True, True, True, True)
 
 
@@ -464,7 +467,7 @@ async def test_user_settings_migration_is_reversible(settings_database: str) -> 
         return revision, tables
 
     revision, tables = await schema_state()
-    assert revision == "0010_scoring_hash"
+    assert revision == "0013_auth"
     assert "user_settings" in tables
 
     await asyncio.to_thread(_downgrade_to, url, "0001_identity")
@@ -475,7 +478,7 @@ async def test_user_settings_migration_is_reversible(settings_database: str) -> 
 
     await upgrade_head(url)
     revision, tables = await schema_state()
-    assert revision == "0010_scoring_hash"
+    assert revision == "0013_auth"
     assert "user_settings" in tables
 
 

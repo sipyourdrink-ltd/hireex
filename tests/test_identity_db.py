@@ -416,6 +416,10 @@ async def test_unauthenticated_users_mutations_are_denied(identity_database: str
     assert policies == {
         ("users_bootstrap_read", "SELECT"),
         ("users_owner_insert", "INSERT"),
+        ("users_admin_read", "SELECT"),
+        ("users_login_lookup", "SELECT"),
+        ("users_invitation_insert", "INSERT"),
+        ("users_invitation_read", "SELECT"),
     }
     assert privileges == (False, False)
 

@@ -1,0 +1,162 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend lint, types and tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.3"
+          enable-cache: true
+      - run: uv sync --frozen --extra dev
+      - name: Ruff
+        run: uv run ruff check app domain tests scripts
+      - name: Mypy
+        run: uv run mypy app domain
+      - name: Pytest
+        run: uv run --frozen pytest -q
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: backend-test-results
+          path: |
+            .pytest_cache/v/cache/lastfailed
+          if-no-files-found: ignore
+
+  migrations:
+    name: Migrations on fresh PostgreSQL 17
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: hireex
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hireex"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.3"
+          enable-cache: true
+      - run: uv sync --frozen --extra dev
+      - name: Upgrade to head and verify the revision
+        env:
+          HIREEX_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/hireex
+        run: |
+          uv run python - <<'PY'
+          import asyncio
+          import os
+
+          from alembic.config import Config
+          from alembic.script import ScriptDirectory
+          from sqlalchemy import text
+          from sqlalchemy.ext.asyncio import create_async_engine
+
+          from app.db import upgrade_head
+
+          url = os.environ["HIREEX_TEST_DATABASE_URL"]
+
+          def expected_head() -> str:
+              config = Config("alembic.ini")
+              config.set_main_option("script_location", "migrations")
+              heads = ScriptDirectory.from_config(config).get_heads()
+              assert len(heads) == 1, heads
+              return heads[0]
+
+          async def current_revision() -> str:
+              engine = create_async_engine(url)
+              try:
+                  async with engine.connect() as connection:
+                      value = await connection.scalar(
+                          text("SELECT version_num FROM alembic_version")
+                      )
+              finally:
+                  await engine.dispose()
+              return str(value)
+
+          async def main() -> str:
+              await upgrade_head(url)
+              return await current_revision()
+
+          value = asyncio.run(main())
+          head = expected_head()
+          assert value == head, (value, head)
+          print(f"migration head: {value}")
+          PY
+
+  frontend:
+    name: Frontend lint, types, tests and static export
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: "12.23.0"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm lint
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Unit tests
+        run: pnpm test
+      - name: Static export
+        run: pnpm build:static
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: frontend-test-results
+          path: web/test-results
+          if-no-files-found: ignore
+
+  provenance:
+    name: Clean-room provenance scanner and shell syntax
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.3"
+          enable-cache: true
+      - run: uv sync --frozen --extra dev
+      - name: Scanner tests
+        run: uv run --frozen pytest -q tests/test_clean_room_scanner.py
+      - name: Repository self-scan
+        # External reference corpora never live in CI; the coordinator runs the
+        # comparison with --reference against the archived candidates.
+        run: uv run python scripts/check_clean_room.py --root . --manifest docs/clean-room-manifest.json
+      - name: Shell syntax
+        run: |
+          sh -n install.sh
+          sh -n scripts/lite_smoke.sh
+          sh -n deploy/lite/entrypoint.sh
