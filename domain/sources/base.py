@@ -35,6 +35,7 @@ DEFAULT_PAGE_SIZE = 100
 DEFAULT_MAX_PAGES = 20
 DEFAULT_MIN_INTERVAL = 1.0
 DEFAULT_REQUEST_TIMEOUT = 45.0
+MAX_SLUG_LENGTH = 128
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 MAX_ROBOTS_BYTES = 256_000
 MAX_CONTACT_LENGTH = 320
@@ -461,7 +462,7 @@ class RobotsPolicy:
             if body.status_code in {404, 410}:
                 rules = RobotsRules()
             elif body.status_code == 200:
-                rules = parse_robots(body.body.decode("utf-8", "replace"))
+                rules = parse_robots(body.body.decode("utf-8-sig", "replace"))
             elif 300 <= body.status_code < 400:
                 raise SourceFailure(source, "robots.txt redirect refused")
             else:
@@ -496,7 +497,11 @@ def require_ok(source: str, response: HttpBody) -> None:
 def require_slug(request: FetchRequest, source: str, pattern: re.Pattern[str], label: str) -> str:
     if request.feed is not None:
         raise ValueError(f"{source} does not accept a feed")
-    if not isinstance(request.slug, str) or not pattern.fullmatch(request.slug):
+    if (
+        not isinstance(request.slug, str)
+        or len(request.slug) > MAX_SLUG_LENGTH
+        or not pattern.fullmatch(request.slug)
+    ):
         raise ValueError(f"{source} {label} is invalid")
     return request.slug
 

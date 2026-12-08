@@ -270,6 +270,22 @@ async def test_robots_disallow_is_terminal_and_other_sources_continue() -> None:
     assert len(web.requests) == seen
 
 
+async def test_robots_bom_still_honors_first_directive() -> None:
+    web = FakeWeb()
+    web.route(
+        "https://boards-api.greenhouse.io/robots.txt",
+        b"\xef\xbb\xbfUser-agent: *\nDisallow: /v1/boards\n",
+    )
+    registry = make_registry(web, FakeClock())
+
+    report = await registry.collect([FetchRequest(source="greenhouse", slug="Acme-Labs")])
+
+    assert [failure.source for failure in report.failures] == ["greenhouse"]
+    assert report.failures[0].refused is True
+    assert "robots" in report.failures[0].reason
+    assert GREENHOUSE_JOBS_URL not in web.urls
+
+
 async def test_robots_failure_is_honest_and_not_treated_as_allow() -> None:
     web = FakeWeb()
     web.route(
@@ -389,6 +405,18 @@ async def test_slug_validation_preserves_case_and_rejects_injection() -> None:
 
     with pytest.raises(ValueError, match="unknown source"):
         await registry.collect([FetchRequest(source="monster", slug="x")])
+
+
+async def test_dotted_ashby_slug_is_length_capped() -> None:
+    slug = "a" + ".a" * 70
+    assert len(slug) > 128
+    web = FakeWeb()
+    registry = make_registry(web, FakeClock())
+
+    with pytest.raises(ValueError, match="ashby"):
+        await registry.collect([FetchRequest(source="ashby", slug=slug)])
+
+    assert web.requests == []
 
 
 async def test_greenhouse_maps_original_fields_and_skips_bad_rows() -> None:
@@ -925,6 +953,13 @@ async def test_stream_reports_unknown_source_and_closes_cleanly() -> None:
     with pytest.raises(SourceFailure):
         async for _ in registry.stream(FetchRequest(source="greenhouse", slug="Acme-Labs")):
             pass
+
+
+def test_request_timeout_default_is_publicly_exported() -> None:
+    from domain.sources import DEFAULT_REQUEST_TIMEOUT
+
+    assert DEFAULT_REQUEST_TIMEOUT == 45.0
+    assert source_base.DEFAULT_REQUEST_TIMEOUT == DEFAULT_REQUEST_TIMEOUT
 
 
 def test_defaults_are_explicit_and_build_requires_a_contact() -> None:
