@@ -142,7 +142,7 @@ type SectionStatus =
   | { kind: "idle" }
   | { kind: "saving" }
   | { kind: "saved" }
-  | { kind: "error"; status: number };
+  | { kind: "error"; status: number; detail?: string };
 
 type TestStatus =
   | { kind: "idle" }
@@ -339,7 +339,7 @@ function StatusLine({
       <p className="flex items-center gap-1.5 text-sm text-destructive" role="alert">
         <CircleAlert className="size-4" aria-hidden />
         {status.status === 422
-          ? t(locale, "settings.invalid")
+          ? (status.detail ?? t(locale, "settings.invalid"))
           : t(locale, "settings.saveFailed")}
       </p>
     );
@@ -705,7 +705,12 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
         body: JSON.stringify(patch),
       });
       if (!response.ok) {
-        setAiStatus({ kind: "error", status: response.status });
+        const detail = isRecord(body) && typeof body.detail === "string" ? body.detail : null;
+        setAiStatus({
+          kind: "error",
+          status: response.status,
+          detail: detail ?? t(locale, "settings.saveFailed"),
+        });
         return;
       }
       const next = parseLlm(body);

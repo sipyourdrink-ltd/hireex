@@ -657,10 +657,6 @@
     clip-path: inset(50%);
   }
 
-  .app-rail[data-collapsed="true"] .shell-shortcuts {
-    display: none;
-  }
-
   .shell-rail-header {
     display: flex;
     justify-content: flex-end;
@@ -765,11 +761,27 @@
     display: grid;
     gap: 4px;
     margin: 0;
-    padding: var(--space-2);
+    padding: 0 var(--space-2);
+    max-height: 0;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
     border-block-start: 1px solid var(--divider);
     color: var(--muted-foreground);
     font-size: 0.72rem;
     list-style: none;
+    transition:
+      max-height 180ms ease,
+      opacity 160ms ease,
+      padding-block 180ms ease;
+  }
+
+  .app-rail:hover .shell-shortcuts,
+  .app-rail:focus-within .shell-shortcuts {
+    padding-block: var(--space-2);
+    max-height: none;
+    opacity: 1;
+    pointer-events: auto;
   }
 
   .shell-shortcuts li {

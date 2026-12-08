@@ -795,6 +795,17 @@ export default function DiscoveryPage({ locale }: { locale: Locale }) {
       setStartState("idle");
       setControlError(null);
       setReloadToken((value) => value + 1);
+      // A queued run does nothing by itself: execute it now so the button has
+      // an observable effect instead of silently leaving a queued run behind.
+      const executed = await fetchJson(`/discovery/runs/${run.id}/execute`, {
+        method: "POST",
+      });
+      const executedRun = parseRun(executed);
+      if (executedRun) {
+        applyRun(executedRun);
+        setLogRun((previous) => (previous?.id === executedRun.id ? executedRun : previous));
+      }
+      setReloadToken((value) => value + 1);
     } catch {
       setStartState("failed");
     }
