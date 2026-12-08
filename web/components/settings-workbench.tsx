@@ -2,7 +2,10 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { CircleAlert, CircleCheck, RefreshCw } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { CircleAlert, CircleCheck, RefreshCw, Search, X } from "lucide-react";
+
+import laneCopy from "@/messages/lanes/settings.json";
 
 import { AppShell } from "@/components/app-shell";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +18,14 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -26,23 +37,79 @@ import {
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { formatNumber, localePath, t, type Locale } from "@/i18n";
+import { formatNumber, localePath, t, type Locale, type MessageValues } from "@/i18n";
 import { useAccount } from "@/lib/account";
 import { API_BASE } from "@/lib/api-base";
 import { getOnboardingStatus, type OnboardingStatus } from "@/lib/onboarding";
 
 const DEFAULT_OWN_KEY_MODEL = "deepseek/deepseek-v4.1-flash-1017";
 const MIN_THRESHOLD = 0.97;
+const DEFAULT_THRESHOLD = 0.97;
 const MAX_FOLLOWED_COMPANIES = 3;
 const MAX_FOLLOWED_KEYWORDS = 5;
+const MAX_BOARD_TOKENS = 20;
+const BOARD_TOKEN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
+const BOARD_SOURCES = ["greenhouse", "lever", "ashby"] as const;
 const PROVIDERS = ["none", "own_key", "local"] as const;
 const REASONING = ["off", "low", "medium", "high"] as const;
-const TABS = ["ai", "sources", "preferences", "profile"] as const;
+const TABS = ["ai", "sources", "preferences", "automation", "profile"] as const;
 
 type Provider = (typeof PROVIDERS)[number];
 type Reasoning = (typeof REASONING)[number];
 type TabId = (typeof TABS)[number];
+type BoardKey = (typeof BOARD_SOURCES)[number];
+type LaneKey = keyof (typeof laneCopy)["en"];
+
+/**
+ * New copy ships in a lane catalog until the coordinator merges it into
+ * messages/{en,ru,he}.json; this reads the lane directly so nothing is missing.
+ */
+function tc(locale: Locale, key: LaneKey, values: MessageValues = {}): string {
+  const catalog = laneCopy[locale] as Partial<Record<LaneKey, string>>;
+  const template = catalog[key] ?? laneCopy.en[key];
+  return template.replace(/\{(\w+)\}/g, (_match, name: string) =>
+    String(values[name] ?? ""),
+  );
+}
+
+type BoardIssue =
+  | { kind: "tooMany" }
+  | { kind: "invalid"; tokens: string[] }
+  | { kind: "duplicate"; tokens: string[] };
+
+function boardIssues(tokens: string[]): BoardIssue | null {
+  if (tokens.length > MAX_BOARD_TOKENS) {
+    return { kind: "tooMany" };
+  }
+  const invalid = tokens.filter((token) => !BOARD_TOKEN.test(token));
+  if (invalid.length > 0) {
+    return { kind: "invalid", tokens: invalid };
+  }
+  const duplicate = [...new Set(tokens.filter((token, index) => tokens.indexOf(token) !== index))];
+  if (duplicate.length > 0) {
+    return { kind: "duplicate", tokens: duplicate };
+  }
+  return null;
+}
+
+function boardIssueMessage(locale: Locale, issue: BoardIssue): string {
+  if (issue.kind === "tooMany") {
+    return tc(locale, "settings.boardsTooMany", { max: MAX_BOARD_TOKENS });
+  }
+  const tokens = issue.tokens.join(", ");
+  return issue.kind === "invalid"
+    ? tc(locale, "settings.boardsInvalid", { tokens })
+    : tc(locale, "settings.boardsDuplicate", { tokens });
+}
+
+type SearchEntry = {
+  id: string;
+  tab: TabId;
+  label: string;
+  keywords: string;
+};
 
 type LlmSettings = {
   provider: Provider;
@@ -96,7 +163,6 @@ type PreferencesForm = {
   followedKeywords: string;
   blockedCompanies: string;
   threshold: string;
-  autoPipeline: boolean;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -228,7 +294,6 @@ function toPreferencesForm(settings: UserSettings): PreferencesForm {
     followedKeywords: settings.followed_keywords.join(", "),
     blockedCompanies: settings.blocked_companies.join(", "),
     threshold: String(settings.dedup_threshold),
-    autoPipeline: settings.auto_pipeline,
   };
 }
 
@@ -313,6 +378,17 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
   const [preferencesForm, setPreferencesForm] = useState<PreferencesForm | null>(null);
   const [preferencesStatus, setPreferencesStatus] = useState<SectionStatus>({ kind: "idle" });
 
+  const [automationForm, setAutomationForm] = useState<boolean | null>(null);
+  const [automationStatus, setAutomationStatus] = useState<SectionStatus>({ kind: "idle" });
+
+  const [query, setQuery] = useState("");
+  const [hit, setHit] = useState<string | null>(null);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetStatus, setResetStatus] = useState<SectionStatus>({ kind: "idle" });
+
+  const router = useRouter();
+  const pathname = usePathname();
+
   const [onboarding, setOnboarding] = useState<OnboardingStatus | null>(null);
   const [onboardingFailed, setOnboardingFailed] = useState(false);
 
@@ -352,6 +428,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
         setAiForm(toAiForm(nextLlm));
         setSettings(nextSettings);
         setPreferencesForm(toPreferencesForm(nextSettings));
+        setAutomationForm(nextSettings.auto_pipeline);
         setSources(nextSources);
         const flags = { ...nextSettings.sources };
         for (const source of nextSources) {
@@ -443,10 +520,164 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
       snapshot.followedCompanies !== preferencesForm.followedCompanies ||
       snapshot.followedKeywords !== preferencesForm.followedKeywords ||
       snapshot.blockedCompanies !== preferencesForm.blockedCompanies ||
-      snapshot.threshold !== preferencesForm.threshold ||
-      snapshot.autoPipeline !== preferencesForm.autoPipeline
+      snapshot.threshold !== preferencesForm.threshold
     );
   }, [settings, preferencesForm]);
+
+  const automationDirty = useMemo(
+    () =>
+      settings !== null &&
+      automationForm !== null &&
+      automationForm !== settings.auto_pipeline,
+    [automationForm, settings],
+  );
+
+  const boardIssueByKey = useMemo(() => {
+    const issues: Record<BoardKey, BoardIssue | null> = {
+      greenhouse: null,
+      lever: null,
+      ashby: null,
+    };
+    for (const key of BOARD_SOURCES) {
+      issues[key] = boardIssues(boardTokens(boardForm[key] ?? ""));
+    }
+    return issues;
+  }, [boardForm]);
+
+  const boardsInvalid = BOARD_SOURCES.some((key) => boardIssueByKey[key] !== null);
+  const boardIssueFor = (id: string): BoardIssue | null =>
+    (BOARD_SOURCES as readonly string[]).includes(id) ? boardIssueByKey[id as BoardKey] : null;
+
+  const tabLabel = (value: TabId): string => {
+    const keys = {
+      ai: "settings.tabAi",
+      sources: "settings.tabSources",
+      preferences: "settings.tabPreferences",
+      automation: "settings.tabAutomation",
+      profile: "settings.tabProfile",
+    } as const;
+    const key = keys[value];
+    return key === "settings.tabAutomation" ? tc(locale, key) : t(locale, key);
+  };
+
+  const searchIndex = useMemo<SearchEntry[]>(() => {
+    const entries: SearchEntry[] = [
+      {
+        id: "settings-provider",
+        tab: "ai",
+        label: t(locale, "settings.provider"),
+        keywords: "model provider ai own key local ollama openrouter",
+      },
+      {
+        id: "settings-model",
+        tab: "ai",
+        label: t(locale, "settings.model"),
+        keywords: "model name deepseek scoring",
+      },
+      {
+        id: "settings-local-url",
+        tab: "ai",
+        label: t(locale, "settings.localBaseUrl"),
+        keywords: "local ollama url address endpoint",
+      },
+      {
+        id: "settings-reasoning",
+        tab: "ai",
+        label: t(locale, "settings.reasoning"),
+        keywords: "reasoning effort thinking",
+      },
+      {
+        id: "settings-api-key",
+        tab: "ai",
+        label: t(locale, "settings.apiKey"),
+        keywords: "api key secret token credential",
+      },
+      {
+        id: "settings-auto-pipeline",
+        tab: "automation",
+        label: t(locale, "settings.autoPipeline"),
+        keywords: "automatic pipeline automation auto_pipeline queue",
+      },
+      {
+        id: "settings-followed-companies",
+        tab: "preferences",
+        label: t(locale, "settings.followedCompanies"),
+        keywords: "companies follow followed employers",
+      },
+      {
+        id: "settings-followed-keywords",
+        tab: "preferences",
+        label: t(locale, "settings.followedKeywords"),
+        keywords: "keywords follow followed roles",
+      },
+      {
+        id: "settings-blocked-companies",
+        tab: "preferences",
+        label: t(locale, "settings.blockedCompanies"),
+        keywords: "blocked companies hide exclude",
+      },
+      {
+        id: "settings-threshold",
+        tab: "preferences",
+        label: t(locale, "settings.threshold"),
+        keywords: "duplicate duplicates dedup similarity",
+      },
+    ];
+    for (const source of sources ?? []) {
+      entries.push({
+        id: `source-${source.id}`,
+        tab: "sources",
+        label: `${source.label} — ${t(locale, "settings.sourcesTitle")}`,
+        keywords: "source board enabled on off",
+      });
+      if (source.id !== "remoteok") {
+        entries.push({
+          id: `boards-${source.id}`,
+          tab: "sources",
+          label: `${source.label} — ${t(locale, "settings.boardsLabel")}`,
+          keywords: "board token slug company",
+        });
+      }
+    }
+    return entries;
+  }, [locale, sources]);
+
+  const trimmedQuery = query.trim().toLowerCase();
+  const searchResults = useMemo(
+    () =>
+      trimmedQuery.length === 0
+        ? []
+        : searchIndex.filter((entry) => {
+            const haystack =
+              `${entry.label} ${entry.keywords} ${tabLabel(entry.tab)}`.toLowerCase();
+            return trimmedQuery
+              .split(/\s+/)
+              .every((token) => haystack.includes(token));
+          }),
+    // tabLabel reads only from `locale`
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [searchIndex, trimmedQuery],
+  );
+
+  const replaceUrl = (value: TabId) => {
+    router.replace(`${pathname || localePath(locale, "/settings")}?tab=${value}`);
+  };
+
+  const chooseResult = (entry: SearchEntry) => {
+    setQuery("");
+    setTab(entry.tab);
+    setHit(entry.id);
+    replaceUrl(entry.tab);
+  };
+
+  useEffect(() => {
+    if (!hit) {
+      return;
+    }
+    const node = document.getElementById(hit);
+    node?.focus();
+    node?.scrollIntoView?.({ block: "center" });
+  }, [hit]);
 
   const saveAi = async () => {
     if (!aiForm) {
@@ -509,6 +740,10 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
   };
 
   const saveSources = async () => {
+    if (boardsInvalid) {
+      setSourcesStatus({ kind: "error", status: 422 });
+      return;
+    }
     setSourcesStatus({ kind: "saving" });
     try {
       const { response, body } = await request("/settings", {
@@ -590,7 +825,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
           followed_keywords: splitList(preferencesForm.followedKeywords),
           blocked_companies: splitList(preferencesForm.blockedCompanies),
           dedup_threshold: threshold,
-          auto_pipeline: preferencesForm.autoPipeline,
+          auto_pipeline: settings?.auto_pipeline ?? false,
         }),
       });
       if (!response.ok) {
@@ -607,6 +842,82 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
       setPreferencesStatus({ kind: "saved" });
     } catch {
       setPreferencesStatus({ kind: "error", status: 0 });
+    }
+  };
+
+  const saveAutomation = async () => {
+    if (automationForm === null) {
+      return;
+    }
+    setAutomationStatus({ kind: "saving" });
+    try {
+      const { response, body } = await request("/settings", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ auto_pipeline: automationForm }),
+      });
+      if (!response.ok) {
+        setAutomationStatus({ kind: "error", status: response.status });
+        return;
+      }
+      const next = parseSettings(body);
+      if (!next) {
+        setAutomationStatus({ kind: "error", status: 502 });
+        return;
+      }
+      setSettings(next);
+      setAutomationForm(next.auto_pipeline);
+      setAutomationStatus({ kind: "saved" });
+    } catch {
+      setAutomationStatus({ kind: "error", status: 0 });
+    }
+  };
+
+  const confirmReset = async () => {
+    const sourcesReset: Record<string, boolean> = {};
+    for (const key of Object.keys(sourceForm)) {
+      sourcesReset[key] = false;
+    }
+    setResetStatus({ kind: "saving" });
+    try {
+      const { response, body } = await request("/settings", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          sources: sourcesReset,
+          source_boards: { greenhouse: [], lever: [], ashby: [] },
+          dedup_threshold: DEFAULT_THRESHOLD,
+          followed_companies: [],
+          followed_keywords: [],
+          blocked_companies: [],
+          auto_pipeline: false,
+        }),
+      });
+      if (!response.ok) {
+        setResetStatus({ kind: "error", status: response.status });
+        return;
+      }
+      const next = parseSettings(body);
+      if (!next) {
+        setResetStatus({ kind: "error", status: 502 });
+        return;
+      }
+      setSettings(next);
+      setSourceForm({ ...next.sources });
+      setBoardForm({
+        greenhouse: next.source_boards.greenhouse.join(", "),
+        lever: next.source_boards.lever.join(", "),
+        ashby: next.source_boards.ashby.join(", "),
+      });
+      setPreferencesForm(toPreferencesForm(next));
+      setAutomationForm(next.auto_pipeline);
+      setSourcesStatus({ kind: "idle" });
+      setPreferencesStatus({ kind: "saved" });
+      setAutomationStatus({ kind: "idle" });
+      setResetStatus({ kind: "idle" });
+      setResetOpen(false);
+    } catch {
+      setResetStatus({ kind: "error", status: 0 });
     }
   };
 
@@ -658,21 +969,103 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
         ) : null}
 
         {!loading && !loadError ? (
-          <Tabs value={tab} onValueChange={(value) => setTab(value as TabId)}>
-            <TabsList className="h-auto w-full flex-wrap justify-start gap-1">
-              <TabsTrigger className="min-h-11 px-3 sm:min-h-8" value="ai">
-                {t(locale, "settings.tabAi")}
-              </TabsTrigger>
-              <TabsTrigger className="min-h-11 px-3 sm:min-h-8" value="sources">
-                {t(locale, "settings.tabSources")}
-              </TabsTrigger>
-              <TabsTrigger className="min-h-11 px-3 sm:min-h-8" value="preferences">
-                {t(locale, "settings.tabPreferences")}
-              </TabsTrigger>
-              <TabsTrigger className="min-h-11 px-3 sm:min-h-8" value="profile">
-                {t(locale, "settings.tabProfile")}
-              </TabsTrigger>
-            </TabsList>
+          <div className="grid gap-6">
+            <div className="relative">
+              <Label htmlFor="settings-search" className="sr-only">
+                {tc(locale, "settings.searchLabel")}
+              </Label>
+              <Search
+                aria-hidden
+                className="pointer-events-none absolute top-1/2 start-3 size-4 -translate-y-1/2 text-muted-foreground"
+              />
+              <Input
+                id="settings-search"
+                type="search"
+                className="h-11 ps-9 pe-10 sm:h-9"
+                placeholder={tc(locale, "settings.searchPlaceholder")}
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  if (hit) {
+                    setHit(null);
+                  }
+                }}
+                autoComplete="off"
+              />
+              {query ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="absolute top-1/2 end-1 -translate-y-1/2"
+                  onClick={() => setQuery("")}
+                  aria-label={tc(locale, "settings.searchClear")}
+                >
+                  <X aria-hidden />
+                </Button>
+              ) : null}
+            </div>
+
+            {trimmedQuery ? (
+              <Card
+                data-testid="settings-search-results"
+                role="region"
+                aria-label={tc(locale, "settings.searchResults")}
+              >
+                <CardHeader>
+                  <CardTitle>{tc(locale, "settings.searchResults")}</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  {searchResults.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                      {tc(locale, "settings.searchEmpty", { query: query.trim() })}
+                    </p>
+                  ) : (
+                    <ul className="grid list-none gap-1 p-0">
+                      {searchResults.map((entry) => (
+                        <li key={entry.id}>
+                          <button
+                            type="button"
+                            onClick={() => chooseResult(entry)}
+                            className="flex min-h-11 w-full flex-wrap items-center justify-between gap-2 rounded-md px-2 text-start text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+                          >
+                            <span>{entry.label}</span>
+                            <span className="text-xs text-muted-foreground">
+                              {tabLabel(entry.tab)}
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </CardContent>
+              </Card>
+            ) : (
+              <Tabs
+                value={tab}
+                onValueChange={(value) => {
+                  const next = value as TabId;
+                  setTab(next);
+                  replaceUrl(next);
+                }}
+              >
+                <TabsList className="h-auto w-full flex-wrap justify-start gap-1">
+                  <TabsTrigger className="min-h-11 px-3 sm:min-h-8" value="ai">
+                    {t(locale, "settings.tabAi")}
+                  </TabsTrigger>
+                  <TabsTrigger className="min-h-11 px-3 sm:min-h-8" value="sources">
+                    {t(locale, "settings.tabSources")}
+                  </TabsTrigger>
+                  <TabsTrigger className="min-h-11 px-3 sm:min-h-8" value="preferences">
+                    {t(locale, "settings.tabPreferences")}
+                  </TabsTrigger>
+                  <TabsTrigger className="min-h-11 px-3 sm:min-h-8" value="automation">
+                    {tc(locale, "settings.tabAutomation")}
+                  </TabsTrigger>
+                  <TabsTrigger className="min-h-11 px-3 sm:min-h-8" value="profile">
+                    {t(locale, "settings.tabProfile")}
+                  </TabsTrigger>
+                </TabsList>
 
             <TabsContent value="ai" className="pt-4">
               <Card>
@@ -922,6 +1315,15 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                               <p className="mt-1 text-xs text-muted-foreground">
                                 {t(locale, "settings.boardsHint")}
                               </p>
+                              {boardIssueFor(source.id) ? (
+                                <p
+                                  className="mt-1 text-xs text-destructive"
+                                  role="alert"
+                                  data-testid={`boards-error-${source.id}`}
+                                >
+                                  {boardIssueMessage(locale, boardIssueFor(source.id)!)}
+                                </p>
+                              ) : null}
                             </div>
                           ) : null}
                         </li>
@@ -936,7 +1338,9 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                 <CardFooter className="flex-wrap gap-2">
                   <Button
                     onClick={saveSources}
-                    disabled={!sourcesDirty || sourcesStatus.kind === "saving"}
+                    disabled={
+                      !sourcesDirty || sourcesStatus.kind === "saving" || boardsInvalid
+                    }
                     className="min-h-11 sm:min-h-8"
                   >
                     {t(locale, "settings.save")}
@@ -1074,26 +1478,6 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                       {t(locale, "settings.thresholdHint")}
                     </p>
                   </div>
-                  <label className="flex min-h-11 cursor-pointer items-center gap-3">
-                    <input
-                      type="checkbox"
-                      className="size-5 accent-primary"
-                      checked={preferencesForm?.autoPipeline ?? false}
-                      onChange={(event) => {
-                        if (!preferencesForm) {
-                          return;
-                        }
-                        setPreferencesForm({ ...preferencesForm, autoPipeline: event.target.checked });
-                        setPreferencesStatus({ kind: "idle" });
-                      }}
-                    />
-                    <span className="grid">
-                      <span className="text-sm font-medium">{t(locale, "settings.autoPipeline")}</span>
-                      <span className="text-xs text-muted-foreground">
-                        {t(locale, "settings.autoPipelineHint")}
-                      </span>
-                    </span>
-                  </label>
                 </CardContent>
                 <CardFooter className="flex-wrap gap-2">
                   <Button
@@ -1116,8 +1500,71 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                   >
                     {t(locale, "settings.revert")}
                   </Button>
+                  <Separator orientation="vertical" className="hidden h-6 sm:block" />
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setResetStatus({ kind: "idle" });
+                      setResetOpen(true);
+                    }}
+                    className="min-h-11 sm:min-h-8"
+                  >
+                    {tc(locale, "settings.resetDefaults")}
+                  </Button>
                   <div className="basis-full">
                     <StatusLine locale={locale} status={preferencesStatus} />
+                  </div>
+                </CardFooter>
+              </Card>
+            </TabsContent>
+
+            <TabsContent value="automation" className="pt-4">
+              <Card>
+                <CardHeader>
+                  <CardTitle>{tc(locale, "settings.automationTitle")}</CardTitle>
+                  <CardDescription>{tc(locale, "settings.automationDescription")}</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="grid gap-1">
+                      <p className="text-sm font-medium">{t(locale, "settings.autoPipeline")}</p>
+                      <p id="settings-auto-pipeline-hint" className="text-xs text-muted-foreground">
+                        {t(locale, "settings.autoPipelineHint")}
+                      </p>
+                    </div>
+                    <Switch
+                      id="settings-auto-pipeline"
+                      aria-label={t(locale, "settings.autoPipeline")}
+                      aria-describedby="settings-auto-pipeline-hint"
+                      checked={automationForm ?? false}
+                      onCheckedChange={(checked) => {
+                        setAutomationForm(Boolean(checked));
+                        setAutomationStatus({ kind: "idle" });
+                      }}
+                    />
+                  </div>
+                </CardContent>
+                <CardFooter className="flex-wrap gap-2">
+                  <Button
+                    onClick={saveAutomation}
+                    disabled={!automationDirty || automationStatus.kind === "saving"}
+                    className="min-h-11 sm:min-h-8"
+                  >
+                    {t(locale, "settings.save")}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setAutomationForm(settings?.auto_pipeline ?? false);
+                      setAutomationStatus({ kind: "idle" });
+                    }}
+                    disabled={!automationDirty || automationStatus.kind === "saving"}
+                    className="min-h-11 sm:min-h-8"
+                  >
+                    {t(locale, "settings.revert")}
+                  </Button>
+                  <div className="basis-full">
+                    <StatusLine locale={locale} status={automationStatus} />
                   </div>
                 </CardFooter>
               </Card>
@@ -1186,8 +1633,48 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                 </CardFooter>
               </Card>
             </TabsContent>
-          </Tabs>
+              </Tabs>
+            )}
+          </div>
         ) : null}
+
+        <Dialog
+          open={resetOpen}
+          onOpenChange={(open) => {
+            if (!open && resetStatus.kind !== "saving") {
+              setResetOpen(false);
+              setResetStatus({ kind: "idle" });
+            }
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{tc(locale, "settings.resetTitle")}</DialogTitle>
+              <DialogDescription>{tc(locale, "settings.resetBody")}</DialogDescription>
+            </DialogHeader>
+            <StatusLine locale={locale} status={resetStatus} />
+            <DialogFooter>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setResetOpen(false);
+                  setResetStatus({ kind: "idle" });
+                }}
+                disabled={resetStatus.kind === "saving"}
+                className="min-h-11 sm:min-h-8"
+              >
+                {tc(locale, "settings.resetCancel")}
+              </Button>
+              <Button
+                onClick={confirmReset}
+                disabled={resetStatus.kind === "saving"}
+                className="min-h-11 sm:min-h-8"
+              >
+                {tc(locale, "settings.resetConfirm")}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </div>
     </AppShell>
   );

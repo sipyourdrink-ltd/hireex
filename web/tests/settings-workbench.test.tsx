@@ -152,6 +152,8 @@ function installFetch(overrides: Overrides = {}) {
 
 beforeEach(() => {
   localStorage.clear();
+  routerMock.push.mockClear();
+  routerMock.replace.mockClear();
   document.documentElement.className = "";
   document.documentElement.lang = "en";
   document.documentElement.setAttribute("dir", "ltr");
@@ -362,5 +364,152 @@ describe("settings workbench", () => {
     expect(await screen.findByTestId("sources-empty")).toHaveTextContent(
       "The server returned no sources.",
     );
+  });
+});
+
+describe("settings workbench search, deep links, validation and reset", () => {
+  it("test_search_filters_real_controls_and_navigates_to_the_section", async () => {
+    const user = userEvent.setup();
+    installFetch();
+    render(<SettingsWorkbench locale="en" />);
+
+    await screen.findByLabelText("API key");
+    const search = screen.getByRole("searchbox", { name: "Search settings" });
+    await user.type(search, "threshold");
+
+    const results = screen.getByTestId("settings-search-results");
+    expect(results).toHaveTextContent("Matching settings");
+    expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
+    expect(results.textContent).not.toMatch(/Model/);
+
+    await user.click(screen.getByRole("button", { name: /Duplicate threshold/ }));
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "Preferences" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      ),
+    );
+    expect(await screen.findByLabelText("Duplicate threshold")).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-search-results")).not.toBeInTheDocument();
+    expect(search).toHaveValue("");
+
+    await user.type(search, "nothing-like-this");
+    expect(screen.getByTestId("settings-search-results")).toHaveTextContent(
+      "No setting matches",
+    );
+  });
+
+  it("test_deep_link_tab_query_and_tab_switch_rewrite_the_url", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/settings?tab=sources");
+    installFetch();
+    render(<SettingsWorkbench locale="en" />);
+
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "Sources" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      ),
+    );
+    expect(await screen.findByRole("checkbox", { name: /Greenhouse/ })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Preferences" }));
+    await waitFor(() =>
+      expect(routerMock.replace).toHaveBeenCalledWith("/settings?tab=preferences"),
+    );
+  });
+
+  it("test_board_tokens_are_validated_before_any_write", async () => {
+    const user = userEvent.setup();
+    const { putBodies } = installFetch();
+    render(<SettingsWorkbench locale="en" />);
+
+    await user.click(await screen.findByRole("tab", { name: "Sources" }));
+    await user.click(await screen.findByRole("checkbox", { name: /Greenhouse/ }));
+
+    const boards = screen.getByLabelText("Board tokens");
+    await user.type(boards, "bad token!");
+    expect(screen.getByText(/Board tokens use letters/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await user.clear(boards);
+    await user.type(boards, "acme, acme");
+    expect(screen.getByText(/Remove duplicate board tokens/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(putBodies).toHaveLength(0);
+
+    await user.clear(boards);
+    await user.type(boards, "acme, acme_2");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
+    expect(putBodies).toHaveLength(1);
+    expect(putBodies[0].body).toMatchObject({
+      source_boards: { greenhouse: ["acme", "acme_2"], lever: [], ashby: [] },
+    });
+  });
+
+  it("test_reset_to_defaults_cancels_or_persists_defaults", async () => {
+    const user = userEvent.setup();
+    const { putBodies } = installFetch({
+      settings: () =>
+        Promise.resolve(
+          jsonResponse(
+            userSettings({
+              dedup_threshold: 0.99,
+              followed_companies: ["Acme"],
+              auto_pipeline: true,
+              sources: { greenhouse: true, lever: true, ashby: false, remoteok: false },
+            }),
+          ),
+        ),
+    });
+    render(<SettingsWorkbench locale="en" />);
+
+    await user.click(await screen.findByRole("tab", { name: "Preferences" }));
+    await user.click(screen.getByRole("button", { name: "Reset to defaults" }));
+    const dialog = await screen.findByRole("dialog", { name: "Reset settings to defaults?" });
+    expect(dialog).toHaveTextContent("Your profile is not changed");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(putBodies).toHaveLength(0);
+    expect(screen.getByLabelText("Followed companies")).toHaveValue("Acme");
+
+    await user.click(screen.getByRole("button", { name: "Reset to defaults" }));
+    await screen.findByRole("dialog", { name: "Reset settings to defaults?" });
+    await user.click(screen.getByRole("button", { name: "Reset settings" }));
+
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    expect(putBodies[0].body).toEqual({
+      sources: { greenhouse: false, lever: false, ashby: false, remoteok: false },
+      source_boards: { greenhouse: [], lever: [], ashby: [] },
+      dedup_threshold: 0.97,
+      followed_companies: [],
+      followed_keywords: [],
+      blocked_companies: [],
+      auto_pipeline: false,
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByLabelText("Followed companies")).toHaveValue("");
+    expect(screen.getByLabelText("Duplicate threshold")).toHaveValue("0.97");
+
+    await user.click(screen.getByRole("tab", { name: "Automation" }));
+    expect(await screen.findByRole("switch", { name: /Automatic pipeline/ })).not.toBeChecked();
+  });
+
+  it("test_automation_tab_saves_auto_pipeline_independently", async () => {
+    const user = userEvent.setup();
+    const { putBodies } = installFetch();
+    render(<SettingsWorkbench locale="en" />);
+
+    await user.click(await screen.findByRole("tab", { name: "Automation" }));
+    const toggle = await screen.findByRole("switch", { name: /Automatic pipeline/ });
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
+    expect(putBodies).toHaveLength(1);
+    expect(putBodies[0].body).toEqual({ auto_pipeline: true });
+    expect(toggle).toBeChecked();
   });
 });
