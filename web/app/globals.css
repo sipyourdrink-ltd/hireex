@@ -1338,3 +1338,9 @@ div[data-slot="dialog-overlay"].drawer-overlay {
     text-transform: uppercase;
   }
 }
+
+@layer components {
+  .onboarding-field-error {
+    color: var(--state-error-foreground);
+  }
+}

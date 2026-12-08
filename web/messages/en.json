@@ -202,5 +202,22 @@
   "home.redirecting": "Opening onboarding",
   "home.landingErrorHeading": "Today could not load",
   "home.landingErrorBody": "The onboarding status did not answer. Retry without leaving this page.",
-  "home.retry": "Retry"
+  "home.retry": "Retry",
+  "onboarding.save.blocked": "Not saved — fix the highlighted fields.",
+  "onboarding.saveFailed": "The draft could not be saved. Retry before leaving this step.",
+  "onboarding.saveTimeout": "Saving the draft timed out. Retry before leaving this step.",
+  "onboarding.commitTimeout": "Saving setup timed out. Retry when the connection is stable.",
+  "onboarding.saveBlocked": "These changes are not saved yet. Fix the errors and retry before continuing.",
+  "onboarding.error.salaryMinimum": "Enter a whole number greater than zero, or leave it empty.",
+  "onboarding.error.salaryMaximum": "Enter a whole number greater than zero, or leave it empty.",
+  "onboarding.error.salaryMaximumWithoutMinimum": "Enter a minimum salary before a maximum.",
+  "onboarding.error.salaryMaximumBelowMinimum": "Maximum salary must not be below the minimum.",
+  "onboarding.error.salaryCurrency": "Use a three-letter currency code.",
+  "onboarding.conflictDraftRebase": "Keep my draft edits on version {version}",
+  "onboarding.finishUnresolved": "Finish is blocked while {step} is still unresolved. Complete it or skip it deliberately.",
+  "onboarding.extractionWarningsHeading": "Extraction finished with warnings",
+  "onboarding.extractionWarningsBody": "Your profile was extracted, but these files were not used. Their contents need the document parser that is not wired yet.",
+  "onboarding.settingsPendingProfile": "Your profile is saved, but the onboarding settings are still pending. Retry the same save.",
+  "onboarding.settingsPendingNoProfile": "No profile data was written, but the onboarding settings are still pending. Retry the same save.",
+  "onboarding.retryDraft": "Retry draft save"
 }

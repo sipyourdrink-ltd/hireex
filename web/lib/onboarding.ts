@@ -121,14 +121,49 @@ export class OnboardingRequestError extends Error {
   readonly status: number;
   readonly code: string | null;
   readonly detail: unknown;
+  readonly errors: OnboardingError[];
 
-  constructor(status: number, code: string | null, detail: unknown) {
+  constructor(
+    status: number,
+    code: string | null,
+    detail: unknown,
+    errors: OnboardingError[] = [],
+  ) {
     super(code ?? `onboarding request failed with ${status}`);
     this.name = "OnboardingRequestError";
     this.status = status;
     this.code = code;
     this.detail = detail;
+    this.errors = errors;
   }
+}
+
+export const REQUEST_TIMEOUT_MS = 15_000;
+
+type RequestOptions = {
+  signal?: AbortSignal | null;
+  timeoutMs?: number | null;
+};
+
+function detailErrors(detail: unknown): OnboardingError[] {
+  const object = detailRecord(detail);
+  const raw = object?.errors;
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const errors: OnboardingError[] = [];
+  for (const entry of raw) {
+    const record = detailRecord(entry);
+    if (record === null || typeof record.code !== "string") {
+      continue;
+    }
+    errors.push({
+      code: record.code,
+      message: typeof record.message === "string" ? record.message : "",
+      file: typeof record.file === "string" ? record.file : null,
+    });
+  }
+  return errors;
 }
 
 function detailRecord(detail: unknown): Record<string, unknown> | null {
@@ -153,11 +188,46 @@ function statusFrom(body: unknown): OnboardingStatus {
 async function onboardingRequest(
   action: string,
   init: RequestInit,
+  options: RequestOptions = {},
 ): Promise<OnboardingStatus> {
-  const response = await fetch(`${API_BASE}/onboarding/${action}`, {
-    cache: "no-store",
-    ...init,
-  });
+  const { signal = null, timeoutMs = REQUEST_TIMEOUT_MS } = options;
+  const controller = new AbortController();
+  let timedOut = false;
+  const abort = () => controller.abort();
+  if (signal !== null) {
+    if (signal.aborted) {
+      controller.abort();
+    } else {
+      signal.addEventListener("abort", abort, { once: true });
+    }
+  }
+  const timer =
+    timeoutMs === null
+      ? null
+      : setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs);
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/onboarding/${action}`, {
+      cache: "no-store",
+      ...init,
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (timedOut) {
+      throw new OnboardingRequestError(0, "timeout", null);
+    }
+    throw error;
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+    signal?.removeEventListener("abort", abort);
+  }
+
   let body: unknown = null;
   try {
     body = await response.json();
@@ -173,25 +243,33 @@ async function onboardingRequest(
         : typeof detail === "string"
           ? detail
           : null;
-    throw new OnboardingRequestError(response.status, code, detail);
+    throw new OnboardingRequestError(
+      response.status,
+      code,
+      detail,
+      detailErrors(detail),
+    );
   }
   return statusFrom(body);
 }
 
 export function getOnboardingStatus(signal?: AbortSignal): Promise<OnboardingStatus> {
-  return onboardingRequest("draft", { method: "GET", signal });
+  return onboardingRequest("draft", { method: "GET" }, { signal });
 }
 
 export function extractOnboarding(
   body: ExtractBody,
   signal?: AbortSignal,
 ): Promise<OnboardingStatus> {
-  return onboardingRequest("extract", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
-  });
+  return onboardingRequest(
+    "extract",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    },
+    { signal, timeoutMs: null },
+  );
 }
 
 export function commitOnboarding(body: CommitBody): Promise<OnboardingStatus> {
@@ -222,6 +300,15 @@ export function conflictVersionOf(error: OnboardingRequestError): number | null 
   }
   const detail = detailRecord(error.detail);
   const version = detail?.current_version;
+  return typeof version === "number" ? version : null;
+}
+
+export function pendingVersionOf(error: OnboardingRequestError): number | null {
+  if (error.code !== "onboarding_settings_pending") {
+    return null;
+  }
+  const detail = detailRecord(error.detail);
+  const version = detail?.profile_version;
   return typeof version === "number" ? version : null;
 }
 

@@ -16,6 +16,7 @@ import {
   commitOnboarding,
   conflictVersionOf,
   extractOnboarding,
+  pendingVersionOf,
   fileToBase64,
   getOnboardingStatus,
   resetOnboarding,
@@ -28,6 +29,7 @@ import {
   type OnboardingProvider,
   type OnboardingStatus,
   type OnboardingStep,
+  type Salary,
   type SalaryPeriod,
   type SourceName,
   type WorkMode,
@@ -35,7 +37,7 @@ import {
 
 type Screen = "loading" | "error" | "flow" | "completed";
 type DraftState = "idle" | "saving" | "saved" | "error";
-type Busy = "extract" | "skip" | "skipAll" | "finish" | "reset" | null;
+type Busy = "extract" | "skip" | "skipAll" | "finish" | "reset" | "rebase" | null;
 
 type FormProfile = {
   fullName: string;
@@ -51,6 +53,17 @@ type FormProfile = {
   salaryPeriod: SalaryPeriod;
 };
 
+type HiddenProfile = {
+  seniority: string | null;
+  equity: CandidateProfile["equity"];
+  dealbreakers: string[];
+};
+
+type SalaryIssue = {
+  field: "minimum" | "maximum" | "currency";
+  key: MessageKey;
+};
+
 const EMPTY_FORM: FormProfile = {
   fullName: "",
   headline: "",
@@ -63,6 +76,12 @@ const EMPTY_FORM: FormProfile = {
   salaryMaximum: "",
   salaryCurrency: "USD",
   salaryPeriod: "year",
+};
+
+const EMPTY_HIDDEN: HiddenProfile = {
+  seniority: null,
+  equity: null,
+  dealbreakers: [],
 };
 
 const SOURCE_LABEL_KEYS: Record<SourceName, MessageKey> = {
@@ -134,41 +153,94 @@ function formFromProfile(profile: CandidateProfile | null): FormProfile {
   };
 }
 
-function positiveInteger(value: string): number | null {
-  if (!/^\d+$/.test(value.trim())) {
-    return null;
+function hiddenFromProfile(profile: CandidateProfile | null): HiddenProfile {
+  if (!profile) {
+    return { ...EMPTY_HIDDEN, dealbreakers: [] };
   }
-  const parsed = Number.parseInt(value, 10);
-  return parsed > 0 ? parsed : null;
+  return {
+    seniority: profile.seniority,
+    equity: profile.equity,
+    dealbreakers: [...profile.dealbreakers],
+  };
 }
 
-function profileFromForm(form: FormProfile): CandidateProfile {
-  const minimum = positiveInteger(form.salaryMinimum);
-  const maximum = positiveInteger(form.salaryMaximum);
-  const currency = /^[A-Z]{3}$/.test(form.salaryCurrency.trim().toUpperCase())
-    ? form.salaryCurrency.trim().toUpperCase()
-    : "USD";
-  const salary =
-    minimum === null
-      ? null
-      : {
-          minimum,
-          maximum: maximum !== null && maximum >= minimum ? maximum : null,
-          currency,
-          period: form.salaryPeriod,
-        };
+function parseSalary(form: FormProfile): {
+  salary: Salary | null;
+  issues: SalaryIssue[];
+} {
+  const minimumText = form.salaryMinimum.trim();
+  const maximumText = form.salaryMaximum.trim();
+  const currency = form.salaryCurrency.trim().toUpperCase();
+  const issues: SalaryIssue[] = [];
+  let minimum: number | null = null;
+  let maximum: number | null = null;
+
+  if (minimumText !== "") {
+    if (!/^\d+$/.test(minimumText) || Number.parseInt(minimumText, 10) <= 0) {
+      issues.push({ field: "minimum", key: "onboarding.error.salaryMinimum" });
+    } else {
+      minimum = Number.parseInt(minimumText, 10);
+    }
+  }
+  if (maximumText !== "") {
+    if (!/^\d+$/.test(maximumText) || Number.parseInt(maximumText, 10) <= 0) {
+      issues.push({ field: "maximum", key: "onboarding.error.salaryMaximum" });
+    } else {
+      maximum = Number.parseInt(maximumText, 10);
+    }
+  }
+  if (
+    minimumText === "" &&
+    maximumText !== "" &&
+    !issues.some((issue) => issue.field === "maximum")
+  ) {
+    issues.push({
+      field: "maximum",
+      key: "onboarding.error.salaryMaximumWithoutMinimum",
+    });
+  }
+  if (minimum !== null && maximum !== null && maximum < minimum) {
+    issues.push({
+      field: "maximum",
+      key: "onboarding.error.salaryMaximumBelowMinimum",
+    });
+  }
+  const hasAmount = minimumText !== "" || maximumText !== "";
+  if (hasAmount && !/^[A-Z]{3}$/.test(currency)) {
+    issues.push({ field: "currency", key: "onboarding.error.salaryCurrency" });
+  }
+
+  if (issues.length > 0 || minimum === null) {
+    return { salary: null, issues };
+  }
+  return {
+    salary: {
+      minimum,
+      maximum,
+      currency,
+      period: form.salaryPeriod,
+    },
+    issues: [],
+  };
+}
+
+function profileFromForm(
+  form: FormProfile,
+  hidden: HiddenProfile,
+  salary: Salary | null,
+): CandidateProfile {
   return {
     full_name: form.fullName.trim() || null,
     headline: form.headline.trim() || null,
-    seniority: null,
+    seniority: hidden.seniority,
     role_titles: splitList(form.roles),
     locations: splitList(form.locations),
     work_modes: [...form.workModes],
     skills: splitList(form.skills),
     summary: form.summary.trim() || null,
     salary,
-    equity: null,
-    dealbreakers: [],
+    equity: hidden.equity,
+    dealbreakers: [...hidden.dealbreakers],
   };
 }
 
@@ -176,12 +248,15 @@ function profileIsEmpty(profile: CandidateProfile): boolean {
   return (
     profile.full_name === null &&
     profile.headline === null &&
+    profile.seniority === null &&
     profile.role_titles.length === 0 &&
     profile.locations.length === 0 &&
     profile.work_modes.length === 0 &&
     profile.skills.length === 0 &&
     profile.summary === null &&
-    profile.salary === null
+    profile.salary === null &&
+    profile.equity === null &&
+    profile.dealbreakers.length === 0
   );
 }
 
@@ -195,6 +270,8 @@ function mergeSteps(
 
 function signatureOf(input: {
   form: FormProfile;
+  hiddenProfile: HiddenProfile;
+  profileTouched: boolean;
   sources: Record<SourceName, boolean>;
   sourcesTouched: boolean;
   provider: OnboardingProvider;
@@ -203,9 +280,33 @@ function signatureOf(input: {
 }): string {
   return JSON.stringify({
     form: input.form,
+    hidden: input.hiddenProfile,
+    profileTouched: input.profileTouched,
     sources: input.sourcesTouched ? input.sources : null,
     provider: input.providerTouched ? input.provider : null,
     model: input.providerTouched ? input.model : null,
+  });
+}
+
+function unresolvedOnboardingSteps(input: {
+  completed: Set<string>;
+  skipped: Set<string>;
+  hasProfile: boolean;
+  profileTouched: boolean;
+  sourcesTouched: boolean;
+  providerTouched: boolean;
+}): OnboardingStep[] {
+  return ONBOARDING_STEPS.filter((step) => {
+    if (input.completed.has(step) || input.skipped.has(step)) {
+      return false;
+    }
+    if (step === "profile") {
+      return !(input.hasProfile || input.profileTouched);
+    }
+    if (step === "sources") {
+      return !input.sourcesTouched;
+    }
+    return !input.providerTouched;
   });
 }
 
@@ -222,6 +323,8 @@ function nextStepAfter(step: OnboardingStep, completed: Set<string>, skipped: Se
 
 type Snapshot = {
   form: FormProfile;
+  hiddenProfile: HiddenProfile;
+  profileTouched: boolean;
   sources: Record<SourceName, boolean>;
   sourcesTouched: boolean;
   provider: OnboardingProvider;
@@ -230,6 +333,7 @@ type Snapshot = {
   completedSteps: OnboardingStep[];
   skippedSteps: OnboardingStep[];
   status: OnboardingStatus | null;
+  salaryBlocked: boolean;
 };
 
 function buildCommitBody(
@@ -237,18 +341,27 @@ function buildCommitBody(
   complete: boolean,
   overrideVersion?: number,
 ): CommitBody {
-  const profile = profileFromForm(snapshot.form);
-  const hasProfile = !profileIsEmpty(profile);
+  const parsed = parseSalary(snapshot.form);
+  const profile = profileFromForm(
+    snapshot.form,
+    snapshot.hiddenProfile,
+    parsed.issues.length === 0 ? parsed.salary : null,
+  );
+  const hasProfileContent = !profileIsEmpty(profile);
+  const shouldSendProfile =
+    snapshot.profileTouched || (complete && hasProfileContent);
   const skipped = new Set(snapshot.skippedSteps);
   const includeSources = snapshot.sourcesTouched && !skipped.has("sources");
+  const includeProvider =
+    snapshot.providerTouched || snapshot.completedSteps.includes("ai");
   const completed = new Set<OnboardingStep>(snapshot.completedSteps);
-  if (hasProfile) {
+  if (hasProfileContent) {
     completed.add("profile");
   }
   if (includeSources) {
     completed.add("sources");
   }
-  if (complete || snapshot.providerTouched) {
+  if (includeProvider) {
     completed.add("ai");
   }
   const body: CommitBody = {
@@ -256,13 +369,13 @@ function buildCommitBody(
     completed_steps: ONBOARDING_STEPS.filter((step) => completed.has(step)),
     skipped_steps: ONBOARDING_STEPS.filter((step) => skipped.has(step)),
   };
-  if (hasProfile) {
+  if (shouldSendProfile) {
     body.profile = profile;
   }
   if (includeSources) {
     body.sources = { ...snapshot.sources };
   }
-  if (complete || snapshot.providerTouched) {
+  if (includeProvider) {
     body.provider = snapshot.provider;
     body.model =
       snapshot.provider === "none" ? null : snapshot.model.trim() || null;
@@ -310,10 +423,16 @@ export default function Onboarding({ locale }: { locale: Locale }) {
   const [status, setStatus] = useState<OnboardingStatus | null>(null);
   const [activeStep, setActiveStep] = useState<OnboardingStep>("profile");
   const [form, setForm] = useState<FormProfile>({ ...EMPTY_FORM, workModes: [] });
+  const [hiddenProfile, setHiddenProfile] = useState<HiddenProfile>({
+    ...EMPTY_HIDDEN,
+    dealbreakers: [],
+  });
+  const [profileTouched, setProfileTouched] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [pasteText, setPasteText] = useState("");
   const [clientIssues, setClientIssues] = useState<ClientFileIssue[]>([]);
   const [serverErrors, setServerErrors] = useState<OnboardingError[]>([]);
+  const [apiErrors, setApiErrors] = useState<OnboardingError[]>([]);
   const [recovery, setRecovery] = useState<string[]>([]);
   const [sources, setSources] = useState<Record<SourceName, boolean>>(ALL_SOURCES_OFF);
   const [sourcesTouched, setSourcesTouched] = useState(false);
@@ -323,17 +442,32 @@ export default function Onboarding({ locale }: { locale: Locale }) {
   const [completedSteps, setCompletedSteps] = useState<OnboardingStep[]>([]);
   const [skippedSteps, setSkippedSteps] = useState<OnboardingStep[]>([]);
   const [draftState, setDraftState] = useState<DraftState>("idle");
+  const [savedSignature, setSavedSignature] = useState<string | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
   const [actionError, setActionError] = useState<MessageKey | null>(null);
-  const [conflictVersion, setConflictVersion] = useState<number | null>(null);
+  const [conflict, setConflict] = useState<{
+    mode: "draft" | "finish";
+    version: number;
+  } | null>(null);
   const [settingsPending, setSettingsPending] = useState(false);
+  const [pendingVersion, setPendingVersion] = useState<number | null>(null);
+  const [pendingHasProfile, setPendingHasProfile] = useState(false);
+  const [blockedStep, setBlockedStep] = useState<OnboardingStep | null>(null);
+  const [focusNonce, setFocusNonce] = useState(0);
   const [notice, setNotice] = useState<MessageKey | null>(null);
 
   const lastSavedSignature = useRef<string | null>(null);
   const savingRef = useRef(false);
+  const inFlightRef = useRef<Promise<boolean> | null>(null);
+  const focusStepRef = useRef<OnboardingStep | null>(null);
+
+  const salaryValidation = useMemo(() => parseSalary(form), [form]);
+  const salaryBlocked = salaryValidation.issues.length > 0;
 
   const latest = useRef<Snapshot>({
     form,
+    hiddenProfile,
+    profileTouched,
     sources,
     sourcesTouched,
     provider,
@@ -342,11 +476,14 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     completedSteps,
     skippedSteps,
     status,
+    salaryBlocked,
   });
 
   useEffect(() => {
     latest.current = {
       form,
+      hiddenProfile,
+      profileTouched,
       sources,
       sourcesTouched,
       provider,
@@ -355,9 +492,12 @@ export default function Onboarding({ locale }: { locale: Locale }) {
       completedSteps,
       skippedSteps,
       status,
+      salaryBlocked,
     };
   }, [
     form,
+    hiddenProfile,
+    profileTouched,
     sources,
     sourcesTouched,
     provider,
@@ -366,12 +506,14 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     completedSteps,
     skippedSteps,
     status,
+    salaryBlocked,
   ]);
 
   const hydrateFrom = useCallback((next: OnboardingStatus) => {
     const draft = next.draft;
     const profile = draft?.extracted ?? next.profile ?? next.sample_profile ?? null;
     const nextForm = formFromProfile(profile);
+    const nextHidden = hiddenFromProfile(profile);
     const nextSources: Record<SourceName, boolean> = {
       ...ALL_SOURCES_OFF,
       ...(next.settings?.sources ?? {}),
@@ -383,15 +525,18 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     const nextModel = draft?.llm_model ?? next.settings?.onboarding.llm_model ?? "";
     const nextProviderTouched =
       (draft?.provider_selected ?? false) ||
-      next.settings?.onboarding.llm_provider !== null &&
-        next.settings?.onboarding.llm_provider !== undefined;
+      (next.settings?.onboarding.llm_provider !== null &&
+        next.settings?.onboarding.llm_provider !== undefined);
 
     setStatus(next);
     setForm(nextForm);
+    setHiddenProfile(nextHidden);
+    setProfileTouched(false);
     setFiles([]);
     setPasteText(draft?.paste_text ?? "");
     setClientIssues([]);
     setServerErrors(draft?.errors ?? []);
+    setApiErrors([]);
     setRecovery(draft?.recovery ?? next.recovery ?? []);
     setSources(nextSources);
     setSourcesTouched(nextSourcesTouched);
@@ -409,19 +554,26 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     );
     setDraftState("idle");
     setActionError(null);
-    setConflictVersion(null);
+    setConflict(null);
     setSettingsPending(false);
+    setPendingVersion(null);
+    setPendingHasProfile(false);
+    setBlockedStep(null);
     setNotice(null);
     setActiveStep(draft?.current_step ?? "profile");
     setScreen(next.initialized ? "completed" : "flow");
-    lastSavedSignature.current = signatureOf({
+    const signature = signatureOf({
       form: nextForm,
+      hiddenProfile: nextHidden,
+      profileTouched: false,
       sources: nextSources,
       sourcesTouched: nextSourcesTouched,
       provider: nextProvider,
       providerTouched: nextProviderTouched,
       model: nextModel,
     });
+    lastSavedSignature.current = signature;
+    setSavedSignature(signature);
   }, []);
 
   useEffect(() => {
@@ -453,63 +605,123 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     () =>
       signatureOf({
         form,
+        hiddenProfile,
+        profileTouched,
         sources,
         sourcesTouched,
         provider,
         providerTouched,
         model,
       }),
-    [form, sources, sourcesTouched, provider, providerTouched, model],
+    [
+      form,
+      hiddenProfile,
+      profileTouched,
+      sources,
+      sourcesTouched,
+      provider,
+      providerTouched,
+      model,
+    ],
   );
 
-  const applyCommitStatus = useCallback((next: OnboardingStatus) => {
-    setStatus(next);
-    setCompletedSteps((current) =>
-      mergeSteps(current, next.draft?.completed_steps ?? next.settings?.onboarding.completed_steps),
-    );
-    setSkippedSteps((current) =>
-      mergeSteps(current, next.draft?.skipped_steps ?? next.settings?.onboarding.skipped_steps),
-    );
-  }, []);
-
-  const flushDraft = useCallback(async (): Promise<boolean> => {
-    if (savingRef.current) {
-      return false;
-    }
-    const snapshot = latest.current;
-    const signature = signatureOf(snapshot);
-    if (signature === lastSavedSignature.current) {
-      return true;
-    }
-    savingRef.current = true;
-    setDraftState("saving");
-    try {
-      const next = await commitOnboarding(buildCommitBody(snapshot, false));
-      lastSavedSignature.current = signature;
-      applyCommitStatus(next);
-      setDraftState("saved");
-      setActionError(null);
-      setConflictVersion(null);
-      setSettingsPending(false);
-      return true;
-    } catch (error) {
-      if (error instanceof OnboardingRequestError && error.status === 409) {
-        const version = conflictVersionOf(error);
-        if (version !== null) {
-          setConflictVersion(version);
-        }
-      } else if (error instanceof OnboardingRequestError && error.status === 503) {
-        setSettingsPending(true);
+  const flushDraft = useCallback(
+    async (overrideVersion?: number): Promise<boolean> => {
+      if (latest.current.salaryBlocked) {
+        return false;
       }
-      setDraftState("error");
-      return false;
-    } finally {
-      savingRef.current = false;
-    }
-  }, [applyCommitStatus]);
+      while (true) {
+        const snapshot = latest.current;
+        const signature = signatureOf(snapshot);
+        if (signature === lastSavedSignature.current) {
+          return true;
+        }
+        if (savingRef.current) {
+          const current = inFlightRef.current;
+          if (current === null) {
+            await Promise.resolve();
+            continue;
+          }
+          const saved = await current;
+          if (!saved) {
+            return false;
+          }
+          continue;
+        }
+
+        savingRef.current = true;
+        setDraftState("saving");
+        const nextOverride = overrideVersion;
+        const request = (async (): Promise<boolean> => {
+          try {
+            const next = await commitOnboarding(
+              buildCommitBody(snapshot, false, nextOverride),
+            );
+            const completed = mergeSteps(
+              latest.current.completedSteps,
+              next.draft?.completed_steps ??
+                next.settings?.onboarding.completed_steps,
+            );
+            const skipped = mergeSteps(
+              latest.current.skippedSteps,
+              next.draft?.skipped_steps ??
+                next.settings?.onboarding.skipped_steps,
+            );
+            // Response state is visible to the next queued save before any render.
+            latest.current = {
+              ...latest.current,
+              status: next,
+              completedSteps: completed,
+              skippedSteps: skipped,
+            };
+            lastSavedSignature.current = signature;
+            setSavedSignature(signature);
+            setStatus(next);
+            setCompletedSteps(completed);
+            setSkippedSteps(skipped);
+            setDraftState(
+              signatureOf(latest.current) === signature ? "saved" : "saving",
+            );
+            setActionError(null);
+            setConflict(null);
+            return true;
+          } catch (error) {
+            if (error instanceof OnboardingRequestError) {
+              if (error.status === 409) {
+                const version = conflictVersionOf(error);
+                if (version !== null) {
+                  setConflict({ mode: "draft", version });
+                } else {
+                  setActionError("onboarding.saveFailed");
+                }
+              } else if (error.code === "timeout") {
+                setActionError("onboarding.saveTimeout");
+              } else {
+                setActionError("onboarding.saveFailed");
+              }
+            } else {
+              setActionError("onboarding.saveFailed");
+            }
+            setDraftState("error");
+            return false;
+          } finally {
+            savingRef.current = false;
+            inFlightRef.current = null;
+          }
+        })();
+        inFlightRef.current = request;
+        const saved = await request;
+        if (!saved) {
+          return false;
+        }
+        overrideVersion = undefined;
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
-    if (screen !== "flow") {
+    if (screen !== "flow" || salaryBlocked) {
       return;
     }
     if (formSignature === lastSavedSignature.current) {
@@ -519,30 +731,61 @@ export default function Onboarding({ locale }: { locale: Locale }) {
       void flushDraft();
     }, 700);
     return () => clearTimeout(timer);
-  }, [formSignature, screen, flushDraft]);
+  }, [formSignature, screen, salaryBlocked, flushDraft]);
+
+  useEffect(() => {
+    if (screen !== "flow" || focusStepRef.current !== activeStep) {
+      return;
+    }
+    const target = document.getElementById(`onboarding-step-${activeStep}`);
+    focusStepRef.current = null;
+    target?.focus();
+  }, [activeStep, screen, focusNonce]);
 
   const applyExtractionStatus = useCallback((next: OnboardingStatus) => {
     const draft = next.draft;
-    setStatus(next);
     const extracted = draft?.extracted ?? next.profile;
     const nextForm = extracted ? formFromProfile(extracted) : null;
+    const nextHidden = hiddenFromProfile(extracted);
+    const completed = mergeSteps(
+      next.settings?.onboarding.completed_steps,
+      draft?.completed_steps,
+    );
+    const skipped = mergeSteps(
+      next.settings?.onboarding.skipped_steps,
+      draft?.skipped_steps,
+    );
+    latest.current = {
+      ...latest.current,
+      status: next,
+      completedSteps: completed,
+      skippedSteps: skipped,
+    };
+    setStatus(next);
     if (nextForm) {
       setForm(nextForm);
+      setProfileTouched(false);
     }
+    setHiddenProfile(nextHidden);
     setServerErrors(draft?.errors ?? []);
+    setApiErrors([]);
     setRecovery(draft?.recovery ?? []);
     setPasteText(draft?.paste_text ?? "");
-    setCompletedSteps(mergeSteps(next.settings?.onboarding.completed_steps, draft?.completed_steps));
-    setSkippedSteps(mergeSteps(next.settings?.onboarding.skipped_steps, draft?.skipped_steps));
+    setCompletedSteps(completed);
+    setSkippedSteps(skipped);
     if (nextForm) {
-      lastSavedSignature.current = signatureOf({
+      const signature = signatureOf({
         form: nextForm,
+        hiddenProfile: nextHidden,
+        profileTouched: false,
         sources: latest.current.sources,
         sourcesTouched: latest.current.sourcesTouched,
         provider: latest.current.provider,
         providerTouched: latest.current.providerTouched,
         model: latest.current.model,
       });
+      lastSavedSignature.current = signature;
+      setSavedSignature(signature);
     }
   }, []);
 
@@ -566,6 +809,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     setBusy("extract");
     setActionError(null);
     setClientIssues([]);
+    setApiErrors([]);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 120_000);
     try {
@@ -585,18 +829,17 @@ export default function Onboarding({ locale }: { locale: Locale }) {
         controller.signal,
       );
       applyExtractionStatus(next);
-      if (next.draft?.extraction_status === "ok") {
-        setNotice("onboarding.extractionOk");
-      }
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") {
         setActionError("onboarding.error.timeout");
-      } else if (
-        error instanceof OnboardingRequestError &&
-        error.code !== null &&
-        ERROR_KEYS[error.code] !== undefined
-      ) {
-        setActionError(ERROR_KEYS[error.code]);
+      } else if (error instanceof OnboardingRequestError) {
+        if (error.errors.length > 0) {
+          setApiErrors(error.errors);
+        } else if (error.code !== null && ERROR_KEYS[error.code] !== undefined) {
+          setActionError(ERROR_KEYS[error.code]);
+        } else {
+          setActionError("onboarding.error.generic");
+        }
       } else {
         setActionError("onboarding.error.generic");
       }
@@ -607,16 +850,35 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     }
   };
 
+  const ensureSaved = async (): Promise<boolean> => {
+    if (salaryBlocked || latest.current.salaryBlocked) {
+      setActionError("onboarding.saveBlocked");
+      setActiveStep("profile");
+      focusStepRef.current = "profile";
+      setFocusNonce((value) => value + 1);
+      return false;
+    }
+    if (!(await flushDraft())) {
+      return false;
+    }
+    setActionError(null);
+    return true;
+  };
+
   const handleContinue = async () => {
     if (activeStep === "profile") {
-      await flushDraft();
+      if (!(await ensureSaved())) {
+        return;
+      }
       setActiveStep("sources");
       return;
     }
     if (activeStep === "sources") {
       setSourcesTouched(true);
       latest.current = { ...latest.current, sourcesTouched: true };
-      await flushDraft();
+      if (!(await ensureSaved())) {
+        return;
+      }
       setActiveStep("ai");
     }
   };
@@ -624,9 +886,21 @@ export default function Onboarding({ locale }: { locale: Locale }) {
   const handleBack = async () => {
     const index = ONBOARDING_STEPS.indexOf(activeStep);
     if (index > 0) {
-      await flushDraft();
+      if (!(await ensureSaved())) {
+        return;
+      }
       setActiveStep(ONBOARDING_STEPS[index - 1]);
     }
+  };
+
+  const handleStepNavigate = async (step: OnboardingStep) => {
+    if (step === activeStep) {
+      return;
+    }
+    if (!(await ensureSaved())) {
+      return;
+    }
+    setActiveStep(step);
   };
 
   const handleSkip = async (step: OnboardingStep) => {
@@ -636,7 +910,9 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     setBusy("skip");
     setActionError(null);
     try {
-      await flushDraft();
+      if (!(await ensureSaved())) {
+        return;
+      }
       const next = await skipOnboarding([step]);
       setStatus(next);
       const nextCompleted = mergeSteps(
@@ -681,31 +957,115 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     }
   };
 
+  const applyPendingVersion = (version: number) => {
+    const current = latest.current.status;
+    if (current === null) {
+      return;
+    }
+    const next: OnboardingStatus = {
+      ...current,
+      profile_version: version,
+      draft: current.draft
+        ? { ...current.draft, profile_version: version }
+        : current.draft,
+    };
+    latest.current = { ...latest.current, status: next };
+    setStatus(next);
+  };
+
   const finish = async (overrideVersion?: number) => {
     if (busy !== null) {
       return;
     }
+    if (salaryBlocked) {
+      setActionError("onboarding.saveBlocked");
+      setActiveStep("profile");
+      focusStepRef.current = "profile";
+      setFocusNonce((value) => value + 1);
+      return;
+    }
+    const candidate = profileFromForm(
+      form,
+      hiddenProfile,
+      salaryValidation.salary,
+    );
+    const unresolved = unresolvedOnboardingSteps({
+      completed: new Set(completedSteps),
+      skipped: new Set(skippedSteps),
+      hasProfile: !profileIsEmpty(candidate),
+      profileTouched,
+      sourcesTouched,
+      providerTouched,
+    });
+    if (unresolved.length > 0) {
+      const first = unresolved[0];
+      setBlockedStep(first);
+      setActionError(null);
+      setActiveStep(first);
+      focusStepRef.current = first;
+      setFocusNonce((value) => value + 1);
+      return;
+    }
+    setBlockedStep(null);
     setBusy("finish");
     setActionError(null);
-    setConflictVersion(null);
+    setConflict(null);
     setSettingsPending(false);
     try {
       const snapshot = latest.current;
       await commitOnboarding(buildCommitBody(snapshot, true, overrideVersion));
       router.replace(localePath(locale, "/"));
     } catch (error) {
-      if (error instanceof OnboardingRequestError && error.status === 409) {
-        const version = conflictVersionOf(error);
-        setConflictVersion(version);
-        setActiveStep("profile");
-      } else if (error instanceof OnboardingRequestError && error.status === 503) {
-        setSettingsPending(true);
+      if (error instanceof OnboardingRequestError) {
+        if (error.status === 409) {
+          const version = conflictVersionOf(error);
+          if (version !== null) {
+            setConflict({ mode: "finish", version });
+            setActiveStep("profile");
+            focusStepRef.current = "profile";
+            setFocusNonce((value) => value + 1);
+          } else {
+            setActionError("onboarding.commitError");
+          }
+        } else if (error.status === 503 && error.code === "onboarding_settings_pending") {
+          const version = pendingVersionOf(error);
+          setSettingsPending(true);
+          setPendingVersion(version);
+          setPendingHasProfile(version !== null);
+          if (version !== null) {
+            applyPendingVersion(version);
+          }
+        } else if (error.code === "timeout") {
+          setActionError("onboarding.commitTimeout");
+        } else {
+          setActionError("onboarding.commitError");
+        }
       } else {
         setActionError("onboarding.commitError");
       }
     } finally {
       setBusy(null);
     }
+  };
+
+  const rebaseConflict = async () => {
+    if (conflict === null || busy !== null) {
+      return;
+    }
+    if (conflict.mode === "draft") {
+      setBusy("rebase");
+      const version = conflict.version;
+      try {
+        setConflict(null);
+        if (await flushDraft(version)) {
+          setActionError(null);
+        }
+      } finally {
+        setBusy(null);
+      }
+      return;
+    }
+    await finish(conflict.version);
   };
 
   const handleReset = async () => {
@@ -718,10 +1078,13 @@ export default function Onboarding({ locale }: { locale: Locale }) {
       const next = await resetOnboarding();
       setStatus(next);
       setForm({ ...EMPTY_FORM, workModes: [] });
+      setHiddenProfile({ ...EMPTY_HIDDEN, dealbreakers: [] });
+      setProfileTouched(false);
       setFiles([]);
       setPasteText("");
       setClientIssues([]);
       setServerErrors([]);
+      setApiErrors([]);
       setRecovery([]);
       setSources({ ...ALL_SOURCES_OFF, ...(next.settings?.sources ?? {}) });
       setSourcesTouched(false);
@@ -732,17 +1095,24 @@ export default function Onboarding({ locale }: { locale: Locale }) {
       setSkippedSteps([]);
       setActiveStep("profile");
       setDraftState("idle");
-      setConflictVersion(null);
+      setConflict(null);
       setSettingsPending(false);
+      setPendingVersion(null);
+      setPendingHasProfile(false);
+      setBlockedStep(null);
       setNotice("onboarding.resetDone");
-      lastSavedSignature.current = signatureOf({
+      const signature = signatureOf({
         form: { ...EMPTY_FORM, workModes: [] },
+        hiddenProfile: { ...EMPTY_HIDDEN, dealbreakers: [] },
+        profileTouched: false,
         sources: { ...ALL_SOURCES_OFF, ...(next.settings?.sources ?? {}) },
         sourcesTouched: false,
         provider: next.settings?.onboarding.llm_provider ?? "none",
         providerTouched: false,
         model: next.settings?.onboarding.llm_model ?? "",
       });
+      lastSavedSignature.current = signature;
+      setSavedSignature(signature);
     } catch {
       setActionError("onboarding.commitError");
     } finally {
@@ -755,19 +1125,30 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     const nextProviderTouched = true;
     setSourcesTouched(nextSourcesTouched);
     setProviderTouched(nextProviderTouched);
-    lastSavedSignature.current = signatureOf({
+    setProfileTouched(false);
+    const signature = signatureOf({
       form,
+      hiddenProfile,
+      profileTouched: false,
       sources,
       sourcesTouched: nextSourcesTouched,
       provider,
       providerTouched: nextProviderTouched,
       model,
     });
+    lastSavedSignature.current = signature;
+    setSavedSignature(signature);
     setActiveStep("profile");
     setScreen("flow");
   };
 
+  const updateForm = (patch: Partial<FormProfile>) => {
+    setProfileTouched(true);
+    setForm((current) => ({ ...current, ...patch }));
+  };
+
   const toggleWorkMode = (mode: WorkMode) => {
+    setProfileTouched(true);
     setForm((current) => ({
       ...current,
       workModes: current.workModes.includes(mode)
@@ -778,16 +1159,44 @@ export default function Onboarding({ locale }: { locale: Locale }) {
 
   const completedSet = new Set<string>(completedSteps);
   const skippedSet = new Set<string>(skippedSteps);
+  const profileNow = profileFromForm(form, hiddenProfile, salaryValidation.salary);
+  const unresolvedNow = unresolvedOnboardingSteps({
+    completed: completedSet,
+    skipped: skippedSet,
+    hasProfile: !profileIsEmpty(profileNow),
+    profileTouched,
+    sourcesTouched,
+    providerTouched,
+  });
+  const currentSignatureSaved =
+    savedSignature !== null && savedSignature === formSignature;
+  const truthfulness: DraftState =
+    draftState === "saved" && !currentSignatureSaved ? "saving" : draftState;
   const draftStatusText =
-    draftState === "saving"
-      ? t(locale, "onboarding.save.saving")
-      : draftState === "saved"
-        ? t(locale, "onboarding.save.saved")
-        : draftState === "error"
-          ? t(locale, "onboarding.save.error")
-          : t(locale, "onboarding.draftLabel");
-
-  const recoveryVisible = recovery.length > 0 || serverErrors.length > 0;
+    salaryBlocked && truthfulness !== "saving"
+      ? t(locale, "onboarding.save.blocked")
+      : truthfulness === "saving"
+        ? t(locale, "onboarding.save.saving")
+        : truthfulness === "saved"
+          ? t(locale, "onboarding.save.saved")
+          : truthfulness === "error"
+            ? t(locale, "onboarding.save.error")
+            : t(locale, "onboarding.draftLabel");
+  const draftDataState = salaryBlocked ? "blocked" : truthfulness;
+  const minimumIssue = salaryValidation.issues.find(
+    (issue) => issue.field === "minimum",
+  );
+  const maximumIssue = salaryValidation.issues.find(
+    (issue) => issue.field === "maximum",
+  );
+  const currencyIssue = salaryValidation.issues.find(
+    (issue) => issue.field === "currency",
+  );
+  const extractionStatus = status?.draft?.extraction_status ?? "none";
+  const extractionOk = extractionStatus === "ok";
+  const extractionWarnings = extractionOk ? serverErrors : [];
+  const recoveryVisible =
+    !extractionOk && (extractionStatus === "recovery" || recovery.length > 0);
 
   return (
     <AppShell
@@ -866,9 +1275,10 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                     <button
                       type="button"
                       className="control onboarding-progress-step"
+                      data-testid={`step-${step}`}
                       aria-current={step === activeStep ? "step" : undefined}
                       data-state={stateKey}
-                      onClick={() => setActiveStep(step)}
+                      onClick={() => void handleStepNavigate(step)}
                     >
                       <span>{t(locale, `onboarding.step.${step}` as MessageKey)}</span>
                       <span className="onboarding-step-state">{t(locale, stateKey)}</span>
@@ -886,7 +1296,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                 data-testid="draft-status"
                 role="status"
                 aria-live="polite"
-                data-state={draftState}
+                data-state={draftDataState}
               >
                 {draftStatusText}
               </span>
@@ -909,34 +1319,75 @@ export default function Onboarding({ locale }: { locale: Locale }) {
             </p>
           ) : null}
 
-          {actionError ? (
-            <p className="shell-panel error" role="alert">
-              {t(locale, actionError)}
+          {blockedStep !== null && unresolvedNow.includes(blockedStep) ? (
+            <p className="shell-panel error" data-testid="finish-blocked" role="alert">
+              {t(locale, "onboarding.finishUnresolved", {
+                step: t(locale, `onboarding.step.${blockedStep}` as MessageKey),
+              })}
             </p>
           ) : null}
 
-          {conflictVersion !== null ? (
-            <div className="shell-panel error" data-testid="onboarding-conflict" role="alert">
+          {actionError ? (
+            <div className="shell-panel error" role="alert">
+              <p>{t(locale, actionError)}</p>
+              {(actionError === "onboarding.saveFailed" ||
+                actionError === "onboarding.saveTimeout") &&
+              draftState === "error" &&
+              conflict === null &&
+              !salaryBlocked ? (
+                <button
+                  type="button"
+                  className="control"
+                  data-testid="draft-retry"
+                  onClick={() => void flushDraft()}
+                  disabled={busy !== null}
+                >
+                  {t(locale, "onboarding.retryDraft")}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {conflict !== null ? (
+            <div
+              className="shell-panel error"
+              data-testid="onboarding-conflict"
+              data-mode={conflict.mode}
+              role="alert"
+            >
               <h2>{t(locale, "onboarding.conflictHeading")}</h2>
-              <p>{t(locale, "onboarding.conflictBody", { version: conflictVersion })}</p>
+              <p>{t(locale, "onboarding.conflictBody", { version: conflict.version })}</p>
               <button
                 type="button"
                 className="control"
-                onClick={() => void finish(conflictVersion)}
+                onClick={() => void rebaseConflict()}
                 disabled={busy !== null}
               >
-                {t(locale, "onboarding.conflictRebase", { version: conflictVersion })}
+                {t(
+                  locale,
+                  conflict.mode === "draft"
+                    ? "onboarding.conflictDraftRebase"
+                    : "onboarding.conflictRebase",
+                  { version: conflict.version },
+                )}
               </button>
             </div>
           ) : null}
 
           {settingsPending ? (
             <div className="shell-panel error" data-testid="onboarding-pending" role="alert">
-              <p>{t(locale, "onboarding.settingsPending")}</p>
+              <p>
+                {t(
+                  locale,
+                  pendingHasProfile
+                    ? "onboarding.settingsPendingProfile"
+                    : "onboarding.settingsPendingNoProfile",
+                )}
+              </p>
               <button
                 type="button"
                 className="control"
-                onClick={() => void finish()}
+                onClick={() => void finish(pendingVersion ?? undefined)}
                 disabled={busy !== null}
               >
                 {t(locale, "onboarding.retrySave")}
@@ -945,7 +1396,12 @@ export default function Onboarding({ locale }: { locale: Locale }) {
           ) : null}
 
           {activeStep === "profile" ? (
-            <div className="onboarding-step" data-testid="onboarding-step-profile">
+            <div
+              className="onboarding-step"
+              data-testid="onboarding-step-profile"
+              id="onboarding-step-profile"
+              tabIndex={-1}
+            >
               <section className="shell-panel onboarding-panel" aria-labelledby="cv-heading">
                 <h2 id="cv-heading">{t(locale, "onboarding.cvHeading")}</h2>
                 <p className="shell-lede">{t(locale, "onboarding.cvLede")}</p>
@@ -1031,6 +1487,47 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                   </ul>
                 ) : null}
 
+                {extractionWarnings.length > 0 ? (
+                  <div
+                    className="shell-panel success onboarding-recovery"
+                    data-testid="extraction-warnings"
+                    role="status"
+                  >
+                    <h3>{t(locale, "onboarding.extractionWarningsHeading")}</h3>
+                    <p>{t(locale, "onboarding.extractionWarningsBody")}</p>
+                    <ul className="onboarding-errors">
+                      {extractionWarnings.map((error, index) => (
+                        <li key={`${error.code}-${error.file ?? ""}-${index}`}>
+                          {error.file
+                            ? t(locale, "onboarding.errorWithFile", {
+                                file: error.file,
+                                message: t(locale, errorMessageKey(error.code)),
+                              })
+                            : t(locale, errorMessageKey(error.code))}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+
+                {apiErrors.length > 0 ? (
+                  <div className="onboarding-recovery" data-testid="extraction-errors">
+                    <h3>{t(locale, "onboarding.fileErrors")}</h3>
+                    <ul className="onboarding-errors" role="alert">
+                      {apiErrors.map((error, index) => (
+                        <li key={`${error.code}-${error.file ?? ""}-${index}`}>
+                          {error.file
+                            ? t(locale, "onboarding.errorWithFile", {
+                                file: error.file,
+                                message: t(locale, errorMessageKey(error.code)),
+                              })
+                            : t(locale, errorMessageKey(error.code))}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+
                 {recoveryVisible ? (
                   <div className="onboarding-recovery" data-testid="onboarding-recovery">
                     <h3>{t(locale, "onboarding.recoveryHeading")}</h3>
@@ -1067,7 +1564,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                       className="control onboarding-input"
                       value={form.fullName}
                       onChange={(event) =>
-                        setForm({ ...form, fullName: event.target.value })
+                        updateForm({ fullName: event.target.value })
                       }
                     />
                   </label>
@@ -1077,7 +1574,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                       className="control onboarding-input"
                       value={form.headline}
                       onChange={(event) =>
-                        setForm({ ...form, headline: event.target.value })
+                        updateForm({ headline: event.target.value })
                       }
                     />
                   </label>
@@ -1087,7 +1584,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                       className="control onboarding-input"
                       value={form.roles}
                       onChange={(event) =>
-                        setForm({ ...form, roles: event.target.value })
+                        updateForm({ roles: event.target.value })
                       }
                       aria-describedby="roles-hint"
                     />
@@ -1101,7 +1598,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                       className="control onboarding-input"
                       value={form.locations}
                       onChange={(event) =>
-                        setForm({ ...form, locations: event.target.value })
+                        updateForm({ locations: event.target.value })
                       }
                       aria-describedby="locations-hint"
                     />
@@ -1133,7 +1630,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                     className="control onboarding-input"
                     value={form.skills}
                     onChange={(event) =>
-                      setForm({ ...form, skills: event.target.value })
+                      updateForm({ skills: event.target.value })
                     }
                     aria-describedby="skills-hint"
                   />
@@ -1148,7 +1645,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                     className="control onboarding-textarea"
                     value={form.summary}
                     onChange={(event) =>
-                      setForm({ ...form, summary: event.target.value })
+                      updateForm({ summary: event.target.value })
                     }
                   />
                 </label>
@@ -1156,50 +1653,102 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                 <fieldset className="onboarding-fieldset">
                   <legend>{t(locale, "onboarding.salaryHeading")}</legend>
                   <div className="onboarding-grid">
-                    <label className="onboarding-field">
-                      <span>{t(locale, "onboarding.field.minimum")}</span>
+                    <div className="onboarding-field">
+                      <label htmlFor="salary-minimum">
+                        {t(locale, "onboarding.field.minimum")}
+                      </label>
                       <input
+                        id="salary-minimum"
                         className="control onboarding-input"
                         inputMode="numeric"
                         value={form.salaryMinimum}
+                        aria-invalid={minimumIssue ? true : undefined}
+                        aria-describedby={
+                          minimumIssue ? "salary-minimum-error" : undefined
+                        }
                         onChange={(event) =>
-                          setForm({ ...form, salaryMinimum: event.target.value })
+                          updateForm({ salaryMinimum: event.target.value })
                         }
                       />
-                    </label>
-                    <label className="onboarding-field">
-                      <span>{t(locale, "onboarding.field.maximum")}</span>
+                      {minimumIssue ? (
+                        <span
+                          className="onboarding-hint onboarding-field-error"
+                          id="salary-minimum-error"
+                          data-testid="salary-error-minimum"
+                          role="alert"
+                        >
+                          {t(locale, minimumIssue.key)}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="onboarding-field">
+                      <label htmlFor="salary-maximum">
+                        {t(locale, "onboarding.field.maximum")}
+                      </label>
                       <input
+                        id="salary-maximum"
                         className="control onboarding-input"
                         inputMode="numeric"
                         value={form.salaryMaximum}
+                        aria-invalid={maximumIssue ? true : undefined}
+                        aria-describedby={
+                          maximumIssue ? "salary-maximum-error" : undefined
+                        }
                         onChange={(event) =>
-                          setForm({ ...form, salaryMaximum: event.target.value })
+                          updateForm({ salaryMaximum: event.target.value })
                         }
                       />
-                    </label>
-                    <label className="onboarding-field">
-                      <span>{t(locale, "onboarding.field.currency")}</span>
+                      {maximumIssue ? (
+                        <span
+                          className="onboarding-hint onboarding-field-error"
+                          id="salary-maximum-error"
+                          data-testid="salary-error-maximum"
+                          role="alert"
+                        >
+                          {t(locale, maximumIssue.key)}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="onboarding-field">
+                      <label htmlFor="salary-currency">
+                        {t(locale, "onboarding.field.currency")}
+                      </label>
                       <input
+                        id="salary-currency"
                         className="control onboarding-input"
                         maxLength={3}
                         value={form.salaryCurrency}
+                        aria-invalid={currencyIssue ? true : undefined}
+                        aria-describedby={
+                          currencyIssue ? "salary-currency-error" : undefined
+                        }
                         onChange={(event) =>
-                          setForm({
-                            ...form,
+                          updateForm({
                             salaryCurrency: event.target.value.toUpperCase(),
                           })
                         }
                       />
-                    </label>
-                    <label className="onboarding-field">
-                      <span>{t(locale, "onboarding.field.period")}</span>
+                      {currencyIssue ? (
+                        <span
+                          className="onboarding-hint onboarding-field-error"
+                          id="salary-currency-error"
+                          data-testid="salary-error-currency"
+                          role="alert"
+                        >
+                          {t(locale, currencyIssue.key)}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="onboarding-field">
+                      <label htmlFor="salary-period">
+                        {t(locale, "onboarding.field.period")}
+                      </label>
                       <select
+                        id="salary-period"
                         className="control onboarding-input"
                         value={form.salaryPeriod}
                         onChange={(event) =>
-                          setForm({
-                            ...form,
+                          updateForm({
                             salaryPeriod: event.target.value as SalaryPeriod,
                           })
                         }
@@ -1210,7 +1759,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                           </option>
                         ))}
                       </select>
-                    </label>
+                    </div>
                   </div>
                   <p className="onboarding-hint">{t(locale, "onboarding.salaryHint")}</p>
                 </fieldset>
@@ -1222,6 +1771,8 @@ export default function Onboarding({ locale }: { locale: Locale }) {
             <section
               className="shell-panel onboarding-panel"
               data-testid="onboarding-step-sources"
+              id="onboarding-step-sources"
+              tabIndex={-1}
               aria-labelledby="sources-heading"
             >
               <h2 id="sources-heading">{t(locale, "onboarding.sourcesHeading")}</h2>
@@ -1251,6 +1802,8 @@ export default function Onboarding({ locale }: { locale: Locale }) {
             <section
               className="shell-panel onboarding-panel"
               data-testid="onboarding-step-ai"
+              id="onboarding-step-ai"
+              tabIndex={-1}
               aria-labelledby="ai-heading"
             >
               <h2 id="ai-heading">{t(locale, "onboarding.aiHeading")}</h2>

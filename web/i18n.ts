@@ -40,6 +40,14 @@ export const PROPER_NOUN_KEYS: readonly MessageKey[] = [
   "locale.en",
   "locale.ru",
   "locale.he",
+  "onboarding.source.greenhouse",
+  "onboarding.source.lever",
+  "onboarding.source.ashby",
+  "onboarding.source.remoteok",
+  "onboarding.provider.openai",
+  "onboarding.provider.anthropic",
+  "onboarding.provider.google",
+  "onboarding.fileSize",
 ];
 
 export const LOCALE_COOKIE = localeCore.LOCALE_COOKIE;

@@ -149,6 +149,29 @@ describe("translation catalogs", () => {
       "Эти разделы остаются на виду, чтобы был понятен состав продукта, но выбрать их нельзя — рядом указана причина.",
     );
     expect(t("ru", "nav.discovery")).toBe("Поиск");
+    expect(t("ru", "onboarding.resetNote")).toBe(
+      "Сброс удаляет только этот 24-часовой черновик. Сохранённый профиль и параметры настройки остаются на месте.",
+    );
+    expect(t("ru", "onboarding.conflictRebase", { version: 3 })).toBe(
+      "Перенести мои правки на версию 3",
+    );
+    expect(t("ru", "onboarding.provider.ollama")).toBe("Ollama (локальная модель)");
+    expect(t("ru", "onboarding.source.greenhouse")).toBe("Greenhouse");
+    expect(t("ru", "onboarding.field.summary")).toBe("О себе");
+    expect(t("ru", "onboarding.field.headline")).toBe("Заголовок");
+    expect(t("ru", "home.queueLede")).toBe("Решения, которые предстоит принять следующими.");
+    expect(t("he", "onboarding.conflictBody", { version: 2 })).toContain(
+      "בצע ריבייס לגרסה 2 כדי לסיים.",
+    );
+    expect(t("he", "onboarding.save.saving")).toBe("שומר…");
+    expect(t("he", "onboarding.retrySave")).toBe("נסה לשמור שוב");
+    expect(t("he", "onboarding.resetNote")).toBe(
+      "האיפוס מוחק רק את הטיוטה ל־24 שעות. הפרופיל השמור והגדרות החיפוש נשארים.",
+    );
+    expect(t("he", "onboarding.field.headline")).toBe("כותרת מקצועית");
+    expect(t("he", "onboarding.mode.remote")).toBe("מרוחק");
+    expect(t("he", "onboarding.field.roles")).toBe("תפקידים רצויים");
+    expect(t("he", "home.queueLede")).toBe("ההחלטות שאפשר לטפל בהן עכשיו.");
   });
 
   it("test_translation_runtime_interpolates_and_throws_without_english_fallback", () => {    expect(isLocale("en")).toBe(true);

@@ -11,7 +11,7 @@ type SalaryPeriod = "year" | "month" | "hour";
 type CandidateProfile = {
   full_name: string | null;
   headline: string | null;
-  seniority: null;
+  seniority: string | null;
   role_titles: string[];
   locations: string[];
   work_modes: WorkMode[];
@@ -23,7 +23,7 @@ type CandidateProfile = {
     currency: string;
     period: SalaryPeriod;
   } | null;
-  equity: null;
+  equity: { minimum_percent: number; required: boolean } | null;
   dealbreakers: string[];
 };
 
@@ -98,9 +98,21 @@ type MockOptions = {
   initialized?: boolean;
   sample?: boolean;
   profileVersion?: number;
+  /** Current profile version for a 409 on the final commit. */
   conflictVersion?: number;
-  settingsPendingOnce?: boolean;
+  /** Current profile version for a 409 on a complete:false draft save. */
+  draftConflictVersion?: number;
+  /** Real backend 503: profile is written at this version, settings stay pending. */
+  settingsPendingVersion?: number;
+  settingsPendingNoProfile?: boolean;
   failDraftOnce?: boolean;
+  /** Holds the first complete:false response until the gate resolves. */
+  firstDraftCommitGate?: Promise<void>;
+  draftSave503Once?: boolean;
+  draftSaveFailures?: number;
+  extractLimitsError?: boolean;
+  draftProfile?: CandidateProfile;
+  hangFinalCommitOnce?: boolean;
 };
 
 type CommitBody = {
@@ -122,14 +134,29 @@ type ExtractBody = {
 };
 
 async function installOnboardingApi(page: Page, options: MockOptions = {}) {
+  const initialDraft = options.initialized
+    ? null
+    : emptyDraft(options.profileVersion ?? 0);
+  if (initialDraft && options.draftProfile) {
+    initialDraft.extracted = options.draftProfile;
+  }
   const state = {
     initialized: options.initialized ?? false,
     sample: options.sample ?? false,
     profileVersion: options.profileVersion ?? 0,
-    conflictVersion: options.conflictVersion ?? null as number | null,
-    settingsPending: options.settingsPendingOnce ?? false,
+    conflictVersion: options.conflictVersion ?? (null as number | null),
+    draftConflictVersion: options.draftConflictVersion ?? (null as number | null),
+    settingsPending:
+      options.settingsPendingVersion !== undefined ||
+      (options.settingsPendingNoProfile ?? false),
+    pendingStarted: false,
+    profileWrites: 0,
     failDraft: options.failDraftOnce ?? false,
-    draft: options.initialized ? null : (emptyDraft(options.profileVersion ?? 0) as Draft | null),
+    draftSave503: options.draftSave503Once ?? false,
+    draftSaveRemaining: options.draftSaveFailures ?? 0,
+    firstDraftHeld: false,
+    hungFinal: false,
+    draft: initialDraft as Draft | null,
     profile: null as CandidateProfile | null,
     sources: { greenhouse: false, lever: false, ashby: false, remoteok: false },
     provider: null as string | null,
@@ -144,6 +171,7 @@ async function installOnboardingApi(page: Page, options: MockOptions = {}) {
     extracts: [] as ExtractBody[],
     skips: [] as { steps: string[] }[],
     resets: 0,
+    responses: [] as { action: string; status: number }[],
   };
 
   const status = () => ({
@@ -172,25 +200,46 @@ async function installOnboardingApi(page: Page, options: MockOptions = {}) {
     },
   });
 
-  const json = (route: Route, body: unknown, statusCode = 200) =>
-    route.fulfill({
+  const respond = (route: Route, body: unknown, statusCode = 200, action = "unknown") => {
+    log.responses.push({ action, status: statusCode });
+    return route.fulfill({
       status: statusCode,
       contentType: "application/json",
       body: JSON.stringify(body),
     });
+  };
 
   await page.route("**/api/onboarding/draft", (route) => {
     log.drafts += 1;
     if (state.failDraft) {
       state.failDraft = false;
-      return json(route, { detail: "unavailable" }, 503);
+      return respond(route, { detail: "unavailable" }, 503, "draft");
     }
-    return json(route, status());
+    return respond(route, status(), 200, "draft");
   });
 
   await page.route("**/api/onboarding/extract", async (route) => {
     const body = route.request().postDataJSON() as ExtractBody;
     log.extracts.push(body);
+    if (options.extractLimitsError) {
+      return respond(
+        route,
+        {
+          detail: {
+            error: "onboarding_limits",
+            errors: [
+              {
+                code: "text_too_large",
+                message: "Pasted text must be 10 MiB or smaller.",
+                file: null,
+              },
+            ],
+          },
+        },
+        422,
+        "extract",
+      );
+    }
     const draft = (state.draft ??= emptyDraft(state.profileVersion));
     const errors: OnboardingError[] = [];
     const pdfFiles = (body.files ?? []).filter((file) =>
@@ -228,6 +277,8 @@ async function installOnboardingApi(page: Page, options: MockOptions = {}) {
           work_modes: ["remote"],
           skills: ["Python"],
         };
+        state.provider = body.provider ?? null;
+        state.providerSelected = true;
       }
       draft.recovery = extracted ? [] : ["paste", "manual"];
       draft.extraction_status = extracted ? "ok" : "recovery";
@@ -244,42 +295,149 @@ async function installOnboardingApi(page: Page, options: MockOptions = {}) {
       media_type: "application/octet-stream",
       size: Math.ceil(file.content_base64.length * 0.75),
     }));
-    draft.extracted = extracted;
+    draft.extracted = extracted ?? draft.extracted;
     draft.paste_text = pasteText;
     draft.errors = errors;
-    return json(route, status());
+    if (draft.profile_version === null) {
+      draft.profile_version = state.profileVersion;
+    }
+    return respond(route, status(), 200, "extract");
   });
 
   await page.route("**/api/onboarding/commit", async (route) => {
     const body = route.request().postDataJSON() as CommitBody;
     log.commits.push(body);
     const draft = (state.draft ??= emptyDraft(state.profileVersion));
+    const expected = body.expected_profile_version;
+    const conflict =
+      body.complete === true ? state.conflictVersion : state.draftConflictVersion;
 
-    if (
-      body.complete === true &&
-      body.expected_profile_version !== undefined &&
-      state.conflictVersion !== null &&
-      body.expected_profile_version !== state.conflictVersion
-    ) {
-      return json(
+    if (conflict !== null && expected !== undefined && expected !== conflict) {
+      return respond(
         route,
         {
           detail: {
             error: "profile_version_conflict",
-            expected_version: body.expected_profile_version,
-            current_version: state.conflictVersion,
+            expected_version: expected,
+            current_version: conflict,
           },
         },
         409,
+        "commit",
       );
     }
 
-    if (body.profile) {
-      draft.extracted = body.profile;
+    if (body.complete === false) {
+      if (options.firstDraftCommitGate && !state.firstDraftHeld) {
+        state.firstDraftHeld = true;
+        await options.firstDraftCommitGate;
+      }
+      if (state.draftSaveRemaining > 0) {
+        state.draftSaveRemaining -= 1;
+        return respond(
+          route,
+          { detail: { error: "onboarding_service_unavailable", detail: "Unavailable." } },
+          500,
+          "commit",
+        );
+      }
+      if (state.draftSave503) {
+        state.draftSave503 = false;
+        return respond(
+          route,
+          { detail: { error: "onboarding_service_unavailable", detail: "Unavailable." } },
+          503,
+          "commit",
+        );
+      }
+      if (body.profile !== undefined) {
+        draft.extracted = body.profile;
+      }
+      if (body.sources) {
+        state.sources = { ...state.sources, ...body.sources };
+        draft.sources = { ...draft.sources, ...body.sources };
+      }
+      if (body.provider !== undefined) {
+        state.provider = body.provider;
+        state.model = body.provider === "none" ? null : (body.model ?? null);
+        state.providerSelected = true;
+        draft.provider_selected = true;
+        draft.llm_provider = body.provider as Draft["llm_provider"];
+        draft.llm_model = state.model;
+      }
+      state.composedSteps = Array.from(
+        new Set([...state.composedSteps, ...(body.completed_steps ?? [])]),
+      );
+      state.skippedSteps = Array.from(
+        new Set([...state.skippedSteps, ...(body.skipped_steps ?? [])]),
+      );
+      draft.completed_steps = state.composedSteps;
+      draft.skipped_steps = state.skippedSteps;
+      if (expected !== undefined) {
+        draft.profile_version = expected;
+        state.profileVersion = expected;
+      }
+      return respond(route, status(), 200, "commit");
+    }
+
+    if (state.settingsPending) {
+      if (state.pendingStarted && expected !== state.profileVersion) {
+        return respond(
+          route,
+          {
+            detail: {
+              error: "profile_version_conflict",
+              expected_version: expected,
+              current_version: state.profileVersion,
+            },
+          },
+          409,
+          "commit",
+        );
+      }
+      if (!state.pendingStarted) {
+        state.pendingStarted = true;
+        if (body.profile !== undefined) {
+          state.profile = body.profile;
+          state.profileWrites += 1;
+          state.profileVersion =
+            options.settingsPendingVersion ?? state.profileVersion + 1;
+          draft.extracted = body.profile;
+                    draft.profile_version = state.profileVersion;
+        }
+        return respond(
+          route,
+          {
+            detail: {
+              error: "onboarding_settings_pending",
+              profile_version: body.profile !== undefined ? state.profileVersion : null,
+              detail: "Retry the same commit; the existing draft is preserved.",
+            },
+          },
+          503,
+          "commit",
+        );
+      }
+      state.initialized = true;
+      state.sample = false;
+      state.draft = null;
+      return respond(route, status(), 200, "commit");
+    }
+
+    if (options.hangFinalCommitOnce && !state.hungFinal) {
+      state.hungFinal = true;
+      return new Promise(() => undefined);
+    }
+
+    if (body.profile !== undefined) {
+      state.profile = body.profile;
+      state.profileWrites += 1;
+      state.profileVersion = (expected ?? state.profileVersion) + 1;
+    } else if (draft.extracted) {
+      state.profile = draft.extracted;
     }
     if (body.sources) {
       state.sources = { ...state.sources, ...body.sources };
-      draft.sources = { ...draft.sources, ...body.sources };
     }
     if (body.provider !== undefined) {
       state.provider = body.provider;
@@ -290,43 +448,12 @@ async function installOnboardingApi(page: Page, options: MockOptions = {}) {
       new Set([...state.composedSteps, ...(body.completed_steps ?? [])]),
     );
     state.skippedSteps = Array.from(
-      new Set([
-        ...state.skippedSteps,
-        ...(body.skipped_steps ?? []),
-      ]),
+      new Set([...state.skippedSteps, ...(body.skipped_steps ?? [])]),
     );
-
-    if (!body.complete) {
-      draft.profile_version = body.expected_profile_version ?? draft.profile_version;
-      return json(route, status());
-    }
-    if (state.settingsPending) {
-      state.settingsPending = false;
-      return json(
-        route,
-        {
-          detail: {
-            error: "onboarding_settings_pending",
-            detail: "Retry the same commit.",
-          },
-        },
-        503,
-      );
-    }
     state.initialized = true;
     state.sample = false;
-    state.profile = body.profile ?? draft.extracted;
-    if (state.profile) {
-      state.profileVersion =
-        body.expected_profile_version !== undefined
-          ? (state.conflictVersion ?? body.expected_profile_version)
-          : state.profileVersion;
-    }
-    if (!state.composedSteps.includes("profile") && state.profile) {
-      state.composedSteps.push("profile");
-    }
     state.draft = null;
-    return json(route, status());
+    return respond(route, status(), 200, "commit");
   });
 
   await page.route("**/api/onboarding/skip", async (route) => {
@@ -342,13 +469,13 @@ async function installOnboardingApi(page: Page, options: MockOptions = {}) {
       const draft = (state.draft ??= emptyDraft(state.profileVersion));
       draft.skipped_steps = state.skippedSteps;
     }
-    return json(route, status());
+    return respond(route, status(), 200, "skip");
   });
 
   await page.route("**/api/onboarding/reset", (route) => {
     log.resets += 1;
     state.draft = null;
-    return json(route, status());
+    return respond(route, status(), 200, "reset");
   });
 
   return { state, log };
@@ -400,6 +527,23 @@ async function hasHorizontalOverflow(page: Page) {
   return page.evaluate(
     () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
   );
+}
+
+async function clearVisibleProfile(page: Page) {
+  await page.getByLabel("Full name").fill("");
+  await page.getByLabel("Headline").fill("");
+  await page.getByLabel("Target roles").fill("");
+  await page.getByLabel("Locations").fill("");
+  await page.getByLabel("Skills").fill("");
+  await page.getByLabel("Summary").fill("");
+  await page.getByLabel("Minimum salary").fill("");
+  await page.getByLabel("Maximum salary").fill("");
+  for (const name of ["Remote", "Hybrid", "On-site"]) {
+    const checkbox = page.getByRole("checkbox", { name });
+    if (await checkbox.isChecked()) {
+      await checkbox.uncheck();
+    }
+  }
 }
 
 test("test_all_skip_and_initialized_landing: all-skip shows marked sample queue and does not force initialized users back", async ({
@@ -525,8 +669,10 @@ test("test_manual_completion_and_honest_empty_today: explicit all-off sources, n
 test("test_skipping_sources_is_not_an_explicit_all_off_choice", async ({ page }) => {
   const api = await openOnboarding(page);
 
+  await page.getByLabel("Target roles").fill("Role Kept");
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("button", { name: "Skip this step" }).click();
+  await page.getByLabel("AI provider").selectOption("none");
   await page.getByRole("button", { name: "Finish setup" }).click();
 
   await expect(page).toHaveURL(/\/$/);
@@ -546,6 +692,7 @@ test("test_profile_version_conflict_rebase_keeps_edits", async ({ page }) => {
   await page.getByLabel("Target roles").fill("Staff Engineer");
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByLabel("AI provider").selectOption("none");
   await page.getByRole("button", { name: "Finish setup" }).click();
 
   const conflict = page.getByTestId("onboarding-conflict");
@@ -561,29 +708,73 @@ test("test_profile_version_conflict_rebase_keeps_edits", async ({ page }) => {
   expect(rebase?.profile?.role_titles).toEqual(["Staff Engineer"]);
 });
 
-test("test_settings_pending_retry_and_initialized_onboarding_return", async ({ page }) => {
+test("test_settings_pending_retry_uses_server_version_and_never_rewrites_profile", async ({
+  page,
+}) => {
   const api = await openOnboarding(page, "/onboarding", {
-    settingsPendingOnce: true,
+    settingsPendingVersion: 1,
   });
 
   await page.getByLabel("Target roles").fill("Data Engineer");
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByLabel("AI provider").selectOption("none");
   await page.getByRole("button", { name: "Finish setup" }).click();
 
   const pending = page.getByTestId("onboarding-pending");
   await expect(pending).toBeVisible();
-  await expect(pending).toContainText(/settings are still pending/i);
+  await expect(pending).toContainText(/profile is saved/i);
+  expect(api.state.profileWrites).toBe(1);
+  expect(api.log.commits[0]?.expected_profile_version).toBe(0);
 
   await page.getByRole("button", { name: "Retry save" }).click();
   await expect(page).toHaveURL(/\/$/);
-  expect(api.log.commits.filter((entry) => entry.complete).length).toBe(2);
+  const finals = api.log.commits.filter((entry) => entry.complete === true);
+  expect(finals.length).toBe(2);
+  expect(finals[0]?.expected_profile_version).toBe(0);
+  expect(finals[1]?.expected_profile_version).toBe(1);
+  expect(api.state.profileWrites).toBe(1);
 
   await page.goto("/onboarding");
   await expect(
     page.getByRole("heading", { level: 1, name: "Onboarding complete" }),
   ).toBeVisible();
   await expect(page.getByRole("link", { name: "Go to Today" })).toBeVisible();
+});
+
+test("test_settings_pending_without_profile_uses_truthful_copy", async ({ page }) => {
+  const api = await openOnboarding(page, "/onboarding", {
+    settingsPendingNoProfile: true,
+  });
+
+  await page.getByRole("button", { name: "Skip this step" }).click();
+  await page.getByRole("button", { name: "Skip this step" }).click();
+  await page.getByLabel("AI provider").selectOption("none");
+  await page.getByRole("button", { name: "Finish setup" }).click();
+
+  const pending = page.getByTestId("onboarding-pending");
+  await expect(pending).toBeVisible();
+  await expect(pending).toContainText(/No profile data was written/i);
+  expect(api.state.profileWrites).toBe(0);
+
+  await page.getByRole("button", { name: "Retry save" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  expect(api.state.profileWrites).toBe(0);
+});
+
+test("test_generic_draft_503_does_not_claim_profile_was_saved", async ({ page }) => {
+  const api = await openOnboarding(page, "/onboarding", {
+    draftSave503Once: true,
+  });
+
+  await page.getByLabel("Target roles").fill("Retry Writer");
+  await expect(page.getByTestId("draft-status")).toHaveText(/Save failed/i);
+  await expect(page.getByTestId("onboarding-pending")).toHaveCount(0);
+  await expect(page.getByText(/profile is saved/i)).toHaveCount(0);
+
+  await page.getByTestId("draft-retry").click();
+  await expect(page.getByTestId("draft-status")).toHaveText(/Saved/i);
+  expect(api.log.commits.some((entry) => entry.complete === false)).toBe(true);
 });
 
 test("test_initialized_landing_is_today_and_api_failure_is_retryable", async ({
@@ -601,6 +792,309 @@ test("test_initialized_landing_is_today_and_api_failure_is_retryable", async ({
   await expect(error).toContainText(/could not load/i);
   await page.getByRole("button", { name: "Retry" }).click();
   await expect(page.getByTestId("today-queue")).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+});
+
+test("test_autosave_serializes_concurrent_edits: a later edit is never dropped or shown as saved early", async ({
+  page,
+}) => {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const api = await openOnboarding(page, "/onboarding", {
+    firstDraftCommitGate: gate,
+  });
+
+  await page.getByLabel("Target roles").fill("Alpha");
+  await expect.poll(() => api.log.commits.length).toBe(1);
+  await expect(page.getByTestId("draft-status")).toHaveText(/Saving/i);
+
+  await page.getByLabel("Locations").fill("Beta");
+  release();
+
+  await expect(page.getByTestId("draft-status")).toHaveText(/Saved/i, {
+    timeout: 8_000,
+  });
+  const drafts = api.log.commits.filter((entry) => entry.complete === false);
+  expect(drafts.length).toBeGreaterThanOrEqual(2);
+  const last = drafts.at(-1);
+  expect(last?.profile?.role_titles).toEqual(["Alpha"]);
+  expect(last?.profile?.locations).toEqual(["Beta"]);
+});
+
+test("test_failed_draft_save_blocks_navigation_and_retries_without_losing_edits", async ({
+  page,
+}) => {
+  const api = await openOnboarding(page, "/onboarding", {
+    draftSaveFailures: 4,
+  });
+
+  await page.getByLabel("Target roles").fill("Resilient Engineer");
+  await expect(page.getByTestId("draft-status")).toHaveText(/Save failed/i);
+
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByTestId("onboarding-step-profile")).toBeVisible();
+  await expect(page.getByTestId("onboarding-step-sources")).toHaveCount(0);
+  await expect(page.getByTestId("draft-retry")).toBeVisible();
+
+  await page.getByTestId("step-ai").click();
+  await expect(page.getByTestId("onboarding-step-profile")).toBeVisible();
+  expect(api.log.commits.filter((entry) => entry.complete === true)).toHaveLength(0);
+
+  await page.getByRole("button", { name: "Skip this step" }).click();
+  await expect(page.getByTestId("onboarding-step-profile")).toBeVisible();
+  expect(api.log.skips).toHaveLength(0);
+
+  await page.getByTestId("draft-retry").click();
+  await expect(page.getByTestId("draft-status")).toHaveText(/Saved/i);
+  await page.reload();
+  await expect(page.getByLabel("Target roles")).toHaveValue("Resilient Engineer");
+});
+
+test("test_hidden_profile_fields_survive_visible_edits", async ({ page }) => {
+  const hidden: CandidateProfile = {
+    ...EMPTY_PROFILE,
+    full_name: "Hidden Fields",
+    role_titles: ["Engineer"],
+    locations: ["Haifa"],
+    seniority: "senior",
+    equity: { minimum_percent: 5, required: true },
+    dealbreakers: ["No on-call"],
+  };
+  const api = await openOnboarding(page, "/onboarding", { draftProfile: hidden });
+
+  await expect(page.getByLabel("Full name")).toHaveValue("Hidden Fields");
+  await page.getByLabel("Locations").fill("Tel Aviv");
+  await expect(page.getByTestId("draft-status")).toHaveText(/Saved/i);
+
+  const withProfile = api.log.commits
+    .filter((entry) => entry.complete === false && entry.profile !== undefined)
+    .at(-1);
+  expect(withProfile?.profile?.seniority).toBe("senior");
+  expect(withProfile?.profile?.equity).toEqual({
+    minimum_percent: 5,
+    required: true,
+  });
+  expect(withProfile?.profile?.dealbreakers).toEqual(["No on-call"]);
+});
+
+test("test_clearing_every_visible_field_sends_an_explicit_empty_profile", async ({
+  page,
+}) => {
+  const filled: CandidateProfile = {
+    ...EMPTY_PROFILE,
+    full_name: "Clear Me",
+    headline: "Headline",
+    role_titles: ["Role"],
+    locations: ["Location"],
+    work_modes: ["remote"],
+    skills: ["Skill"],
+    summary: "Summary",
+    salary: { minimum: 1000, maximum: 2000, currency: "USD", period: "year" },
+  };
+  const api = await openOnboarding(page, "/onboarding", { draftProfile: filled });
+
+  await clearVisibleProfile(page);
+  await expect(page.getByTestId("draft-status")).toHaveText(/Saved/i);
+
+  const drafts = api.log.commits.filter(
+    (entry) => entry.complete === false && entry.profile !== undefined,
+  );
+  expect(drafts.length).toBeGreaterThan(0);
+  expect(drafts.at(-1)?.profile).toEqual(EMPTY_PROFILE);
+
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByLabel("AI provider").selectOption("none");
+  await page.getByRole("button", { name: "Finish setup" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  const finalCommit = api.log.commits.filter((entry) => entry.complete === true).at(-1);
+  expect(finalCommit?.profile).toEqual(EMPTY_PROFILE);
+  expect(api.state.profile).toEqual(EMPTY_PROFILE);
+});
+
+test("test_source_only_edits_do_not_create_or_wipe_a_profile", async ({ page }) => {
+  const existing: CandidateProfile = {
+    ...EMPTY_PROFILE,
+    full_name: "Keep Me",
+    role_titles: ["Existing Role"],
+  };
+  const api = await openOnboarding(page, "/onboarding", {
+    draftProfile: existing,
+  });
+
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByTestId("draft-status")).toHaveText(/Saved/i);
+
+  const drafts = api.log.commits.filter((entry) => entry.complete === false);
+  expect(drafts.length).toBeGreaterThan(0);
+  for (const entry of drafts) {
+    expect(entry.profile).toBeUndefined();
+  }
+});
+
+test("test_salary_validation_blocks_continue_and_finish_and_shows_inline_errors", async ({
+  page,
+}) => {
+  const api = await openOnboarding(page);
+
+  await page.getByLabel("Minimum salary").fill("abc");
+  await expect(page.getByTestId("salary-error-minimum")).toContainText(/whole number/i);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByTestId("onboarding-step-profile")).toBeVisible();
+  expect(api.log.commits.filter((entry) => entry.complete === true)).toHaveLength(0);
+
+  await page.getByLabel("Minimum salary").fill("1000");
+  await page.getByLabel("Maximum salary").fill("abc");
+  await expect(page.getByTestId("salary-error-maximum")).toContainText(/whole number/i);
+
+  await page.getByLabel("Maximum salary").fill("500");
+  await expect(page.getByTestId("salary-error-maximum")).toContainText(/below the minimum/i);
+
+  await page.getByLabel("Maximum salary").fill("2000");
+  await page.getByLabel("Currency").fill("EU");
+  await expect(page.getByTestId("salary-error-currency")).toContainText(
+    /three-letter currency/i,
+  );
+
+  await page.getByLabel("Currency").fill("EUR");
+  await page.getByLabel("Minimum salary").fill("");
+  await expect(page.getByTestId("salary-error-maximum")).toContainText(/minimum salary/i);
+
+  await page.getByLabel("Minimum salary").fill("1000");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByLabel("AI provider").selectOption("none");
+  await page.getByRole("button", { name: "Finish setup" }).click();
+
+  await expect(page).toHaveURL(/\/$/);
+  const commit = api.log.commits.at(-1);
+  expect(commit?.profile?.salary).toEqual({
+    minimum: 1000,
+    maximum: 2000,
+    currency: "EUR",
+    period: "year",
+  });
+});
+
+test("test_jump_to_ai_finish_is_blocked_until_every_step_is_explicit", async ({
+  page,
+}) => {
+  const api = await openOnboarding(page);
+
+  await page.getByTestId("step-ai").click();
+  await page.getByRole("button", { name: "Finish setup" }).click();
+
+  const blocked = page.getByTestId("finish-blocked");
+  await expect(blocked).toBeVisible();
+  await expect(blocked).toContainText(/CV and profile/i);
+  await expect(page.getByTestId("onboarding-step-profile")).toBeVisible();
+  await expect(page.getByTestId("onboarding-step-profile")).toBeFocused();
+  expect(api.log.commits.filter((entry) => entry.complete === true)).toHaveLength(0);
+
+  await page.getByRole("button", { name: "Skip this step" }).click();
+  await expect(page.getByTestId("onboarding-step-sources")).toBeVisible();
+  await page.getByRole("button", { name: "Skip this step" }).click();
+  await expect(page.getByTestId("onboarding-step-ai")).toBeVisible();
+  await page.getByLabel("AI provider").selectOption("none");
+  await page.getByRole("button", { name: "Finish setup" }).click();
+  await expect(page).toHaveURL(/\/$/);
+});
+
+test("test_draft_conflict_rebase_keeps_edits_and_does_not_initialize", async ({ page }) => {
+  const api = await openOnboarding(page, "/onboarding", {
+    profileVersion: 2,
+    draftConflictVersion: 3,
+  });
+
+  await page.getByLabel("Target roles").fill("Draft Editor");
+  const conflict = page.getByTestId("onboarding-conflict");
+  await expect(conflict).toBeVisible();
+  await expect(conflict).toHaveAttribute("data-mode", "draft");
+  await expect(page).toHaveURL(/\/onboarding$/);
+
+  await page.getByRole("button", { name: "Keep my draft edits on version 3" }).click();
+  await expect(conflict).toHaveCount(0);
+  await expect(page).toHaveURL(/\/onboarding$/);
+  await expect(page.getByLabel("Target roles")).toHaveValue("Draft Editor");
+
+  const drafts = api.log.commits.filter((entry) => entry.complete === false);
+  expect(drafts.at(-1)?.expected_profile_version).toBe(3);
+  expect(api.state.initialized).toBe(false);
+  expect(api.log.commits.filter((entry) => entry.complete === true)).toHaveLength(0);
+});
+
+test("test_mixed_pdf_and_text_extraction_is_success_with_warnings", async ({ page }) => {
+  await openOnboarding(page);
+
+  await page.getByTestId("step-ai").click();
+  await page.getByLabel("AI provider").selectOption("openai");
+  await page.getByTestId("step-profile").click();
+
+  await page.getByLabel("Upload CV files").setInputFiles({
+    name: "cv.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4 sample"),
+  });
+  await page.getByLabel("Paste CV text").fill("Backend engineer with Python");
+  await page.getByRole("button", { name: "Extract from CV" }).click();
+
+  const warnings = page.getByTestId("extraction-warnings");
+  await expect(warnings).toBeVisible();
+  await expect(warnings).toContainText(/finished with warnings/i);
+  await expect(warnings).toContainText("cv.pdf");
+  await expect(page.getByText("Extraction did not finish")).toHaveCount(0);
+  await expect(page.getByText(/No AI result was saved/)).toHaveCount(0);
+});
+
+test("test_422_detail_errors_surface_specific_codes", async ({ page }) => {
+  await openOnboarding(page, "/onboarding", { extractLimitsError: true });
+
+  await page.getByRole("button", { name: "Extract from CV" }).click();
+  const errors = page.getByTestId("extraction-errors");
+  await expect(errors).toBeVisible();
+  await expect(errors).toContainText(/Pasted text is larger than 10 MiB/i);
+  await expect(page.getByText(/Extraction did not finish/)).toHaveCount(0);
+});
+
+test("test_initial_status_timeout_is_retryable_on_home_and_onboarding", async ({ page }) => {
+  await mockShell(page);
+  await page.route("**/api/onboarding/draft", () => new Promise(() => undefined));
+  await page.clock.install();
+
+  await page.goto("/");
+  await expect(page.getByText("Loading your workspace")).toBeVisible();
+  await page.clock.fastForward(16_000);
+  await expect(page.getByTestId("landing-error")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+
+  await page.goto("/onboarding");
+  await expect(page.getByText("Loading your onboarding draft")).toBeVisible();
+  await page.clock.fastForward(16_000);
+  await expect(page.getByTestId("onboarding-load-error")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+});
+
+test("test_hung_final_commit_exits_saving_and_permits_retry", async ({ page }) => {
+  await openOnboarding(page, "/onboarding", { hangFinalCommitOnce: true });
+
+  await page.getByLabel("Target roles").fill("Timeout Engineer");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByLabel("AI provider").selectOption("none");
+  await expect(page.getByTestId("draft-status")).toHaveText(/Saved/i);
+
+  await page.clock.install();
+  await page.getByRole("button", { name: "Finish setup" }).click();
+  await expect(page.getByRole("button", { name: "Finishing setup" })).toBeDisabled();
+
+  await page.clock.fastForward(16_000);
+  await expect(page.getByRole("button", { name: "Finish setup" })).toBeEnabled();
+  await expect(page.getByText(/timed out/i)).toBeVisible();
+
+  await page.getByRole("button", { name: "Finish setup" }).click();
   await expect(page).toHaveURL(/\/$/);
 });
 
