@@ -18,7 +18,6 @@ import app.services.actions as actions_module
 from app.config import Settings
 from app.db import session_scope
 from app.main import create_app
-from app.routes.actions import router as actions_router
 from app.services.actions import (
     get_history,
     get_state,
@@ -116,7 +115,6 @@ async def actions_api(
         data_dir=tmp_path / "users",
         verifier=_verifier,
     )
-    app.include_router(actions_router)
     store = app.state.settings_store
     transport = httpx.ASGITransport(app=app)  # type: ignore[arg-type]
     async with httpx.AsyncClient(
@@ -329,6 +327,17 @@ async def test_bulk_actions_are_bounded_and_atomic(
     assert (await _state(client, first_user, ids["second"]))["action"] == "skipped"
     assert (await _state(client, second_user, ids["first"]))["action"] == "open"
 
+    repeated = await client.post(
+        "/api/jobs/actions/bulk",
+        json={"job_ids": [str(ids["second"]), str(ids["first"])], "action": "skipped"},
+        headers=headers,
+    )
+    assert repeated.status_code == 200
+    assert repeated.json()["updated"] == 0
+    assert all(
+        item["previous"] == item["current"] for item in repeated.json()["results"]
+    )
+
     archived = await client.post(
         "/api/jobs/archive/bulk",
         json={"job_ids": [str(ids["first"]), str(ids["second"])], "archived": True},
@@ -338,9 +347,170 @@ async def test_bulk_actions_are_bounded_and_atomic(
     assert archived.json()["updated"] == 2
     assert (await _state(client, first_user, ids["first"]))["archived"] is True
 
+    archived_again = await client.post(
+        "/api/jobs/archive/bulk",
+        json={"job_ids": [str(ids["first"]), str(ids["second"])], "archived": True},
+        headers=headers,
+    )
+    assert archived_again.status_code == 200
+    assert archived_again.json()["updated"] == 0
+
     async with session_scope() as session:
         posting_count = await session.scalar(select(func.count()).select_from(JobPostingRow))
         assert posting_count == 2
+
+
+async def test_new_action_clears_reason_but_archive_and_note_preserve_it(
+    actions_api: tuple[
+        httpx.AsyncClient, UUID, UUID, dict[str, UUID], SettingsStore, str
+    ]
+) -> None:
+    client, first_user, _second_user, ids, _store, _url = actions_api
+    job_id = ids["first"]
+    headers = _as(client, first_user)
+
+    applied = await client.post(
+        f"/api/jobs/{job_id}/action",
+        json={"action": "applied", "reason": "Applied through the synthetic board"},
+        headers=headers,
+    )
+    assert applied.status_code == 200
+
+    archived = await client.post(
+        f"/api/jobs/{job_id}/archive", json={"archived": True}, headers=headers
+    )
+    assert archived.json()["current"]["reason"] == "Applied through the synthetic board"
+
+    noted = await client.put(
+        f"/api/jobs/{job_id}/note",
+        json={"note": "Synthetic private note"},
+        headers=headers,
+    )
+    assert noted.json()["reason"] == "Applied through the synthetic board"
+
+    interview = await client.post(
+        f"/api/jobs/{job_id}/action", json={"action": "interview"}, headers=headers
+    )
+    assert interview.json()["previous"]["reason"] == "Applied through the synthetic board"
+    assert interview.json()["current"]["reason"] is None
+
+    with_reason = await client.post(
+        f"/api/jobs/{job_id}/action",
+        json={"action": "interview", "reason": "Interview scheduled"},
+        headers=headers,
+    )
+    assert with_reason.json()["current"]["reason"] == "Interview scheduled"
+
+    same_action = await client.post(
+        f"/api/jobs/{job_id}/action", json={"action": "interview"}, headers=headers
+    )
+    assert same_action.json()["previous"]["action"] == "interview"
+    assert same_action.json()["current"]["reason"] == "Interview scheduled"
+
+
+async def test_create_app_registers_action_routes(
+    jobs_database: str, tmp_path: Path
+) -> None:
+    app = create_app(
+        Settings(database_url=jobs_database),
+        require_web=False,
+        data_dir=tmp_path / "users",
+    )
+
+    def flatten(routes: Any) -> list[tuple[str, tuple[str, ...]]]:
+        found: list[tuple[str, tuple[str, ...]]] = []
+        for route in routes:
+            path = getattr(route, "path", None)
+            if path is not None:
+                found.append((path, tuple(sorted(getattr(route, "methods", None) or ()))))
+            nested = getattr(route, "original_router", None)
+            if nested is not None:
+                found.extend(flatten(nested.routes))
+            else:
+                children = getattr(route, "routes", None)
+                if children:
+                    found.extend(flatten(children))
+        return found
+
+    routes = flatten(app.routes)
+    assert ("/api/jobs/{job_id}/action", ("POST",)) in routes
+    assert ("/api/jobs/actions/bulk", ("POST",)) in routes
+    assert ("/api/jobs/{job_id}/archive", ("POST",)) in routes
+    assert ("/api/jobs/archive/bulk", ("POST",)) in routes
+    assert ("/api/jobs/{job_id}/note", ("PUT",)) in routes
+    assert ("/api/jobs/{job_id}/state", ("GET",)) in routes
+    assert ("/api/jobs/{job_id}/history", ("GET",)) in routes
+    assert ("/api/companies/block", ("POST",)) in routes
+
+
+async def test_overlapping_reversed_bulk_batches_complete_without_deadlock(
+    actions_api: tuple[
+        httpx.AsyncClient, UUID, UUID, dict[str, UUID], SettingsStore, str
+    ],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, first_user, _second_user, ids, _store, _url = actions_api
+    first_id, second_id = ids["first"], ids["second"]
+    original_apply = actions_module._apply
+    first_completed: set[Any] = set()
+    both_first = asyncio.Event()
+
+    async def coordinated_apply(*args: Any, **kwargs: Any) -> Any:
+        result = await original_apply(*args, **kwargs)
+        task = asyncio.current_task()
+        if task not in first_completed:
+            first_completed.add(task)
+            if len(first_completed) == 2:
+                both_first.set()
+            else:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(both_first.wait(), timeout=0.5)
+        return result
+
+    monkeypatch.setattr(actions_module, "_apply", coordinated_apply)
+
+    async def batch(order: list[UUID], action: Any) -> Any:
+        async with session_scope(user_id=first_user) as session:
+            return await actions_module.bulk_record_action(
+                session,
+                user_id=first_user,
+                job_ids=order,
+                action=action,
+            )
+
+    applied, skipped = await asyncio.gather(
+        batch([first_id, second_id], "applied"),
+        batch([second_id, first_id], "skipped"),
+    )
+    assert applied.updated == 2
+    assert skipped.updated == 2
+
+    async with session_scope(user_id=first_user) as session:
+        first_state = await get_state(
+            session, user_id=first_user, posting_id=first_id
+        )
+        second_state = await get_state(
+            session, user_id=first_user, posting_id=second_id
+        )
+        first_history = await get_history(
+            session, user_id=first_user, posting_id=first_id
+        )
+        second_history = await get_history(
+            session, user_id=first_user, posting_id=second_id
+        )
+
+    assert first_state.action == second_state.action
+    assert first_state.action in {"applied", "skipped"}
+    for history, state in (
+        (first_history, first_state),
+        (second_history, second_state),
+    ):
+        events = history.events
+        assert len(events) == 2
+        assert events[0].previous_action == "open"
+        assert events[1].previous_action == events[0].action
+        assert {events[0].action, events[1].action} == {"applied", "skipped"}
+        assert state.action == events[-1].action
 
 
 async def test_open_saved_and_next_actions_share_one_contract(

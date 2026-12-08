@@ -269,11 +269,17 @@ async def _apply(
         _ENSURE_STATE_SQL, {"user_id": user_id, "posting_id": posting_id}
     )
     previous = await _read_state(session, user_id, posting_id, lock=True)
+    if reason is not None:
+        next_reason = reason
+    elif action is not None and action != previous.action:
+        next_reason = None
+    else:
+        next_reason = previous.reason
     next_state = JobState(
         action=action if action is not None else previous.action,
         archived=archived if archived is not None else previous.archived,
         note=note if replace_note else previous.note,
-        reason=reason if reason is not None else previous.reason,
+        reason=next_reason,
         updated_at=previous.updated_at,
     )
     if _same_state(previous, next_state):
@@ -361,6 +367,7 @@ async def bulk_record_action(
     reason: str | None = None,
 ) -> BulkActionResult:
     identifiers = _unique_ids(job_ids)
+    identifiers.sort()
     await _require_all_exist(session, identifiers)
     results: list[BulkItem] = []
     for identifier in identifiers:
@@ -372,19 +379,22 @@ async def bulk_record_action(
             reason=reason,
         )
         results.append(_bulk_item(identifier, result))
-    return BulkActionResult(updated=len(results), results=results)
+    changed = sum(1 for result in results if result.previous != result.current)
+    return BulkActionResult(updated=changed, results=results)
 
 
 async def bulk_record_archive(
     session: AsyncSession, *, user_id: UUID, job_ids: list[UUID], archived: bool
 ) -> BulkActionResult:
     identifiers = _unique_ids(job_ids)
+    identifiers.sort()
     await _require_all_exist(session, identifiers)
     results: list[BulkItem] = []
     for identifier in identifiers:
         result = await _apply(session, user_id, identifier, archived=archived)
         results.append(_bulk_item(identifier, result))
-    return BulkActionResult(updated=len(results), results=results)
+    changed = sum(1 for result in results if result.previous != result.current)
+    return BulkActionResult(updated=changed, results=results)
 
 
 def _bulk_item(identifier: UUID, result: ActionResult) -> BulkItem:
