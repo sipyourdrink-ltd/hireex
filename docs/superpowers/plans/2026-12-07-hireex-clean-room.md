@@ -190,7 +190,7 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 
 ### Task 13: Canonical job persistence and synthetic fixtures
 
-**Files:** `app/tables/jobs.py`, `domain/jobs.py`, `migrations/versions/0002_jobs.py`, `tests/test_job_persistence.py`, `tests/fixtures/jobs.json`.
+**Files:** `app/tables/jobs.py`, `domain/jobs.py`, `migrations/versions/0005_jobs.py`, `migrations/env.py`, `tests/test_job_persistence.py`, `tests/fixtures/jobs.json`, plus the migration-head assertions in `tests/test_profile.py` and `tests/test_settings.py`.
 **Interfaces:** `JobPosting`, `UserJobState`; `normalize_posting(input) -> JobPosting`; `dedup_key(posting) -> str`.
 
 - [ ] RED: `test_posting_validation_and_dedup` asserts URL/http, description ≥10 chars, salary min≤max, NFKC/casefold/whitespace identity, first/last-seen and per-user action isolation.
@@ -234,7 +234,7 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 
 ### Task 17: Job actions, archive, notes, and per-user company block
 
-**Files:** `app/services/actions.py`, `app/routes/actions.py`, `migrations/versions/0003_actions.py`, `tests/test_actions.py`.
+**Files:** `app/services/actions.py`, `app/routes/actions.py`, `migrations/versions/0006_actions.py`, `tests/test_actions.py`.
 **Interfaces:** `Action = next|applied|interview|offer|rejected|skipped`; `ActionResult(previous, current, undo_token)`; single/bulk action/archive/note/block endpoints.
 
 - [ ] RED: `test_actions_are_per_user_idempotent_and_audited` asserts unscored-row upsert, 404 unknown, reason≤500/note ownership, idempotent archive, non-admin block affects only caller, second user unchanged.
@@ -300,7 +300,7 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 
 ### Task 23: Discovery state, schema, and lease semantics
 
-**Files:** `app/tables/discovery.py`, `domain/run_state.py`, `migrations/versions/0004_discovery.py`, `tests/test_run_state.py`.
+**Files:** `app/tables/discovery.py`, `domain/run_state.py`, `migrations/versions/0007_discovery.py`, `tests/test_run_state.py`.
 **Interfaces:** `DiscoveryRun`, `RunEvent`, `RunLimits`, `RunUsage`; legal transitions and terminal outcomes; monotonic event sequence.
 
 - [ ] RED: `test_run_transitions_limits_and_lease` asserts queued/active/paused/terminal graph, invalid transition rejection, actual time/network/token limits, stop actor, orphan lease and ordered events.
@@ -344,7 +344,7 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 
 ### Task 27: Signals, Queries, Probes, and Hunt data APIs
 
-**Files:** `app/tables/agent_data.py`, `app/services/agent_data.py`, `app/routes/agent_data.py`, `domain/sources/signals.py`, `migrations/versions/0005_agent_data.py`, `tests/test_agent_data.py`.
+**Files:** `app/tables/agent_data.py`, `app/services/agent_data.py`, `app/routes/agent_data.py`, `domain/sources/signals.py`, `migrations/versions/0008_agent_data.py`, `tests/test_agent_data.py`.
 **Interfaces:** Signal/Query/Probe models, opt-in HN/funding-RSS signal adapters, deterministic resolution, query insertion/fire/yield, three probe kinds, cursor pagination/facets/CSV.
 
 - [ ] RED: `test_agent_entities_grounding_yield_and_pagination` asserts append-only signal consumption, enum-valid inserted query before fire, three probe kinds/30-day expiry, ambiguous/error never promotes, no duplicate cursor rows, filter-matched CSV.
@@ -443,7 +443,7 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 
 ### Task 36: Notifications, quiet hours, and email boundary
 
-**Files:** `app/tables/notifications.py`, `app/routes/notifications.py`, `app/services/notifications.py`, `migrations/versions/0006_notifications.py`, `tests/test_notifications.py`.
+**Files:** `app/tables/notifications.py`, `app/routes/notifications.py`, `app/services/notifications.py`, `migrations/versions/0009_notifications.py`, `tests/test_notifications.py`.
 **Interfaces:** three topics, in-app paging/dismiss/all, SSE/fallback, preferences/quiet hours/timezone, digest and signed unsubscribe.
 
 - [ ] RED: `test_notification_opt_in_dedup_quiet_hours_and_unsubscribe` asserts defaults send nothing, independent topics, only threshold-scored good postings, open-alert dedup, quiet hours, signed no-login stop and configured-mail-only sending.
@@ -509,7 +509,7 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 
 ### Task 42: Authenticated multi-user, invitations, sessions, and RLS
 
-**Files:** `app/auth.py`, `app/routes/auth.py`, `app/tables/identity.py`, `app/services/privacy.py`, `migrations/versions/0007_auth.py`, `tests/test_multiuser_auth.py`, `tests/test_privacy.py`.
+**Files:** `app/auth.py`, `app/routes/auth.py`, `app/tables/identity.py`, `app/services/privacy.py`, `migrations/versions/0010_auth.py`, `tests/test_multiuser_auth.py`, `tests/test_privacy.py`.
 **Interfaces:** magic-link request/consume/logout, secure cookie/session revocation, CSRF, invitations and role/tenant enforcement.
 
 - [ ] RED: `test_magic_link_session_csrf_and_tenant_isolation` asserts invite-only request, configured SMTP only, one-time expiry, secure `__Host-` cookie, revoked/invalid token 401, CSRF rejection, second-user data inaccessible.
@@ -542,7 +542,7 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 
 ### Task 45: LemonSqueezy, plans, wallet, webhooks, and referrals
 
-**Files:** `app/services/billing.py`, `app/routes/billing.py`, `app/services/admin.py`, `app/routes/admin.py`, `app/services/privacy.py`, `migrations/versions/0008_billing.py`, `tests/test_billing.py`, `tests/test_privacy.py`.
+**Files:** `app/services/billing.py`, `app/routes/billing.py`, `app/services/admin.py`, `app/routes/admin.py`, `app/services/privacy.py`, `migrations/versions/0011_billing.py`, `tests/test_billing.py`, `tests/test_privacy.py`.
 **Interfaces:** `BillingProvider` with none/LemonSqueezy/fake; checkout/portal, plans/entitlements, wallet ledger, signed webhook idempotency, quarterly/referral config.
 
 - [ ] RED: `test_billing_signatures_entitlements_wallet_and_refund` asserts default 404 disabled, fixture Plus $9/$5 credit and Pro $29/$25 credit, credit before wallet/3x rollover, fixed top-ups/idempotent order, invalid signature and failed-model refund.
