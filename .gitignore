@@ -37,7 +37,6 @@ web/test-results/
 web/playwright-report/
 
 # Local runtime and data
-data/
 /data/
 *.sqlite3
 *.db
