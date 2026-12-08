@@ -1,0 +1,656 @@
+"""Shared HTTP, robots, budgeting and refusal machinery for public sources.
+
+All adapters receive their HTTP boundary and clock by injection. Nothing in this
+package contacts a network at import or construction time, and no adapter
+enumerates boards: every request names a caller-supplied slug or the explicit
+RemoteOK feed. A :class:`SourceRegistry` instance is one discovery run: a source
+refused with 401/403/429 or by robots is remembered for the rest of that run and
+is never retried through another host, path or identity.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import math
+import re
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
+from typing import Protocol
+from urllib.parse import urlsplit
+
+import httpx
+
+from domain.jobs import SalaryPeriod, WorkType
+
+Clock = Callable[[], datetime]
+Sleep = Callable[[float], Awaitable[None]]
+Monotonic = Callable[[], float]
+
+USER_AGENT_PREFIX = "Hireex/0.1"
+DEFAULT_PAGE_SIZE = 100
+DEFAULT_MAX_PAGES = 20
+DEFAULT_MIN_INTERVAL = 1.0
+MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+MAX_ROBOTS_BYTES = 256_000
+MAX_CONTACT_LENGTH = 320
+REFUSAL_STATUSES = frozenset({401, 403, 429})
+SOURCE_NAMES: tuple[str, ...] = ("greenhouse", "lever", "ashby", "remoteok")
+
+DEFAULT_TIMEOUT = httpx.Timeout(connect=5.0, read=15.0, write=10.0, pool=5.0)
+
+_EMAIL_CONTACT = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+
+
+class SourceFailure(Exception):
+    """A source could not complete; the reason is sanitized and user-safe."""
+
+    def __init__(self, source: str, reason: str) -> None:
+        self.source = source
+        self.reason = reason
+        super().__init__(f"{source}: {reason}")
+
+
+class SourceRefused(SourceFailure):
+    """The source refused this run: honor it and do not retry this run."""
+
+
+SalaryFields = tuple[Decimal | None, Decimal | None, str | None, SalaryPeriod | None]
+NO_SALARY: SalaryFields = (None, None, None, None)
+
+_WORK_TYPES: dict[str, WorkType] = {
+    "onsite": "onsite",
+    "on site": "onsite",
+    "on-site": "onsite",
+    "hybrid": "hybrid",
+    "remote": "remote",
+}
+_PERIODS: dict[str, SalaryPeriod] = {
+    "1 year": "year",
+    "1 month": "month",
+    "1 day": "day",
+    "1 hour": "hour",
+    "year": "year",
+    "yearly": "year",
+    "annual": "year",
+    "annually": "year",
+    "month": "month",
+    "monthly": "month",
+    "hour": "hour",
+    "hourly": "hour",
+    "day": "day",
+    "daily": "day",
+}
+_CURRENCY = re.compile(r"[A-Z]{3}")
+
+
+def load_json(source: str, body: bytes) -> object:
+    try:
+        return json.loads(body)
+    except (ValueError, UnicodeDecodeError):
+        raise SourceFailure(source, "returned malformed JSON") from None
+
+
+def text_field(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text or None
+
+
+def identifier_field(value: object) -> str | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return str(value)
+    return text_field(value)
+
+
+def web_url(value: object) -> str | None:
+    if not isinstance(value, str) or not value:
+        return None
+    if any(character.isspace() or ord(character) < 32 for character in value):
+        return None
+    try:
+        parts = urlsplit(value)
+        _ = parts.port
+    except ValueError:
+        return None
+    if parts.scheme.casefold() not in {"http", "https"} or not parts.hostname:
+        return None
+    if parts.username is not None or parts.password is not None:
+        return None
+    return value
+
+
+def map_work_type(value: object) -> WorkType | None:
+    text = text_field(value)
+    return _WORK_TYPES.get(text.casefold()) if text is not None else None
+
+
+def map_period(value: object) -> SalaryPeriod | None:
+    text = text_field(value)
+    return _PERIODS.get(text.casefold()) if text is not None else None
+
+
+def map_currency(value: object) -> str | None:
+    text = text_field(value)
+    if text is None:
+        return None
+    currency = text.upper()
+    return currency if _CURRENCY.fullmatch(currency) else None
+
+
+def amount_value(value: object) -> Decimal | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        amount = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+    if not amount.is_finite() or amount <= 0:
+        return None
+    return amount.quantize(Decimal("0.01"))
+
+
+def money_fields(
+    min_value: object,
+    max_value: object,
+    currency: object,
+    interval: object,
+    *,
+    cents: bool = False,
+) -> SalaryFields:
+    minimum = amount_value(min_value)
+    maximum = amount_value(max_value)
+    if cents:
+        minimum = minimum / 100 if minimum is not None else None
+        maximum = maximum / 100 if maximum is not None else None
+    if minimum is None and maximum is None:
+        return NO_SALARY
+    code = map_currency(currency)
+    if code is None:
+        return NO_SALARY
+    if minimum is not None and maximum is not None and minimum > maximum:
+        return NO_SALARY
+    return minimum, maximum, code, map_period(interval)
+
+
+def parse_source_datetime(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = f"{text[:-1]}+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(UTC)
+
+
+def parse_epoch_ms(value: object) -> datetime | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    try:
+        return datetime.fromtimestamp(value / 1000, UTC)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+
+
+@dataclass(frozen=True, slots=True)
+class SourceFailureInfo:
+    source: str
+    reason: str
+    refused: bool
+
+
+@dataclass(frozen=True, slots=True)
+class RawPosting:
+    """One untranslated posting as a public source published it.
+
+    Optional fields stay ``None`` when the source did not state them; nothing is
+    inferred from prose, location text or a logo. Normalization belongs to the
+    ingest task.
+    """
+
+    source: str
+    source_job_id: str | None
+    url: str
+    title: str
+    company: str
+    location: str | None
+    work_type: WorkType | None
+    salary_min: Decimal | None
+    salary_max: Decimal | None
+    salary_currency: str | None
+    salary_period: SalaryPeriod | None
+    keywords: tuple[str, ...]
+    description: str
+    attribution: str
+    posted_at: datetime | None
+    collected_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class FetchRequest:
+    """An explicit source selection. There is no "fetch everything" mode."""
+
+    source: str
+    slug: str | None = None
+    feed: str | None = None
+    region: str | None = None
+
+
+class SourceAdapter(Protocol):
+    source: str
+
+    def fetch(self, request: FetchRequest) -> AsyncIterator[RawPosting]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class SourceReport:
+    postings: tuple[RawPosting, ...]
+    failures: tuple[SourceFailureInfo, ...]
+    requests_made: int
+
+
+def user_agent_for(contact: object) -> str:
+    """Build an honest User-Agent; a blank or unusable contact is rejected."""
+
+    if not isinstance(contact, str):
+        raise ValueError("contact must be an email address or http(s) URL")
+    if not contact or contact != contact.strip() or len(contact) > MAX_CONTACT_LENGTH:
+        raise ValueError("contact must be a non-empty email address or http(s) URL")
+    if any(
+        character.isspace() or ord(character) < 32 or ord(character) == 127 for character in contact
+    ):
+        raise ValueError("contact must not contain whitespace or control characters")
+    if not _EMAIL_CONTACT.fullmatch(contact):
+        parts = urlsplit(contact)
+        if parts.scheme.casefold() not in {"http", "https"} or not parts.hostname:
+            raise ValueError("contact must be an email address or http(s) URL")
+    return f"{USER_AGENT_PREFIX} (contact: {contact})"
+
+
+def _match_length(pattern: str, path: str) -> int | None:
+    anchored = pattern.endswith("$")
+    core = pattern[:-1] if anchored else pattern
+    expression = "^" + re.escape(core).replace("\\*", ".*")
+    if anchored:
+        expression += "$"
+    return len(pattern) if re.match(expression, path) else None
+
+
+@dataclass(frozen=True, slots=True)
+class RobotsRules:
+    """Parsed robots.txt rules with longest-match and allow-on-tie semantics."""
+
+    groups: tuple[tuple[tuple[str, ...], tuple[tuple[bool, str], ...]], ...] = ()
+
+    def allows(self, path: str, agent: str = "hireex") -> bool:
+        wanted = agent.split("/")[0].strip().casefold()
+        specific = tuple(
+            rules for agents, rules in self.groups if wanted in {a.casefold() for a in agents}
+        )
+        rules = specific or tuple(
+            group for agents, group in self.groups if "*" in agents
+        )
+        best_score = -1
+        best_allow = True
+        for group in rules:
+            for allow, pattern in group:
+                if not pattern:
+                    continue
+                length = _match_length(pattern, path)
+                if length is None:
+                    continue
+                if length > best_score or (length == best_score and allow):
+                    best_score = length
+                    best_allow = allow
+        return best_allow if best_score >= 0 else True
+
+
+def parse_robots(text: str) -> RobotsRules:
+    """Parse the subset of robots.txt that governs public job endpoints."""
+
+    groups: list[tuple[tuple[str, ...], tuple[tuple[bool, str], ...]]] = []
+    agents: list[str] = []
+    rules: list[tuple[bool, str]] = []
+
+    def flush() -> None:
+        if agents and rules:
+            groups.append((tuple(agents), tuple(rules)))
+        agents.clear()
+        rules.clear()
+
+    for raw_line in text.splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if not line:
+            flush()
+            continue
+        name, separator, value = line.partition(":")
+        if not separator:
+            continue
+        directive = name.strip().casefold()
+        target = value.strip()
+        if directive == "user-agent":
+            if rules:
+                flush()
+            agents.append(target)
+        elif directive in {"allow", "disallow"} and agents:
+            rules.append((directive == "allow", target))
+    flush()
+    return RobotsRules(tuple(groups))
+
+
+@dataclass
+class RequestBudget:
+    """A hard request cap for one run; robots and every page are counted."""
+
+    max_requests: int = 50
+    used: int = 0
+
+    def __post_init__(self) -> None:
+        if isinstance(self.max_requests, bool) or not isinstance(self.max_requests, int):
+            raise ValueError("max_requests must be an integer")
+        if self.max_requests < 1:
+            raise ValueError("max_requests must be positive")
+        if isinstance(self.used, bool) or not isinstance(self.used, int) or self.used < 0:
+            raise ValueError("used must be a non-negative integer")
+
+    def consume(self, source: str) -> None:
+        if self.used >= self.max_requests:
+            raise SourceFailure(source, "request budget exhausted")
+        self.used += 1
+
+
+@dataclass
+class PoliteLimiter:
+    """A per-host minimum interval shared by one run."""
+
+    monotonic: Monotonic
+    sleep: Sleep
+    min_interval: float
+    _last: dict[str, float] = field(default_factory=dict)
+
+    async def wait(self, host: str) -> None:
+        last = self._last.get(host)
+        now = self.monotonic()
+        if last is not None:
+            remaining = self.min_interval - (now - last)
+            if remaining > 0:
+                await self.sleep(remaining)
+        self._last[host] = self.monotonic()
+
+
+@dataclass(frozen=True, slots=True)
+class HttpBody:
+    status_code: int
+    body: bytes
+
+
+@dataclass
+class HttpFetcher:
+    client: httpx.AsyncClient
+    user_agent: str
+    budget: RequestBudget
+    limiter: PoliteLimiter
+    max_response_bytes: int = MAX_RESPONSE_BYTES
+
+    async def get(self, url: str, source: str, *, robots: bool = False) -> HttpBody:
+        self.budget.consume(source)
+        host = urlsplit(url).hostname or ""
+        await self.limiter.wait(host)
+        limit = MAX_ROBOTS_BYTES if robots else self.max_response_bytes
+        try:
+            headers = {"User-Agent": self.user_agent}
+            async with self.client.stream("GET", url, headers=headers) as response:
+                if response.status_code != 200:
+                    return HttpBody(response.status_code, b"")
+                chunks: list[bytes] = []
+                total = 0
+                async for chunk in response.aiter_bytes():
+                    total += len(chunk)
+                    if total > limit:
+                        raise SourceFailure(source, "response exceeded size limit")
+                    chunks.append(chunk)
+                return HttpBody(response.status_code, b"".join(chunks))
+        except httpx.HTTPError:
+            raise SourceFailure(source, "request failed") from None
+
+
+@dataclass
+class RobotsPolicy:
+    fetcher: HttpFetcher
+    _cache: dict[str, RobotsRules] = field(default_factory=dict)
+
+    async def allows(self, url: str, source: str) -> bool:
+        parts = urlsplit(url)
+        origin = f"{parts.scheme}://{parts.netloc}"
+        rules = self._cache.get(origin)
+        if rules is None:
+            robots_url = f"{origin}/robots.txt"
+            body = await self.fetcher.get(robots_url, source, robots=True)
+            if body.status_code in REFUSAL_STATUSES:
+                raise SourceRefused(source, f"robots.txt refused with status {body.status_code}")
+            if body.status_code in {404, 410}:
+                rules = RobotsRules()
+            elif body.status_code == 200:
+                rules = parse_robots(body.body.decode("utf-8", "replace"))
+            elif 300 <= body.status_code < 400:
+                raise SourceFailure(source, "robots.txt redirect refused")
+            else:
+                raise SourceFailure(
+                    source, f"robots.txt unavailable with status {body.status_code}"
+                )
+            self._cache[origin] = rules
+        path = parts.path or "/"
+        if parts.query:
+            path = f"{path}?{parts.query}"
+        return rules.allows(path)
+
+
+@dataclass(frozen=True)
+class SourceRuntime:
+    fetcher: HttpFetcher
+    robots: RobotsPolicy
+    clock: Clock
+    page_size: int
+    max_pages: int
+
+
+def require_ok(source: str, response: HttpBody) -> None:
+    if response.status_code in REFUSAL_STATUSES:
+        raise SourceRefused(source, f"request refused with status {response.status_code}")
+    if 300 <= response.status_code < 400:
+        raise SourceFailure(source, "redirect refused")
+    if response.status_code != 200:
+        raise SourceFailure(source, f"request failed with status {response.status_code}")
+
+
+def require_slug(request: FetchRequest, source: str, pattern: re.Pattern[str], label: str) -> str:
+    if request.feed is not None:
+        raise ValueError(f"{source} does not accept a feed")
+    if not isinstance(request.slug, str) or not pattern.fullmatch(request.slug):
+        raise ValueError(f"{source} {label} is invalid")
+    return request.slug
+
+
+_SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+_ASHBY_SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}(?:\.[A-Za-z0-9][A-Za-z0-9_-]{0,63})*")
+_GREENHOUSE_SLUG = _SLUG
+_LEVER_SLUG = _SLUG
+
+
+class SourceRegistry:
+    """One run's adapters. Refusals are terminal for this instance only.
+
+    Postings yielded before a later failure are real source results and are kept;
+    the failure is reported alongside them so the caller can distinguish partial
+    from complete source runs.
+    """
+
+    def __init__(
+        self,
+        adapters: Mapping[str, SourceAdapter],
+        budget: RequestBudget,
+        client: httpx.AsyncClient,
+    ) -> None:
+        self._adapters = dict(adapters)
+        self.budget = budget
+        self._client = client
+        self._refused: dict[str, str] = {}
+
+    @property
+    def sources(self) -> tuple[str, ...]:
+        return tuple(self._adapters)
+
+    async def stream(self, request: FetchRequest) -> AsyncIterator[RawPosting]:
+        source = request.source
+        adapter = self._adapters.get(source) if isinstance(source, str) else None
+        if adapter is None:
+            raise ValueError("unknown source")
+        if source in self._refused:
+            raise SourceRefused(source, self._refused[source])
+        try:
+            async for posting in adapter.fetch(request):
+                yield posting
+        except SourceRefused as error:
+            self._refused[source] = error.reason
+            raise
+
+    async def collect(self, requests: Sequence[FetchRequest]) -> SourceReport:
+        started = self.budget.used
+        postings: list[RawPosting] = []
+        failures: list[SourceFailureInfo] = []
+        for request in requests:
+            try:
+                async for posting in self.stream(request):
+                    postings.append(posting)
+            except SourceRefused as error:
+                failures.append(SourceFailureInfo(error.source, error.reason, True))
+            except SourceFailure as error:
+                failures.append(SourceFailureInfo(error.source, error.reason, False))
+        return SourceReport(
+            postings=tuple(postings),
+            failures=tuple(failures),
+            requests_made=self.budget.used - started,
+        )
+
+    async def __aenter__(self) -> SourceRegistry:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: object,
+    ) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+
+def build_registry(
+    contact: str,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+    budget: RequestBudget | None = None,
+    clock: Clock | None = None,
+    monotonic: Monotonic = time.monotonic,
+    sleep: Sleep = asyncio.sleep,
+    min_interval: float = DEFAULT_MIN_INTERVAL,
+    max_response_bytes: int = MAX_RESPONSE_BYTES,
+    page_size: int = DEFAULT_PAGE_SIZE,
+    max_pages: int = DEFAULT_MAX_PAGES,
+) -> SourceRegistry:
+    """Create adapters and an HTTP client without performing any request."""
+
+    user_agent = user_agent_for(contact)
+    if not isinstance(max_response_bytes, int) or isinstance(max_response_bytes, bool):
+        raise ValueError("max_response_bytes must be an integer")
+    if max_response_bytes < 1:
+        raise ValueError("max_response_bytes must be positive")
+    if not isinstance(page_size, int) or isinstance(page_size, bool) or page_size < 1:
+        raise ValueError("page_size must be a positive integer")
+    if not isinstance(max_pages, int) or isinstance(max_pages, bool) or max_pages < 1:
+        raise ValueError("max_pages must be a positive integer")
+    if not isinstance(min_interval, (int, float)) or isinstance(min_interval, bool):
+        raise ValueError("min_interval must be a number")
+    if not math.isfinite(min_interval) or min_interval <= 0:
+        raise ValueError("min_interval must be a positive finite number")
+
+    run_budget = budget if budget is not None else RequestBudget()
+    client = httpx.AsyncClient(
+        transport=transport,
+        timeout=DEFAULT_TIMEOUT,
+        trust_env=False,
+        follow_redirects=False,
+        headers={"User-Agent": user_agent},
+    )
+    fetcher = HttpFetcher(
+        client=client,
+        user_agent=user_agent,
+        budget=run_budget,
+        limiter=PoliteLimiter(monotonic=monotonic, sleep=sleep, min_interval=float(min_interval)),
+        max_response_bytes=max_response_bytes,
+    )
+    runtime = SourceRuntime(
+        fetcher=fetcher,
+        robots=RobotsPolicy(fetcher=fetcher),
+        clock=clock if clock is not None else (lambda: datetime.now(UTC)),
+        page_size=page_size,
+        max_pages=max_pages,
+    )
+
+    from domain.sources.ats import AshbyAdapter, GreenhouseAdapter, LeverAdapter
+    from domain.sources.remoteok import RemoteOkAdapter
+
+    adapters: dict[str, SourceAdapter] = {
+        "greenhouse": GreenhouseAdapter(runtime),
+        "lever": LeverAdapter(runtime),
+        "ashby": AshbyAdapter(runtime),
+        "remoteok": RemoteOkAdapter(runtime),
+    }
+    return SourceRegistry(adapters, run_budget, client)
+
+
+__all__ = [
+    "DEFAULT_MAX_PAGES",
+    "DEFAULT_MIN_INTERVAL",
+    "DEFAULT_PAGE_SIZE",
+    "MAX_RESPONSE_BYTES",
+    "REFUSAL_STATUSES",
+    "SOURCE_NAMES",
+    "FetchRequest",
+    "HttpBody",
+    "HttpFetcher",
+    "PoliteLimiter",
+    "RawPosting",
+    "RequestBudget",
+    "RobotsPolicy",
+    "RobotsRules",
+    "SourceAdapter",
+    "SourceFailure",
+    "SourceFailureInfo",
+    "SourceRefused",
+    "SourceRegistry",
+    "SourceReport",
+    "SourceRuntime",
+    "build_registry",
+    "parse_robots",
+    "require_ok",
+    "require_slug",
+    "user_agent_for",
+]

@@ -1,0 +1,63 @@
+"""Public job-source adapters and their one-run registry.
+
+Every source is opt-in and addressed by an explicit slug or the canonical
+RemoteOK feed. Nothing here performs a request at import or construction time.
+"""
+
+from domain.sources.base import (
+    DEFAULT_MAX_PAGES,
+    DEFAULT_MIN_INTERVAL,
+    DEFAULT_PAGE_SIZE,
+    MAX_RESPONSE_BYTES,
+    REFUSAL_STATUSES,
+    SOURCE_NAMES,
+    FetchRequest,
+    HttpBody,
+    HttpFetcher,
+    PoliteLimiter,
+    RawPosting,
+    RequestBudget,
+    RobotsPolicy,
+    RobotsRules,
+    SourceAdapter,
+    SourceFailure,
+    SourceFailureInfo,
+    SourceRefused,
+    SourceRegistry,
+    SourceReport,
+    SourceRuntime,
+    build_registry,
+    parse_robots,
+    require_ok,
+    require_slug,
+    user_agent_for,
+)
+
+__all__ = [
+    "DEFAULT_MAX_PAGES",
+    "DEFAULT_MIN_INTERVAL",
+    "DEFAULT_PAGE_SIZE",
+    "MAX_RESPONSE_BYTES",
+    "REFUSAL_STATUSES",
+    "SOURCE_NAMES",
+    "FetchRequest",
+    "HttpBody",
+    "HttpFetcher",
+    "PoliteLimiter",
+    "RawPosting",
+    "RequestBudget",
+    "RobotsPolicy",
+    "RobotsRules",
+    "SourceAdapter",
+    "SourceFailure",
+    "SourceFailureInfo",
+    "SourceRefused",
+    "SourceRegistry",
+    "SourceReport",
+    "SourceRuntime",
+    "build_registry",
+    "parse_robots",
+    "require_ok",
+    "require_slug",
+    "user_agent_for",
+]
