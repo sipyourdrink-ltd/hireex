@@ -282,7 +282,8 @@ def build_score_request(
         ],
         model=model,
         temperature=0.0,
-        max_output_tokens=2048,
+        max_output_tokens=4096,
+        reasoning="low",
     )
 
 
