@@ -288,7 +288,7 @@ async def test_every_filter_sort_and_total_is_consistent(
     assert adjusted.items[-1].score is None
 
     recent_all = _expected_order(universe, "recent")
-    page_three = await run(JobFilter(page_size=2, page=3))
+    page_three = await run(JobFilter(sort="recent", page_size=2, page=3))
     assert page_three.total == len(universe)
     assert page_three.page == 3
     assert page_three.page_size == 2
@@ -347,7 +347,7 @@ async def test_facets_and_digest_share_the_filtered_universe(
     universe = await _universe(owner_id)
     open_rows = [row for row in universe if row["id"] in {ids["f"], ids["g"]}]
     assert digest.total == 2
-    assert [item.id for item in digest.items] == _expected_order(open_rows, "recent")
+    assert [item.id for item in digest.items] == _expected_order(open_rows, "adjusted")
     assert all(item.action == "open" and item.archived is False for item in digest.items)
 
     assert lever_digest.total == 0
@@ -364,10 +364,15 @@ async def test_detail_resolves_off_page_id_with_neighbours(
 
     async with session_scope(user_id=owner_id) as session:
         third_page = await query_jobs(
-            session, user_id=owner_id, filter=JobFilter(page_size=2, page=3)
+            session,
+            user_id=owner_id,
+            filter=JobFilter(sort="recent", page_size=2, page=3),
         )
         detail = await query_job_detail(
-            session, user_id=owner_id, filter=JobFilter(page_size=1, page=1), job_id=target
+            session,
+            user_id=owner_id,
+            filter=JobFilter(sort="recent", page_size=1, page=1),
+            job_id=target,
         )
         missing = await query_job_detail(
             session, user_id=owner_id, filter=JobFilter(), job_id=uuid4()
@@ -379,10 +384,16 @@ async def test_detail_resolves_off_page_id_with_neighbours(
             job_id=ids["a"],
         )
         first = await query_job_detail(
-            session, user_id=owner_id, filter=JobFilter(), job_id=recent[0]
+            session,
+            user_id=owner_id,
+            filter=JobFilter(sort="recent"),
+            job_id=recent[0],
         )
         last = await query_job_detail(
-            session, user_id=owner_id, filter=JobFilter(), job_id=recent[-1]
+            session,
+            user_id=owner_id,
+            filter=JobFilter(sort="recent"),
+            job_id=recent[-1],
         )
 
     assert target in [item.id for item in third_page.items]
@@ -510,7 +521,7 @@ def test_filter_rejects_invalid_enums_and_bounds() -> None:
             posted_to=datetime(2026, 12, 1, tzinfo=UTC),
         )
     default = JobFilter()
-    assert default.sort == "recent"
+    assert default.sort == "adjusted"
     assert default.page == 1
     assert default.page_size == 20
     assert default.archived is None
@@ -716,3 +727,269 @@ async def test_detail_posted_nulls_last_without_window_functions(
             assert "LAG" not in sql and "LEAD" not in sql
             assert "LIMIT" in sql
             assert "posted_at" in sql
+
+
+def _posted_direction_order(
+    rows: list[dict[str, Any]], direction: str
+) -> list[UUID]:
+    """Posted order: posted_at direction with NULLS LAST, then id DESC ties."""
+
+    non_null = [row for row in rows if row["posted_at"] is not None]
+    nulls = [row for row in rows if row["posted_at"] is None]
+    non_null.sort(key=lambda row: row["posted_at"], reverse=direction == "desc")
+    ordered: list[UUID] = []
+    index = 0
+    while index < len(non_null):
+        end = index
+        while end < len(non_null) and non_null[end]["posted_at"] == non_null[index]["posted_at"]:
+            end += 1
+        ordered.extend(sorted((row["id"] for row in non_null[index:end]), reverse=True))
+        index = end
+    ordered.extend(sorted((row["id"] for row in nulls), reverse=True))
+    return ordered
+
+
+async def _seed_direction_corpus() -> tuple[UUID, list[dict[str, Any]]]:
+    async with session_scope() as session:
+        owner = await get_or_create_owner(session)
+        owner_id = owner.id
+        moments: dict[str, datetime | None] = {
+            "late": datetime(2026, 11, 20, 9, tzinfo=UTC),
+            "tie_a": datetime(2026, 11, 10, 9, tzinfo=UTC),
+            "tie_b": datetime(2026, 11, 10, 9, tzinfo=UTC),
+            "early": datetime(2026, 11, 1, 9, tzinfo=UTC),
+            "null_a": None,
+            "null_b": None,
+        }
+        rows: list[dict[str, Any]] = []
+        for key, posted_at in moments.items():
+            created = await upsert_posting(
+                session,
+                normalize_posting(
+                    _posting(
+                        source="greenhouse",
+                        source_job_id=f"direction-{key}",
+                        title=f"Synthetic Direction {key}",
+                        company="Globex Synthetic",
+                        location="Remote - Synthetic",
+                        work_type="remote",
+                        posted_at=posted_at,
+                        collected_at=datetime(2026, 12, 8, 9, tzinfo=UTC),
+                    )
+                ),
+            )
+            rows.append(
+                {
+                    "id": created.id,
+                    "posted_at": posted_at,
+                    "collected_at": datetime(2026, 12, 8, 9, tzinfo=UTC),
+                }
+            )
+    return owner_id, rows
+
+
+async def test_posted_direction_orders_asc_desc_and_null_last_ties(
+    jobs_database: str,
+) -> None:
+    owner_id, rows = await _seed_direction_corpus()
+    expected_desc = _posted_direction_order(rows, "desc")
+    expected_asc = _posted_direction_order(rows, "asc")
+
+    async def run(direction: str | None) -> Any:
+        async with session_scope(user_id=owner_id) as session:
+            return await query_jobs(
+                session,
+                user_id=owner_id,
+                filter=JobFilter(sort="posted", direction=direction, page_size=100),
+            )
+
+    default = await run(None)
+    assert [item.id for item in default.items] == expected_desc
+    assert [item.id for item in (await run("desc")).items] == expected_desc
+    assert [item.id for item in (await run("asc")).items] == expected_asc
+    assert expected_desc != expected_asc
+    assert expected_desc[-2:] == sorted(
+        (row["id"] for row in rows if row["posted_at"] is None), reverse=True
+    )
+    assert expected_asc[-2:] == expected_desc[-2:]
+
+
+async def test_adjusted_and_raw_direction_keep_score_nulls_last_id_ascending(
+    jobs_database: str,
+) -> None:
+    owner_id, rows = await _seed_direction_corpus()
+    ascending_ids = sorted(row["id"] for row in rows)
+
+    async with session_scope(user_id=owner_id) as session:
+        for sort in ("adjusted", "raw"):
+            default = await query_jobs(
+                session,
+                user_id=owner_id,
+                filter=JobFilter(sort=sort, page_size=100),
+            )
+            ascending = await query_jobs(
+                session,
+                user_id=owner_id,
+                filter=JobFilter(sort=sort, direction="asc", page_size=100),
+            )
+            descending = await query_jobs(
+                session,
+                user_id=owner_id,
+                filter=JobFilter(sort=sort, direction="desc", page_size=100),
+            )
+            stats_asc = await query_stats(
+                session,
+                user_id=owner_id,
+                filter=JobFilter(sort=sort, direction="asc"),
+            )
+            stats_desc = await query_stats(
+                session,
+                user_id=owner_id,
+                filter=JobFilter(sort=sort, direction="desc"),
+            )
+
+    assert [item.id for item in default.items] == ascending_ids
+    assert [item.id for item in ascending.items] == ascending_ids
+    assert [item.id for item in descending.items] == ascending_ids
+    assert all(item.score is None for item in ascending.items)
+    assert stats_asc.total == stats_desc.total == len(rows)
+
+
+async def test_direction_filter_and_route_validation() -> None:
+    assert JobFilter(sort="posted").direction is None
+    assert JobFilter(sort="posted", direction="asc").direction == "asc"
+    assert JobFilter(sort="adjusted", direction="desc").direction == "desc"
+    assert JobFilter(sort="raw", direction="asc").direction == "asc"
+
+    with pytest.raises(ValidationError):
+        JobFilter(sort="recent", direction="asc")
+    assert JobFilter(direction="asc").sort == "adjusted"
+    with pytest.raises(ValidationError):
+        JobFilter(sort="posted", direction="sideways")
+
+
+async def test_jobs_api_rejects_direction_with_recent_and_invalid_direction(
+    jobs_database: str, tmp_path: Path
+) -> None:
+    await _seed_direction_corpus()
+    app = create_app(
+        Settings(database_url=jobs_database),
+        require_web=False,
+        data_dir=tmp_path / "users",
+    )
+    transport = httpx.ASGITransport(app=app)  # type: ignore[arg-type]
+    async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
+        for params in (
+            {"sort": "recent", "direction": "asc"},
+            {"sort": "posted", "direction": "sideways"},
+        ):
+            response = await client.get("/api/jobs", params=params)
+            assert response.status_code == 400
+            assert "direction" in response.json()["detail"]
+
+        default_ascending = await client.get(
+            "/api/jobs", params={"direction": "asc", "page_size": 100}
+        )
+        assert default_ascending.status_code == 200
+        assert [item["id"] for item in default_ascending.json()["items"]] == sorted(
+            item["id"] for item in default_ascending.json()["items"]
+        )
+
+        accepted = await client.get(
+            "/api/jobs", params={"sort": "posted", "direction": "asc", "page_size": 100}
+        )
+        assert accepted.status_code == 200
+        assert accepted.json()["total"] == 6
+
+        adjusted = await client.get(
+            "/api/jobs", params={"sort": "adjusted", "direction": "asc", "page_size": 100}
+        )
+        raw = await client.get(
+            "/api/jobs", params={"sort": "raw", "direction": "desc", "page_size": 100}
+        )
+        assert adjusted.status_code == raw.status_code == 200
+        assert [item["id"] for item in adjusted.json()["items"]] == sorted(
+            item["id"] for item in adjusted.json()["items"]
+        )
+        assert [item["id"] for item in raw.json()["items"]] == sorted(
+            item["id"] for item in raw.json()["items"]
+        )
+
+        stats = await client.get(
+            "/api/jobs/stats", params={"sort": "posted", "direction": "asc"}
+        )
+        facets = await client.get(
+            "/api/jobs/facets", params={"sort": "posted", "direction": "desc"}
+        )
+        assert stats.json()["total"] == facets.json()["total"] == 6
+
+
+async def test_detail_posted_neighbours_follow_both_directions(
+    jobs_database: str,
+) -> None:
+    from sqlalchemy.dialects import postgresql
+
+    from domain.job_query import _detail_target_statement, _neighbor_statement
+
+    owner_id, rows = await _seed_direction_corpus()
+
+    async with session_scope(user_id=owner_id) as session:
+        for direction in ("desc", "asc"):
+            expected = _posted_direction_order(rows, direction)
+            assert len(expected) == len(rows)
+            for index, posting_id in enumerate(expected):
+                detail = await query_job_detail(
+                    session,
+                    user_id=owner_id,
+                    filter=JobFilter(
+                        sort="posted", direction=direction, page_size=1, page=1
+                    ),
+                    job_id=posting_id,
+                )
+                assert detail is not None
+                assert detail.previous_id == (expected[index - 1] if index else None)
+                assert detail.next_id == (
+                    expected[index + 1] if index + 1 < len(expected) else None
+                )
+
+            first_page = await query_jobs(
+                session,
+                user_id=owner_id,
+                filter=JobFilter(
+                    sort="posted", direction=direction, page_size=2, page=1
+                ),
+            )
+            off_page_id = expected[-1]
+            assert off_page_id not in {item.id for item in first_page.items}
+            off_page = await query_job_detail(
+                session,
+                user_id=owner_id,
+                filter=JobFilter(
+                    sort="posted", direction=direction, page_size=1, page=1
+                ),
+                job_id=off_page_id,
+            )
+            assert off_page is not None
+            assert off_page.previous_id == expected[-2]
+            assert off_page.next_id is None
+
+            target = (
+                await session.execute(
+                    _detail_target_statement(
+                        owner_id,
+                        JobFilter(sort="posted", direction=direction),
+                        expected[-1],
+                    )
+                )
+            ).mappings().one()
+            for seek_direction in ("previous", "next"):
+                statement = _neighbor_statement(
+                    owner_id,
+                    JobFilter(sort="posted", direction=direction),
+                    target,
+                    seek_direction,
+                )
+                sql = str(statement.compile(dialect=postgresql.dialect()))
+                assert "LAG" not in sql and "LEAD" not in sql
+                assert "LIMIT" in sql
+                assert "posted_at" in sql

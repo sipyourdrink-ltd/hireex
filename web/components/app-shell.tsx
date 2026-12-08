@@ -34,6 +34,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { CommandPalette, type PaletteCommand } from "@/components/command-palette";
 import {
   direction as directionFor,
   formatDate,
@@ -470,6 +471,10 @@ function ShortcutHelp({
         <kbd>Ctrl/Cmd</kbd> + <kbd>B</kbd>
         <span>{t(locale, "shortcuts.toggleNavigation")}</span>
       </li>
+      <li>
+        <kbd>Ctrl/Cmd</kbd> + <kbd>K</kbd>
+        <span>{t(locale, "palette.title")}</span>
+      </li>
     </ul>
   );
 }
@@ -485,6 +490,7 @@ export function AppShell({
   const router = useRouter();
   const activePath = currentPath ?? pathname ?? "/";
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const drawerOpenRef = useRef(false);
   const railToggleRef = useRef<HTMLButtonElement>(null);
   const focusRailOnClose = useRef(false);
@@ -573,6 +579,18 @@ export function AppShell({
       go(target);
     }
   };
+
+  const paletteCommands = useMemo<PaletteCommand[]>(
+    () =>
+      items
+        .filter((item) => item.available)
+        .map((item) => ({
+          id: `nav-${item.id}`,
+          label: t(locale, item.labelKey),
+          run: () => go(localePath(locale, item.href)),
+        })),
+    [go, items, locale],
+  );
 
   useEffect(() => {
     let chord: string | null = null;
@@ -743,6 +761,14 @@ export function AppShell({
           </div>
         </div>
       </header>
+
+      <CommandPalette
+        locale={locale}
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        commands={paletteCommands}
+        context={{ route: activePath }}
+      />
 
       <div className="shell-body">
         <aside className="app-rail shell-desktop-only" data-testid="app-rail" data-collapsed={collapsed}>

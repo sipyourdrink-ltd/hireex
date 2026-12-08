@@ -1015,7 +1015,7 @@ async def test_profile_migration_is_reversible(profile_database: str) -> None:
         return revision, tables
 
     revision, tables = await schema_state()
-    assert revision == "0007_actions"
+    assert revision == "0010_scoring_hash"
     assert {"users", "user_settings", "user_profiles"} <= tables
 
     await asyncio.to_thread(_downgrade_to, url, "0002_user_settings")
@@ -1026,7 +1026,7 @@ async def test_profile_migration_is_reversible(profile_database: str) -> None:
 
     await upgrade_head(url)
     revision, tables = await schema_state()
-    assert revision == "0007_actions"
+    assert revision == "0010_scoring_hash"
     assert {"users", "user_settings", "user_profiles"} <= tables
 
 

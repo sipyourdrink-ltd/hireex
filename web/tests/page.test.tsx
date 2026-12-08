@@ -20,7 +20,7 @@ import Home from "@/components/home";
 
 type AccountFixture = "owner" | "member" | "missing-role" | "unknown-role" | "error" | "timeout" | "pending";
 
-function accountResponse(body: unknown, status = 200) {
+function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "content-type": "application/json" },
@@ -52,16 +52,49 @@ function onboardingStatus(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function statusResponse(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
+function job(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "job-1",
+    url: "https://example.test/job-1",
+    attribution: "Example",
+    source: "greenhouse",
+    source_job_id: "gh-1",
+    title: "Senior Platform Engineer",
+    company: "Acme",
+    location: "Remote",
+    work_type: "remote",
+    salary_min: null,
+    salary_max: null,
+    salary_currency: null,
+    salary_period: null,
+    keywords: [],
+    description: "Build the platform that carries every product team.",
+    posted_at: null,
+    collected_at: "2026-12-01T00:00:00Z",
+    first_seen_at: "2026-12-01T00:00:00Z",
+    last_seen_at: "2026-12-01T00:00:00Z",
+    action: "open",
+    archived: false,
+    score: null,
+    raw_score: null,
+    duplicate: null,
+    ...overrides,
+  };
 }
+
+const emptyPage = {
+  items: [],
+  total: 0,
+  page: 1,
+  page_size: 5,
+  has_next: false,
+};
 
 type FetchOptions = {
   account?: AccountFixture;
   onboarding?: () => Response | Promise<Response>;
+  jobs?: () => Response | Promise<Response>;
+  stats?: () => Response | Promise<Response>;
 };
 
 function installFetch(options: FetchOptions = {}) {
@@ -71,15 +104,15 @@ function installFetch(options: FetchOptions = {}) {
     if (url.endsWith("/api/account")) {
       switch (fixture) {
         case "owner":
-          return Promise.resolve(accountResponse({ role: "owner" }));
+          return Promise.resolve(jsonResponse({ role: "owner" }));
         case "member":
-          return Promise.resolve(accountResponse({ role: "member" }));
+          return Promise.resolve(jsonResponse({ role: "member" }));
         case "missing-role":
-          return Promise.resolve(accountResponse({ id: "user-1" }));
+          return Promise.resolve(jsonResponse({ id: "user-1" }));
         case "unknown-role":
-          return Promise.resolve(accountResponse({ role: "superuser" }));
+          return Promise.resolve(jsonResponse({ role: "superuser" }));
         case "error":
-          return Promise.resolve(accountResponse({ detail: "boom" }, 500));
+          return Promise.resolve(jsonResponse({ detail: "boom" }, 500));
         case "timeout":
           return Promise.reject(new DOMException("timed out", "TimeoutError"));
         default:
@@ -89,7 +122,15 @@ function installFetch(options: FetchOptions = {}) {
     if (url.endsWith("/api/onboarding/draft")) {
       return options.onboarding
         ? options.onboarding()
-        : Promise.resolve(statusResponse(onboardingStatus()));
+        : Promise.resolve(jsonResponse(onboardingStatus()));
+    }
+    if (url.includes("/api/jobs/stats")) {
+      return options.stats
+        ? options.stats()
+        : Promise.resolve(jsonResponse({ total: 0, scored: 0, min_score: null, max_score: null, avg_score: null }));
+    }
+    if (url.includes("/api/jobs?")) {
+      return options.jobs ? options.jobs() : Promise.resolve(jsonResponse(emptyPage));
     }
     return new Promise<Response>(() => undefined);
   });
@@ -116,23 +157,20 @@ describe("home account boundary", () => {
     render(<Home locale="en" />);
 
     expect(screen.getByTestId("account-role")).toHaveTextContent("Role loading");
-    expect(screen.getByText("Loading the local account")).toBeInTheDocument();
-    expect(screen.getByText("1 of 6")).toBeInTheDocument();
     expect(screen.queryByText("Administration")).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId("today-queue")).toBeInTheDocument());
   });
 
-  it("test_owner_account_presents_administrator_and_seven_destinations", async () => {
+  it("test_owner_account_presents_administrator", async () => {
     installFetch({ account: "owner" });
     render(<Home locale="en" />);
 
     await waitFor(() =>
       expect(screen.getByTestId("account-role")).toHaveTextContent("Owner · Administrator"),
     );
-    expect(screen.getByText("1 of 7")).toBeInTheDocument();
     expect(screen.getAllByText("Administration").length).toBeGreaterThan(0);
     await waitFor(() =>
-      expect(screen.getByRole("heading", { level: 2, name: "Decision queue" })).toBeInTheDocument(),
+      expect(screen.getByRole("heading", { level: 2, name: "Decision briefing" })).toBeInTheDocument(),
     );
   });
 
@@ -141,7 +179,6 @@ describe("home account boundary", () => {
     render(<Home locale="en" />);
 
     await waitFor(() => expect(screen.getByTestId("account-role")).toHaveTextContent("Member"));
-    expect(screen.getByText("1 of 6")).toBeInTheDocument();
     expect(screen.queryByText("Administration")).not.toBeInTheDocument();
   });
 
@@ -152,8 +189,6 @@ describe("home account boundary", () => {
     await waitFor(() =>
       expect(screen.getByTestId("account-role")).toHaveTextContent("Role unavailable"),
     );
-    expect(screen.getByText("Account role unavailable")).toBeInTheDocument();
-    expect(screen.getByText("1 of 6")).toBeInTheDocument();
     expect(screen.queryByText("Administration")).not.toBeInTheDocument();
   });
 
@@ -164,7 +199,6 @@ describe("home account boundary", () => {
     await waitFor(() =>
       expect(screen.getByTestId("account-role")).toHaveTextContent("Role unavailable"),
     );
-    expect(screen.getByText("Account role unavailable")).toBeInTheDocument();
   });
 
   it("test_unknown_role_maps_to_unavailable", async () => {
@@ -174,7 +208,6 @@ describe("home account boundary", () => {
     await waitFor(() =>
       expect(screen.getByTestId("account-role")).toHaveTextContent("Role unavailable"),
     );
-    expect(screen.getByText("Account role unavailable")).toBeInTheDocument();
     expect(screen.queryByText("Administration")).not.toBeInTheDocument();
   });
 
@@ -185,30 +218,113 @@ describe("home account boundary", () => {
     await waitFor(() =>
       expect(screen.getByTestId("account-role")).toHaveTextContent("Role unavailable"),
     );
-    expect(screen.getByText("Account role unavailable")).toBeInTheDocument();
   });
 });
 
-describe("today landing", () => {
-  it("test_initialized_user_sees_an_honest_empty_queue_and_next_action", async () => {
+describe("today briefing", () => {
+  it("test_initialized_user_sees_an_honest_empty_briefing_and_source_action", async () => {
     installFetch();
     render(<Home locale="en" />);
 
     await waitFor(() => expect(screen.getByTestId("today-queue")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("today-empty")).toBeInTheDocument());
     expect(screen.getByTestId("today-empty")).toHaveTextContent("No jobs yet");
+    expect(screen.getByTestId("briefing-counts")).toHaveTextContent("Open0");
+    expect(screen.getByTestId("briefing-counts")).toHaveTextContent("Scored0");
     expect(screen.getByTestId("next-action")).toHaveTextContent("Next action");
-    expect(screen.getByRole("link", { name: "Review your setup" })).toHaveAttribute(
+    expect(screen.getAllByRole("link", { name: "Connect job sources" })[0]).toHaveAttribute(
       "href",
-      "/onboarding",
+      "/settings?tab=sources",
     );
+    expect(screen.getAllByRole("link", { name: "Open jobs" })[0]).toHaveAttribute("href", "/jobs");
     expect(screen.queryByTestId("sample-job")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("briefing-job")).not.toBeInTheDocument();
   });
 
-  it("test_sample_data_is_marked_synthetic_and_never_looks_real", async () => {
+  it("test_live_jobs_render_cards_with_honest_scores_and_live_counts", async () => {
     installFetch({
+      jobs: () =>
+        Promise.resolve(
+          jsonResponse({
+            items: [
+              job({ id: "a", title: "Staff Engineer", score: 84.4 }),
+              job({ id: "b", title: "Unscored Role", score: null, company: "Beta" }),
+            ],
+            total: 12,
+            page: 1,
+            page_size: 5,
+            has_next: true,
+          }),
+        ),
+      stats: () => Promise.resolve(jsonResponse({ total: 12, scored: 7 })),
+    });
+    render(<Home locale="en" />);
+
+    await waitFor(() => expect(screen.getAllByTestId("briefing-job")).toHaveLength(2));
+    expect(screen.getByText("Staff Engineer")).toBeInTheDocument();
+    expect(screen.getByText("84% match")).toBeInTheDocument();
+    expect(screen.getByText("Unscored Role")).toBeInTheDocument();
+    expect(screen.getByText("Not scored")).toBeInTheDocument();
+    expect(screen.getByTestId("briefing-counts")).toHaveTextContent("Open12");
+    expect(screen.getByTestId("briefing-counts")).toHaveTextContent("Scored7");
+    expect(screen.getAllByText("Posting date unknown").length).toBe(2);
+    expect(screen.getAllByText("Build the platform that carries every product team.")).toHaveLength(2);
+    expect(screen.getByRole("link", { name: "Staff Engineer" })).toHaveAttribute(
+      "target",
+      "_blank",
+    );
+    expect(screen.getByRole("link", { name: "Review in Triage" })).toHaveAttribute(
+      "href",
+      "/triage",
+    );
+  });
+
+  it("test_jobs_failure_is_retryable_without_losing_the_page", async () => {
+    let attempts = 0;
+    installFetch({
+      jobs: () => {
+        attempts += 1;
+        return attempts === 1
+          ? Promise.resolve(jsonResponse({ detail: "unavailable" }, 503))
+          : Promise.resolve(jsonResponse(emptyPage));
+      },
+    });
+    render(<Home locale="en" />);
+
+    await waitFor(() => expect(screen.getByTestId("briefing-error")).toBeInTheDocument());
+    expect(screen.getByTestId("briefing-error")).toHaveTextContent("Jobs could not load");
+
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.getByTestId("today-empty")).toBeInTheDocument());
+    expect(screen.queryByTestId("briefing-error")).not.toBeInTheDocument();
+  });
+
+  it("test_stats_failure_keeps_total_and_marks_scored_unknown", async () => {
+    installFetch({
+      jobs: () =>
+        Promise.resolve(
+          jsonResponse({
+            items: [job({ score: 55 })],
+            total: 4,
+            page: 1,
+            page_size: 5,
+            has_next: false,
+          }),
+        ),
+      stats: () => Promise.resolve(jsonResponse({ detail: "boom" }, 500)),
+    });
+    render(<Home locale="en" />);
+
+    await waitFor(() => expect(screen.getByTestId("briefing-job")).toBeInTheDocument());
+    expect(screen.getByTestId("briefing-counts")).toHaveTextContent("Open4");
+    expect(screen.getByTestId("briefing-counts")).toHaveTextContent("Scored—");
+  });
+
+  it("test_sample_data_is_marked_synthetic_and_never_fetches_jobs", async () => {
+    const fetchMock = installFetch({
       onboarding: () =>
         Promise.resolve(
-          statusResponse(
+          jsonResponse(
             onboardingStatus({
               sample_data: true,
               sample_profile: { full_name: "Sample Candidate" },
@@ -222,17 +338,18 @@ describe("today landing", () => {
     const sample = screen.getByTestId("sample-job");
     expect(sample).toHaveTextContent("Sample data");
     expect(sample).toHaveTextContent(/synthetic/i);
-    expect(screen.getByRole("link", { name: "Replace sample data" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /Replace sample data/ })).toHaveAttribute(
       "href",
       "/onboarding",
     );
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/jobs"))).toBe(false);
   });
 
   it("test_uninitialized_user_is_redirected_to_localized_onboarding", async () => {
     installFetch({
       onboarding: () =>
         Promise.resolve(
-          statusResponse(onboardingStatus({ initialized: false, needs_onboarding: true })),
+          jsonResponse(onboardingStatus({ initialized: false, needs_onboarding: true })),
         ),
     });
     render(<Home locale="ru" />);
@@ -247,8 +364,8 @@ describe("today landing", () => {
       onboarding: () => {
         attempts += 1;
         return attempts === 1
-          ? Promise.resolve(statusResponse({ detail: "unavailable" }, 503))
-          : Promise.resolve(statusResponse(onboardingStatus()));
+          ? Promise.resolve(jsonResponse({ detail: "unavailable" }, 503))
+          : Promise.resolve(jsonResponse(onboardingStatus()));
       },
     });
     render(<Home locale="en" />);
@@ -268,32 +385,30 @@ describe("localized home", () => {
     render(<Home locale="ru" />);
 
     expect(screen.getByRole("heading", { level: 1, name: "Сегодня" })).toBeInTheDocument();
-    expect(screen.getByText("1 из 6")).toBeInTheDocument();
-    expect(screen.getByText("Загружается локальная учётная запись")).toBeInTheDocument();
     expect(
       screen.getByRole("navigation", { name: "Основная навигация" }),
     ).toBeInTheDocument();
     expect(screen.getAllByText("Недоступно в этой сборке").length).toBeGreaterThan(0);
     expect(document.documentElement.dir).toBe("ltr");
     await waitFor(() =>
-      expect(screen.getByRole("heading", { level: 2, name: "Очередь решений" })).toBeInTheDocument(),
+      expect(screen.getByRole("heading", { level: 2, name: "Сводка решений" })).toBeInTheDocument(),
     );
-    expect(screen.getByText("Вакансий пока нет")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("Вакансий пока нет")).toBeInTheDocument());
+    expect(screen.getByText("Открыто")).toBeInTheDocument();
   });
 
-  it("test_hebrew_home_uses_rtl_and_hebrew_queue", async () => {
+  it("test_hebrew_home_uses_rtl_and_hebrew_briefing", async () => {
     installFetch({ account: "pending" });
     render(<Home locale="he" />);
 
     expect(screen.getByRole("heading", { level: 1, name: "היום" })).toBeInTheDocument();
-    expect(screen.getByText("1 מתוך 6")).toBeInTheDocument();
-    expect(screen.getByText("החשבון המקומי נטען")).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "ניווט ראשי" })).toBeInTheDocument();
     expect(document.documentElement.dir).toBe("rtl");
     expect(document.documentElement.lang).toBe("he");
     await waitFor(() =>
-      expect(screen.getByRole("heading", { level: 2, name: "תור החלטות" })).toBeInTheDocument(),
+      expect(screen.getByRole("heading", { level: 2, name: "תקציר החלטות" })).toBeInTheDocument(),
     );
-    expect(screen.getByText("אין עדיין משרות")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("אין עדיין משרות")).toBeInTheDocument());
+    expect(screen.getByText("פתוחות")).toBeInTheDocument();
   });
 });

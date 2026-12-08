@@ -331,7 +331,7 @@ async def test_boot_is_host_safe_and_truthful(
         assert readiness.json()["status"] == "not_ready"
         assert readiness.json()["ready"] is False
         assert readiness.json()["checks"]["migrations"] is False
-        assert readiness.json()["checks"]["static"] is False
+        assert readiness.json()["checks"]["static"] is True
 
         root_before = await client.get("/")
         assert root_before.status_code == 503

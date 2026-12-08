@@ -165,6 +165,42 @@ def _file(name: str, content: bytes) -> dict[str, str]:
     return {"name": name, "content_base64": base64.b64encode(content).decode("ascii")}
 
 
+def _synthetic_pdf(lines: list[str]) -> bytes:
+    content = ["BT", "/F1 12 Tf", "72 720 Td"]
+    for index, line in enumerate(lines):
+        if index:
+            content.append("0 -18 Td")
+        escaped = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        content.append(f"({escaped}) Tj")
+    content.append("ET")
+    stream = "\n".join(content).encode("latin-1")
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        (
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>"
+        ),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets: list[int] = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n".encode()
+    out += b"0000000000 65535 f \n"
+    for offset in offsets:
+        out += f"{offset:010d} 00000 n \n".encode()
+    out += (
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+    ).encode()
+    return bytes(out)
+
+
+
 async def _client(app: object, base_url: str = LOCAL_BASE_URL) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=base_url)
 
@@ -543,21 +579,22 @@ async def test_onboarding_validation_errors_are_no_store(
     assert response.headers["cache-control"] == CACHE_HEADERS
 
 
-async def test_mixed_pdf_and_text_reports_binary_extraction_unavailable(
+async def test_mixed_pdf_and_text_are_parsed_locally_before_model(
     onboarding_database: str, tmp_path: Path
 ) -> None:
     data_dir = tmp_path / "users"
     app = _lite_app(onboarding_database, data_dir)
-    app.state.onboarding_extractor = FakeExtractor(
+    extractor = FakeExtractor(
         result={"full_name": "Synthetic Candidate", "headline": "From text"}
     )
+    app.state.onboarding_extractor = extractor
 
     async with await _client(app) as client:
         response = await client.post(
             "/api/onboarding/extract",
             json={
                 "files": [
-                    _file("cv.pdf", b"%PDF-1.4\nSynthetic binary\n%%EOF\n"),
+                    _file("cv.pdf", _synthetic_pdf(["Synthetic Binary Marker"])),
                     _file("cv.txt", b"Synthetic text profile."),
                 ],
                 "provider": "ollama",
@@ -568,11 +605,16 @@ async def test_mixed_pdf_and_text_reports_binary_extraction_unavailable(
     body = response.json()
     assert body["draft"]["extraction_status"] == "ok"
     assert body["draft"]["extracted"]["headline"] == "From text"
-    binary_errors = [
+    assert not [
         item for item in body["draft"]["errors"] if item["code"] == "extraction_unavailable"
     ]
-    assert len(binary_errors) == 1
-    assert binary_errors[0]["file"] == "cv.pdf"
+    # Binary parsing is local: only concatenated extracted text reaches the model.
+    assert len(extractor.calls) == 1
+    text = extractor.calls[0].text
+    assert "Synthetic Binary Marker" in text
+    assert "Synthetic text profile." in text
+    assert "cv.pdf" not in text
+    assert "%PDF" not in text
 
 
 async def test_implicit_default_provider_does_not_complete_ai_step(
@@ -1406,7 +1448,7 @@ async def test_binary_pdf_payload_is_not_persisted_while_extraction_is_unresolve
         )
         assert response.status_code == 200
         assert response.json()["draft"] is not None
-        assert "extraction_unavailable" in _error_codes(response)
+        assert {"unreadable", "empty", "mismatch"} & set(_error_codes(response))
 
     encoded_marker = base64.b64encode(marker)
     for path in data_dir.rglob("*"):

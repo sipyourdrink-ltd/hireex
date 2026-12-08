@@ -1,4 +1,5 @@
 export type JobSort = "recent" | "posted" | "adjusted" | "raw";
+export type SortDirection = "asc" | "desc";
 
 export const JOB_ACTIONS = [
   "open",
@@ -21,12 +22,24 @@ export const JOB_SORTS: readonly JobSort[] = [
   "raw",
 ];
 
-export const DEFAULT_JOB_SORT: JobSort = "recent";
+export const SORT_DIRECTIONS: readonly SortDirection[] = ["asc", "desc"];
+
+export const DEFAULT_JOB_SORT: JobSort = "adjusted";
 export const DEFAULT_PAGE = 1;
 export const DEFAULT_PAGE_SIZE = 20;
 
 const JOB_ACTION_SET: ReadonlySet<string> = new Set(JOB_ACTIONS);
 const WORK_TYPE_SET: ReadonlySet<string> = new Set(WORK_TYPES);
+
+const SORTABLE_JOB_SORT_SET: ReadonlySet<string> = new Set([
+  "posted",
+  "adjusted",
+  "raw",
+]);
+
+export function isSortableJobSort(value: unknown): value is JobSort {
+  return typeof value === "string" && SORTABLE_JOB_SORT_SET.has(value);
+}
 
 export function isJobAction(value: unknown): value is JobAction {
   return typeof value === "string" && JOB_ACTION_SET.has(value);
@@ -58,6 +71,7 @@ export type JobFilter = {
   min_score?: number | null;
   max_score?: number | null;
   sort?: JobSort;
+  direction?: SortDirection | null;
   page?: number;
   page_size?: number;
 };
@@ -76,6 +90,10 @@ const TEXT_KEYS = [
 
 function isSort(value: string): value is JobSort {
   return (JOB_SORTS as readonly string[]).includes(value);
+}
+
+function isSortDirection(value: string): value is SortDirection {
+  return (SORT_DIRECTIONS as readonly string[]).includes(value);
 }
 
 function numberParam(value: string | null): number | null | undefined {
@@ -143,6 +161,11 @@ export function jobFilterFromSearchParams(params: URLSearchParams): JobFilter {
     filter.sort = isSort(sort) ? sort : DEFAULT_JOB_SORT;
   }
 
+  const direction = params.get("direction");
+  if (direction !== null && isSortDirection(direction)) {
+    filter.direction = direction;
+  }
+
   const page = positiveInt(params.get("page"), DEFAULT_PAGE);
   if (page !== undefined && page !== DEFAULT_PAGE) {
     filter.page = page;
@@ -190,6 +213,9 @@ export function jobFilterToSearchParams(filter: JobFilter): URLSearchParams {
   }
   if (filter.sort && filter.sort !== DEFAULT_JOB_SORT) {
     params.set("sort", filter.sort);
+  }
+  if (filter.direction === "asc" || filter.direction === "desc") {
+    params.set("direction", filter.direction);
   }
   if (
     isPositiveInteger(filter.page) &&

@@ -140,6 +140,7 @@ describe("application shell", () => {
     const ordered = navigationFor(owner).map((item) => t("en", item.labelKey));
     expect(ordered).toEqual([
       "Today",
+      "Triage",
       "Jobs",
       "Applications",
       "Discovery",
@@ -157,8 +158,24 @@ describe("application shell", () => {
       "aria-current",
       "page",
     );
-    expect(within(primary).getAllByRole("link")).toHaveLength(1);
-    expect(within(primary).getAllByText("Not available in this build")).toHaveLength(6);
+    expect(within(primary).getAllByRole("link")).toHaveLength(5);
+    expect(within(primary).getByRole("link", { name: /Triage/ })).toHaveAttribute(
+      "href",
+      "/triage",
+    );
+    expect(within(primary).getByRole("link", { name: /Settings/ })).toHaveAttribute(
+      "href",
+      "/settings",
+    );
+    expect(within(primary).getByRole("link", { name: /Jobs/ })).toHaveAttribute(
+      "href",
+      "/jobs",
+    );
+    expect(within(primary).getByRole("link", { name: /Applications/ })).toHaveAttribute(
+      "href",
+      "/applications",
+    );
+    expect(within(primary).getAllByText("Not available in this build")).toHaveLength(3);
     expect(within(primary).getByText("Administration")).toBeInTheDocument();
     expect(screen.getByTestId("account-role")).toHaveTextContent(
       "Owner · Administrator",
@@ -186,27 +203,39 @@ describe("application shell", () => {
 
     expect(navigationShortcuts(owner)).toEqual([
       { chord: "g o", href: "/", labelKey: "nav.today" },
+      { chord: "g t", href: "/triage", labelKey: "nav.triage" },
+      { chord: "g j", href: "/jobs", labelKey: "nav.jobs" },
+      { chord: "g a", href: "/applications", labelKey: "nav.applications" },
+      { chord: "g s", href: "/settings", labelKey: "nav.settings" },
     ]);
     expect(screen.getByRole("list", { name: "Keyboard shortcuts" })).toHaveTextContent(
       "G then O",
     );
-    expect(screen.getByRole("list", { name: "Keyboard shortcuts" })).not.toHaveTextContent(
+    expect(screen.getByRole("list", { name: "Keyboard shortcuts" })).toHaveTextContent(
       "G then J",
     );
 
+    fireEvent.keyDown(document, { key: "g" });
+    fireEvent.keyDown(document, { key: "j" });
+    expect(navigate).toHaveBeenCalledWith("/jobs");
+    navigate.mockClear();
     fireEvent.keyDown(document, { key: "g" });
     fireEvent.keyDown(document, { key: "o" });
     expect(navigate).toHaveBeenCalledWith("/");
     navigate.mockClear();
     fireEvent.keyDown(document, { key: "k", metaKey: true });
     expect(navigate).not.toHaveBeenCalled();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("dialog", { name: "Command palette" }),
+    ).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
     second.unmount();
     renderShell({ navigate, user: member });
     expect(within(primaryOwnerless()).queryByText("Administration")).not.toBeInTheDocument();
     expect(within(primaryOwnerless()).getAllByText("Not available in this build")).toHaveLength(
-      5,
+      2,
     );
     expect(screen.getByTestId("account-role")).toHaveTextContent("Member");
     expect(screen.getByTestId("account-role")).not.toHaveTextContent("Administrator");
@@ -218,6 +247,7 @@ describe("application shell", () => {
   it("test_navigation_is_ordered_role_gated_and_only_real_routes_are_links", () => {
     expect(navigationFor(owner).map((item) => item.id)).toEqual([
       "today",
+      "triage",
       "jobs",
       "applications",
       "discovery",
@@ -227,6 +257,7 @@ describe("application shell", () => {
     ]);
     expect(navigationFor(member).map((item) => item.id)).toEqual([
       "today",
+      "triage",
       "jobs",
       "applications",
       "discovery",
@@ -236,6 +267,10 @@ describe("application shell", () => {
     expect(navigationFor(owner).at(-1)?.labelKey).toBe("nav.admin");
     expect(navigationFor(owner).filter((item) => item.available).map((item) => item.href)).toEqual([
       "/",
+      "/triage",
+      "/jobs",
+      "/applications",
+      "/settings",
     ]);
     for (const item of navigationFor(owner).filter((entry) => !entry.available)) {
       expect(item.reasonKey).toBeTruthy();
@@ -244,9 +279,13 @@ describe("application shell", () => {
     renderShell();
     const primary = screen.getByRole("navigation", { name: "Primary" });
     const links = within(primary).getAllByRole("link");
-    expect(links).toHaveLength(1);
+    expect(links).toHaveLength(5);
     expect(links[0]).toHaveAttribute("href", "/");
     expect(links[0]).toHaveAttribute("aria-current", "page");
+    expect(links[1]).toHaveAttribute("href", "/triage");
+    expect(links[2]).toHaveAttribute("href", "/jobs");
+    expect(links[3]).toHaveAttribute("href", "/applications");
+    expect(links[4]).toHaveAttribute("href", "/settings");
     for (const disabled of primary.querySelectorAll('[aria-disabled="true"]')) {
       expect(disabled.tagName).not.toBe("A");
       expect(disabled.textContent).toContain("Not available in this build");
@@ -273,6 +312,8 @@ describe("application shell", () => {
     await user.click(input);
     await user.keyboard("{Meta>}b{/Meta}");
     expect(screen.getByTestId("app-rail")).toHaveAttribute("data-collapsed", "true");
+    await user.keyboard("{Meta>}k{/Meta}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     (document.activeElement as HTMLElement | null)?.blur();
     await user.keyboard("{Meta>}b{/Meta}");
@@ -504,7 +545,7 @@ describe("application shell", () => {
       "href",
       "/ru",
     );
-    expect(within(primary).getAllByText("Недоступно в этой сборке")).toHaveLength(6);
+    expect(within(primary).getAllByText("Недоступно в этой сборке")).toHaveLength(3);
     expect(screen.getByRole("link", { name: "Перейти к содержимому" })).toHaveAttribute(
       "href",
       "#main-content",
@@ -540,7 +581,7 @@ describe("application shell", () => {
       "href",
       "/he",
     );
-    expect(within(hebrewNav).getAllByText("לא זמין בבנייה הזו")).toHaveLength(6);
+    expect(within(hebrewNav).getAllByText("לא זמין בבנייה הזו")).toHaveLength(3);
     expect(within(hebrewNav).getByText("מועמדויות")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "דלג לתוכן" })).toBeInTheDocument();
     expect(screen.getByTestId("account-role")).toHaveTextContent("בעלים · מנהל");

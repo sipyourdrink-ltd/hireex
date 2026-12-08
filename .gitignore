@@ -30,7 +30,7 @@ node_modules/
 .pnpm-store/
 .next/
 out/
-web/out/
+web/out
 web/.next/
 web/coverage/
 web/test-results/

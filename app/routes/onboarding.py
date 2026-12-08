@@ -5,13 +5,17 @@ written beneath the caller's own validated UUID. Drafts live in one atomically
 written ``onboarding.json`` per user with mode 0600 and expire 24 hours after the
 last save; commit, reset, all-skip, and expiry remove the file.
 
-The extraction boundary receives only text plus the selected provider/model. The
-default boundary refuses honestly, and this module never fabricates a profile
-from a document. Successful extraction results are sanitized through the same
-candidate-profile model as settings/profile persistence, so health,
-psychological, and personality keys are dropped before anything is stored or
-returned. Recovery retains only text the user pasted or text decoded from TXT/MD;
-binary uploaded document bytes are never written to disk.
+The extraction boundary receives only concatenated extracted text plus the
+selected provider/model. PDF, DOCX, and RTF uploads are parsed locally by
+:mod:`domain.extract` under size and time bounds; document bytes never leave the
+process, are never written to disk, and only their text reaches the model. The
+model client is resolved per request from the caller's own Task 30 settings
+(``local`` only in local single-user mode, ``own_key`` otherwise); an explicit
+``app.state.onboarding_extractor`` still wins for tests. Successful extraction
+results are sanitized through the same candidate-profile model as
+settings/profile persistence, so health, psychological, and personality keys are
+dropped before anything is stored or returned. Recovery retains only text the
+user pasted or text decoded locally; binary uploaded bytes are never persisted.
 """
 
 from __future__ import annotations
@@ -53,6 +57,7 @@ from app.profile_store import (
     ProfileStore,
     ProfileVersionConflict,
 )
+from app.routes.profile_import import selected_for_request
 from app.settings_store import (
     SOURCE_NAMES,
     OnboardingPatch,
@@ -61,6 +66,14 @@ from app.settings_store import (
     UserSettings,
 )
 from app.tables.identity import User
+from domain.extract import (
+    ExtractionLimitError,
+    ExtractionTextTooLarge,
+    ExtractionTooLarge,
+    SelectedExtractor,
+    UploadedDocument,
+    extract_documents,
+)
 from domain.onboarding import (
     DRAFT_TTL,
     MAX_DRAFT_BYTES,
@@ -283,11 +296,18 @@ def _profile_store(request: Request) -> ProfileStore:
     return store
 
 
-def _extractor(request: Request) -> DocumentExtractor:
-    extractor: DocumentExtractor = (
-        getattr(request.app.state, "onboarding_extractor", None) or UnavailableExtractor()
-    )
-    return extractor
+def _extraction_binding(
+    request: Request, user_id: UUID
+) -> tuple[DocumentExtractor, SelectedExtractor | None]:
+    """Explicit app-state override wins; otherwise resolve this user's client."""
+
+    override = getattr(request.app.state, "onboarding_extractor", None)
+    if override is not None:
+        return override, None
+    selection = selected_for_request(request, user_id)
+    if selection is not None:
+        return selection.extractor, selection
+    return UnavailableExtractor(), None
 
 
 def _extraction_timeout(request: Request) -> float:
@@ -625,17 +645,32 @@ async def extract_onboarding(
 
     file_texts, decode_errors = _document_texts(accepted)
     errors = errors + decode_errors
-    for entry in accepted:
-        if entry.extension not in TEXT_EXTENSIONS:
+    binary_entries = [entry for entry in accepted if entry.extension not in TEXT_EXTENSIONS]
+    if binary_entries:
+        # Binary parsing is local and bounded; only the extracted text goes on.
+        try:
+            batch = await extract_documents(
+                [
+                    UploadedDocument(name=entry.info.name, data=entry.data)
+                    for entry in binary_entries
+                ]
+            )
+        except ExtractionTimeout:
             errors.append(
                 _error(
-                    "extraction_unavailable",
-                    "This document needs the document parser that is not wired yet. "
-                    "Its contents were not extracted; paste the text or enter your "
+                    "timeout",
+                    "Document parsing did not finish. Paste the text or enter your "
                     "details manually.",
-                    file=entry.info.name,
                 )
             )
+        except (ExtractionTextTooLarge, ExtractionTooLarge) as error:
+            errors.append(_error(error.code, "The extracted document text is too large."))
+        except ExtractionLimitError as error:
+            errors.extend(error.errors)
+        else:
+            errors.extend(batch.errors)
+            if batch.text:
+                file_texts.append(batch.text)
     pasted = (body.text or "").strip()
     if body.text is not None and not pasted:
         errors.append(_error("empty", "Pasted text is empty."))
@@ -666,11 +701,7 @@ async def extract_onboarding(
         if not errors:
             if accepted:
                 errors.append(
-                    _error(
-                        "extraction_unavailable",
-                        "This document needs the document parser that is not wired yet. "
-                        "Paste the text or enter your details manually.",
-                    )
+                    _error("empty", "The uploaded documents produced no text.")
                 )
             else:
                 errors.append(
@@ -685,7 +716,13 @@ async def extract_onboarding(
 
     failure: str | None = None
     candidate: CandidateProfile | None = None
-    if provider == "none":
+    active, selection = _extraction_binding(request, user.id)
+    if selection is not None:
+        call_provider: str = selection.provider
+        call_model = selection.model
+    else:
+        call_provider, call_model = provider, model
+    if body.provider == "none" or (selection is None and provider == "none"):
         failure = "model_disabled"
         errors.append(
             _error(
@@ -694,11 +731,12 @@ async def extract_onboarding(
             )
         )
     else:
-        extractor = _extractor(request)
         try:
             async with asyncio.timeout(_extraction_timeout(request)):
-                result = await extractor.extract(
-                    ExtractionRequest(text=source_text, provider=provider, model=model)
+                result = await active.extract(
+                    ExtractionRequest(
+                        text=source_text, provider=call_provider, model=call_model
+                    )
                 )
             candidate = sanitize_profile(result)
             if profile_is_empty(candidate):

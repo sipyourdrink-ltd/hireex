@@ -12,13 +12,18 @@ row-level-security identity; the per-user pivot is the left join to
 archived when no state row exists. Blocked companies are a per-request filter and
 never mutate the corpus or another user's view.
 
-Scoring is not implemented yet. The score column therefore projects a SQL
-``NULL``: it is never zero. Any numeric score range consequently selects rows
-whose score satisfies it, which currently means none; score aggregates count
-only non-null scores and return ``None`` when nothing is scored. The
-``adjusted`` and ``raw`` orders share a deterministic placeholder contract --
-score descending with nulls last, then posting id ascending -- so a later
-scoring task can populate the score without changing pagination semantics.
+Scoring is read from the caller's own ``job_scores`` row through the same
+per-user left join used for the action pivot. A posting with no score projects a
+SQL ``NULL``: it is never zero. Score filters therefore match only scored rows,
+score aggregates count only non-null scores and return ``None`` when nothing is
+scored, and ``adjusted``/``raw`` order by the real score descending (or ascending
+when requested) with unscored rows last and posting id ascending as the
+deterministic tie-break. The default sort is the adjusted fit.
+
+``direction`` applies to ``posted``, ``adjusted``, and ``raw``; omitting it keeps
+the descending default, and ``recent`` stays the unchanged collected-at order.
+The adjusted/raw neighbour seek is derived from the same score expression as
+``_order_by`` so list and detail neighbour ordering cannot drift apart.
 """
 
 from __future__ import annotations
@@ -31,16 +36,19 @@ from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import Numeric, and_, cast, func, null, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.tables.jobs import JobDuplicateLinkRow, JobPostingRow, UserJobStateRow
+from app.tables.scoring import JobScoreRow
 from domain.jobs import JobAction, WorkType
 
 JobSort = Literal["recent", "posted", "adjusted", "raw"]
+SortDirection = Literal["asc", "desc"]
 
 JOB_SORTS: tuple[JobSort, ...] = ("recent", "posted", "adjusted", "raw")
-DEFAULT_SORT: JobSort = "recent"
+JOB_DIRECTIONS: tuple[SortDirection, ...] = ("asc", "desc")
+DEFAULT_SORT: JobSort = "adjusted"
 DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 100
 MAX_PAGE = 10000
@@ -51,6 +59,7 @@ _WHITESPACE = " \t\r\n\f\v"
 _JOBS = JobPostingRow.__table__
 _STATES = UserJobStateRow.__table__
 _DUPLICATES = JobDuplicateLinkRow.__table__
+_SCORES = JobScoreRow.__table__
 
 
 def _is_control(character: str) -> bool:
@@ -143,6 +152,7 @@ class JobFilter(BaseModel):
     min_score: float | None = Field(default=None, allow_inf_nan=False)
     max_score: float | None = Field(default=None, allow_inf_nan=False)
     sort: JobSort = DEFAULT_SORT
+    direction: SortDirection | None = None
     page: int = Field(default=1, ge=1, le=MAX_PAGE)
     page_size: int = Field(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE)
     blocked_companies: tuple[str, ...] = ()
@@ -159,6 +169,10 @@ class JobFilter(BaseModel):
 
     @model_validator(mode="after")
     def _ordered_bounds(self) -> JobFilter:
+        if self.direction is not None and self.sort == "recent":
+            raise ValueError(
+                "direction applies only to posted, adjusted, or raw sort"
+            )
         if (
             self.min_score is not None
             and self.max_score is not None
@@ -213,6 +227,7 @@ class JobItem(BaseModel):
     action: JobAction
     archived: bool
     score: float | None
+    raw_score: float | None
     duplicate: DuplicateInfo | None
 
 
@@ -224,10 +239,32 @@ class JobPage(BaseModel):
     has_next: bool
 
 
+class JobEvaluation(BaseModel):
+    """The caller's structured scoring evaluation for one posting."""
+
+    model_config = ConfigDict(frozen=True)
+
+    posting_id: UUID
+    score: float
+    raw_score: float
+    model_fit: float
+    freshness: float
+    criteria: list[dict[str, Any]]
+    evidence: list[dict[str, Any]]
+    missing_requirements: list[str]
+    reasoning: str
+    tailoring: str
+    model: str
+    provider: str
+    profile_version: int
+    updated_at: datetime
+
+
 class JobDetail(BaseModel):
     item: JobItem
     previous_id: UUID | None
     next_id: UUID | None
+    evaluation: JobEvaluation | None = None
 
 
 class FacetCount(BaseModel):
@@ -258,9 +295,15 @@ class JobDigest(BaseModel):
 
 
 def _score_expression() -> Any:
-    """The score placeholder: a typed SQL NULL, never zero."""
+    """The caller's adjusted score; NULL when the posting is unscored."""
 
-    return cast(null(), Numeric(8, 4))
+    return _SCORES.c.score
+
+
+def _raw_score_expression() -> Any:
+    """The caller's raw model-fit score; NULL when the posting is unscored."""
+
+    return _SCORES.c.raw_score
 
 
 def _action_expression() -> Any:
@@ -272,10 +315,17 @@ def _archived_expression() -> Any:
 
 
 def _from_clause(user_id: UUID) -> Any:
-    return _JOBS.outerjoin(
-        _STATES,
-        and_(_STATES.c.posting_id == _JOBS.c.id, _STATES.c.user_id == user_id),
-    ).outerjoin(_DUPLICATES, _DUPLICATES.c.posting_id == _JOBS.c.id)
+    return (
+        _JOBS.outerjoin(
+            _STATES,
+            and_(_STATES.c.posting_id == _JOBS.c.id, _STATES.c.user_id == user_id),
+        )
+        .outerjoin(
+            _SCORES,
+            and_(_SCORES.c.posting_id == _JOBS.c.id, _SCORES.c.user_id == user_id),
+        )
+        .outerjoin(_DUPLICATES, _DUPLICATES.c.posting_id == _JOBS.c.id)
+    )
 
 
 def _conditions(filter: JobFilter) -> list[Any]:
@@ -327,14 +377,30 @@ def _conditions(filter: JobFilter) -> list[Any]:
     return conditions
 
 
+def _direction(filter: JobFilter) -> SortDirection:
+    """The requested direction, preserving the original descending default."""
+
+    return filter.direction or "desc"
+
+
+def _score_key(filter: JobFilter) -> Any:
+    return _raw_score_expression() if filter.sort == "raw" else _score_expression()
+
+
 def _order_by(filter: JobFilter) -> list[Any]:
     if filter.sort == "recent":
         # collected_at is NOT NULL, so no NULLS LAST is needed; the plain
         # descending key stays compatible with job_postings_collected_at_idx.
         return [_JOBS.c.collected_at.desc(), _JOBS.c.id.desc()]
+    direction = _direction(filter)
     if filter.sort == "posted":
+        if direction == "asc":
+            return [_JOBS.c.posted_at.asc().nullslast(), _JOBS.c.id.desc()]
         return [_JOBS.c.posted_at.desc().nullslast(), _JOBS.c.id.desc()]
-    return [_score_expression().desc().nullslast(), _JOBS.c.id.asc()]
+    score = _score_key(filter)
+    if direction == "asc":
+        return [score.asc().nullslast(), _JOBS.c.id.asc()]
+    return [score.desc().nullslast(), _JOBS.c.id.asc()]
 
 
 def _item_columns() -> list[Any]:
@@ -361,6 +427,7 @@ def _item_columns() -> list[Any]:
         _action_expression().label("action"),
         _archived_expression().label("archived"),
         _score_expression().label("score"),
+        _raw_score_expression().label("raw_score"),
         _DUPLICATES.c.duplicate_of,
         _DUPLICATES.c.similarity,
     ]
@@ -374,6 +441,7 @@ def _item(row: Any) -> JobItem:
             similarity=float(row["similarity"]),
         )
     score = row["score"]
+    raw_score = row["raw_score"]
     return JobItem(
         id=row["id"],
         url=row["url"],
@@ -397,6 +465,7 @@ def _item(row: Any) -> JobItem:
         action=row["action"],
         archived=bool(row["archived"]),
         score=None if score is None else float(score),
+        raw_score=None if raw_score is None else float(raw_score),
         duplicate=duplicate,
     )
 
@@ -451,14 +520,38 @@ def _posted_previous_fallback_statement(user_id: UUID, filter: JobFilter) -> Any
     """The last non-null posted row before a null-posted target.
 
     Nulls sort last, so when a null-posted target has no earlier null row in
-    id-descending order, its predecessor is the smallest (posted_at, id).
+    id-descending order, its predecessor is the final non-null row in the
+    selected posted direction: the smallest ``posted_at`` with the smallest id
+    for descending, or the largest ``posted_at`` with the smallest id for
+    ascending.
     """
 
+    if _direction(filter) == "asc":
+        order = [_JOBS.c.posted_at.desc(), _JOBS.c.id.asc()]
+    else:
+        order = [_JOBS.c.posted_at.asc(), _JOBS.c.id.asc()]
     return (
         select(_JOBS.c.id)
         .select_from(_from_clause(user_id))
         .where(*_conditions(filter), _JOBS.c.posted_at.is_not(None))
-        .order_by(_JOBS.c.posted_at.asc(), _JOBS.c.id.asc())
+        .order_by(*order)
+        .limit(1)
+    )
+
+
+def _score_previous_fallback_statement(user_id: UUID, filter: JobFilter) -> Any:
+    """The last scored row before an unscored target when no unscored predecessor exists."""
+
+    key = _score_key(filter)
+    if _direction(filter) == "asc":
+        order = [key.desc(), _JOBS.c.id.desc()]
+    else:
+        order = [key.asc(), _JOBS.c.id.desc()]
+    return (
+        select(_JOBS.c.id)
+        .select_from(_from_clause(user_id))
+        .where(*_conditions(filter), key.is_not(None))
+        .order_by(*order)
         .limit(1)
     )
 
@@ -488,36 +581,82 @@ def _neighbor_statement(
             order = [_JOBS.c.collected_at.desc(), _JOBS.c.id.desc()]
     elif filter.sort == "posted":
         moment = target["posted_at"]
+        posted_at = _JOBS.c.posted_at
         if moment is not None:
             if previous:
+                if _direction(filter) == "asc":
+                    # Ascending: earlier rows are smaller moments; within an
+                    # equal moment the id-descending tie means larger ids.
+                    seek = or_(
+                        posted_at < moment,
+                        and_(posted_at == moment, _JOBS.c.id > target_id),
+                    )
+                    order = [posted_at.desc(), _JOBS.c.id.asc()]
+                else:
+                    seek = or_(
+                        posted_at > moment,
+                        and_(posted_at == moment, _JOBS.c.id > target_id),
+                    )
+                    order = [posted_at.asc(), _JOBS.c.id.asc()]
+            elif _direction(filter) == "asc":
+                # Ascending: later rows are larger moments, then nulls last.
                 seek = or_(
-                    _JOBS.c.posted_at > moment,
-                    and_(_JOBS.c.posted_at == moment, _JOBS.c.id > target_id),
+                    posted_at > moment,
+                    and_(posted_at == moment, _JOBS.c.id < target_id),
+                    posted_at.is_(None),
                 )
-                order = [_JOBS.c.posted_at.asc(), _JOBS.c.id.asc()]
+                order = [posted_at.asc().nullslast(), _JOBS.c.id.desc()]
             else:
                 seek = or_(
-                    _JOBS.c.posted_at < moment,
-                    and_(_JOBS.c.posted_at == moment, _JOBS.c.id < target_id),
-                    _JOBS.c.posted_at.is_(None),
+                    posted_at < moment,
+                    and_(posted_at == moment, _JOBS.c.id < target_id),
+                    posted_at.is_(None),
                 )
-                order = [
-                    _JOBS.c.posted_at.is_(None).asc(),
-                    _JOBS.c.posted_at.desc().nullslast(),
-                    _JOBS.c.id.desc(),
-                ]
+                order = [posted_at.desc().nullslast(), _JOBS.c.id.desc()]
         elif previous:
-            seek = and_(_JOBS.c.posted_at.is_(None), _JOBS.c.id > target_id)
+            seek = and_(posted_at.is_(None), _JOBS.c.id > target_id)
             order = [_JOBS.c.id.asc()]
         else:
-            seek = and_(_JOBS.c.posted_at.is_(None), _JOBS.c.id < target_id)
+            seek = and_(posted_at.is_(None), _JOBS.c.id < target_id)
             order = [_JOBS.c.id.desc()]
-    elif previous:
-        seek = and_(_score_expression().is_(None), _JOBS.c.id < target_id)
-        order = [_JOBS.c.id.desc()]
     else:
-        seek = and_(_score_expression().is_(None), _JOBS.c.id > target_id)
-        order = [_JOBS.c.id.asc()]
+        key = _score_key(filter)
+        moment = target["raw_score" if filter.sort == "raw" else "score"]
+        ascending = _direction(filter) == "asc"
+        if moment is not None:
+            if previous:
+                if ascending:
+                    seek = or_(
+                        key < moment,
+                        and_(key == moment, _JOBS.c.id < target_id),
+                    )
+                    order = [key.desc(), _JOBS.c.id.desc()]
+                else:
+                    seek = or_(
+                        key > moment,
+                        and_(key == moment, _JOBS.c.id < target_id),
+                    )
+                    order = [key.asc(), _JOBS.c.id.desc()]
+            elif ascending:
+                seek = or_(
+                    key > moment,
+                    and_(key == moment, _JOBS.c.id > target_id),
+                    key.is_(None),
+                )
+                order = [key.asc().nullslast(), _JOBS.c.id.asc()]
+            else:
+                seek = or_(
+                    key < moment,
+                    and_(key == moment, _JOBS.c.id > target_id),
+                    key.is_(None),
+                )
+                order = [key.desc().nullslast(), _JOBS.c.id.asc()]
+        elif previous:
+            seek = and_(key.is_(None), _JOBS.c.id < target_id)
+            order = [_JOBS.c.id.desc()]
+        else:
+            seek = and_(key.is_(None), _JOBS.c.id > target_id)
+            order = [_JOBS.c.id.asc()]
 
     return (
         select(_JOBS.c.id)
@@ -525,6 +664,47 @@ def _neighbor_statement(
         .where(*conditions, seek)
         .order_by(*order)
         .limit(1)
+    )
+
+
+async def _evaluation(session: AsyncSession, user_id: UUID, job_id: UUID) -> JobEvaluation | None:
+    row = (
+        await session.execute(
+            select(
+                _SCORES.c.posting_id,
+                _SCORES.c.score,
+                _SCORES.c.raw_score,
+                _SCORES.c.model_fit,
+                _SCORES.c.freshness,
+                _SCORES.c.criteria,
+                _SCORES.c.evidence,
+                _SCORES.c.missing_requirements,
+                _SCORES.c.reasoning,
+                _SCORES.c.tailoring,
+                _SCORES.c.model,
+                _SCORES.c.provider,
+                _SCORES.c.profile_version,
+                _SCORES.c.updated_at,
+            ).where(_SCORES.c.user_id == user_id, _SCORES.c.posting_id == job_id)
+        )
+    ).mappings().one_or_none()
+    if row is None:
+        return None
+    return JobEvaluation(
+        posting_id=row["posting_id"],
+        score=float(row["score"]),
+        raw_score=float(row["raw_score"]),
+        model_fit=float(row["model_fit"]),
+        freshness=float(row["freshness"]),
+        criteria=list(row["criteria"] or []),
+        evidence=list(row["evidence"] or []),
+        missing_requirements=list(row["missing_requirements"] or []),
+        reasoning=row["reasoning"],
+        tailoring=row["tailoring"],
+        model=row["model"],
+        provider=row["provider"],
+        profile_version=int(row["profile_version"]),
+        updated_at=row["updated_at"],
     )
 
 
@@ -540,17 +720,33 @@ async def query_job_detail(
     previous_id = (
         await session.execute(_neighbor_statement(user_id, filter, row, "previous"))
     ).scalar_one_or_none()
+    moment = row["raw_score" if filter.sort == "raw" else "score"]
     if previous_id is None and filter.sort == "posted" and row["posted_at"] is None:
         previous_id = (
             await session.execute(
                 _posted_previous_fallback_statement(user_id, filter)
             )
         ).scalar_one_or_none()
+    elif (
+        previous_id is None
+        and filter.sort in {"adjusted", "raw"}
+        and moment is None
+    ):
+        previous_id = (
+            await session.execute(
+                _score_previous_fallback_statement(user_id, filter)
+            )
+        ).scalar_one_or_none()
     next_id = (
         await session.execute(_neighbor_statement(user_id, filter, row, "next"))
     ).scalar_one_or_none()
 
-    return JobDetail(item=_item(row), previous_id=previous_id, next_id=next_id)
+    return JobDetail(
+        item=_item(row),
+        previous_id=previous_id,
+        next_id=next_id,
+        evaluation=await _evaluation(session, user_id, job_id),
+    )
 
 
 def _facet_entries(rows: Sequence[Any]) -> list[FacetCount]:
@@ -651,6 +847,7 @@ async def query_digest(
 __all__ = [
     "DEFAULT_PAGE_SIZE",
     "DEFAULT_SORT",
+    "JOB_DIRECTIONS",
     "JOB_SORTS",
     "MAX_FACET_VALUES",
     "MAX_PAGE",
@@ -658,12 +855,14 @@ __all__ = [
     "FacetCount",
     "JobDetail",
     "JobDigest",
+    "JobEvaluation",
     "JobFacets",
     "JobFilter",
     "JobItem",
     "JobPage",
     "JobStats",
     "JobSort",
+    "SortDirection",
     "DuplicateInfo",
     "query_digest",
     "query_facets",

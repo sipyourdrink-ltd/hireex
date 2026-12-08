@@ -19,6 +19,8 @@ import {
   t,
   type Locale,
 } from "@/i18n";
+import { JOB_MESSAGE_KEYS } from "@/components/job-drawer";
+import { APPLICATIONS_MESSAGE_KEYS } from "@/components/applications";
 import en from "@/messages/en.json";
 import he from "@/messages/he.json";
 import ru from "@/messages/ru.json";
@@ -36,6 +38,25 @@ function leaves(value: CatalogValue): string[] {
 function ruPlural(count: number): string {
   return t("ru", "home.pendingCount", { count });
 }
+
+describe("feature catalog keys", () => {
+  it("test_jobs_and_applications_keys_exist_in_every_catalog", () => {
+    const jobsKeys = Object.values(JOB_MESSAGE_KEYS);
+    const applicationsKeys = Object.values(APPLICATIONS_MESSAGE_KEYS);
+    expect(jobsKeys.length).toBeGreaterThan(0);
+    expect(applicationsKeys.length).toBeGreaterThan(0);
+    for (const key of [...jobsKeys, ...applicationsKeys]) {
+      for (const [locale, catalog] of Object.entries(CATALOGS) as [Locale, Catalog][]) {
+        const value = catalog[key];
+        expect(value, `${key} missing in ${locale}`).toBeDefined();
+        expect(typeof value === "string" ? value.trim() : "").not.toBe("");
+        if (locale !== "en") {
+          expect(catalog[key], `${key} untranslated in ${locale}`).not.toBe((catalogs.en as Catalog)[key]);
+        }
+      }
+    }
+  });
+});
 
 describe("translation catalogs", () => {
   it("test_catalogs_are_complete_plural_and_rtl", () => {
@@ -239,7 +260,9 @@ describe("locale edition routing", () => {
     expect(isEditionReadyPath("/?tab=1#top")).toBe(true);
     expect(isEditionReadyPath("/onboarding")).toBe(true);
     expect(isEditionReadyPath("/ru/onboarding")).toBe(false);
-    expect(isEditionReadyPath("/jobs")).toBe(false);
+    expect(isEditionReadyPath("/jobs")).toBe(true);
+    expect(isEditionReadyPath("/jobs?page=2")).toBe(true);
+    expect(isEditionReadyPath("/ru/jobs")).toBe(false);
     expect(isEditionReadyPath("/ru")).toBe(false);
 
     expect(localePath("en", "/")).toBe("/");

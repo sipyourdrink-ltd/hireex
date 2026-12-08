@@ -245,8 +245,8 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 
 ### Task 18: Real all-matching selection and durable Undo
 
-**Files:** `domain/undo.py`, `app/services/selection.py`, `app/routes/actions.py`, `tests/test_undo_selection.py`.
-**Interfaces:** `SelectionToken(filters, expires_at, user_id)`; `UndoToken(previous_states, expires_at)`; `apply_selection(token, action)`; `undo(token)`.
+**Files:** `domain/undo.py`, `app/services/selection.py`, `app/routes/actions.py`, `tests/test_undo_selection.py`, plus one additive public compound-state restore wrapper in `app/services/actions.py`. Signed self-contained tokens use the existing application JWT secret and need no new migration; previous/result states remain bounded and per-user, while PostgreSQL remains the source of truth for restore.
+**Interfaces:** `SelectionToken(filters, expires_at, user_id)`; `UndoToken(previous_states, expires_at)`; `apply_selection(token, action)`; `undo(token)`. Canonical routes are `POST /api/jobs/selection`, `POST /api/jobs/actions`, and `POST /api/jobs/undo`; action responses contain ordered `previous`/`current` JobState arrays with posting ids, `undo_token`, and `affected`. All-matching ignores client page boundaries but is capped by the existing 500-item bulk safety limit before any write.
 
 - [ ] RED: `test_all_matching_and_undo_restore_actual_previous_state` constructs three pages, applies all-matching, asserts every matching row changed; Undo restores open/no-action and archive; second user and expired/concurrent token cases fail safely.
 - [ ] FAIL: focused test fails on missing token/state implementation.
@@ -268,7 +268,7 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 ### Task 20: Jobs table, cards, selection, and inspectable job drawer
 
 **Files:** `web/components/jobs-table.tsx`, `web/components/job-drawer.tsx`, `web/tests/jobs-table.test.tsx`.
-**Interfaces:** controlled `JobsTable` and `JobDrawer`; keyboard navigation, all presentations, selection, criteria/evidence, source and actions.
+**Interfaces:** controlled `JobsTable` and `JobDrawer`; keyboard navigation, all presentations, selection, criteria/evidence, source and actions. Tri-state UI sorting uses the additive optional `direction=asc|desc` parameter only for `posted`, `adjusted`, and `raw`; omitted direction preserves the accepted defaults, `recent` accepts no direction, and detail neighbour seeks preserve identical ordering/null semantics. No client-side substitute corpus sort is allowed.
 
 - [ ] RED: `test_table_cards_drawer_are_equivalent_and_accessible` asserts same rows/actions, shift-range, all-matching, `aria-sort`, column/density persistence, mobile 44 px controls, drawer prev/next/deep link.
 - [ ] FAIL: focused component test fails on missing components.
@@ -289,8 +289,8 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 
 ### Task 22: History, applications, legacy aliases, notes, and saved views
 
-**Files:** `web/components/applications.tsx`, `web/app/history/page.tsx`, `web/app/applications/page.tsx`, `web/app/[status]/page.tsx`, `web/tests/applications.spec.ts`.
-**Interfaces:** status tabs next/applied/interview/offer/rejected/skipped/archived; `/applied`, `/skipped`, `/rejected`, `/archived`; private note and saved filters.
+**Files:** `web/components/applications.tsx`, `web/app/history/page.tsx`, `web/app/applications/page.tsx`, `web/app/[status]/page.tsx`, `web/tests/applications.spec.ts`, `app/routes/saved_views.py`, `app/settings_store.py`, `tests/test_saved_views.py`; coordinator registers the saved-views router in `app/main.py` after backend review. SettingsStore changes are sequential with Task 17 and reused by Task 35.
+**Interfaces:** status tabs next/applied/interview/offer/rejected/skipped/archived; `/applied`, `/skipped`, `/rejected`, `/archived`; private note through `GET /api/jobs/{id}/state` and `PUT /api/jobs/{id}/note`; durable per-user saved filters through `GET|POST /api/saved-views` and `DELETE /api/saved-views/{id}`, persisted by SettingsStore with bounded names/quota and no localStorage source of truth.
 
 - [ ] RED: `test_history_aliases_notes_and_saved_views` asserts exact action/archive mapping, archived inclusion, private note persistence, named filter save/apply/delete, invalid status fallback.
 - [ ] FAIL: Playwright workflow fails on missing routes.
@@ -300,7 +300,7 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 
 ### Task 23: Discovery state, schema, and lease semantics
 
-**Files:** `app/tables/discovery.py`, `domain/run_state.py`, `migrations/versions/0008_discovery.py`, `tests/test_run_state.py`.
+**Files:** `app/tables/discovery.py`, `domain/run_state.py`, `migrations/versions/0009_discovery.py`, `tests/test_run_state.py`.
 **Interfaces:** `DiscoveryRun`, `RunEvent`, `RunLimits`, `RunUsage`; legal transitions and terminal outcomes; monotonic event sequence.
 
 - [ ] RED: `test_run_transitions_limits_and_lease` asserts queued/active/paused/terminal graph, invalid transition rejection, actual time/network/token limits, stop actor, orphan lease and ordered events.
@@ -344,7 +344,7 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 
 ### Task 27: Signals, Queries, Probes, and Hunt data APIs
 
-**Files:** `app/tables/agent_data.py`, `app/services/agent_data.py`, `app/routes/agent_data.py`, `domain/sources/signals.py`, `migrations/versions/0009_agent_data.py`, `tests/test_agent_data.py`.
+**Files:** `app/tables/agent_data.py`, `app/services/agent_data.py`, `app/routes/agent_data.py`, `domain/sources/signals.py`, `migrations/versions/0010_agent_data.py`, `tests/test_agent_data.py`.
 **Interfaces:** Signal/Query/Probe models, opt-in HN/funding-RSS signal adapters, deterministic resolution, query insertion/fire/yield, three probe kinds, cursor pagination/facets/CSV.
 
 - [ ] RED: `test_agent_entities_grounding_yield_and_pagination` asserts append-only signal consumption, enum-valid inserted query before fire, three probe kinds/30-day expiry, ambiguous/error never promotes, no duplicate cursor rows, filter-matched CSV.
@@ -399,8 +399,8 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 
 ### Task 32: Scoring engine, formula, claims, and receipts
 
-**Files:** `domain/scoring.py`, `app/services/scoring.py`, `app/routes/scoring.py`, `tests/test_scoring.py`.
-**Interfaces:** `ScoreCriteria`, `ScoreResult`, `score_job(user_id, job_id)`, `rescore(ids, model_override?)`; persisted axes/evidence/reasoning/tailoring and model receipts. Once real adjusted scores are persisted and queryable, change the Jobs default from `recent` to adjusted fit with deterministic null-last tie-breaks in the same task and update backend/frontend contract tests.
+**Files:** `domain/scoring.py`, `app/services/scoring.py`, `app/routes/scoring.py`, `app/tables/scoring.py`, `migrations/versions/0008_scoring.py`, `tests/test_scoring.py`, plus score joins/order keys in `domain/job_query.py`, `app/routes/jobs.py`, `tests/test_job_query.py`.
+**Interfaces:** `ScoreCriteria`, `ScoreResult`, `score_job(user_id, job_id)`, `rescore(ids, model_override?)`; persisted axes/evidence/reasoning/tailoring and model receipts. Once real adjusted scores are persisted and queryable, change the Jobs default from `recent` to adjusted fit with deterministic null-last tie-breaks in the same task, replace the null-score placeholder in detail neighbour seeks with the same order keys, and update backend/frontend contract tests including equal-key ties.
 
 - [ ] RED: `test_scoring_formula_claims_and_evidence` asserts partial/malformed JSON behavior, axis clamps, exact tier boundaries/freshness monotonicity, duplicate claim protection/stale recovery, per-user receipt and missing-model outcome.
 - [ ] FAIL: focused test fails on missing engine.
@@ -443,7 +443,7 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 
 ### Task 36: Notifications, quiet hours, and email boundary
 
-**Files:** `app/tables/notifications.py`, `app/routes/notifications.py`, `app/services/notifications.py`, `migrations/versions/0010_notifications.py`, `tests/test_notifications.py`.
+**Files:** `app/tables/notifications.py`, `app/routes/notifications.py`, `app/services/notifications.py`, `migrations/versions/0011_notifications.py`, `tests/test_notifications.py`.
 **Interfaces:** three topics, in-app paging/dismiss/all, SSE/fallback, preferences/quiet hours/timezone, digest and signed unsubscribe.
 
 - [ ] RED: `test_notification_opt_in_dedup_quiet_hours_and_unsubscribe` asserts defaults send nothing, independent topics, only threshold-scored good postings, open-alert dedup, quiet hours, signed no-login stop and configured-mail-only sending.
@@ -509,7 +509,7 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 
 ### Task 42: Authenticated multi-user, invitations, sessions, and RLS
 
-**Files:** `app/auth.py`, `app/routes/auth.py`, `app/tables/identity.py`, `app/services/privacy.py`, `migrations/versions/0011_auth.py`, `tests/test_multiuser_auth.py`, `tests/test_privacy.py`.
+**Files:** `app/auth.py`, `app/routes/auth.py`, `app/tables/identity.py`, `app/services/privacy.py`, `migrations/versions/0012_auth.py`, `tests/test_multiuser_auth.py`, `tests/test_privacy.py`.
 **Interfaces:** magic-link request/consume/logout, secure cookie/session revocation, CSRF, invitations and role/tenant enforcement.
 
 - [ ] RED: `test_magic_link_session_csrf_and_tenant_isolation` asserts invite-only request, configured SMTP only, one-time expiry, secure `__Host-` cookie, revoked/invalid token 401, CSRF rejection, second-user data inaccessible.
@@ -542,7 +542,7 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 
 ### Task 45: LemonSqueezy, plans, wallet, webhooks, and referrals
 
-**Files:** `app/services/billing.py`, `app/routes/billing.py`, `app/services/admin.py`, `app/routes/admin.py`, `app/services/privacy.py`, `migrations/versions/0012_billing.py`, `tests/test_billing.py`, `tests/test_privacy.py`.
+**Files:** `app/services/billing.py`, `app/routes/billing.py`, `app/services/admin.py`, `app/routes/admin.py`, `app/services/privacy.py`, `migrations/versions/0013_billing.py`, `tests/test_billing.py`, `tests/test_privacy.py`.
 **Interfaces:** `BillingProvider` with none/LemonSqueezy/fake; checkout/portal, plans/entitlements, wallet ledger, signed webhook idempotency, quarterly/referral config.
 
 - [ ] RED: `test_billing_signatures_entitlements_wallet_and_refund` asserts default 404 disabled, fixture Plus $9/$5 credit and Pro $29/$25 credit, credit before wallet/3x rollover, fixed top-ups/idempotent order, invalid signature and failed-model refund.

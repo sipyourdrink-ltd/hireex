@@ -158,6 +158,15 @@ async def test_export_routes_serve_html_and_assets(tmp_path: Path) -> None:
                 assert "no-cache" in cache, path
 
 
+async def test_root_asset_directory_with_a_dot_in_its_name(tmp_path: Path) -> None:
+    dist = _make_export(tmp_path).rename(tmp_path / "release.20261208T081933Z")
+    app = _app(dist)
+    async with _client(app) as client:
+        response = await client.get("/")
+    assert response.status_code == 200
+    assert INDEX_MARKER in response.text
+
+
 async def test_head_returns_headers_without_a_body(tmp_path: Path) -> None:
     app = _app(_make_export(tmp_path))
     async with _client(app) as client:
@@ -207,8 +216,14 @@ async def test_not_ready_export_routes_are_503(tmp_path: Path) -> None:
             assert response.status_code == 503, path
             assert ONBOARDING_MARKER not in response.text, path
             assert "synthetic" not in response.text, path
+            if path.endswith(".svg"):
+                assert response.headers["content-type"].startswith("text/html")
+            assert "http-equiv=\"refresh\"" in response.text
+            assert response.headers["cache-control"] == "no-store"
+            assert response.headers["retry-after"] == "2"
         readiness = await client.get("/api/healthz")
         assert readiness.status_code == 503
+        assert readiness.json()["status"] == "not_ready"
 
 
 async def test_api_only_never_serves_the_export(tmp_path: Path) -> None:
@@ -284,3 +299,28 @@ async def test_repository_export_serves_real_onboarding_routes() -> None:
             response = await client.get(path)
             assert response.status_code == 200, path
             assert "text/html" in response.headers["content-type"], path
+
+
+async def test_static_export_recovers_without_an_app_restart(tmp_path: Path) -> None:
+    dist = tmp_path / "web-out"
+    app = create_app(
+        Settings(database_url="postgresql+asyncpg://unused@127.0.0.1:1/unused"),
+        web_dist=dist,
+        require_web=True,
+    )
+    app.state.readiness.migrations = True
+    app.state.readiness.database = True
+    app.state.readiness.static_verified = False
+
+    async with _client(app) as client:
+        assert (await client.get("/api/healthz")).status_code == 503
+        assert (await client.get("/")).status_code == 503
+
+        _make_export(tmp_path)
+
+        recovered = await client.get("/api/healthz")
+        assert recovered.status_code == 200
+        assert recovered.json()["checks"]["static"] is True
+        root = await client.get("/")
+        assert root.status_code == 200
+        assert INDEX_MARKER in root.text

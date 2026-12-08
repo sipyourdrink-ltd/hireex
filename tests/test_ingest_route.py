@@ -1,0 +1,164 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import httpx
+import pytest
+from sqlalchemy import text
+
+from app.config import Settings
+from app.db import session_scope
+from app.main import create_app
+from app.routes.ingest import router as ingest_router
+from app.settings_store import SettingsPatch, SettingsStore, SourceBoards
+from app.tables.identity import User
+from domain.sources import FetchRequest, RawPosting, SourceReport
+from test_identity_db import identity_database as identity_database
+from test_identity_db import postgres_database as postgres_database
+from test_job_persistence import jobs_database as jobs_database
+
+NOW = datetime(2026, 12, 8, 9, tzinfo=UTC)
+
+
+async def _create_user() -> UUID:
+    async with session_scope() as session:
+        user = User()
+        session.add(user)
+        await session.flush()
+        return user.id
+
+
+async def _verifier(request: Any, session: Any) -> User | None:
+    raw = request.headers.get("x-test-user")
+    if not raw:
+        return None
+    try:
+        identifier = UUID(raw)
+    except ValueError:
+        return None
+    return await session.get(User, identifier)
+
+
+def _app(database_url: str, data_dir: Path) -> Any:
+    app = create_app(
+        Settings(
+            database_url=database_url,
+            local_single_user=False,
+            jwt_secret="synthetic-secret-only-for-ingest",
+        ),
+        require_web=False,
+        data_dir=data_dir,
+        verifier=_verifier,
+    )
+    app.include_router(ingest_router)
+    return app
+
+
+def _raw() -> RawPosting:
+    return RawPosting(
+        source="remoteok",
+        source_job_id="ingest-1",
+        url="https://remoteok.example.test/jobs/ingest-1",
+        title="Senior Backend Engineer",
+        company="Synthetic Remote",
+        location="Remote",
+        work_type="remote",
+        salary_min=None,
+        salary_max=None,
+        salary_currency=None,
+        salary_period=None,
+        keywords=("python",),
+        description="Real-shaped posting used by the route test.",
+        attribution="RemoteOK",
+        posted_at=NOW,
+        collected_at=NOW,
+    )
+
+
+class _FakeRegistry:
+    def __init__(self, report: SourceReport) -> None:
+        self.report = report
+        self.requests: list[FetchRequest] = []
+
+    async def __aenter__(self) -> _FakeRegistry:
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        return None
+
+    async def collect(self, requests: Any) -> SourceReport:
+        self.requests = list(requests)
+        return self.report
+
+
+async def test_ingest_route_collects_and_persists(
+    jobs_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user_id = await _create_user()
+    store = SettingsStore(tmp_path)
+    await store.update(user_id, SettingsPatch(sources={"remoteok": True}))
+    registry = _FakeRegistry(SourceReport((_raw(),), (), 1))
+    import app.routes.ingest as ingest_module
+
+    monkeypatch.setattr(ingest_module, "build_registry", lambda *a, **k: registry)
+    app = _app(jobs_database, tmp_path)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),  # type: ignore[arg-type]
+        base_url="http://localhost",
+        headers={"x-test-user": str(user_id)},
+    ) as client:
+        response = await client.post("/api/ingest/run")
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["accepted"] == 1
+    assert payload["by_source"] == {"remoteok": 1}
+    assert payload["failures"] == []
+    assert registry.requests == [FetchRequest(source="remoteok")]
+
+    async with session_scope(user_id=user_id) as session:
+        visible = await session.scalar(
+            text("SELECT count(*) FROM job_postings WHERE source = 'remoteok'")
+        )
+    assert visible == 1
+
+
+async def test_ingest_route_reports_an_unconfigured_board(
+    jobs_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user_id = await _create_user()
+    store = SettingsStore(tmp_path)
+    await store.update(user_id, SettingsPatch(sources={"greenhouse": True}))
+    import app.routes.ingest as ingest_module
+
+    monkeypatch.setattr(
+        ingest_module,
+        "build_registry",
+        lambda *a, **k: _FakeRegistry(SourceReport((), (), 0)),
+    )
+    app = _app(jobs_database, tmp_path)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),  # type: ignore[arg-type]
+        base_url="http://localhost",
+        headers={"x-test-user": str(user_id)},
+    ) as client:
+        response = await client.post("/api/ingest/run")
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["accepted"] == 0
+    assert payload["failures"] == [
+        {"source": "greenhouse", "reason": "no board configured", "refused": False}
+    ]
+
+
+def test_source_boards_reject_malformed_and_duplicate_tokens() -> None:
+    assert SourceBoards(greenhouse=["acme-labs"]).greenhouse == ["acme-labs"]
+    with pytest.raises(ValueError):
+        SourceBoards(greenhouse=["bad token"])
+    with pytest.raises(ValueError):
+        SourceBoards(lever=["acme", "acme"])
+    with pytest.raises(ValueError):
+        SourceBoards(greenhouse=[f"acme-{index}" for index in range(21)])
+

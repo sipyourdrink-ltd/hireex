@@ -47,12 +47,14 @@ ALL_SOURCES_OFF = {
 }
 SETTINGS_FIELDS = {
     "sources",
+    "source_boards",
     "dedup_threshold",
     "followed_companies",
     "followed_keywords",
     "blocked_companies",
     "auto_pipeline",
     "onboarding",
+    "saved_views",
 }
 
 _ORIGINAL_SESSION_SCOPE = settings_store_module.session_scope
@@ -462,7 +464,7 @@ async def test_user_settings_migration_is_reversible(settings_database: str) -> 
         return revision, tables
 
     revision, tables = await schema_state()
-    assert revision == "0007_actions"
+    assert revision == "0010_scoring_hash"
     assert "user_settings" in tables
 
     await asyncio.to_thread(_downgrade_to, url, "0001_identity")
@@ -473,7 +475,7 @@ async def test_user_settings_migration_is_reversible(settings_database: str) -> 
 
     await upgrade_head(url)
     revision, tables = await schema_state()
-    assert revision == "0007_actions"
+    assert revision == "0010_scoring_hash"
     assert "user_settings" in tables
 
 

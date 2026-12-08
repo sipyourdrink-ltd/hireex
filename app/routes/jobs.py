@@ -3,11 +3,12 @@
 Every route resolves the caller first, then applies the caller's own settings for
 blocked companies for this request only. Queries run in a transaction stamped
 with that caller's identity, so per-user action and archive pivots are subject to
-row-level security. Invalid sort, work type, action, range, or page values are
-answered with a controlled ``400`` through the shared filter dependency;
-malformed query parameter types rejected by FastAPI parsing remain ``422``; an
-unknown job id is ``404``. Facet groups are bounded and report truncation rather
-than silently dropping values.
+row-level security. Invalid sort, direction, work type, action, range, or page
+values are answered with a controlled ``400`` through the shared filter
+dependency; malformed query parameter types rejected by FastAPI parsing remain
+``422``; an unknown job id is ``404``. ``direction`` is accepted only with the
+``posted``, ``adjusted``, or ``raw`` sort. Facet groups are bounded and report
+truncation rather than silently dropping values.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from app.auth import identity
 from app.db import session_scope
 from app.tables.identity import User
 from domain.job_query import (
+    DEFAULT_SORT,
     JobDetail,
     JobDigest,
     JobFacets,
@@ -61,7 +63,8 @@ def job_filter(
     archived: bool | None = None,
     min_score: float | None = None,
     max_score: float | None = None,
-    sort: str = "recent",
+    sort: str = DEFAULT_SORT,
+    direction: str | None = None,
     page: int = 1,
     page_size: int = 20,
 ) -> JobFilter:
@@ -83,6 +86,7 @@ def job_filter(
                 "min_score": min_score,
                 "max_score": max_score,
                 "sort": sort,
+                "direction": direction,
                 "page": page,
                 "page_size": page_size,
             }

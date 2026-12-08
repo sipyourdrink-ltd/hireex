@@ -1,0 +1,1194 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { CircleAlert, CircleCheck, RefreshCw } from "lucide-react";
+
+import { AppShell } from "@/components/app-shell";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { formatNumber, localePath, t, type Locale } from "@/i18n";
+import { useAccount } from "@/lib/account";
+import { API_BASE } from "@/lib/api-base";
+import { getOnboardingStatus, type OnboardingStatus } from "@/lib/onboarding";
+
+const DEFAULT_OWN_KEY_MODEL = "deepseek/deepseek-v4.1-flash-1017";
+const MIN_THRESHOLD = 0.97;
+const MAX_FOLLOWED_COMPANIES = 3;
+const MAX_FOLLOWED_KEYWORDS = 5;
+const PROVIDERS = ["none", "own_key", "local"] as const;
+const REASONING = ["off", "low", "medium", "high"] as const;
+const TABS = ["ai", "sources", "preferences", "profile"] as const;
+
+type Provider = (typeof PROVIDERS)[number];
+type Reasoning = (typeof REASONING)[number];
+type TabId = (typeof TABS)[number];
+
+type LlmSettings = {
+  provider: Provider;
+  model: string | null;
+  local_base_url: string | null;
+  num_ctx: number;
+  reasoning: Reasoning;
+  api_key_configured: boolean;
+  updated_at: string | null;
+};
+
+type UserSettings = {
+  sources: Record<string, boolean>;
+  source_boards: Record<string, string[]>;
+  dedup_threshold: number;
+  followed_companies: string[];
+  followed_keywords: string[];
+  blocked_companies: string[];
+  auto_pipeline: boolean;
+};
+
+type SourceState = {
+  id: string;
+  label: string;
+  available: boolean;
+  enabled: boolean;
+};
+
+type SectionStatus =
+  | { kind: "idle" }
+  | { kind: "saving" }
+  | { kind: "saved" }
+  | { kind: "error"; status: number };
+
+type TestStatus =
+  | { kind: "idle" }
+  | { kind: "running" }
+  | { kind: "ok"; latencyMs: number }
+  | { kind: "error"; status: number };
+
+type AiForm = {
+  provider: Provider;
+  model: string;
+  localBaseUrl: string;
+  reasoning: Reasoning;
+  apiKey: string;
+};
+
+type PreferencesForm = {
+  followedCompanies: string;
+  followedKeywords: string;
+  blockedCompanies: string;
+  threshold: string;
+  autoPipeline: boolean;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isAbort(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
+
+function isProvider(value: unknown): value is Provider {
+  return typeof value === "string" && (PROVIDERS as readonly string[]).includes(value);
+}
+
+function isReasoning(value: unknown): value is Reasoning {
+  return typeof value === "string" && (REASONING as readonly string[]).includes(value);
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+}
+
+function parseLlm(body: unknown): LlmSettings | null {
+  if (
+    !isRecord(body) ||
+    !isProvider(body.provider) ||
+    !isReasoning(body.reasoning) ||
+    typeof body.num_ctx !== "number" ||
+    typeof body.api_key_configured !== "boolean"
+  ) {
+    return null;
+  }
+  return {
+    provider: body.provider,
+    model: typeof body.model === "string" ? body.model : null,
+    local_base_url: typeof body.local_base_url === "string" ? body.local_base_url : null,
+    num_ctx: body.num_ctx,
+    reasoning: body.reasoning,
+    api_key_configured: body.api_key_configured,
+    updated_at: typeof body.updated_at === "string" ? body.updated_at : null,
+  };
+}
+
+function parseSettings(body: unknown): UserSettings | null {
+  if (
+    !isRecord(body) ||
+    !isRecord(body.sources) ||
+    typeof body.dedup_threshold !== "number" ||
+    typeof body.auto_pipeline !== "boolean"
+  ) {
+    return null;
+  }
+  const sources: Record<string, boolean> = {};
+  for (const [key, value] of Object.entries(body.sources)) {
+    if (typeof value === "boolean") {
+      sources[key] = value;
+    }
+  }
+  const boards = isRecord(body.source_boards) ? body.source_boards : {};
+  return {
+    sources,
+    source_boards: {
+      greenhouse: stringList(boards.greenhouse),
+      lever: stringList(boards.lever),
+      ashby: stringList(boards.ashby),
+    },
+    dedup_threshold: body.dedup_threshold,
+    followed_companies: stringList(body.followed_companies),
+    followed_keywords: stringList(body.followed_keywords),
+    blocked_companies: stringList(body.blocked_companies),
+    auto_pipeline: body.auto_pipeline,
+  };
+}
+
+function parseSources(body: unknown): SourceState[] | null {
+  if (!Array.isArray(body)) {
+    return null;
+  }
+  const sources: SourceState[] = [];
+  for (const entry of body) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.id !== "string" ||
+      typeof entry.label !== "string" ||
+      typeof entry.available !== "boolean" ||
+      typeof entry.enabled !== "boolean"
+    ) {
+      return null;
+    }
+    sources.push({
+      id: entry.id,
+      label: entry.label,
+      available: entry.available,
+      enabled: entry.enabled,
+    });
+  }
+  return sources;
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+async function request(path: string, init: RequestInit): Promise<{ response: Response; body: unknown }> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    cache: "no-store",
+    ...init,
+  });
+  return { response, body: await readJson(response) };
+}
+
+function toAiForm(view: LlmSettings): AiForm {
+  return {
+    provider: view.provider,
+    model: view.model ?? (view.provider === "own_key" ? DEFAULT_OWN_KEY_MODEL : ""),
+    localBaseUrl: view.local_base_url ?? "",
+    reasoning: view.reasoning,
+    apiKey: "",
+  };
+}
+
+function toPreferencesForm(settings: UserSettings): PreferencesForm {
+  return {
+    followedCompanies: settings.followed_companies.join(", "),
+    followedKeywords: settings.followed_keywords.join(", "),
+    blockedCompanies: settings.blocked_companies.join(", "),
+    threshold: String(settings.dedup_threshold),
+    autoPipeline: settings.auto_pipeline,
+  };
+}
+
+function splitList(value: string): string[] {
+  return value
+    .split(/[,\n]/)
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
+function initialTab(): TabId {
+  if (typeof window === "undefined") {
+    return "ai";
+  }
+  const requested = new URLSearchParams(window.location.search).get("tab");
+  return requested && (TABS as readonly string[]).includes(requested) ? (requested as TabId) : "ai";
+}
+
+function StatusLine({
+  locale,
+  status,
+}: {
+  locale: Locale;
+  status: SectionStatus;
+}) {
+  if (status.kind === "saving") {
+    return (
+      <p className="text-sm text-muted-foreground" role="status" aria-live="polite">
+        {t(locale, "settings.saving")}
+      </p>
+    );
+  }
+  if (status.kind === "saved") {
+    return (
+      <p className="flex items-center gap-1.5 text-sm" role="status" aria-live="polite">
+        <CircleCheck className="size-4" aria-hidden />
+        {t(locale, "settings.saved")}
+      </p>
+    );
+  }
+  if (status.kind === "error") {
+    return (
+      <p className="flex items-center gap-1.5 text-sm text-destructive" role="alert">
+        <CircleAlert className="size-4" aria-hidden />
+        {status.status === 422
+          ? t(locale, "settings.invalid")
+          : t(locale, "settings.saveFailed")}
+      </p>
+    );
+  }
+  return null;
+}
+
+export default function SettingsWorkbench({ locale }: { locale: Locale }) {
+  const account = useAccount();
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [reloadToken, setReloadToken] = useState(0);
+  const [tab, setTab] = useState<TabId>(initialTab);
+
+  const [llm, setLlm] = useState<LlmSettings | null>(null);
+  const [aiForm, setAiForm] = useState<AiForm | null>(null);
+  const [aiStatus, setAiStatus] = useState<SectionStatus>({ kind: "idle" });
+  const [testStatus, setTestStatus] = useState<TestStatus>({ kind: "idle" });
+
+  const [settings, setSettings] = useState<UserSettings | null>(null);
+  const [sources, setSources] = useState<SourceState[] | null>(null);
+  const [sourceForm, setSourceForm] = useState<Record<string, boolean>>({});
+  const [boardForm, setBoardForm] = useState<Record<string, string>>({
+    greenhouse: "",
+    lever: "",
+    ashby: "",
+  });
+  const [sourcesStatus, setSourcesStatus] = useState<SectionStatus>({ kind: "idle" });
+  const [ingestStatus, setIngestStatus] = useState<
+    | { kind: "idle" }
+    | { kind: "running" }
+    | { kind: "done"; accepted: number; duplicates: number; failures: number }
+    | { kind: "error"; status: number }
+  >({ kind: "idle" });
+
+  const [preferencesForm, setPreferencesForm] = useState<PreferencesForm | null>(null);
+  const [preferencesStatus, setPreferencesStatus] = useState<SectionStatus>({ kind: "idle" });
+
+  const [onboarding, setOnboarding] = useState<OnboardingStatus | null>(null);
+  const [onboardingFailed, setOnboardingFailed] = useState(false);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const next = initialTab();
+      if (next !== "ai") {
+        setTab(next);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+
+    const json = (path: string) =>
+      fetch(`${API_BASE}${path}`, { cache: "no-store", signal: controller.signal }).then(
+        async (response) => ({ ok: response.ok, body: await readJson(response) }),
+      );
+
+    Promise.all([json("/llm/settings"), json("/settings"), json("/sources")])
+      .then(([llmResult, settingsResult, sourcesResult]) => {
+        if (cancelled) {
+          return;
+        }
+        const nextLlm = llmResult.ok ? parseLlm(llmResult.body) : null;
+        const nextSettings = settingsResult.ok ? parseSettings(settingsResult.body) : null;
+        const nextSources = sourcesResult.ok ? parseSources(sourcesResult.body) : null;
+        if (!nextLlm || !nextSettings || !nextSources) {
+          setLoadError(true);
+          setLoading(false);
+          return;
+        }
+        setLlm(nextLlm);
+        setAiForm(toAiForm(nextLlm));
+        setSettings(nextSettings);
+        setPreferencesForm(toPreferencesForm(nextSettings));
+        setSources(nextSources);
+        const flags = { ...nextSettings.sources };
+        for (const source of nextSources) {
+          flags[source.id] = source.enabled;
+        }
+        setSourceForm(flags);
+        setBoardForm({
+          greenhouse: nextSettings.source_boards.greenhouse.join(", "),
+          lever: nextSettings.source_boards.lever.join(", "),
+          ashby: nextSettings.source_boards.ashby.join(", "),
+        });
+        setLoading(false);
+      })
+      .catch((error: unknown) => {
+        if (cancelled || isAbort(error)) {
+          return;
+        }
+        setLoadError(true);
+        setLoading(false);
+      });
+
+    getOnboardingStatus(controller.signal)
+      .then((next) => {
+        if (!cancelled) {
+          setOnboarding(next);
+        }
+      })
+      .catch((error: unknown) => {
+        if (cancelled || isAbort(error)) {
+          return;
+        }
+        setOnboardingFailed(true);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [reloadToken]);
+
+  const aiDirty = useMemo(() => {
+    if (!llm || !aiForm) {
+      return false;
+    }
+    return (
+      aiForm.provider !== llm.provider ||
+      aiForm.model.trim() !== (llm.model ?? "") ||
+      aiForm.localBaseUrl.trim() !== (llm.local_base_url ?? "") ||
+      aiForm.reasoning !== llm.reasoning ||
+      aiForm.apiKey.length > 0
+    );
+  }, [aiForm, llm]);
+
+  const boardTokens = (value: string): string[] =>
+    value
+      .split(/[\s,]+/)
+      .map((token) => token.trim())
+      .filter(Boolean);
+
+  const boardsDirty = useMemo(() => {
+    if (!settings) {
+      return false;
+    }
+    return (["greenhouse", "lever", "ashby"] as const).some(
+      (key) =>
+        boardTokens(boardForm[key] ?? "").join(",") !==
+        (settings.source_boards[key] ?? []).join(","),
+    );
+  }, [boardForm, settings]);
+
+  const sourcesDirty = useMemo(() => {
+    if (!settings) {
+      return false;
+    }
+    return (
+      boardsDirty ||
+      Object.keys(sourceForm).some(
+        (key) => Boolean(sourceForm[key]) !== Boolean(settings.sources[key]),
+      )
+    );
+  }, [boardsDirty, settings, sourceForm]);
+
+  const preferencesDirty = useMemo(() => {
+    if (!settings || !preferencesForm) {
+      return false;
+    }
+    const snapshot = toPreferencesForm(settings);
+    return (
+      snapshot.followedCompanies !== preferencesForm.followedCompanies ||
+      snapshot.followedKeywords !== preferencesForm.followedKeywords ||
+      snapshot.blockedCompanies !== preferencesForm.blockedCompanies ||
+      snapshot.threshold !== preferencesForm.threshold ||
+      snapshot.autoPipeline !== preferencesForm.autoPipeline
+    );
+  }, [settings, preferencesForm]);
+
+  const saveAi = async () => {
+    if (!aiForm) {
+      return;
+    }
+    setAiStatus({ kind: "saving" });
+    setTestStatus({ kind: "idle" });
+    const patch: Record<string, unknown> = {
+      provider: aiForm.provider,
+      reasoning: aiForm.reasoning,
+    };
+    if (aiForm.model.trim()) {
+      patch.model = aiForm.model.trim();
+    }
+    if (aiForm.provider === "local" && aiForm.localBaseUrl.trim()) {
+      patch.local_base_url = aiForm.localBaseUrl.trim();
+    }
+    if (aiForm.apiKey.trim()) {
+      patch.api_key = aiForm.apiKey.trim();
+    }
+    try {
+      const { response, body } = await request("/llm/settings", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (!response.ok) {
+        setAiStatus({ kind: "error", status: response.status });
+        return;
+      }
+      const next = parseLlm(body);
+      if (!next) {
+        setAiStatus({ kind: "error", status: 502 });
+        return;
+      }
+      setLlm(next);
+      setAiForm(toAiForm(next));
+      setAiStatus({ kind: "saved" });
+    } catch {
+      setAiStatus({ kind: "error", status: 0 });
+    }
+  };
+
+  const testModel = async () => {
+    setTestStatus({ kind: "running" });
+    try {
+      const { response, body } = await request("/llm/test", { method: "POST" });
+      if (!response.ok) {
+        setTestStatus({ kind: "error", status: response.status });
+        return;
+      }
+      const latency =
+        isRecord(body) && typeof body.latency_ms === "number" ? body.latency_ms : null;
+      setTestStatus(
+        latency === null ? { kind: "error", status: 502 } : { kind: "ok", latencyMs: latency },
+      );
+    } catch {
+      setTestStatus({ kind: "error", status: 0 });
+    }
+  };
+
+  const saveSources = async () => {
+    setSourcesStatus({ kind: "saving" });
+    try {
+      const { response, body } = await request("/settings", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          sources: sourceForm,
+          source_boards: {
+            greenhouse: boardTokens(boardForm.greenhouse ?? ""),
+            lever: boardTokens(boardForm.lever ?? ""),
+            ashby: boardTokens(boardForm.ashby ?? ""),
+          },
+        }),
+      });
+      if (!response.ok) {
+        setSourcesStatus({ kind: "error", status: response.status });
+        return;
+      }
+      const next = parseSettings(body);
+      if (!next) {
+        setSourcesStatus({ kind: "error", status: 502 });
+        return;
+      }
+      setSettings(next);
+      setSourceForm({ ...next.sources });
+      setBoardForm({
+        greenhouse: next.source_boards.greenhouse.join(", "),
+        lever: next.source_boards.lever.join(", "),
+        ashby: next.source_boards.ashby.join(", "),
+      });
+      setSourcesStatus({ kind: "saved" });
+    } catch {
+      setSourcesStatus({ kind: "error", status: 0 });
+    }
+  };
+
+  const runIngest = async () => {
+    setIngestStatus({ kind: "running" });
+    try {
+      const { response, body } = await request("/ingest/run", { method: "POST" });
+      if (!response.ok || !isRecord(body)) {
+        setIngestStatus({ kind: "error", status: response.status });
+        return;
+      }
+      const failures = Array.isArray(body.failures) ? body.failures.length : 0;
+      setIngestStatus({
+        kind: "done",
+        accepted: typeof body.accepted === "number" ? body.accepted : 0,
+        duplicates: typeof body.exact_duplicates === "number" ? body.exact_duplicates : 0,
+        failures,
+      });
+    } catch {
+      setIngestStatus({ kind: "error", status: 0 });
+    }
+  };
+
+  const savePreferences = async () => {
+    if (!preferencesForm) {
+      return;
+    }
+    const threshold = Number(preferencesForm.threshold);
+    if (
+      !Number.isFinite(threshold) ||
+      threshold < MIN_THRESHOLD ||
+      threshold > 1 ||
+      splitList(preferencesForm.followedCompanies).length > MAX_FOLLOWED_COMPANIES ||
+      splitList(preferencesForm.followedKeywords).length > MAX_FOLLOWED_KEYWORDS
+    ) {
+      setPreferencesStatus({ kind: "error", status: 422 });
+      return;
+    }
+    setPreferencesStatus({ kind: "saving" });
+    try {
+      const { response, body } = await request("/settings", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          followed_companies: splitList(preferencesForm.followedCompanies),
+          followed_keywords: splitList(preferencesForm.followedKeywords),
+          blocked_companies: splitList(preferencesForm.blockedCompanies),
+          dedup_threshold: threshold,
+          auto_pipeline: preferencesForm.autoPipeline,
+        }),
+      });
+      if (!response.ok) {
+        setPreferencesStatus({ kind: "error", status: response.status });
+        return;
+      }
+      const next = parseSettings(body);
+      if (!next) {
+        setPreferencesStatus({ kind: "error", status: 502 });
+        return;
+      }
+      setSettings(next);
+      setPreferencesForm(toPreferencesForm(next));
+      setPreferencesStatus({ kind: "saved" });
+    } catch {
+      setPreferencesStatus({ kind: "error", status: 0 });
+    }
+  };
+
+  const retryLoad = () => {
+    setLoading(true);
+    setLoadError(false);
+    setOnboardingFailed(false);
+    setOnboarding(null);
+    setReloadToken((value) => value + 1);
+  };
+
+  const onboardingHref = localePath(locale, "/onboarding");
+  const jobsHref = localePath(locale, "/jobs");
+
+  return (
+    <AppShell
+      locale={locale}
+      user={account.user}
+      accountStatus={account.status}
+      currentPath={localePath(locale, "/settings")}
+    >
+      <div className="mx-auto grid w-full max-w-4xl gap-6">
+        <header className="grid gap-2">
+          <h1 className="text-2xl font-semibold tracking-tight">{t(locale, "settings.title")}</h1>
+          <p className="max-w-prose text-sm text-muted-foreground">{t(locale, "settings.lede")}</p>
+        </header>
+
+        {loading ? (
+          <div className="grid gap-3" role="status" aria-busy="true" aria-live="polite">
+            <span className="sr-only">{t(locale, "settings.loading")}</span>
+            <Skeleton className="h-10 w-full max-w-xl" />
+            <Skeleton className="h-48 w-full" />
+          </div>
+        ) : null}
+
+        {!loading && loadError ? (
+          <Card role="alert" data-testid="settings-error">
+            <CardHeader>
+              <CardTitle>{t(locale, "settings.loadErrorTitle")}</CardTitle>
+              <CardDescription>{t(locale, "settings.loadErrorBody")}</CardDescription>
+            </CardHeader>
+            <CardFooter>
+              <Button onClick={retryLoad} className="min-h-11">
+                <RefreshCw aria-hidden />
+                {t(locale, "settings.retry")}
+              </Button>
+            </CardFooter>
+          </Card>
+        ) : null}
+
+        {!loading && !loadError ? (
+          <Tabs value={tab} onValueChange={(value) => setTab(value as TabId)}>
+            <TabsList className="h-auto w-full flex-wrap justify-start gap-1">
+              <TabsTrigger className="min-h-11 px-3 sm:min-h-8" value="ai">
+                {t(locale, "settings.tabAi")}
+              </TabsTrigger>
+              <TabsTrigger className="min-h-11 px-3 sm:min-h-8" value="sources">
+                {t(locale, "settings.tabSources")}
+              </TabsTrigger>
+              <TabsTrigger className="min-h-11 px-3 sm:min-h-8" value="preferences">
+                {t(locale, "settings.tabPreferences")}
+              </TabsTrigger>
+              <TabsTrigger className="min-h-11 px-3 sm:min-h-8" value="profile">
+                {t(locale, "settings.tabProfile")}
+              </TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="ai" className="pt-4">
+              <Card>
+                <CardHeader>
+                  <CardTitle>{t(locale, "settings.aiTitle")}</CardTitle>
+                  <CardDescription>{t(locale, "settings.aiDescription")}</CardDescription>
+                </CardHeader>
+                <CardContent className="grid gap-4">
+                  <div className="grid gap-2">
+                    <Label htmlFor="settings-provider">{t(locale, "settings.provider")}</Label>
+                    <Select
+                      value={aiForm?.provider ?? "none"}
+                      onValueChange={(value) => {
+                        if (!aiForm || !isProvider(value)) {
+                          return;
+                        }
+                        setAiForm({
+                          ...aiForm,
+                          provider: value,
+                          model:
+                            value === "own_key" && !aiForm.model.trim()
+                              ? DEFAULT_OWN_KEY_MODEL
+                              : aiForm.model,
+                        });
+                        setAiStatus({ kind: "idle" });
+                      }}
+                    >
+                      <SelectTrigger id="settings-provider" className="h-11 w-full sm:h-8">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">{t(locale, "settings.providerNone")}</SelectItem>
+                        <SelectItem value="own_key">{t(locale, "settings.providerOwnKey")}</SelectItem>
+                        <SelectItem value="local">{t(locale, "settings.providerLocal")}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {aiForm?.provider === "local" ? (
+                    <div className="grid gap-2">
+                      <Label htmlFor="settings-local-url">{t(locale, "settings.localBaseUrl")}</Label>
+                      <Input
+                        id="settings-local-url"
+                        className="h-11 sm:h-8"
+                        value={aiForm.localBaseUrl}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setAiForm({ ...aiForm, localBaseUrl: value });
+                          setAiStatus({ kind: "idle" });
+                        }}
+                        placeholder="http://localhost:11434"
+                        autoComplete="off"
+                      />
+                    </div>
+                  ) : null}
+
+                  <div className="grid gap-2">
+                    <Label htmlFor="settings-model">{t(locale, "settings.model")}</Label>
+                    <Input
+                      id="settings-model"
+                      className="h-11 sm:h-8"
+                      value={aiForm?.model ?? ""}
+                      onChange={(event) => {
+                        if (!aiForm) {
+                          return;
+                        }
+                        setAiForm({ ...aiForm, model: event.target.value });
+                        setAiStatus({ kind: "idle" });
+                      }}
+                      placeholder={DEFAULT_OWN_KEY_MODEL}
+                      autoComplete="off"
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      {t(locale, "settings.modelHint")}
+                    </p>
+                  </div>
+
+                  <div className="grid gap-2">
+                    <Label htmlFor="settings-reasoning">{t(locale, "settings.reasoning")}</Label>
+                    <Select
+                      value={aiForm?.reasoning ?? "off"}
+                      onValueChange={(value) => {
+                        if (!aiForm || !isReasoning(value)) {
+                          return;
+                        }
+                        setAiForm({ ...aiForm, reasoning: value });
+                        setAiStatus({ kind: "idle" });
+                      }}
+                    >
+                      <SelectTrigger id="settings-reasoning" className="h-11 w-full sm:h-8">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="off">{t(locale, "settings.reasoningOff")}</SelectItem>
+                        <SelectItem value="low">{t(locale, "settings.reasoningLow")}</SelectItem>
+                        <SelectItem value="medium">{t(locale, "settings.reasoningMedium")}</SelectItem>
+                        <SelectItem value="high">{t(locale, "settings.reasoningHigh")}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="grid gap-2">
+                    <Label htmlFor="settings-api-key">{t(locale, "settings.apiKey")}</Label>
+                    <Input
+                      id="settings-api-key"
+                      className="h-11 sm:h-8"
+                      type="password"
+                      value={aiForm?.apiKey ?? ""}
+                      onChange={(event) => {
+                        if (!aiForm) {
+                          return;
+                        }
+                        setAiForm({ ...aiForm, apiKey: event.target.value });
+                        setAiStatus({ kind: "idle" });
+                      }}
+                      placeholder={
+                        llm?.api_key_configured
+                          ? t(locale, "settings.apiKeyConfigured")
+                          : t(locale, "settings.apiKeyMissing")
+                      }
+                      autoComplete="new-password"
+                      aria-describedby="settings-api-key-hint"
+                    />
+                    <p id="settings-api-key-hint" className="text-xs text-muted-foreground">
+                      {t(locale, "settings.apiKeyHint")}
+                    </p>
+                  </div>
+                </CardContent>
+                <CardFooter className="flex-wrap gap-2">
+                  <Button
+                    onClick={saveAi}
+                    disabled={!aiDirty || aiStatus.kind === "saving"}
+                    className="min-h-11 sm:min-h-8"
+                  >
+                    {t(locale, "settings.save")}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      if (llm) {
+                        setAiForm(toAiForm(llm));
+                      }
+                      setAiStatus({ kind: "idle" });
+                      setTestStatus({ kind: "idle" });
+                    }}
+                    disabled={!aiDirty || aiStatus.kind === "saving"}
+                    className="min-h-11 sm:min-h-8"
+                  >
+                    {t(locale, "settings.revert")}
+                  </Button>
+                  <Separator orientation="vertical" className="hidden h-6 sm:block" />
+                  <Button
+                    variant="outline"
+                    onClick={testModel}
+                    disabled={testStatus.kind === "running" || aiForm?.provider === "none"}
+                    className="min-h-11 sm:min-h-8"
+                  >
+                    {testStatus.kind === "running"
+                      ? t(locale, "settings.testRunning")
+                      : t(locale, "settings.testModel")}
+                  </Button>
+                  <div className="basis-full">
+                    <StatusLine locale={locale} status={aiStatus} />
+                    {testStatus.kind === "ok" ? (
+                      <p className="flex items-center gap-1.5 text-sm" role="status">
+                        <CircleCheck className="size-4" aria-hidden />
+                        {t(locale, "settings.testOk", {
+                          latency: formatNumber(locale, Math.round(testStatus.latencyMs)),
+                        })}
+                      </p>
+                    ) : null}
+                    {testStatus.kind === "error" ? (
+                      <p className="flex items-center gap-1.5 text-sm text-destructive" role="alert">
+                        <CircleAlert className="size-4" aria-hidden />
+                        {testStatus.status === 422
+                          ? t(locale, "settings.testNotConfigured")
+                          : testStatus.status === 503
+                            ? t(locale, "settings.testUnreachable")
+                            : t(locale, "settings.testFailed")}
+                      </p>
+                    ) : null}
+                  </div>
+                </CardFooter>
+              </Card>
+            </TabsContent>
+
+            <TabsContent value="sources" className="pt-4">
+              <Card>
+                <CardHeader>
+                  <CardTitle>{t(locale, "settings.sourcesTitle")}</CardTitle>
+                  <CardDescription>{t(locale, "settings.sourcesDescription")}</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  {sources && sources.length > 0 ? (
+                    <ul className="grid list-none gap-3 p-0">
+                      {sources.map((source) => (
+                        <li key={source.id} className="rounded-lg border border-border">
+                          <label className="flex min-h-11 cursor-pointer flex-wrap items-center justify-between gap-3 p-3">
+                            <span className="flex items-center gap-2">
+                              <span className="text-sm font-medium">{source.label}</span>
+                              {source.available ? null : (
+                                <Badge variant="outline">
+                                  {t(locale, "settings.sourceUnavailable")}
+                                </Badge>
+                              )}
+                            </span>
+                            <span className="flex items-center gap-2">
+                              <input
+                                id={`source-${source.id}`}
+                                type="checkbox"
+                                className="size-5 accent-primary"
+                                checked={Boolean(sourceForm[source.id])}
+                                disabled={!source.available}
+                                onChange={(event) => {
+                                  setSourceForm({
+                                    ...sourceForm,
+                                    [source.id]: event.target.checked,
+                                  });
+                                  setSourcesStatus({ kind: "idle" });
+                                }}
+                              />
+                              <span className="text-sm text-muted-foreground">
+                                {sourceForm[source.id]
+                                  ? t(locale, "settings.sourceOn")
+                                  : t(locale, "settings.sourceOff")}
+                              </span>
+                            </span>
+                          </label>
+                          {source.id !== "remoteok" && sourceForm[source.id] ? (
+                            <div className="border-t border-border p-3">
+                              <Label htmlFor={`boards-${source.id}`}>
+                                {t(locale, "settings.boardsLabel")}
+                              </Label>
+                              <Input
+                                id={`boards-${source.id}`}
+                                className="mt-1"
+                                value={boardForm[source.id] ?? ""}
+                                placeholder={t(locale, "settings.boardsPlaceholder")}
+                                onChange={(event) => {
+                                  setBoardForm({
+                                    ...boardForm,
+                                    [source.id]: event.target.value,
+                                  });
+                                  setSourcesStatus({ kind: "idle" });
+                                }}
+                              />
+                              <p className="mt-1 text-xs text-muted-foreground">
+                                {t(locale, "settings.boardsHint")}
+                              </p>
+                            </div>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-sm text-muted-foreground" data-testid="sources-empty">
+                      {t(locale, "settings.sourcesEmpty")}
+                    </p>
+                  )}
+                </CardContent>
+                <CardFooter className="flex-wrap gap-2">
+                  <Button
+                    onClick={saveSources}
+                    disabled={!sourcesDirty || sourcesStatus.kind === "saving"}
+                    className="min-h-11 sm:min-h-8"
+                  >
+                    {t(locale, "settings.save")}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      if (settings) {
+                        setSourceForm({ ...settings.sources });
+                        setBoardForm({
+                          greenhouse: settings.source_boards.greenhouse.join(", "),
+                          lever: settings.source_boards.lever.join(", "),
+                          ashby: settings.source_boards.ashby.join(", "),
+                        });
+                      }
+                      setSourcesStatus({ kind: "idle" });
+                    }}
+                    disabled={!sourcesDirty || sourcesStatus.kind === "saving"}
+                    className="min-h-11 sm:min-h-8"
+                  >
+                    {t(locale, "settings.revert")}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={runIngest}
+                    disabled={ingestStatus.kind === "running"}
+                    className="min-h-11 sm:min-h-8"
+                  >
+                    {ingestStatus.kind === "running"
+                      ? t(locale, "settings.fetching")
+                      : t(locale, "settings.fetchNow")}
+                  </Button>
+                  <div className="basis-full">
+                    <StatusLine locale={locale} status={sourcesStatus} />
+                    {ingestStatus.kind === "done" ? (
+                      <p className="text-sm text-muted-foreground" data-testid="ingest-result">
+                        {`${t(locale, "settings.fetchAccepted")}: ${formatNumber(locale, ingestStatus.accepted)} · `}
+                        {`${t(locale, "settings.fetchDuplicates")}: ${formatNumber(locale, ingestStatus.duplicates)} · `}
+                        {`${t(locale, "settings.fetchFailures")}: ${formatNumber(locale, ingestStatus.failures)}`}
+                      </p>
+                    ) : null}
+                    {ingestStatus.kind === "error" ? (
+                      <p className="text-sm text-destructive" data-testid="ingest-error">
+                        {t(locale, "settings.fetchFailed")}
+                      </p>
+                    ) : null}
+                  </div>
+                </CardFooter>
+              </Card>
+            </TabsContent>
+
+            <TabsContent value="preferences" className="pt-4">
+              <Card>
+                <CardHeader>
+                  <CardTitle>{t(locale, "settings.preferencesTitle")}</CardTitle>
+                  <CardDescription>{t(locale, "settings.preferencesDescription")}</CardDescription>
+                </CardHeader>
+                <CardContent className="grid gap-4">
+                  <div className="grid gap-2">
+                    <Label htmlFor="settings-followed-companies">
+                      {t(locale, "settings.followedCompanies")}
+                    </Label>
+                    <Input
+                      id="settings-followed-companies"
+                      className="h-11 sm:h-8"
+                      value={preferencesForm?.followedCompanies ?? ""}
+                      onChange={(event) => {
+                        if (!preferencesForm) {
+                          return;
+                        }
+                        setPreferencesForm({ ...preferencesForm, followedCompanies: event.target.value });
+                        setPreferencesStatus({ kind: "idle" });
+                      }}
+                      aria-describedby="settings-followed-companies-hint"
+                    />
+                    <p id="settings-followed-companies-hint" className="text-xs text-muted-foreground">
+                      {t(locale, "settings.followedCompaniesHint", { max: MAX_FOLLOWED_COMPANIES })}
+                    </p>
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="settings-followed-keywords">
+                      {t(locale, "settings.followedKeywords")}
+                    </Label>
+                    <Input
+                      id="settings-followed-keywords"
+                      className="h-11 sm:h-8"
+                      value={preferencesForm?.followedKeywords ?? ""}
+                      onChange={(event) => {
+                        if (!preferencesForm) {
+                          return;
+                        }
+                        setPreferencesForm({ ...preferencesForm, followedKeywords: event.target.value });
+                        setPreferencesStatus({ kind: "idle" });
+                      }}
+                      aria-describedby="settings-followed-keywords-hint"
+                    />
+                    <p id="settings-followed-keywords-hint" className="text-xs text-muted-foreground">
+                      {t(locale, "settings.followedKeywordsHint", { max: MAX_FOLLOWED_KEYWORDS })}
+                    </p>
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="settings-blocked-companies">
+                      {t(locale, "settings.blockedCompanies")}
+                    </Label>
+                    <Input
+                      id="settings-blocked-companies"
+                      className="h-11 sm:h-8"
+                      value={preferencesForm?.blockedCompanies ?? ""}
+                      onChange={(event) => {
+                        if (!preferencesForm) {
+                          return;
+                        }
+                        setPreferencesForm({ ...preferencesForm, blockedCompanies: event.target.value });
+                        setPreferencesStatus({ kind: "idle" });
+                      }}
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="settings-threshold">{t(locale, "settings.threshold")}</Label>
+                    <Input
+                      id="settings-threshold"
+                      className="h-11 w-32 sm:h-8"
+                      inputMode="decimal"
+                      value={preferencesForm?.threshold ?? ""}
+                      onChange={(event) => {
+                        if (!preferencesForm) {
+                          return;
+                        }
+                        setPreferencesForm({ ...preferencesForm, threshold: event.target.value });
+                        setPreferencesStatus({ kind: "idle" });
+                      }}
+                      aria-describedby="settings-threshold-hint"
+                    />
+                    <p id="settings-threshold-hint" className="text-xs text-muted-foreground">
+                      {t(locale, "settings.thresholdHint")}
+                    </p>
+                  </div>
+                  <label className="flex min-h-11 cursor-pointer items-center gap-3">
+                    <input
+                      type="checkbox"
+                      className="size-5 accent-primary"
+                      checked={preferencesForm?.autoPipeline ?? false}
+                      onChange={(event) => {
+                        if (!preferencesForm) {
+                          return;
+                        }
+                        setPreferencesForm({ ...preferencesForm, autoPipeline: event.target.checked });
+                        setPreferencesStatus({ kind: "idle" });
+                      }}
+                    />
+                    <span className="grid">
+                      <span className="text-sm font-medium">{t(locale, "settings.autoPipeline")}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {t(locale, "settings.autoPipelineHint")}
+                      </span>
+                    </span>
+                  </label>
+                </CardContent>
+                <CardFooter className="flex-wrap gap-2">
+                  <Button
+                    onClick={savePreferences}
+                    disabled={!preferencesDirty || preferencesStatus.kind === "saving"}
+                    className="min-h-11 sm:min-h-8"
+                  >
+                    {t(locale, "settings.save")}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      if (settings) {
+                        setPreferencesForm(toPreferencesForm(settings));
+                      }
+                      setPreferencesStatus({ kind: "idle" });
+                    }}
+                    disabled={!preferencesDirty || preferencesStatus.kind === "saving"}
+                    className="min-h-11 sm:min-h-8"
+                  >
+                    {t(locale, "settings.revert")}
+                  </Button>
+                  <div className="basis-full">
+                    <StatusLine locale={locale} status={preferencesStatus} />
+                  </div>
+                </CardFooter>
+              </Card>
+            </TabsContent>
+
+            <TabsContent value="profile" className="pt-4">
+              <Card>
+                <CardHeader>
+                  <CardTitle>{t(locale, "settings.profileTitle")}</CardTitle>
+                  <CardDescription>{t(locale, "settings.profileDescription")}</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  {onboardingFailed ? (
+                    <p className="text-sm text-muted-foreground" data-testid="profile-unavailable">
+                      {t(locale, "settings.profileUnavailable")}
+                    </p>
+                  ) : onboarding === null ? (
+                    <Skeleton className="h-24 w-full" />
+                  ) : (
+                    <dl className="grid gap-4 sm:grid-cols-2">
+                      <div>
+                        <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                          {t(locale, "settings.profileName")}
+                        </dt>
+                        <dd>{onboarding.profile?.full_name ?? t(locale, "settings.profileMissing")}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                          {t(locale, "settings.profileHeadline")}
+                        </dt>
+                        <dd>{onboarding.profile?.headline ?? t(locale, "settings.profileMissing")}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                          {t(locale, "settings.profileVersion")}
+                        </dt>
+                        <dd>
+                          {onboarding.profile_version === null
+                            ? t(locale, "settings.profileMissing")
+                            : formatNumber(locale, onboarding.profile_version)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                          {t(locale, "settings.profileSources")}
+                        </dt>
+                        <dd>
+                          {formatNumber(
+                            locale,
+                            settings
+                              ? Object.values(settings.sources).filter(Boolean).length
+                              : 0,
+                          )}
+                        </dd>
+                      </div>
+                    </dl>
+                  )}
+                </CardContent>
+                <CardFooter className="flex-wrap gap-2">
+                  <Button asChild className="min-h-11 sm:min-h-8">
+                    <Link href={onboardingHref}>{t(locale, "settings.profileEdit")}</Link>
+                  </Button>
+                  <Button asChild variant="outline" className="min-h-11 sm:min-h-8">
+                    <Link href={jobsHref}>{t(locale, "settings.profileJobs")}</Link>
+                  </Button>
+                </CardFooter>
+              </Card>
+            </TabsContent>
+          </Tabs>
+        ) : null}
+      </div>
+    </AppShell>
+  );
+}

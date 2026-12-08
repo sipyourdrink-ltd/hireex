@@ -1,6 +1,7 @@
 import {
   BriefcaseBusiness,
   CalendarDays,
+  ListChecks,
   ChartNoAxesColumn,
   ClipboardList,
   Compass,
@@ -21,6 +22,7 @@ export type ShellUser = {
 
 export type NavigationId =
   | "today"
+  | "triage"
   | "jobs"
   | "applications"
   | "discovery"
@@ -58,12 +60,20 @@ export const NAVIGATION: readonly NavigationItem[] = [
     shortcut: "g o",
   },
   {
+    id: "triage",
+    href: "/triage",
+    labelKey: "nav.triage",
+    icon: ListChecks,
+    available: true,
+    adminOnly: false,
+    shortcut: "g t",
+  },
+  {
     id: "jobs",
     href: "/jobs",
     labelKey: "nav.jobs",
     icon: BriefcaseBusiness,
-    available: false,
-    reasonKey: UNAVAILABLE,
+    available: true,
     adminOnly: false,
     shortcut: "g j",
   },
@@ -72,8 +82,7 @@ export const NAVIGATION: readonly NavigationItem[] = [
     href: "/applications",
     labelKey: "nav.applications",
     icon: ClipboardList,
-    available: false,
-    reasonKey: UNAVAILABLE,
+    available: true,
     adminOnly: false,
     shortcut: "g a",
   },
@@ -102,8 +111,7 @@ export const NAVIGATION: readonly NavigationItem[] = [
     href: "/settings",
     labelKey: "nav.settings",
     icon: Settings,
-    available: false,
-    reasonKey: UNAVAILABLE,
+    available: true,
     adminOnly: false,
     shortcut: "g s",
   },

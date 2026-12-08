@@ -19,7 +19,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from sqlalchemy import text
 from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -31,10 +31,15 @@ from app.middleware import HostAllowlistMiddleware
 from app.profile_store import ProfileStore
 from app.routes.account import router as account_router
 from app.routes.actions import router as actions_router
+from app.routes.ingest import router as ingest_router
 from app.routes.jobs import router as jobs_router
-from app.routes.onboarding import OnboardingDraftStore, UnavailableExtractor
+from app.routes.llm import router as llm_router
+from app.routes.onboarding import OnboardingDraftStore
 from app.routes.onboarding import router as onboarding_router
 from app.routes.profile import router as profile_router
+from app.routes.profile_import import router as profile_import_router
+from app.routes.saved_views import router as saved_views_router
+from app.routes.scoring import router as scoring_router
 from app.routes.settings import router as settings_router
 from app.routes.setup import router as setup_router
 from app.settings_store import SettingsStore, default_settings_data_dir
@@ -87,6 +92,12 @@ def _static_export_usable(web_dist: Path | None) -> bool:
         return index.is_file() and index.stat().st_size > 0
     except OSError:
         return False
+
+
+def _refresh_static_readiness(readiness: Readiness, web_dist: Path | None) -> bool:
+    if readiness.static_required:
+        readiness.static_verified = _static_export_usable(web_dist)
+    return readiness.ready
 
 
 async def _verify_database(readiness: Readiness, database_url: str) -> bool:
@@ -178,6 +189,7 @@ def _resolve_export_file(web_dist: Path | None, requested: str) -> Path | None:
     candidates = [base]
     if base.suffix == "":
         candidates.append(Path(f"{base}.html"))
+    if base.is_dir() or base.suffix == "":
         candidates.append(base / "index.html")
 
     for candidate in candidates:
@@ -249,14 +261,17 @@ class StaticExportMiddleware:
             return
 
         response: Response
-        if not self.readiness.ready:
-            response = JSONResponse(
-                {
-                    "status": "not_ready",
-                    "ready": False,
-                    "detail": "Hireex is starting and cannot serve the interface yet",
-                },
+        if not _refresh_static_readiness(self.readiness, self.web_dist):
+            response = HTMLResponse(
+                (
+                    "<!doctype html><html><head><meta charset=\"utf-8\">"
+                    "<meta http-equiv=\"refresh\" content=\"2\">"
+                    "<title>Hireex is starting</title></head>"
+                    "<body><main><h1>Hireex is starting</h1>"
+                    "<p>This page refreshes automatically.</p></main></body></html>"
+                ),
                 status_code=503,
+                headers={"Cache-Control": "no-store", "Retry-After": "2"},
             )
         else:
             resolved = _resolve_export_file(self.web_dist, path.lstrip("/"))
@@ -338,7 +353,9 @@ def create_app(
     app.state.settings_store = settings_store
     app.state.profile_store = profile_store
     app.state.onboarding_store = OnboardingDraftStore(resolved_data_dir)
-    app.state.onboarding_extractor = UnavailableExtractor()
+    # No app-level extractor: onboarding resolves the caller's own model client,
+    # and tests may still set an explicit override on app.state.
+    app.state.onboarding_extractor = None
     app.state.onboarding_extraction_timeout = 120.0
     app.state.onboarding_embedding_timeout = 5.0
     app.state.onboarding_embedding_refresh = None
@@ -357,9 +374,14 @@ def create_app(
     app.include_router(setup_router)
     app.include_router(account_router)
     app.include_router(settings_router)
+    app.include_router(llm_router)
     app.include_router(profile_router)
+    app.include_router(profile_import_router)
     app.include_router(onboarding_router)
     app.include_router(actions_router)
+    app.include_router(ingest_router)
+    app.include_router(saved_views_router)
+    app.include_router(scoring_router)
     app.include_router(jobs_router)
 
     @app.exception_handler(RequestValidationError)
@@ -368,7 +390,9 @@ def create_app(
             {"Cache-Control": "no-store"}
             if request.url.path.startswith("/api/settings")
             or request.url.path == "/api/profile"
+            or request.url.path.startswith("/api/profile/import")
             or request.url.path.startswith("/api/onboarding")
+            or request.url.path.startswith("/api/llm")
             else None
         )
         details = [
@@ -391,7 +415,7 @@ def create_app(
 
     @app.get("/api/healthz")
     async def readiness_check() -> JSONResponse:
-        ready = readiness.ready
+        ready = _refresh_static_readiness(readiness, effective_web_dist)
         payload = {
             "status": "ready" if ready else "not_ready",
             "ready": ready,

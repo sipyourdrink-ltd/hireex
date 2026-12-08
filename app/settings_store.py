@@ -27,9 +27,11 @@ import re
 import tempfile
 import unicodedata
 from collections.abc import Callable, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
-from uuid import UUID
+from urllib.parse import parse_qsl, quote, urlencode
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 from sqlalchemy import func, text
@@ -37,6 +39,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.db import session_scope
 from app.tables.settings import UserSettingsRow
+from domain.job_query import DEFAULT_PAGE_SIZE, DEFAULT_SORT, JobFilter
 
 SourceName = Literal["greenhouse", "lever", "ashby", "remoteok"]
 StepId = Literal["profile", "sources", "ai"]
@@ -51,9 +54,35 @@ MAX_NAME_LENGTH = 200
 MAX_NAMES = 200
 MAX_FOLLOWED_COMPANIES = 3
 MAX_FOLLOWED_KEYWORDS = 5
+MAX_SAVED_VIEWS = 50
+MAX_SAVED_VIEW_NAME_LENGTH = 100
+MAX_QUERY_LENGTH = 2048
+MAX_BOARD_TOKENS = 20
+BOARD_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
 MIRROR_FILE_NAME = "settings.json"
 
 _WHITESPACE = re.compile(r"\s+")
+_BAD_PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})")
+_SAVED_QUERY_FIELDS: tuple[str, ...] = (
+    "q",
+    "role",
+    "company",
+    "source",
+    "work_type",
+    "location",
+    "posted_from",
+    "posted_to",
+    "collected_from",
+    "collected_to",
+    "action",
+    "archived",
+    "min_score",
+    "max_score",
+    "sort",
+    "direction",
+    "page",
+    "page_size",
+)
 
 logger = logging.getLogger("hireex.settings")
 
@@ -92,6 +121,124 @@ def _validate_names(value: Sequence[object]) -> list[str]:
     return names
 
 
+class DuplicateSavedViewName(ValueError):
+    """A saved view with the same trimmed name already exists for this user."""
+
+
+class SavedViewQuotaExceeded(ValueError):
+    """The per-user saved-view quota is already full."""
+
+
+class UnknownSavedView(LookupError):
+    """No saved view with that id exists in this user's document."""
+
+
+def _contains_control(value: str) -> bool:
+    return any(ord(character) < 32 or 127 <= ord(character) <= 159 for character in value)
+
+
+def _validate_view_name(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError("saved view name must be a string")
+    name = value.strip()
+    if not name:
+        raise ValueError("saved view name must be non-empty")
+    if len(name) > MAX_SAVED_VIEW_NAME_LENGTH:
+        raise ValueError(f"saved view name must be at most {MAX_SAVED_VIEW_NAME_LENGTH} characters")
+    if _contains_control(name):
+        raise ValueError("saved view name must not contain control characters")
+    return name
+
+
+def canonical_saved_query(value: object) -> str:
+    """Validate a job-list query string and return its one canonical spelling.
+
+    Only the public ``JobFilter`` parameters are accepted, each at most once.
+    Values are parsed and bounded by ``JobFilter`` itself, so unknown fields,
+    invalid enums, out-of-range scores/pages, inverted date ranges and control
+    data are rejected. Defaults (``sort=recent``, ``page=1``, ``page_size=20``)
+    are omitted, key order is fixed and values are percent-encoded, so equal
+    filters share one deterministic string.
+    """
+
+    if not isinstance(value, str):
+        raise ValueError("saved view query must be a string")
+    if len(value) > MAX_QUERY_LENGTH:
+        raise ValueError(f"saved view query must be at most {MAX_QUERY_LENGTH} characters")
+    if _contains_control(value):
+        raise ValueError("saved view query must not contain control characters")
+    if _BAD_PERCENT.search(value):
+        raise ValueError("saved view query contains a malformed percent escape")
+    try:
+        pairs = parse_qsl(
+            value,
+            keep_blank_values=True,
+            strict_parsing=True,
+            max_num_fields=len(_SAVED_QUERY_FIELDS),
+        )
+    except ValueError:
+        raise ValueError("saved view query is malformed") from None
+
+    params: dict[str, object] = {}
+    for key, item in pairs:
+        if key not in _SAVED_QUERY_FIELDS:
+            raise ValueError(f"unsupported saved view query parameter: {key}")
+        if key in params:
+            raise ValueError(f"duplicate saved view query parameter: {key}")
+        if key == "archived":
+            if item not in ("true", "false"):
+                raise ValueError("archived must be true or false")
+            params[key] = item == "true"
+        else:
+            params[key] = item
+
+    filter = JobFilter.model_validate(params)
+    output: list[tuple[str, str]] = []
+    for key in _SAVED_QUERY_FIELDS:
+        item = getattr(filter, key)
+        if item is None:
+            continue
+        if key == "sort" and item == DEFAULT_SORT:
+            continue
+        if key == "page" and item == 1:
+            continue
+        if key == "page_size" and item == DEFAULT_PAGE_SIZE:
+            continue
+        if isinstance(item, bool):
+            rendered = "true" if item else "false"
+        elif isinstance(item, datetime):
+            rendered = item.isoformat()
+        elif isinstance(item, float):
+            rendered = repr(item)
+        else:
+            rendered = str(item)
+        output.append((key, rendered))
+    canonical = urlencode(output, quote_via=quote, safe="")
+    if len(canonical) > MAX_QUERY_LENGTH:
+        raise ValueError(f"saved view query must be at most {MAX_QUERY_LENGTH} characters")
+    return canonical
+
+
+class SavedView(BaseModel):
+    """One named, validated job filter owned by exactly one user."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: UUID
+    name: str
+    query: str
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _name(cls, value: object) -> str:
+        return _validate_view_name(value)
+
+    @field_validator("query", mode="before")
+    @classmethod
+    def _query(cls, value: object) -> str:
+        return canonical_saved_query(value)
+
+
 class SourceFlags(BaseModel):
     """The four public source adapters; every one starts disabled."""
 
@@ -101,6 +248,36 @@ class SourceFlags(BaseModel):
     lever: StrictBool = False
     ashby: StrictBool = False
     remoteok: StrictBool = False
+
+
+class SourceBoards(BaseModel):
+    """Explicit ATS board tokens per source; every source starts empty.
+
+    A board token is what the employer published in its careers URL, never a
+    guess derived from a company name: enumerating boards would turn a personal
+    workspace into a crawler.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    greenhouse: list[str] = Field(default_factory=list)
+    lever: list[str] = Field(default_factory=list)
+    ashby: list[str] = Field(default_factory=list)
+
+    @field_validator("greenhouse", "lever", "ashby")
+    @classmethod
+    def _valid_tokens(cls, value: list[str]) -> list[str]:
+        if len(value) > MAX_BOARD_TOKENS:
+            raise ValueError("too many board tokens")
+        for token in value:
+            if (
+                not isinstance(token, str)
+                or not BOARD_TOKEN.fullmatch(token)
+            ):
+                raise ValueError("board token is malformed")
+        if len(set(value)) != len(value):
+            raise ValueError("board tokens must be unique")
+        return value
 
 
 class OnboardingState(BaseModel):
@@ -146,12 +323,27 @@ class UserSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     sources: SourceFlags = Field(default_factory=SourceFlags)
+    source_boards: SourceBoards = Field(default_factory=SourceBoards)
     dedup_threshold: Threshold = DEFAULT_DEDUP_THRESHOLD
     followed_companies: list[str] = Field(default_factory=list)
     followed_keywords: list[str] = Field(default_factory=list)
     blocked_companies: list[str] = Field(default_factory=list)
     auto_pipeline: StrictBool = False
     onboarding: OnboardingState = Field(default_factory=OnboardingState)
+    saved_views: list[SavedView] = Field(default_factory=list)
+
+    @field_validator("saved_views")
+    @classmethod
+    def _bounded_views(cls, value: list[SavedView]) -> list[SavedView]:
+        if len(value) > MAX_SAVED_VIEWS:
+            raise ValueError(f"at most {MAX_SAVED_VIEWS} saved views are allowed")
+        names = [view.name for view in value]
+        if len(set(names)) != len(names):
+            raise ValueError("saved view names must be unique")
+        identifiers = [view.id for view in value]
+        if len(set(identifiers)) != len(identifiers):
+            raise ValueError("saved view ids must be unique")
+        return value
 
     @field_validator("dedup_threshold", mode="before")
     @classmethod
@@ -162,6 +354,7 @@ class UserSettings(BaseModel):
     @classmethod
     def _valid_names(cls, value: Sequence[object]) -> list[str]:
         return _validate_names(value)
+
 
 def _company_key(value: str) -> str:
     text = unicodedata.normalize("NFKC", value)
@@ -254,12 +447,14 @@ class SettingsPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     sources: dict[str, StrictBool] | None = None
+    source_boards: SourceBoards | None = None
     dedup_threshold: Threshold | None = None
     followed_companies: list[str] | None = None
     followed_keywords: list[str] | None = None
     blocked_companies: list[str] | None = None
     auto_pipeline: StrictBool | None = None
     onboarding: OnboardingPatch | None = None
+    saved_views: list[SavedView] | None = None
 
     @field_validator("sources")
     @classmethod
@@ -317,6 +512,12 @@ def apply_patch(current: UserSettings, patch: SettingsPatch) -> UserSettings:
         merged.update(changes["sources"])
         document["sources"] = merged
 
+    if changes.get("source_boards") is not None:
+        merged_boards = dict(document.get("source_boards") or {})
+        for name, tokens in changes["source_boards"].items():
+            merged_boards[name] = tokens
+        document["source_boards"] = merged_boards
+
     if "dedup_threshold" in changes:
         document["dedup_threshold"] = (
             changes["dedup_threshold"]
@@ -334,9 +535,35 @@ def apply_patch(current: UserSettings, patch: SettingsPatch) -> UserSettings:
         merged_onboarding = dict(document["onboarding"])
         merged_onboarding.update(changes["onboarding"])
         document["onboarding"] = merged_onboarding
+    if "saved_views" in changes:
+        document["saved_views"] = changes["saved_views"] or []
     if document["onboarding"].get("llm_provider") in (None, "none"):
         document["onboarding"]["llm_model"] = None
 
+    return UserSettings.model_validate(document)
+
+
+def add_saved_view(current: UserSettings, name: str, query: str) -> UserSettings:
+    """Append a validated view, rejecting a duplicate name or a full quota."""
+
+    view = SavedView(id=uuid4(), name=name, query=query)
+    if any(existing.name == view.name for existing in current.saved_views):
+        raise DuplicateSavedViewName(view.name)
+    if len(current.saved_views) >= MAX_SAVED_VIEWS:
+        raise SavedViewQuotaExceeded(view.name)
+    document = current.model_dump(mode="python")
+    document["saved_views"] = [*document["saved_views"], view.model_dump(mode="python")]
+    return UserSettings.model_validate(document)
+
+
+def remove_saved_view(current: UserSettings, view_id: UUID) -> UserSettings:
+    """Delete one view, raising :class:`UnknownSavedView` when it is absent."""
+
+    remaining = [view for view in current.saved_views if view.id != view_id]
+    if len(remaining) == len(current.saved_views):
+        raise UnknownSavedView(str(view_id))
+    document = current.model_dump(mode="python")
+    document["saved_views"] = [view.model_dump(mode="python") for view in remaining]
     return UserSettings.model_validate(document)
 
 

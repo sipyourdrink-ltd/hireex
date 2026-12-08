@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.tables import identity, jobs, profile, settings  # noqa: E402,F401
+from app.tables import identity, jobs, profile, scoring, settings  # noqa: E402,F401
 from app.tables.base import Base  # noqa: E402
 
 config = context.config

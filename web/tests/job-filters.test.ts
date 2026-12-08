@@ -95,7 +95,8 @@ describe("job filter URL state", () => {
     const url = `https://hireex.test/jobs?${query.toString()}`;
 
     const state = jobFilterFromUrl(url);
-    expect(state).toEqual(MATRIX_FILTER);
+    // The default sort is represented by omission, so it is not echoed back.
+    expect(state).toEqual({ ...MATRIX_FILTER, sort: undefined });
 
     const fetchMock = vi.fn(async () => jsonResponse(PAGE));
     vi.stubGlobal("fetch", fetchMock);
@@ -130,6 +131,54 @@ describe("job filter URL state", () => {
     expect(cleared.sort).toBe(DEFAULT_JOB_SORT);
     expect(jobFilterToSearchParams(cleared).toString()).toBe(
       jobFilterToSearchParams({}).toString(),
+    );
+  });
+
+  it("test_direction_round_trips_and_is_omitted_when_default_or_cleared", () => {
+    const withDirection = { ...MATRIX_FILTER, sort: "posted" as const, direction: "asc" as const };
+    const query = jobFilterToSearchParams(withDirection);
+    expect(query.get("sort")).toBe("posted");
+    expect(query.get("direction")).toBe("asc");
+    expect(jobFilterFromSearchParams(query)).toEqual(withDirection);
+
+    const descending = jobFilterFromSearchParams(
+      new URLSearchParams("sort=adjusted&direction=desc"),
+    );
+    expect(descending).toEqual({ sort: "adjusted", direction: "desc" });
+
+    expect(jobFilterToSearchParams({}).has("direction")).toBe(false);
+    expect(jobFilterToSearchParams({ direction: null }).has("direction")).toBe(false);
+    expect(jobFilterToSearchParams({ direction: null }).toString()).toBe(
+      jobFilterToSearchParams({}).toString(),
+    );
+  });
+
+  it("test_invalid_direction_parses_safely_without_dropping_other_params", () => {
+    const parsed = jobFilterFromSearchParams(
+      new URLSearchParams("sort=posted&direction=sideways&q=backend&page=2"),
+    );
+    expect(parsed).toEqual({ sort: "posted", q: "backend", page: 2 });
+    expect(parsed.direction).toBeUndefined();
+  });
+
+  it("test_recent_direction_is_sent_and_backend_error_stays_visible", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse(
+          { detail: "query: direction applies only to posted, adjusted, or raw sort" },
+          400,
+        ),
+      ),
+    );
+
+    const rejected = await listJobs({ sort: "recent", direction: "asc" }).catch(
+      (error: unknown) => error,
+    );
+    expect(rejected).toBeInstanceOf(JobsRequestError);
+    expect((rejected as JobsRequestError).status).toBe(400);
+    expect(requestedUrl(vi.mocked(fetch)).searchParams.get("direction")).toBe(
+      "asc",
     );
   });
 
