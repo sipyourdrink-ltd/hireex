@@ -1044,3 +1044,297 @@ div[data-slot="dialog-overlay"].drawer-overlay {
     text-underline-offset: 4px;
   }
 }
+
+/*
+ * Onboarding and Today.
+ *
+ * All spacing is logical so the flow mirrors correctly in Hebrew. The three
+ * step controls, source/provider choices and primary actions keep a 44 px
+ * block size at every viewport; the existing reduced-motion rule disables the
+ * only spinner animation.
+ */
+@layer components {
+  .onboarding-page {
+    max-inline-size: 900px;
+  }
+
+  .onboarding-progress {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .onboarding-progress-step {
+    display: flex;
+    inline-size: 100%;
+    min-block-size: 44px;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 2px;
+    text-align: start;
+  }
+
+  .onboarding-progress-step[aria-current="step"] {
+    border-color: var(--primary);
+    background: var(--accent);
+    color: var(--accent-foreground);
+  }
+
+  .onboarding-progress-step[data-state="onboarding.stepState.completed"] {
+    border-color: var(--state-success-border);
+    background: var(--state-success-surface);
+    color: var(--state-success-foreground);
+  }
+
+  .onboarding-progress-step[data-state="onboarding.stepState.skipped"] {
+    border-style: dashed;
+    color: var(--muted-foreground);
+  }
+
+  .onboarding-step-state {
+    font-size: 0.7rem;
+    font-weight: 400;
+    color: var(--muted-foreground);
+  }
+
+  .onboarding-progress-step[aria-current="step"] .onboarding-step-state {
+    color: inherit;
+  }
+
+  .onboarding-status-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  .onboarding-draft-label {
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: 0.875rem;
+  }
+
+  .onboarding-draft-label [data-state="saved"] {
+    color: var(--state-success-foreground);
+    font-weight: 600;
+  }
+
+  .onboarding-draft-label [data-state="error"] {
+    color: var(--state-error-foreground);
+    font-weight: 600;
+  }
+
+  .onboarding-hint {
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+    line-height: 1.45;
+  }
+
+  .onboarding-step,
+  .onboarding-panel {
+    display: grid;
+    gap: var(--space-3);
+  }
+
+  .onboarding-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+    gap: var(--space-3);
+  }
+
+  .onboarding-field {
+    display: grid;
+    gap: 4px;
+    align-content: start;
+    text-align: start;
+  }
+
+  .onboarding-field > span:first-child,
+  .onboarding-fieldset > legend {
+    color: var(--foreground);
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+
+  .onboarding-input,
+  .onboarding-textarea {
+    inline-size: 100%;
+  }
+
+  .onboarding-textarea {
+    display: block;
+    min-block-size: 7rem;
+    padding-block: var(--space-2);
+    resize: vertical;
+  }
+
+  .onboarding-file-input {
+    inline-size: 100%;
+  }
+
+  .onboarding-fieldset {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0;
+    padding: var(--space-3);
+    border: 1px solid var(--divider);
+    border-radius: var(--radius);
+  }
+
+  .onboarding-fieldset > legend {
+    padding-inline: var(--space-1);
+  }
+
+  .onboarding-checkboxes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .onboarding-checkbox {
+    display: inline-flex;
+    min-block-size: 44px;
+    align-items: center;
+    gap: var(--space-2);
+    padding-inline: var(--space-3);
+    border: 1px solid var(--divider);
+    border-radius: var(--radius);
+    background: var(--background);
+    cursor: pointer;
+  }
+
+  .onboarding-checkbox:hover {
+    border-color: var(--state-hover-border);
+    background: var(--state-hover-surface);
+  }
+
+  .onboarding-checkbox input {
+    inline-size: 18px;
+    block-size: 18px;
+    accent-color: var(--primary);
+  }
+
+  .onboarding-file-list {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .onboarding-file-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding-inline-start: var(--space-3);
+    border: 1px solid var(--divider);
+    border-radius: var(--radius);
+  }
+
+  .onboarding-errors {
+    display: grid;
+    gap: 4px;
+    margin: 0;
+    padding-inline-start: var(--space-4);
+    color: var(--state-error-foreground);
+    font-size: 0.875rem;
+  }
+
+  .onboarding-recovery {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--state-error-border);
+    border-radius: var(--radius);
+    background: var(--state-error-surface);
+    color: var(--state-error-foreground);
+  }
+
+  .onboarding-recovery h3,
+  .onboarding-recovery h4 {
+    margin: 0;
+    font-size: 0.95rem;
+  }
+
+  .onboarding-recovery p {
+    margin: 0;
+  }
+
+  .onboarding-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding-block-start: var(--space-2);
+  }
+
+  .onboarding-actions .control {
+    min-block-size: 44px;
+  }
+
+  .onboarding-primary {
+    border-color: var(--primary);
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+
+  .onboarding-primary:where(:not(:disabled)):hover {
+    border-color: var(--state-hover-border);
+    background: color-mix(in oklch, var(--primary), var(--foreground) 12%);
+    color: var(--primary-foreground);
+  }
+
+  .onboarding-sample-note {
+    border-inline-start: 4px solid var(--primary);
+  }
+
+  .today-queue {
+    display: grid;
+    gap: var(--space-4);
+  }
+
+  .today-card {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-4);
+    border: 1px solid var(--divider);
+    border-radius: var(--radius);
+    background: var(--card);
+  }
+
+  .today-card--sample {
+    border: 2px dashed var(--primary);
+  }
+
+  .today-card h3 {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 600;
+  }
+
+  .today-card p {
+    margin: 0;
+    line-height: 1.5;
+  }
+
+  .today-badge {
+    justify-self: start;
+    margin: 0;
+    padding: 2px var(--space-2);
+    border-radius: calc(var(--radius) * 0.75);
+    background: var(--accent);
+    color: var(--accent-foreground);
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+}

@@ -36,7 +36,7 @@ function createLocaleRuntime(): LocaleCore {
    * `/ru` and `/he` pages exist. Until then a stored or negotiated edition must
    * not redirect an unimplemented path such as `/jobs`.
    */
-  const EDITION_READY_PATHS: readonly string[] = ["/"];
+  const EDITION_READY_PATHS: readonly string[] = ["/", "/onboarding"];
 
   function isLocale(value: unknown): value is Locale {
     return typeof value === "string" && (LOCALES as readonly string[]).includes(value);

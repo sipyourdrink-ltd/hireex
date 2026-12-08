@@ -26,6 +26,33 @@ async function mockHttpBoundary(page: Page) {
       }),
     }),
   );
+  await page.route("**/api/onboarding/draft", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+    initialized: true,
+    ready: true,
+    needs_onboarding: false,
+    sample_data: false,
+    sample_profile: null,
+    draft: null,
+    recovery: [],
+    profile: null,
+    profile_version: null,
+    settings: {
+      sources: { greenhouse: false, lever: false, ashby: false, remoteok: false },
+      onboarding: {
+        initialized: true,
+        completed_steps: ["profile", "sources", "ai"],
+        skipped_steps: [],
+        llm_provider: "none",
+        llm_model: null,
+      },
+    },
+  }),
+    }),
+  );
   await page.route("**/api/healthz", (route) =>
     route.fulfill({
       status: 200,
@@ -113,10 +140,10 @@ test("Hebrew edition is RTL from the first response and survives a stored Englis
   await expect(nav.getByRole("link", { name: "היום" })).toHaveAttribute("href", "/he");
   await expect(nav.getByText("מועמדויות")).toBeVisible();
   await expect(nav.getByText("לא זמין בבנייה הזו").first()).toBeVisible();
-  await expect(page.getByRole("heading", { level: 2, name: "טרם נבנו" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "תור החלטות" })).toBeVisible();
   await expect(page.getByTestId("account-role")).toHaveText("בעלים · מנהל");
   await expect(page.getByRole("button", { name: "כיווץ הניווט" })).toBeVisible();
-  await expect(page.getByText("6 יעדים עדיין לא מוכנים")).toBeVisible();
+  await expect(page.getByText("אין עדיין משרות")).toBeVisible();
 });
 
 test("switching the language control navigates to the matching edition", async ({ page }) => {
@@ -175,8 +202,8 @@ test("stored Hebrew on the prefix-free root redirects to /he without a mixed pag
   await expect(page).toHaveTitle("Hireex — חיפוש עבודה");
   await expect(page.getByRole("heading", { level: 1, name: "היום" })).toBeVisible();
   const body = await page.locator("body").innerText();
-  expect(body).toContain("הגרסה הזו כוללת את מעטפת האפליקציה");
-  expect(body).not.toContain("This build contains the application shell");
+  expect(body).toContain("תור ההחלטות והפעולה הבאה");
+  expect(body).not.toContain("Your decision queue and the next action");
   expect(body).not.toContain("Not available in this build");
 });
 

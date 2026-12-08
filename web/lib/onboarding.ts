@@ -1,0 +1,290 @@
+import { API_BASE } from "@/lib/api-base";
+
+export type OnboardingStep = "profile" | "sources" | "ai";
+export type OnboardingProvider = "none" | "ollama" | "openai" | "anthropic" | "google";
+export type WorkMode = "remote" | "hybrid" | "onsite";
+export type SalaryPeriod = "year" | "month" | "hour";
+export type SourceName = "greenhouse" | "lever" | "ashby" | "remoteok";
+
+export const ONBOARDING_STEPS: readonly OnboardingStep[] = ["profile", "sources", "ai"];
+export const SOURCE_NAMES: readonly SourceName[] = [
+  "greenhouse",
+  "lever",
+  "ashby",
+  "remoteok",
+];
+export const LLM_PROVIDERS: readonly OnboardingProvider[] = [
+  "none",
+  "ollama",
+  "openai",
+  "anthropic",
+  "google",
+];
+export const MAX_FILES = 6;
+export const MAX_FILE_BYTES = 10 * 1024 * 1024;
+export const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
+export const SUPPORTED_EXTENSIONS = [".pdf", ".docx", ".rtf", ".md", ".txt"] as const;
+
+export type Salary = {
+  minimum: number;
+  maximum: number | null;
+  currency: string;
+  period: SalaryPeriod;
+};
+
+export type CandidateProfile = {
+  full_name: string | null;
+  headline: string | null;
+  seniority: string | null;
+  role_titles: string[];
+  locations: string[];
+  work_modes: WorkMode[];
+  skills: string[];
+  summary: string | null;
+  salary: Salary | null;
+  equity: { minimum_percent: number; required: boolean } | null;
+  dealbreakers: string[];
+};
+
+export type OnboardingError = {
+  code: string;
+  message: string;
+  file?: string | null;
+};
+
+export type OnboardingFileInfo = {
+  name: string;
+  media_type: string;
+  size: number;
+};
+
+export type OnboardingDraft = {
+  current_step: OnboardingStep;
+  files: OnboardingFileInfo[];
+  extracted: CandidateProfile | null;
+  profile_version: number | null;
+  paste_text: string | null;
+  completed_steps: OnboardingStep[];
+  skipped_steps: OnboardingStep[];
+  llm_provider: OnboardingProvider | null;
+  llm_model: string | null;
+  provider_selected: boolean;
+  sources: Partial<Record<SourceName, boolean>>;
+  extraction_status: "none" | "ok" | "recovery";
+  recovery: string[];
+  errors: OnboardingError[];
+};
+
+export type OnboardingSettings = {
+  sources: Record<SourceName, boolean>;
+  onboarding: {
+    initialized: boolean;
+    completed_steps: OnboardingStep[];
+    skipped_steps: OnboardingStep[];
+    llm_provider: OnboardingProvider | null;
+    llm_model: string | null;
+  };
+};
+
+export type OnboardingStatus = {
+  initialized: boolean;
+  ready: boolean;
+  needs_onboarding: boolean;
+  sample_data: boolean;
+  sample_profile: CandidateProfile | null;
+  draft: OnboardingDraft | null;
+  recovery: string[];
+  profile: CandidateProfile | null;
+  profile_version: number | null;
+  settings: OnboardingSettings | null;
+};
+
+export type CommitBody = {
+  profile?: CandidateProfile;
+  sources?: Partial<Record<SourceName, boolean>>;
+  provider?: OnboardingProvider;
+  model?: string | null;
+  completed_steps?: OnboardingStep[];
+  skipped_steps?: OnboardingStep[];
+  expected_profile_version?: number;
+  complete: boolean;
+};
+
+export type ExtractBody = {
+  files?: { name: string; content_base64: string }[];
+  text?: string;
+  provider?: OnboardingProvider;
+  model?: string | null;
+};
+
+export class OnboardingRequestError extends Error {
+  readonly status: number;
+  readonly code: string | null;
+  readonly detail: unknown;
+
+  constructor(status: number, code: string | null, detail: unknown) {
+    super(code ?? `onboarding request failed with ${status}`);
+    this.name = "OnboardingRequestError";
+    this.status = status;
+    this.code = code;
+    this.detail = detail;
+  }
+}
+
+function detailRecord(detail: unknown): Record<string, unknown> | null {
+  if (typeof detail !== "object" || detail === null) {
+    return null;
+  }
+  return detail as Record<string, unknown>;
+}
+
+function statusFrom(body: unknown): OnboardingStatus {
+  const record = detailRecord(body);
+  if (
+    record === null ||
+    typeof record.initialized !== "boolean" ||
+    typeof record.needs_onboarding !== "boolean"
+  ) {
+    throw new OnboardingRequestError(502, "invalid_status", body);
+  }
+  return body as OnboardingStatus;
+}
+
+async function onboardingRequest(
+  action: string,
+  init: RequestInit,
+): Promise<OnboardingStatus> {
+  const response = await fetch(`${API_BASE}/onboarding/${action}`, {
+    cache: "no-store",
+    ...init,
+  });
+  let body: unknown = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  if (!response.ok) {
+    const detail = detailRecord(body)?.detail;
+    const detailObject = detailRecord(detail);
+    const code =
+      typeof detailObject?.error === "string"
+        ? detailObject.error
+        : typeof detail === "string"
+          ? detail
+          : null;
+    throw new OnboardingRequestError(response.status, code, detail);
+  }
+  return statusFrom(body);
+}
+
+export function getOnboardingStatus(signal?: AbortSignal): Promise<OnboardingStatus> {
+  return onboardingRequest("draft", { method: "GET", signal });
+}
+
+export function extractOnboarding(
+  body: ExtractBody,
+  signal?: AbortSignal,
+): Promise<OnboardingStatus> {
+  return onboardingRequest("extract", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+}
+
+export function commitOnboarding(body: CommitBody): Promise<OnboardingStatus> {
+  return onboardingRequest("commit", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export function skipOnboarding(
+  steps: OnboardingStep[],
+): Promise<OnboardingStatus> {
+  return onboardingRequest("skip", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ steps }),
+  });
+}
+
+export function resetOnboarding(): Promise<OnboardingStatus> {
+  return onboardingRequest("reset", { method: "POST" });
+}
+
+export function conflictVersionOf(error: OnboardingRequestError): number | null {
+  if (error.code !== "profile_version_conflict") {
+    return null;
+  }
+  const detail = detailRecord(error.detail);
+  const version = detail?.current_version;
+  return typeof version === "number" ? version : null;
+}
+
+function decodedBase64Size(encoded: string): number {
+  if (encoded.length % 4 !== 0) {
+    return Math.floor((encoded.length * 3) / 4) + 1;
+  }
+  const padding = encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0;
+  return (encoded.length * 3) / 4 - padding;
+}
+
+export type ClientFileIssue =
+  | { code: "too_many_files" }
+  | { code: "unsupported_type"; file: string }
+  | { code: "empty"; file: string }
+  | { code: "too_large"; file: string }
+  | { code: "total_too_large" };
+
+export function validateSelectedFiles(
+  existing: File[],
+  incoming: File[],
+): { accepted: File[]; issues: ClientFileIssue[] } {
+  const issues: ClientFileIssue[] = [];
+  const combined = [...existing, ...incoming];
+  if (combined.length > MAX_FILES) {
+    return { accepted: existing, issues: [{ code: "too_many_files" }] };
+  }
+  let total = 0;
+  for (const file of combined) {
+    total += file.size;
+    if (file.size === 0) {
+      issues.push({ code: "empty", file: file.name });
+      continue;
+    }
+    if (file.size > MAX_FILE_BYTES) {
+      issues.push({ code: "too_large", file: file.name });
+      continue;
+    }
+    const lower = file.name.toLowerCase();
+    if (!SUPPORTED_EXTENSIONS.some((extension) => lower.endsWith(extension))) {
+      issues.push({ code: "unsupported_type", file: file.name });
+    }
+  }
+  if (issues.length > 0) {
+    return { accepted: existing, issues };
+  }
+  if (total > MAX_TOTAL_BYTES) {
+    return { accepted: existing, issues: [{ code: "total_too_large" }] };
+  }
+  return { accepted: combined, issues };
+}
+
+export async function fileToBase64(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const chunk = 0x8000;
+  let binary = "";
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+  }
+  const encoded = btoa(binary);
+  // The bound mirrors the server's decoded-size guard without decoding again.
+  if (decodedBase64Size(encoded) !== bytes.length) {
+    throw new OnboardingRequestError(0, "unreadable", null);
+  }
+  return encoded;
+}

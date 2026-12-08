@@ -26,6 +26,33 @@ async function mockHttpBoundary(
       }),
     }),
   );
+  await page.route("**/api/onboarding/draft", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+    initialized: true,
+    ready: true,
+    needs_onboarding: false,
+    sample_data: false,
+    sample_profile: null,
+    draft: null,
+    recovery: [],
+    profile: null,
+    profile_version: null,
+    settings: {
+      sources: { greenhouse: false, lever: false, ashby: false, remoteok: false },
+      onboarding: {
+        initialized: true,
+        completed_steps: ["profile", "sources", "ai"],
+        skipped_steps: [],
+        llm_provider: "none",
+        llm_model: null,
+      },
+    },
+  }),
+    }),
+  );
   await page.route("**/api/healthz", async (route) => {
     if (health === "offline") {
       return route.abort("failed");

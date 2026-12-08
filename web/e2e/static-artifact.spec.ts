@@ -36,7 +36,7 @@ test.describe("static export artifact", () => {
     expect(he).toContain("דלג לתוכן");
     expect(he).toContain("לא זמין בבנייה הזו");
     expect(he).toContain("מועמדויות");
-    expect(he).toContain("טרם נבנו");
+    expect(he).toContain("סביבת העבודה נטענת");
     expect(he).not.toContain("Skip to content");
     expect(he).toContain('rel="canonical"');
     expect(he).toContain('hrefLang="ru"');

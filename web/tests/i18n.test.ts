@@ -191,6 +191,8 @@ describe("locale edition routing", () => {
 
     expect(isEditionReadyPath("/")).toBe(true);
     expect(isEditionReadyPath("/?tab=1#top")).toBe(true);
+    expect(isEditionReadyPath("/onboarding")).toBe(true);
+    expect(isEditionReadyPath("/ru/onboarding")).toBe(false);
     expect(isEditionReadyPath("/jobs")).toBe(false);
     expect(isEditionReadyPath("/ru")).toBe(false);
 
