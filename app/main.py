@@ -3,9 +3,9 @@
 Boot performs exactly two kinds of verification: it applies pending database
 migrations and confirms the database answers with the identity schema present,
 and it confirms a required static export is usable. Until both succeed, the
-readiness endpoint and the UI root report ``503``; nothing is served that would
-look like a working product. Startup opens no socket other than the configured
-PostgreSQL connection.
+readiness endpoint and every exported UI route report ``503``; nothing is served
+that would look like a working product. Startup opens no socket other than the
+configured PostgreSQL connection.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import text
 from starlette.responses import Response
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.auth import CredentialVerifier
 from app.config import Settings
@@ -140,6 +141,133 @@ def _lifespan(
     return lifespan
 
 
+_HTML_SUFFIXES = frozenset({".html", ".htm"})
+_NEXT_IMMUTABLE_PREFIX = "_next/static/"
+_DEFAULT_ASSET_CACHE = "public, max-age=3600"
+_IMMUTABLE_ASSET_CACHE = "public, max-age=31536000, immutable"
+
+
+def _resolve_export_file(web_dist: Path | None, requested: str) -> Path | None:
+    """Resolve one request path inside the export, or return ``None``.
+
+    Resolution is intentionally conservative: backslashes, NUL bytes, dot
+    segments and any symlink whose target leaves the export root are refused.
+    Extensionless paths try ``path.html`` and then ``path/index.html``; a real
+    exported file is never replaced by an SPA fallback.
+    """
+
+    if web_dist is None or "\x00" in requested or "\\" in requested:
+        return None
+    segments = [segment for segment in requested.split("/") if segment]
+    if any(segment in {".", ".."} for segment in segments):
+        return None
+    try:
+        root = web_dist.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    if not root.is_dir():
+        return None
+
+    base = root
+    for segment in segments:
+        base = base / segment
+    candidates = [base]
+    if base.suffix == "":
+        candidates.append(Path(f"{base}.html"))
+        candidates.append(base / "index.html")
+
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve(strict=True)
+        except (OSError, RuntimeError):
+            continue
+        if not resolved.is_relative_to(root) or not resolved.is_file():
+            continue
+        return resolved
+    return None
+
+
+def _file_response(path: Path, *, status_code: int = 200) -> FileResponse:
+    relative = path.as_posix()
+    if path.suffix in _HTML_SUFFIXES:
+        headers = {"Cache-Control": "no-cache"}
+        media_type = "text/html"
+    elif f"/{_NEXT_IMMUTABLE_PREFIX}" in relative:
+        headers = {"Cache-Control": _IMMUTABLE_ASSET_CACHE}
+        media_type = None
+    else:
+        headers = {"Cache-Control": _DEFAULT_ASSET_CACHE}
+        media_type = None
+    return FileResponse(
+        path,
+        status_code=status_code,
+        media_type=media_type,
+        headers=headers,
+    )
+
+
+def _is_api_path(path: str) -> bool:
+    return path == "/api" or path.startswith("/api/")
+
+
+class StaticExportMiddleware:
+    """Serve the exported Next files without intercepting API or health routes.
+
+    Routes keep priority: only non-API GET/HEAD requests are answered here, so
+    later-registered API routes and the liveness/readiness endpoints still reach
+    the FastAPI router. The host allowlist remains the outer middleware.
+    """
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        web_dist: Path | None,
+        readiness: Readiness,
+        require_web: bool,
+    ) -> None:
+        self.app = app
+        self.web_dist = web_dist
+        self.readiness = readiness
+        self.require_web = require_web
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (
+            scope["type"] != "http"
+            or scope.get("method") not in {"GET", "HEAD"}
+            or not self.require_web
+        ):
+            await self.app(scope, receive, send)
+            return
+        path = str(scope.get("path", "/"))
+        if _is_api_path(path) or path == "/healthz":
+            await self.app(scope, receive, send)
+            return
+
+        response: Response
+        if not self.readiness.ready:
+            response = JSONResponse(
+                {
+                    "status": "not_ready",
+                    "ready": False,
+                    "detail": "Hireex is starting and cannot serve the interface yet",
+                },
+                status_code=503,
+            )
+        else:
+            resolved = _resolve_export_file(self.web_dist, path.lstrip("/"))
+            if resolved is not None:
+                response = _file_response(resolved)
+            else:
+                not_found = _resolve_export_file(self.web_dist, "404.html")
+                response = (
+                    _file_response(not_found, status_code=404)
+                    if not_found is not None
+                    else JSONResponse({"detail": "Not Found"}, status_code=404)
+                )
+        await response(scope, receive, send)
+
+
 def create_app(
     settings: Settings,
     *,
@@ -215,6 +343,12 @@ def create_app(
     # real credential verifier; no bearer string is trusted on its own.
     app.state.credential_verifier = verifier
 
+    app.add_middleware(
+        StaticExportMiddleware,
+        web_dist=effective_web_dist,
+        readiness=readiness,
+        require_web=require_web,
+    )
     app.add_middleware(HostAllowlistMiddleware, allowed_hosts=settings.allowed_hosts)
     app.include_router(setup_router)
     app.include_router(account_router)
@@ -258,23 +392,5 @@ def create_app(
             "checks": readiness.checks(),
         }
         return JSONResponse(payload, status_code=200 if ready else 503)
-
-    @app.get("/")
-    async def root() -> Response:
-        if not require_web:
-            return JSONResponse({"detail": "Not Found"}, status_code=404)
-        if not readiness.ready:
-            return JSONResponse(
-                {
-                    "status": "not_ready",
-                    "ready": False,
-                    "detail": "Hireex is starting and cannot serve the interface yet",
-                },
-                status_code=503,
-            )
-        index = effective_web_dist / "index.html" if effective_web_dist else None
-        if index is not None and index.is_file():
-            return FileResponse(index, media_type="text/html")
-        return JSONResponse({"detail": "Not Found"}, status_code=404)
 
     return app
