@@ -39,7 +39,7 @@ function indexHtml(locale: "en" | "ru" | "he" = "en"): string {
       '<!DOCTYPE html><html lang="ru" dir="ltr"><head><title>Hireex — поиск работы</title></head><body>',
       '<a href="#main-content">Перейти к содержимому</a>',
       '<nav aria-label="Основная навигация"><a href="/ru">Сегодня</a></nav>',
-      "<span>Недоступно в этой сборке</span></body></html>",
+      "<span>Уведомления</span></body></html>",
     ].join("");
   }
   if (locale === "he") {
@@ -47,7 +47,7 @@ function indexHtml(locale: "en" | "ru" | "he" = "en"): string {
       '<!DOCTYPE html><html lang="he" dir="rtl"><head><title>Hireex — חיפוש עבודה</title></head><body>',
       '<a href="#main-content">דלג לתוכן</a>',
       '<nav aria-label="ניווט ראשי"><a href="/he">היום</a></nav>',
-      "<span>לא זמין בבנייה הזו</span></body></html>",
+      "<span>התראות</span></body></html>",
     ].join("");
   }
   return [
