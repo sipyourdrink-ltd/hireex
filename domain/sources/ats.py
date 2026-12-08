@@ -50,7 +50,7 @@ class GreenhouseAdapter:
         slug = require_slug(request, self.source, _GREENHOUSE_SLUG, "board token")
         if request.region is not None:
             raise ValueError("greenhouse does not accept a region")
-        url = f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true"
+        url = f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true&pay_transparency=true"
         if not await self.runtime.robots.allows(url, self.source):
             raise SourceRefused(self.source, "robots.txt disallows the requested path")
         response = await self.runtime.fetcher.get(url, self.source)

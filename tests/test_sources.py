@@ -33,6 +33,10 @@ from domain.sources.base import MAX_RESPONSE_BYTES
 
 CONTACT = "ops@hireex.example"
 UA = f"Hireex/0.1 (contact: {CONTACT})"
+GREENHOUSE_JOBS_URL = (
+    "https://boards-api.greenhouse.io/v1/boards/Acme-Labs/jobs"
+    "?content=true&pay_transparency=true"
+)
 
 
 @dataclass
@@ -153,7 +157,7 @@ def greenhouse_row(row_id: int = 1001) -> dict[str, object]:
 async def test_sources_validate_attribute_and_stop_on_refusal() -> None:
     web = FakeWeb()
     web.route(
-        "https://boards-api.greenhouse.io/v1/boards/Acme-Labs/jobs?content=true",
+        GREENHOUSE_JOBS_URL,
         b'{"error":"forbidden SECRET-BODY"}',
         status=403,
     )
@@ -198,7 +202,7 @@ async def test_sources_validate_attribute_and_stop_on_refusal() -> None:
 async def test_every_refusal_status_is_terminal_for_the_run(status: int) -> None:
     web = FakeWeb()
     web.route(
-        "https://boards-api.greenhouse.io/v1/boards/Acme-Labs/jobs?content=true",
+        GREENHOUSE_JOBS_URL,
         b"denied",
         status=status,
     )
@@ -249,7 +253,7 @@ async def test_robots_disallow_is_terminal_and_other_sources_continue() -> None:
     assert [failure.source for failure in report.failures] == ["greenhouse"]
     assert report.failures[0].refused is True
     assert "robots" in report.failures[0].reason
-    assert "https://boards-api.greenhouse.io/v1/boards/Acme-Labs/jobs?content=true" not in web.urls
+    assert GREENHOUSE_JOBS_URL not in web.urls
     assert [posting.source for posting in report.postings] == ["ashby"]
 
     seen = len(web.requests)
@@ -280,7 +284,7 @@ async def test_robots_failure_is_honest_and_not_treated_as_allow() -> None:
     assert report.failures[0].refused is False
     assert "robots" in report.failures[0].reason
     assert "SECRET-MARKER" not in report.failures[0].reason
-    assert "https://boards-api.greenhouse.io/v1/boards/Acme-Labs/jobs?content=true" not in web.urls
+    assert GREENHOUSE_JOBS_URL not in web.urls
     assert [posting.source for posting in report.postings] == ["lever"]
 
 
@@ -314,7 +318,7 @@ def test_user_agent_requires_an_honest_explicit_contact() -> None:
 async def test_slug_validation_preserves_case_and_rejects_injection() -> None:
     web = FakeWeb()
     web.route(
-        "https://boards-api.greenhouse.io/v1/boards/Acme-Labs/jobs?content=true",
+        GREENHOUSE_JOBS_URL,
         {"jobs": [greenhouse_row()]},
     )
     clock = FakeClock()
@@ -323,7 +327,7 @@ async def test_slug_validation_preserves_case_and_rejects_injection() -> None:
     report = await registry.collect([FetchRequest(source="greenhouse", slug="Acme-Labs")])
     assert [posting.company for posting in report.postings] == ["Acme-Labs"]
     assert (
-        "https://boards-api.greenhouse.io/v1/boards/Acme-Labs/jobs?content=true" in web.urls
+        GREENHOUSE_JOBS_URL in web.urls
     )
 
     for bad in ("", " ../Acme", "Acme/Labs", "Acme?x=1", "Acme@evil", "Acme Labs", "-Acme"):
@@ -357,7 +361,7 @@ async def test_slug_validation_preserves_case_and_rejects_injection() -> None:
 
 async def test_greenhouse_maps_original_fields_and_skips_bad_rows() -> None:
     web = FakeWeb()
-    jobs_url = "https://boards-api.greenhouse.io/v1/boards/Acme-Labs/jobs?content=true"
+    jobs_url = GREENHOUSE_JOBS_URL
     web.route(
         jobs_url,
         {
@@ -624,6 +628,32 @@ async def test_lever_pagination_counts_every_page_and_stays_bounded() -> None:
     assert posting.posted_at == datetime(2025, 11, 1, 12, 26, 40, tzinfo=UTC)
 
 
+async def test_lever_maps_official_salary_interval_aliases() -> None:
+    aliases = {
+        "per-year-salary": "year",
+        "per-month-salary": "month",
+        "per-hour-wage": "hour",
+    }
+    rows = []
+    for index, token in enumerate(aliases):
+        row = lever_row(f"lev-{index}")
+        row["salaryRange"] = {
+            "min": 100,
+            "max": 200,
+            "currency": "USD",
+            "interval": token,
+        }
+        rows.append(row)
+    web = FakeWeb()
+    web.route(lever_url("Contoso-Labs", 0, limit=5), {"postings": rows})
+    registry = make_registry(web, FakeClock(), page_size=5)
+
+    report = await registry.collect([FetchRequest(source="lever", slug="Contoso-Labs")])
+
+    assert report.failures == ()
+    assert [posting.salary_period for posting in report.postings] == list(aliases.values())
+
+
 async def test_lever_budget_and_page_limit_stop_before_unbounded_crawling() -> None:
     def page(request: httpx.Request) -> httpx.Response:
         skip = int(request.url.params.get("skip", "0"))
@@ -669,7 +699,7 @@ async def test_lever_budget_and_page_limit_stop_before_unbounded_crawling() -> N
 async def test_redirects_and_oversized_or_malformed_bodies_are_contained() -> None:
     web = FakeWeb()
     web.route(
-        "https://boards-api.greenhouse.io/v1/boards/Acme-Labs/jobs?content=true",
+        GREENHOUSE_JOBS_URL,
         b"",
         status=302,
         headers={"location": "https://evil.example/collect"},
@@ -684,7 +714,7 @@ async def test_redirects_and_oversized_or_malformed_bodies_are_contained() -> No
 
     web2 = FakeWeb()
     web2.route(
-        "https://boards-api.greenhouse.io/v1/boards/Acme-Labs/jobs?content=true",
+        GREENHOUSE_JOBS_URL,
         b"{not-json SECRET-MARKER",
     )
     malformed = await make_registry(web2, FakeClock()).collect(
@@ -696,7 +726,7 @@ async def test_redirects_and_oversized_or_malformed_bodies_are_contained() -> No
 
     web3 = FakeWeb()
     web3.route(
-        "https://boards-api.greenhouse.io/v1/boards/Acme-Labs/jobs?content=true",
+        GREENHOUSE_JOBS_URL,
         b'{"jobs": []} SECRET-MARKER-PADDING',
     )
     oversized = await make_registry(web3, FakeClock(), max_response_bytes=16).collect(
@@ -713,7 +743,7 @@ async def test_default_cap_accepts_multi_megabyte_valid_board() -> None:
     row["content"] = f"<p>{padding}</p>"
     web = FakeWeb()
     web.route(
-        "https://boards-api.greenhouse.io/v1/boards/Acme-Labs/jobs?content=true",
+        GREENHOUSE_JOBS_URL,
         {"jobs": [row]},
     )
     registry = make_registry(web, FakeClock())
