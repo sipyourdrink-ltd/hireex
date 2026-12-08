@@ -1,0 +1,361 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { JobFilter, JobPostingDTO } from "@/lib/jobs-api";
+import {
+  JobsRequestError,
+  applyJobs,
+  listJobs,
+  undoJobs,
+} from "@/lib/jobs-api";
+import {
+  DEFAULT_JOB_SORT,
+  jobFilterFromSearchParams,
+  jobFilterFromUrl,
+  jobFilterToSearchParams,
+} from "@/lib/job-filters";
+
+const MATRIX_FILTER: JobFilter = {
+  q: "100% remote",
+  role: "backend",
+  company: "Acme",
+  source: "greenhouse",
+  work_type: "remote",
+  location: "Berlin",
+  posted_from: "2026-11-01T00:00:00Z",
+  posted_to: "2026-12-01T00:00:00Z",
+  collected_from: "2026-11-10T00:00:00Z",
+  collected_to: "2026-12-08T00:00:00Z",
+  action: "saved",
+  archived: false,
+  min_score: 60,
+  max_score: 80,
+  sort: "adjusted",
+  page: 2,
+  page_size: 50,
+};
+
+const JOB: JobPostingDTO = {
+  id: "8f2c6f55-1c26-4b3e-9e1e-0d9f4f0f2a11",
+  url: "https://example.test/jobs/42",
+  attribution: "Example Board",
+  source: "greenhouse",
+  source_job_id: "42",
+  title: "Backend Engineer",
+  company: "Acme",
+  location: "Berlin",
+  work_type: "remote",
+  salary_min: 90000,
+  salary_max: 120000,
+  salary_currency: "EUR",
+  salary_period: "year",
+  keywords: ["python", "postgres"],
+  description: "Build the job platform.",
+  posted_at: "2026-11-20T10:00:00Z",
+  collected_at: "2026-11-21T10:00:00Z",
+  first_seen_at: "2026-11-21T10:00:00Z",
+  last_seen_at: "2026-11-22T10:00:00Z",
+  action: "saved",
+  archived: false,
+  score: null,
+  duplicate: null,
+};
+
+const PAGE = {
+  items: [JOB],
+  total: 1,
+  page: 2,
+  page_size: 50,
+  has_next: false,
+};
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function requestedUrl(fetchMock: ReturnType<typeof vi.fn>): URL {
+  const input = fetchMock.mock.calls[0][0] as RequestInfo | URL;
+  const raw = input instanceof Request ? input.url : String(input);
+  return new URL(raw, "http://localhost");
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("job filter URL state", () => {
+  it("test_filter_round_trip_and_max_score", async () => {
+    const query = jobFilterToSearchParams(MATRIX_FILTER);
+    const url = `https://hireex.test/jobs?${query.toString()}`;
+
+    const state = jobFilterFromUrl(url);
+    expect(state).toEqual(MATRIX_FILTER);
+
+    const fetchMock = vi.fn(async () => jsonResponse(PAGE));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const page = await listJobs(state);
+    expect(page.items).toHaveLength(1);
+    expect(page.items[0]).toEqual(JOB);
+
+    const requested = requestedUrl(fetchMock);
+    expect(requested.pathname).toBe("/api/jobs");
+    for (const [key, value] of query) {
+      expect(requested.searchParams.get(key)).toBe(value);
+    }
+    expect(requested.searchParams.get("max_score")).toBe("80");
+    expect(requested.searchParams.get("min_score")).toBe("60");
+    expect(requested.searchParams.get("q")).toBe("100% remote");
+  });
+
+  it("test_literal_percent_is_encoded_not_wildcarded", () => {
+    const query = jobFilterToSearchParams({ q: "100%" });
+    expect(query.toString()).toBe("q=100%25");
+    expect(jobFilterFromSearchParams(query).q).toBe("100%");
+  });
+
+  it("test_default_and_cleared_sort_are_identical", () => {
+    expect(jobFilterToSearchParams({}).toString()).toBe(
+      jobFilterToSearchParams({ sort: DEFAULT_JOB_SORT }).toString(),
+    );
+    expect(jobFilterToSearchParams({}).has("sort")).toBe(false);
+
+    const cleared = jobFilterFromSearchParams(new URLSearchParams("sort="));
+    expect(cleared.sort).toBe(DEFAULT_JOB_SORT);
+    expect(jobFilterToSearchParams(cleared).toString()).toBe(
+      jobFilterToSearchParams({}).toString(),
+    );
+  });
+
+  it("test_legacy_status_paths_map_to_filter_state", () => {
+    expect(jobFilterFromUrl("/applied")).toEqual({ action: "applied" });
+    expect(jobFilterFromUrl("/skipped")).toEqual({ action: "skipped" });
+    expect(jobFilterFromUrl("/rejected")).toEqual({ action: "rejected" });
+    expect(jobFilterFromUrl("/archived")).toEqual({ archived: true });
+    expect(jobFilterFromUrl("/archived").action).toBeUndefined();
+
+    expect(jobFilterFromUrl("/history?status=applied")).toEqual({
+      action: "applied",
+    });
+    expect(jobFilterFromUrl("/history?status=archived")).toEqual({
+      archived: true,
+    });
+    expect(jobFilterFromUrl("/ru/applied?sort=posted&page=2")).toEqual({
+      action: "applied",
+      sort: "posted",
+      page: 2,
+    });
+    expect(jobFilterFromUrl("/triage")).toMatchObject({
+      action: "open",
+      archived: false,
+    });
+    expect(jobFilterFromUrl("/jobs")).toEqual({});
+  });
+
+  it("test_empty_values_are_not_sent", () => {
+    const query = jobFilterToSearchParams({
+      q: "",
+      role: null,
+      company: undefined,
+      action: null,
+      archived: null,
+      min_score: null,
+      max_score: null,
+      page: 1,
+      page_size: 20,
+    });
+    expect(query.toString()).toBe("");
+  });
+});
+
+describe("typed jobs client", () => {
+  it("test_list_jobs_propagates_external_abort", async () => {
+    const fetchMock = vi.fn(
+      (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")),
+          );
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+
+    const pending = listJobs({}, { signal: controller.signal });
+    controller.abort();
+
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    await expect(pending).rejects.not.toBeInstanceOf(JobsRequestError);
+    expect(fetchMock.mock.calls[0][1]?.signal).toBeDefined();
+  });
+
+  it("test_non_2xx_and_malformed_payload_errors_are_visible", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({ detail: "sort: invalid job sort" }, 400),
+      ),
+    );
+    const rejected = await listJobs({ sort: "bogus" as never }).catch(
+      (error: unknown) => error,
+    );
+    expect(rejected).toBeInstanceOf(JobsRequestError);
+    expect((rejected as JobsRequestError).status).toBe(400);
+    expect((rejected as JobsRequestError).code).toBe("sort: invalid job sort");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ items: [{ title: "missing id" }] })),
+    );
+    const malformed = await listJobs({}).catch((error: unknown) => error);
+    expect(malformed).toBeInstanceOf(JobsRequestError);
+    expect((malformed as JobsRequestError).code).toBe("invalid_payload");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+    );
+    const offline = await listJobs({}).catch((error: unknown) => error);
+    expect(offline).toBeInstanceOf(JobsRequestError);
+    expect((offline as JobsRequestError).status).toBe(0);
+    expect((offline as JobsRequestError).code).toBe("network");
+  });
+
+  it("test_apply_and_undo_are_real_http_calls_and_never_fake_success", async () => {
+    const result = {
+      previous: [{ action: "open", archived: false }],
+      current: [{ action: "applied", archived: false }],
+      undo_token: "undo-123",
+      affected: 1,
+    };
+    const fetchMock = vi.fn(async () => jsonResponse(result));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const applied = await applyJobs(
+      { kind: "ids", ids: [JOB.id] },
+      "applied",
+    );
+    expect(applied.undo_token).toBe("undo-123");
+    const applyCall = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(requestedUrl(fetchMock).pathname).toBe("/api/jobs/actions");
+    expect(applyCall[1].method).toBe("POST");
+    expect(JSON.parse(String(applyCall[1].body))).toEqual({
+      selection: { kind: "ids", ids: [JOB.id] },
+      action: "applied",
+    });
+
+    fetchMock.mockClear();
+    fetchMock.mockImplementation(async () => jsonResponse(result));
+    await undoJobs("undo-123");
+    const undoCall = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(requestedUrl(fetchMock).pathname).toBe("/api/jobs/undo");
+    expect(undoCall[1].method).toBe("POST");
+    expect(JSON.parse(String(undoCall[1].body))).toEqual({
+      token: "undo-123",
+    });
+
+    fetchMock.mockClear();
+    fetchMock.mockImplementation(async () =>
+      jsonResponse({ detail: "undo expired" }, 410),
+    );
+    const failed = await undoJobs("undo-123").catch((error: unknown) => error);
+    expect(failed).toBeInstanceOf(JobsRequestError);
+    expect((failed as JobsRequestError).status).toBe(410);
+    expect((failed as JobsRequestError).code).toBe("undo expired");
+  });
+
+  it("test_action_result_requires_complete_state", async () => {
+    const cases: unknown[] = [
+      {},
+      { affected: 1 },
+      { previous: [], current: [], affected: 1 },
+      {
+        previous: [{ action: "open" }],
+        current: [],
+        undo_token: "undo-1",
+        affected: 1,
+      },
+      {
+        previous: [],
+        current: [{ action: "applied", archived: false }],
+        undo_token: 7,
+        affected: 1,
+      },
+      {
+        previous: [],
+        current: [],
+        undo_token: null,
+        affected: -1,
+      },
+    ];
+
+    for (const body of cases) {
+      vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(body)));
+      const rejected = await applyJobs(
+        { kind: "ids", ids: [JOB.id] },
+        "applied",
+      ).catch((error: unknown) => error);
+      expect(rejected).toBeInstanceOf(JobsRequestError);
+      expect((rejected as JobsRequestError).code).toBe("invalid_response");
+    }
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          previous: [{ action: "open", archived: false }],
+          current: [{ action: "applied", archived: false }],
+          undo_token: null,
+          affected: 1,
+        }),
+      ),
+    );
+    const applied = await applyJobs(
+      { kind: "ids", ids: [JOB.id] },
+      "applied",
+    );
+    expect(applied.undo_token).toBeNull();
+    expect(applied.previous).toEqual([{ action: "open", archived: false }]);
+    expect(applied.current).toEqual([{ action: "applied", archived: false }]);
+  });
+
+  it("test_body_read_abort_is_rethrown_unchanged", async () => {
+    const controller = new AbortController();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        controller.abort();
+        return {
+          ok: true,
+          status: 200,
+          json: () => Promise.reject(new DOMException("aborted", "AbortError")),
+        } as unknown as Response;
+      }),
+    );
+
+    const rejected = await listJobs({}, { signal: controller.signal }).catch(
+      (error: unknown) => error,
+    );
+    expect(rejected).toMatchObject({ name: "AbortError" });
+    expect(rejected).not.toBeInstanceOf(JobsRequestError);
+  });
+
+  it("test_all_matching_selection_sends_server_token", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ previous: [], current: [], undo_token: "undo-9", affected: 0 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await applyJobs({ kind: "all_matching", token: "selection-abc" }, "skipped");
+
+    const call = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(call[1].body))).toEqual({
+      selection: { kind: "all_matching", token: "selection-abc" },
+      action: "skipped",
+    });
+  });
+});
