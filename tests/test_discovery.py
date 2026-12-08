@@ -53,7 +53,7 @@ def _upgrade_to_discovery_revision(url: str) -> None:
     config = Config(str(PROJECT_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(PROJECT_ROOT / "migrations"))
     config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
-    command.upgrade(config, "0010_scoring_hash")
+    command.upgrade(config, "0009_discovery")
 
 
 @pytest.fixture

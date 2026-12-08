@@ -20,6 +20,7 @@ from uuid import UUID
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    Column,
     DateTime,
     ForeignKey,
     Index,
@@ -65,7 +66,7 @@ class User(Base):
     is_owner: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
-    email: Mapped[str | None] = mapped_column(Text)
+    email = Column(Text, nullable=True)
     role: Mapped[str] = mapped_column(
         String(16), nullable=False, default="member", server_default=text("'member'")
     )
