@@ -681,3 +681,191 @@ async def test_link_failure_is_contained_without_rolling_back_rows(
     assert result.linked == 0
     assert any("semantic" in failure.reason for failure in result.failures)
     assert len(await _rows()) == 2
+
+
+@pytest.mark.parametrize(
+    ("malformed", "good"),
+    [
+        ((0.0, 0.0), (1.0, 0.0)),
+        ((math.nan, 0.0), (1.0, 0.0)),
+    ],
+    ids=["zero", "nan"],
+)
+async def test_malformed_first_embedding_does_not_poison_later_pair(
+    jobs_database: str,
+    tmp_path: Path,
+    malformed: tuple[float, ...],
+    good: tuple[float, ...],
+) -> None:
+    store = SettingsStore(tmp_path / "users")
+    user_id = await _create_user()
+    vectors = {
+        "Malformed First Role": malformed,
+        "Later Source Role": good,
+        "Later Copy Role": good,
+    }
+    service = IngestService(
+        settings=store, semantic=SemanticMatcher(embedder=_FakeEmbedder(vectors))
+    )
+    first = _raw(source_job_id="mal-1", title="Malformed First Role")
+    second = _raw(
+        source_job_id="mal-2",
+        title="Later Source Role",
+        url="https://boards.example.test/acme-synthetic/jobs/mal-2",
+    )
+    third = _raw(
+        source_job_id="mal-3",
+        title="Later Copy Role",
+        url="https://boards.example.test/acme-synthetic/jobs/mal-3",
+    )
+    result = await service.ingest(user_id, (first, second, third), IngestRun(observed_at=NOW))
+
+    first_key = dedup_key(normalize_posting(_posting_payload(first)))
+    second_key = dedup_key(normalize_posting(_posting_payload(second)))
+    third_key = dedup_key(normalize_posting(_posting_payload(third)))
+    ids = _ids(result)
+    assert _semantic(result, first_key).outcome == "unavailable"
+    assert _semantic(result, second_key).outcome == "not_linked"
+    assert _semantic(result, third_key).outcome == "duplicate"
+    assert result.linked == 1
+    assert len(await _rows()) == 3
+    assert any(
+        failure.source == "greenhouse" and "semantic" in failure.reason
+        for failure in result.failures
+    )
+    async with _app_role_session(jobs_database) as session:
+        row = (
+            await session.execute(
+                text(
+                    "SELECT duplicate_of FROM job_duplicate_links "
+                    "WHERE posting_id = :posting_id"
+                ),
+                {"posting_id": ids[third_key]},
+            )
+        ).one()
+    assert row[0] == ids[second_key]
+
+
+async def test_identical_vectors_clamp_to_the_ceiling_and_link(
+    jobs_database: str, tmp_path: Path
+) -> None:
+    store = SettingsStore(tmp_path / "users")
+    user_id = await _create_user()
+    vector = (1.0, 1.0, 1.0)
+    vectors = {"Identical Source Role": vector, "Identical Copy Role": vector}
+    service = IngestService(
+        settings=store, semantic=SemanticMatcher(embedder=_FakeEmbedder(vectors))
+    )
+    first = _raw(source_job_id="same-1", title="Identical Source Role")
+    second = _raw(
+        source_job_id="same-2",
+        title="Identical Copy Role",
+        url="https://boards.example.test/acme-synthetic/jobs/same-2",
+    )
+    result = await service.ingest(user_id, (first, second), IngestRun(observed_at=NOW))
+
+    second_key = dedup_key(normalize_posting(_posting_payload(second)))
+    outcome = _semantic(result, second_key)
+    assert outcome.outcome == "duplicate"
+    assert outcome.similarity == 1.0
+    assert result.linked == 1
+    async with _app_role_session(jobs_database) as session:
+        stored = await session.scalar(
+            text("SELECT similarity FROM job_duplicate_links WHERE posting_id = :id"),
+            {"id": _ids(result)[second_key]},
+        )
+    assert stored == Decimal("1.0000")
+
+
+async def test_concurrent_duplicate_link_reports_one_actual_insert(
+    jobs_database: str, tmp_path: Path
+) -> None:
+    store = SettingsStore(tmp_path / "users")
+    user_id = await _create_user()
+    first = _raw(source_job_id="race-1", title="Race Source Role")
+    second = _raw(
+        source_job_id="race-2",
+        title="Race Copy Role",
+        url="https://boards.example.test/acme-synthetic/jobs/race-2",
+    )
+    result = await IngestService(settings=store).ingest(
+        user_id, (first, second), IngestRun(observed_at=NOW)
+    )
+    ids = _ids(result)
+    source_id = dedup_key(normalize_posting(_posting_payload(first)))
+    copy_id = dedup_key(normalize_posting(_posting_payload(second)))
+
+    async def attempt() -> bool:
+        async with _app_role_session(jobs_database, user_id) as session:
+            return bool(
+                await session.scalar(
+                    text("SELECT public.link_job_duplicate(:a, :b, 0.99)"),
+                    {"a": ids[copy_id], "b": ids[source_id]},
+                )
+            )
+
+    results = await asyncio.gather(attempt(), attempt())
+    assert sorted(results) == [False, True]
+    async with _app_role_session(jobs_database, user_id) as session:
+        assert (
+            await session.scalar(text("SELECT count(*) FROM job_duplicate_links"))
+        ) == 1
+
+
+def test_migration_guard_contains_work_type_coalesce() -> None:
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0006_ingest.py"
+    spec = importlib.util.spec_from_file_location("task15_migration_0006", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert "COALESCE(p_work_type, existing.work_type)" in module.UPSERT_PRESERVE_BODY
+    assert "RETURNING posting_id INTO v_inserted" in module.LINK_BODY
+    assert "RETURN v_inserted IS NOT NULL" in module.LINK_BODY
+
+
+async def test_first_valid_embedding_sets_run_dimension(
+    jobs_database: str, tmp_path: Path
+) -> None:
+    store = SettingsStore(tmp_path / "users")
+    user_id = await _create_user()
+    vectors = {
+        "First Governance Role": (1.0, 0.0),
+        "Outlier One Role": (1.0, 0.0, 0.0),
+        "Outlier Two Role": (1.0, 0.0, 0.0),
+        "Outlier Three Role": (1.0, 0.0, 0.0),
+        "Matching Later Role": (0.995, 0.099875),
+    }
+    service = IngestService(
+        settings=store, semantic=SemanticMatcher(embedder=_FakeEmbedder(vectors))
+    )
+    titles = list(vectors)
+    postings = tuple(
+        _raw(
+            source_job_id=f"dim-{index}",
+            title=title,
+            url=f"https://boards.example.test/acme-synthetic/jobs/dim-{index}",
+        )
+        for index, title in enumerate(titles)
+    )
+    result = await service.ingest(user_id, postings, IngestRun(observed_at=NOW))
+    ids = _ids(result)
+
+    first_key = dedup_key(normalize_posting(_posting_payload(postings[0])))
+    assert _semantic(result, first_key).outcome == "not_linked"
+    for index in (1, 2, 3):
+        key = dedup_key(normalize_posting(_posting_payload(postings[index])))
+        assert _semantic(result, key).outcome == "unavailable"
+
+    matching_key = dedup_key(normalize_posting(_posting_payload(postings[4])))
+    matching = _semantic(result, matching_key)
+    assert matching.outcome == "duplicate"
+    assert matching.posting_id == ids[first_key]
+    assert result.linked == 1
+    assert len(await _rows()) == 5
+    assert sum(
+        1
+        for failure in result.failures
+        if failure.source == "greenhouse" and "semantic" in failure.reason
+    ) == 3

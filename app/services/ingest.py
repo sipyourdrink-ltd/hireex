@@ -214,6 +214,21 @@ class IngestService:
                         )
                     )
 
+        dimension = next(
+            (len(valid_vector) for valid_vector in vectors if valid_vector is not None),
+            None,
+        )
+        if dimension is not None:
+            for index, valid_vector in enumerate(vectors):
+                if valid_vector is not None and len(valid_vector) != dimension:
+                    vectors[index] = None
+                    failures.append(
+                        IngestFailure(
+                            _safe_source(normalized[index].source),
+                            "semantic match unavailable",
+                        )
+                    )
+
         accepted: dict[str, IngestedPosting] = {}
         prior: list[tuple[str, UUID, tuple[float, ...]]] = []
         exact_duplicates = 0

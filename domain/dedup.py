@@ -45,6 +45,30 @@ class SemanticOutcome:
     posting_id: UUID | None = None
 
 
+def validate_embedding(values: Sequence[float]) -> tuple[float, ...]:
+    """Return a usable vector or raise before it can poison a run.
+
+    Empty, non-numeric, non-finite and zero-norm vectors are rejected here so
+    every stored vector has a meaningful direction.
+    """
+
+    if isinstance(values, (str, bytes)):
+        raise ValueError("embedding must be a sequence of numbers")
+    vector = tuple(values)
+    if not vector:
+        raise ValueError("embeddings must not be empty")
+    square = 0.0
+    for value in vector:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("embedding values must be numbers")
+        if not math.isfinite(value):
+            raise ValueError("embedding values must be finite")
+        square += value * value
+    if square == 0.0:
+        raise ValueError("embeddings must not be zero vectors")
+    return vector
+
+
 def cosine_similarity(left: Sequence[float], right: Sequence[float]) -> float:
     """Cosine similarity of two non-empty, finite, equal-length vectors."""
 
@@ -63,7 +87,8 @@ def cosine_similarity(left: Sequence[float], right: Sequence[float]) -> float:
         right_square += b * b
     if left_square == 0.0 or right_square == 0.0:
         raise ValueError("embeddings must not be zero vectors")
-    return dot / (math.sqrt(left_square) * math.sqrt(right_square))
+    raw = dot / (math.sqrt(left_square) * math.sqrt(right_square))
+    return max(-1.0, min(1.0, raw))
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,4 +111,4 @@ class SemanticMatcher:
             )
 
     async def embed(self, posting: JobPosting) -> tuple[float, ...]:
-        return tuple(await self.embedder.embed(posting))
+        return validate_embedding(await self.embedder.embed(posting))

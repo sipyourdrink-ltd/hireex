@@ -201,6 +201,7 @@ AS $function$
 DECLARE
     v_existing uuid;
     v_similarity numeric;
+    v_inserted uuid;
 BEGIN
     IF p_posting_id IS NULL OR p_duplicate_of IS NULL THEN
         RAISE EXCEPTION 'duplicate link ids must be present'
@@ -243,8 +244,9 @@ BEGIN
 
     INSERT INTO public.job_duplicate_links (posting_id, duplicate_of, similarity)
     VALUES (p_posting_id, p_duplicate_of, p_similarity)
-    ON CONFLICT (posting_id) DO NOTHING;
-    RETURN true;
+    ON CONFLICT (posting_id) DO NOTHING
+    RETURNING posting_id INTO v_inserted;
+    RETURN v_inserted IS NOT NULL;
 END;
 $function$;
 """
@@ -296,6 +298,8 @@ def upgrade() -> None:
         "job_duplicate_links_duplicate_of_idx", "job_duplicate_links", ["duplicate_of"]
     )
 
+    if "COALESCE(p_work_type, existing.work_type)" not in UPSERT_PRESERVE_BODY:
+        raise RuntimeError("0006 upsert body lost the work-type preservation clause")
     op.execute(UPSERT_PRESERVE_BODY)
     op.execute(f"REVOKE ALL ON FUNCTION {UPSERT_FUNCTION} FROM PUBLIC")
     op.execute(f"GRANT EXECUTE ON FUNCTION {UPSERT_FUNCTION} TO {APP_ROLE}")
