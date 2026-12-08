@@ -1,5 +1,7 @@
 # Hireex
 
+![Hireex — evidence-led job matching](docs/assets/hero.svg)
+
 A self-hosted job-search workspace. Hireex collects job postings from public
 sources, scores them against your own profile with an AI model you choose, and
 keeps your applications, notes, and history in a local database on a server you
@@ -27,7 +29,7 @@ central service and makes no outbound request at startup.
 ### One command
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/<owner>/<repo>/main/install.sh
+curl -fsSLO https://raw.githubusercontent.com/sipyourdrink-ltd/hireex-oss/main/install.sh
 sh install.sh
 ```
 
@@ -68,10 +70,11 @@ on the same volume keep your data.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `HIREEX_IMAGE` | `hireex/hireex` | Image name |
-| `HIREEX_VERSION` | `latest` | Image tag (ignored with an archive) |
+| `HIREEX_IMAGE` | `ghcr.io/sipyourdrink-ltd/hireex-oss` | Image name |
+| `HIREEX_VERSION` | `v0.1.0` | Image tag (ignored with an archive) |
 | `HIREEX_PLATFORM` | from `uname -m` | `amd64` or `arm64` |
-| `HIREEX_IMAGE_DIGEST` | — | Expected `sha256:…` digest |
+| `HIREEX_IMAGE_DIGEST` | — | Full platform or multi-arch manifest `sha256:…` digest; when set, it selects the pulled image |
+| `HIREEX_REUSE_VOLUME` | `0` | Set to `1` to upgrade/roll back against an existing data volume when no container with the target name exists |
 | `HIREEX_ARCHIVE` | — | Local image archive (`.tar`) |
 | `HIREEX_CHECKSUM` | — | SHA-256 of the archive |
 | `HIREEX_PORT` | `8080` | Host loopback port |
@@ -85,7 +88,7 @@ Upgrade by replacing the container while keeping the volume:
 
 ```sh
 docker stop hireex && docker rm hireex
-HIREEX_VERSION=<new-tag> sh install.sh
+HIREEX_VERSION=<new-tag> HIREEX_REUSE_VOLUME=1 sh install.sh
 ```
 
 Migrations run at startup, and the process reports ready only after they have
@@ -123,7 +126,12 @@ cards, a compact list, or a full table with one query model.
 `/discovery` and `/ingest` drive one discovery engine shared with the MCP tools
 and the scheduler.
 
-- Greenhouse, Lever, Ashby, and RemoteOK adapters, off by default.
+- Greenhouse, Lever, Ashby, RemoteOK, SmartRecruiters, Workable, Rippling, and
+  Airtable shared-view adapters, off by default.
+- Airtable supports pasted CSV from a public shared view and live REST API
+  import with an owner-supplied personal access token. Anonymous browser
+  extraction is not used: Airtable's robots policy disallows the shared-view
+  page, and its signed data policy cannot be obtained without opening it.
 - Enablement per source; attribution and polite fetching; robots/refusal
   handling with per-source failure isolation.
 - Run states: queued, active, paused, completed, stopped, limit reached, failed.

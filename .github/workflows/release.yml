@@ -1,0 +1,89 @@
+name: Release image
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-image-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: Publish ${{ github.event.release.tag_name }} to GHCR
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate the release tag as a Docker tag
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          # Docker tags match [A-Za-z0-9_][A-Za-z0-9._-]{0,127}
+          if ! printf '%s' "$TAG" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$'; then
+            echo "error: release tag '$TAG' is not a safe Docker tag" >&2
+            exit 1
+          fi
+          echo "tag '$TAG' is a safe Docker tag"
+      - name: Require green CI on the exact tagged commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -eu
+          SHA=$(git rev-list -n1 "$TAG")
+          echo "tagged commit: $SHA"
+          REQUIRED="Backend lint, types and tests
+          Migrations on fresh PostgreSQL 17
+          Frontend lint, types, tests and static export
+          Clean-room provenance scanner and shell syntax
+          Build and smoke (amd64)
+          Build and smoke (arm64)"
+          CHECKS_RAW=$(gh api "repos/${{ github.repository }}/commits/${SHA}/check-runs?per_page=100" --jq '.check_runs[] | "\(.name) \(.status) \(.conclusion) \(.started_at)"')
+          # Keep only the latest run per required job, ordered by the trailing
+          # ISO started_at regardless of job-name word count, so an older
+          # success cannot mask a newer failure. awk compares timestamps as
+          # strings (ISO 8601 UTC orders lexicographically) and keeps the
+          # latest line per exact job name.
+          LATEST=$(printf '%s\n' "$CHECKS_RAW" | awk '{ ts=$NF; name=""; for (i=1; i<=NF-3; i++) name=name (i>1 ? " " : "") $i; line=""; for (i=1; i<=NF-1; i++) line=line (i>1 ? " " : "") $i; if (!(name in latest_ts) || ts > latest_ts[name]) { latest_ts[name]=ts; latest[name]=line } } END { for (n in latest) print latest[n] }')
+          echo "$LATEST"
+          missing=""
+          while IFS= read -r job; do
+            [ -z "$job" ] && continue
+            if ! printf '%s\n' "$LATEST" | grep -Fxq "$job completed success"; then
+              missing="$missing
+          - $job"
+            fi
+          done <<< "$REQUIRED"
+          if [ -n "$missing" ]; then
+            echo "error: required checks are missing, stale, or not successful on $SHA:$missing" >&2
+            exit 1
+          fi
+          echo "all required checks succeeded on $SHA"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: image
+        name: Build and publish AMD64 and ARM64
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ghcr.io/sipyourdrink-ltd/hireex-oss:${{ github.event.release.tag_name }}
+          provenance: true
+          sbom: true
+          cache-from: type=gha,scope=hireex-release
+          cache-to: type=gha,mode=max,scope=hireex-release
+      - name: Record the immutable manifest digest
+        run: echo "ghcr.io/sipyourdrink-ltd/hireex-oss@${{ steps.image.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
