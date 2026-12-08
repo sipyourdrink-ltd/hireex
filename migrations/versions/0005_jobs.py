@@ -145,8 +145,6 @@ BEGIN
                 ELSE existing.salary_currency
             END,
             salary_period = CASE
-                WHEN p_salary_min IS NOT NULL AND p_salary_max IS NOT NULL
-                    THEN p_salary_period
                 WHEN p_salary_min IS NOT NULL OR p_salary_max IS NOT NULL
                     THEN COALESCE(p_salary_period, existing.salary_period)
                 ELSE existing.salary_period
@@ -195,6 +193,15 @@ def _provision_app_role(connection: sa.Connection) -> str:
             """
         )
     )
+    role_can_login = connection.execute(
+        sa.text("SELECT rolcanlogin FROM pg_roles WHERE rolname = :role"),
+        {"role": APP_ROLE},
+    ).scalar_one()
+    if role_can_login:
+        raise RuntimeError(
+            f"role {APP_ROLE} must be pre-provisioned as NOLOGIN; "
+            "a pre-existing LOGIN role is refused"
+        )
     if owner != APP_ROLE:
         already_member = connection.execute(
             sa.text("SELECT pg_has_role(current_user, :role, 'MEMBER')"),

@@ -59,21 +59,30 @@ class _RuntimeRoleSession(AsyncSession):
     commit/rollback semantics.
     """
 
-    def __init__(self, *args: Any, runtime_role: str | None = None, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        *args: Any,
+        runtime_role: str | None = None,
+        runtime_user_id: UUID | None = None,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(*args, **kwargs)
         self._session_runtime_role = runtime_role
+        self._session_runtime_user_id = runtime_user_id
 
-    async def _apply_runtime_role(self) -> None:
+    async def _apply_runtime_context(self) -> None:
         if self._session_runtime_role is not None:
             await self.execute(text(f"SET LOCAL ROLE {self._session_runtime_role}"))
+        if self._session_runtime_user_id is not None:
+            await set_current_user(self, self._session_runtime_user_id)
 
     async def commit(self) -> None:
         await super().commit()
-        await self._apply_runtime_role()
+        await self._apply_runtime_context()
 
     async def rollback(self) -> None:
         await super().rollback()
-        await self._apply_runtime_role()
+        await self._apply_runtime_context()
 
 
 class Database:
@@ -105,7 +114,7 @@ class Database:
 
     @asynccontextmanager
     async def session_scope(self, *, user_id: UUID | None = None) -> AsyncIterator[AsyncSession]:
-        async with self._sessionmaker() as session:
+        async with self._sessionmaker(runtime_user_id=user_id) as session:
             try:
                 if self._runtime_role is not None:
                     # The role is validated to a lowercase identifier; SET LOCAL

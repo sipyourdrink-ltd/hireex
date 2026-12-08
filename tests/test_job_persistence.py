@@ -539,6 +539,32 @@ async def test_partial_salary_matching_units_and_unspecified_period_merge(
     assert snapshot["salary_period"] == "year"
 
 
+async def test_complete_salary_with_unspecified_period_preserves_incumbent(
+    jobs_database: str, synthetic_jobs: dict[str, object]
+) -> None:
+    user_id = await _create_user()
+    base_payload = _payload(synthetic_jobs, 0)
+    base_payload["salary_min"] = 100
+    base_payload["salary_max"] = 200
+    base = normalize_posting(base_payload)
+
+    complete_payload = _payload(synthetic_jobs, 0)
+    complete_payload["salary_min"] = 130
+    complete_payload["salary_max"] = 170
+    complete_payload["salary_currency"] = "GBP"
+    complete_payload["salary_period"] = None
+    complete_payload["collected_at"] = "2026-12-07T09:00:00Z"
+    complete_payload["last_seen_at"] = "2026-12-07T09:00:00Z"
+    complete = normalize_posting(complete_payload)
+
+    await _upsert_snapshot(jobs_database, user_id, base)
+    snapshot = await _upsert_snapshot(jobs_database, user_id, complete)
+    assert snapshot["salary_min"] == Decimal("130.00")
+    assert snapshot["salary_max"] == Decimal("170.00")
+    assert snapshot["salary_currency"] == "GBP"
+    assert snapshot["salary_period"] == "year"
+
+
 async def test_impossible_merged_salary_range_is_rejected(
     jobs_database: str, synthetic_jobs: dict[str, object]
 ) -> None:
@@ -869,6 +895,89 @@ async def test_runtime_role_reapplied_after_caller_commit_and_rollback(
         assert await session.scalar(text("SELECT current_user")) == APP_ROLE
 
 
+async def test_runtime_user_context_reapplied_after_commit_and_rollback(
+    jobs_database: str, synthetic_jobs: dict[str, object]
+) -> None:
+    url = jobs_database
+    user_a = await _create_user()
+    user_b = await _create_user()
+    posting = _posting(synthetic_jobs, 1)
+
+    async with session_scope() as session:
+        row = await upsert_posting(session, posting)
+        posting_id = row.id
+        session.add(
+            UserJobStateRow(
+                user_id=user_b,
+                posting_id=posting_id,
+                action="saved",
+                archived=False,
+            )
+        )
+
+    await close_database()
+    configure_database(url, runtime_role=APP_ROLE)
+
+    async with session_scope(user_id=user_a) as session:
+        session.add(
+            UserJobStateRow(
+                user_id=user_a,
+                posting_id=posting_id,
+                action="open",
+                archived=False,
+            )
+        )
+        await session.commit()
+
+        assert await session.scalar(text("SELECT current_user")) == APP_ROLE
+        assert await session.scalar(
+            text("SELECT current_setting('app.current_user_id', true)")
+        ) == str(user_a)
+        assert (await session.scalars(select(UserJobStateRow))).all()[0].user_id == user_a
+
+        own = await session.execute(
+            update(UserJobStateRow)
+            .where(UserJobStateRow.user_id == user_a)
+            .values(action="applied")
+        )
+        assert own.rowcount == 1
+        await session.commit()
+        assert await session.scalar(
+            text("SELECT current_setting('app.current_user_id', true)")
+        ) == str(user_a)
+
+        with pytest.raises(DBAPIError) as cross_insert:
+            session.add(
+                UserJobStateRow(
+                    user_id=user_b,
+                    posting_id=posting_id,
+                    action="offer",
+                    archived=False,
+                )
+            )
+            await session.flush()
+        assert _sqlstate(cross_insert.value) == "42501"
+        await session.rollback()
+
+        assert await session.scalar(text("SELECT current_user")) == APP_ROLE
+        assert await session.scalar(
+            text("SELECT current_setting('app.current_user_id', true)")
+        ) == str(user_a)
+        cross_update = await session.execute(
+            update(UserJobStateRow)
+            .where(UserJobStateRow.user_id == user_b)
+            .values(action="rejected")
+        )
+        assert cross_update.rowcount == 0
+        own_update = await session.execute(
+            update(UserJobStateRow)
+            .where(UserJobStateRow.user_id == user_a)
+            .values(action="interview")
+        )
+        assert own_update.rowcount == 1
+        await session.commit()
+
+
 def _migration_module() -> Any:
     spec = importlib.util.spec_from_file_location(
         "task13_migration_0005",
@@ -965,6 +1074,38 @@ async def test_missing_role_membership_fails_honestly_without_admin(
             )
     finally:
         await engine.dispose()
+
+
+async def test_login_app_role_is_rejected_honestly_and_readiness_false(
+    jobs_database: str,
+    tmp_path: Path,
+) -> None:
+    url = jobs_database
+    await asyncio.to_thread(_downgrade_to, url, "0004_profile_backup")
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(text(f"ALTER ROLE {APP_ROLE} LOGIN"))
+
+        with pytest.raises(RuntimeError, match="NOLOGIN"):
+            await upgrade_head(url)
+
+        await close_database()
+        app = create_app(
+            Settings(database_url=url),
+            require_web=False,
+            data_dir=tmp_path / "users",
+        )
+        async with app.router.lifespan_context(app):
+            readiness = app.state.readiness
+            assert readiness.ready is False
+            assert readiness.migrations is False
+            assert readiness.errors
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(text(f"ALTER ROLE {APP_ROLE} NOLOGIN"))
+        await engine.dispose()
+        await upgrade_head(url)
 
 
 async def test_readiness_false_when_role_provisioning_fails(
