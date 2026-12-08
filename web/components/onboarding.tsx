@@ -36,7 +36,7 @@ import {
 } from "@/lib/onboarding";
 
 type Screen = "loading" | "error" | "flow" | "completed";
-type DraftState = "idle" | "saving" | "saved" | "error";
+type DraftState = "idle" | "saving" | "saved" | "error" | "blocked";
 type Busy = "extract" | "skip" | "skipAll" | "finish" | "reset" | "rebase" | null;
 
 type FormProfile = {
@@ -459,6 +459,8 @@ export default function Onboarding({ locale }: { locale: Locale }) {
   const lastSavedSignature = useRef<string | null>(null);
   const savingRef = useRef(false);
   const inFlightRef = useRef<Promise<boolean> | null>(null);
+  const resettingRef = useRef(false);
+  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const focusStepRef = useRef<OnboardingStep | null>(null);
 
   const salaryValidation = useMemo(() => parseSalary(form), [form]);
@@ -631,6 +633,9 @@ export default function Onboarding({ locale }: { locale: Locale }) {
         return false;
       }
       while (true) {
+        if (resettingRef.current) {
+          return false;
+        }
         const snapshot = latest.current;
         const signature = signatureOf(snapshot);
         if (signature === lastSavedSignature.current) {
@@ -721,16 +726,23 @@ export default function Onboarding({ locale }: { locale: Locale }) {
   );
 
   useEffect(() => {
-    if (screen !== "flow" || salaryBlocked) {
+    if (screen !== "flow" || salaryBlocked || resettingRef.current) {
       return;
     }
     if (formSignature === lastSavedSignature.current) {
       return;
     }
     const timer = setTimeout(() => {
+      autosaveTimerRef.current = null;
       void flushDraft();
     }, 700);
-    return () => clearTimeout(timer);
+    autosaveTimerRef.current = timer;
+    return () => {
+      clearTimeout(timer);
+      if (autosaveTimerRef.current === timer) {
+        autosaveTimerRef.current = null;
+      }
+    };
   }, [formSignature, screen, salaryBlocked, flushDraft]);
 
   useEffect(() => {
@@ -1072,13 +1084,53 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     if (busy !== null) {
       return;
     }
+    resettingRef.current = true;
+    if (autosaveTimerRef.current !== null) {
+      clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
     setBusy("reset");
     setActionError(null);
     try {
+      const current = inFlightRef.current;
+      if (current !== null) {
+        await current;
+      }
       const next = await resetOnboarding();
+      const nextSources = { ...ALL_SOURCES_OFF, ...(next.settings?.sources ?? {}) };
+      const nextProvider = next.settings?.onboarding.llm_provider ?? "none";
+      const nextModel = next.settings?.onboarding.llm_model ?? "";
+      const nextForm = { ...EMPTY_FORM, workModes: [] };
+      const nextHidden = { ...EMPTY_HIDDEN, dealbreakers: [] };
+      const signature = signatureOf({
+        form: nextForm,
+        hiddenProfile: nextHidden,
+        profileTouched: false,
+        sources: nextSources,
+        sourcesTouched: false,
+        provider: nextProvider,
+        providerTouched: false,
+        model: nextModel,
+      });
+      latest.current = {
+        form: nextForm,
+        hiddenProfile: nextHidden,
+        profileTouched: false,
+        sources: nextSources,
+        sourcesTouched: false,
+        provider: nextProvider,
+        providerTouched: false,
+        model: nextModel,
+        completedSteps: [],
+        skippedSteps: [],
+        status: next,
+        salaryBlocked: false,
+      };
+      lastSavedSignature.current = signature;
+      setSavedSignature(signature);
       setStatus(next);
-      setForm({ ...EMPTY_FORM, workModes: [] });
-      setHiddenProfile({ ...EMPTY_HIDDEN, dealbreakers: [] });
+      setForm(nextForm);
+      setHiddenProfile(nextHidden);
       setProfileTouched(false);
       setFiles([]);
       setPasteText("");
@@ -1086,10 +1138,10 @@ export default function Onboarding({ locale }: { locale: Locale }) {
       setServerErrors([]);
       setApiErrors([]);
       setRecovery([]);
-      setSources({ ...ALL_SOURCES_OFF, ...(next.settings?.sources ?? {}) });
+      setSources(nextSources);
       setSourcesTouched(false);
-      setProvider(next.settings?.onboarding.llm_provider ?? "none");
-      setModel(next.settings?.onboarding.llm_model ?? "");
+      setProvider(nextProvider);
+      setModel(nextModel);
       setProviderTouched(false);
       setCompletedSteps([]);
       setSkippedSteps([]);
@@ -1101,21 +1153,10 @@ export default function Onboarding({ locale }: { locale: Locale }) {
       setPendingHasProfile(false);
       setBlockedStep(null);
       setNotice("onboarding.resetDone");
-      const signature = signatureOf({
-        form: { ...EMPTY_FORM, workModes: [] },
-        hiddenProfile: { ...EMPTY_HIDDEN, dealbreakers: [] },
-        profileTouched: false,
-        sources: { ...ALL_SOURCES_OFF, ...(next.settings?.sources ?? {}) },
-        sourcesTouched: false,
-        provider: next.settings?.onboarding.llm_provider ?? "none",
-        providerTouched: false,
-        model: next.settings?.onboarding.llm_model ?? "",
-      });
-      lastSavedSignature.current = signature;
-      setSavedSignature(signature);
     } catch {
       setActionError("onboarding.commitError");
     } finally {
+      resettingRef.current = false;
       setBusy(null);
     }
   };
@@ -1170,10 +1211,13 @@ export default function Onboarding({ locale }: { locale: Locale }) {
   });
   const currentSignatureSaved =
     savedSignature !== null && savedSignature === formSignature;
-  const truthfulness: DraftState =
-    draftState === "saved" && !currentSignatureSaved ? "saving" : draftState;
+  const truthfulness: DraftState = salaryBlocked
+    ? "blocked"
+    : draftState === "saved" && !currentSignatureSaved
+      ? "saving"
+      : draftState;
   const draftStatusText =
-    salaryBlocked && truthfulness !== "saving"
+    truthfulness === "blocked"
       ? t(locale, "onboarding.save.blocked")
       : truthfulness === "saving"
         ? t(locale, "onboarding.save.saving")
@@ -1182,7 +1226,8 @@ export default function Onboarding({ locale }: { locale: Locale }) {
           : truthfulness === "error"
             ? t(locale, "onboarding.save.error")
             : t(locale, "onboarding.draftLabel");
-  const draftDataState = salaryBlocked ? "blocked" : truthfulness;
+  const draftDataState = truthfulness;
+  const editingInitialized = screen === "flow" && status?.initialized === true;
   const minimumIssue = salaryValidation.issues.find(
     (issue) => issue.field === "minimum",
   );
@@ -1860,24 +1905,28 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                 {t(locale, "onboarding.back")}
               </button>
             ) : null}
-            <button
-              type="button"
-              className="control"
-              onClick={() => void handleSkip(activeStep)}
-              aria-busy={busy === "skip" ? "true" : undefined}
-              disabled={busy !== null}
-            >
-              {t(locale, "onboarding.skipStep")}
-            </button>
-            <button
-              type="button"
-              className="control"
-              onClick={() => void handleSkipAll()}
-              aria-busy={busy === "skipAll" ? "true" : undefined}
-              disabled={busy !== null}
-            >
-              {t(locale, "onboarding.skipAll")}
-            </button>
+            {!editingInitialized ? (
+              <>
+                <button
+                  type="button"
+                  className="control"
+                  onClick={() => void handleSkip(activeStep)}
+                  aria-busy={busy === "skip" ? "true" : undefined}
+                  disabled={busy !== null}
+                >
+                  {t(locale, "onboarding.skipStep")}
+                </button>
+                <button
+                  type="button"
+                  className="control"
+                  onClick={() => void handleSkipAll()}
+                  aria-busy={busy === "skipAll" ? "true" : undefined}
+                  disabled={busy !== null}
+                >
+                  {t(locale, "onboarding.skipAll")}
+                </button>
+              </>
+            ) : null}
             {activeStep === "ai" ? (
               <button
                 type="button"

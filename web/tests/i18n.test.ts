@@ -172,6 +172,29 @@ describe("translation catalogs", () => {
     expect(t("he", "onboarding.mode.remote")).toBe("מרוחק");
     expect(t("he", "onboarding.field.roles")).toBe("תפקידים רצויים");
     expect(t("he", "home.queueLede")).toBe("ההחלטות שאפשר לטפל בהן עכשיו.");
+    expect(t("ru", "onboarding.settingsPendingNoProfile")).toBe(
+      "Данные профиля не записаны, и параметры настройки тоже. Повторите то же сохранение.",
+    );
+    expect(t("ru", "onboarding.finishUnresolved", { step: "Профиль" })).toBe(
+      "Завершение заблокировано: шаг «Профиль» ещё не выполнен. Завершите его или пропустите осознанно.",
+    );
+    expect(t("ru", "onboarding.saveFailed")).toContain("прежде чем покинуть шаг");
+    expect(t("ru", "onboarding.saveTimeout")).toContain("заняло слишком много времени");
+    expect(t("ru", "onboarding.commitTimeout")).toContain("заняло слишком много времени");
+    expect(t("ru", "onboarding.error.timeout")).toContain("заняло слишком много времени");
+    expect(t("ru", "onboarding.extractionWarningsBody")).toContain(
+      "разбор документов, который ещё не подключён",
+    );
+    expect(t("ru", "onboarding.error.extraction_unavailable")).toContain(
+      "разбор документов, который ещё не подключён",
+    );
+    expect(t("ru", "onboarding.error.extraction_failed")).toBe(
+      "Не удалось извлечь данные.",
+    );
+    expect(t("ru", "home.sampleItemBody")).toBe(
+      "Это синтетические данные, а не реальная вакансия и не результат Jobs API.",
+    );
+    expect(t("ru", "home.sampleQueueNote")).toContain("реальный профиль");
   });
 
   it("test_translation_runtime_interpolates_and_throws_without_english_fallback", () => {    expect(isLocale("en")).toBe(true);

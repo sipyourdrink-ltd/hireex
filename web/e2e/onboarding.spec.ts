@@ -113,6 +113,7 @@ type MockOptions = {
   extractLimitsError?: boolean;
   draftProfile?: CandidateProfile;
   hangFinalCommitOnce?: boolean;
+  firstDraftCommitDelayMs?: number;
 };
 
 type CommitBody = {
@@ -155,6 +156,7 @@ async function installOnboardingApi(page: Page, options: MockOptions = {}) {
     draftSave503: options.draftSave503Once ?? false,
     draftSaveRemaining: options.draftSaveFailures ?? 0,
     firstDraftHeld: false,
+    firstDraftDelayed: false,
     hungFinal: false,
     draft: initialDraft as Draft | null,
     profile: null as CandidateProfile | null,
@@ -331,6 +333,12 @@ async function installOnboardingApi(page: Page, options: MockOptions = {}) {
       if (options.firstDraftCommitGate && !state.firstDraftHeld) {
         state.firstDraftHeld = true;
         await options.firstDraftCommitGate;
+      }
+      if (options.firstDraftCommitDelayMs && !state.firstDraftDelayed) {
+        state.firstDraftDelayed = true;
+        await new Promise((resolve) =>
+          setTimeout(resolve, options.firstDraftCommitDelayMs),
+        );
       }
       if (state.draftSaveRemaining > 0) {
         state.draftSaveRemaining -= 1;
@@ -793,6 +801,111 @@ test("test_initialized_landing_is_today_and_api_failure_is_retryable", async ({
   await page.getByRole("button", { name: "Retry" }).click();
   await expect(page.getByTestId("today-queue")).toBeVisible();
   await expect(page).toHaveURL(/\/$/);
+});
+
+test("test_invalid_salary_after_saved_draft_is_blocked_never_saving_then_saves_all", async ({
+  page,
+}) => {
+  const api = await openOnboarding(page);
+
+  await page.getByLabel("Target roles").fill("Saved Role");
+  await expect(page.getByTestId("draft-status")).toHaveText(/Saved/i);
+  const commitsBefore = api.log.commits.length;
+
+  await page.getByLabel("Locations").fill("Haifa");
+  await page.getByLabel("Minimum salary").fill("abc");
+  await expect(page.getByTestId("salary-error-minimum")).toBeVisible();
+  await expect(page.getByTestId("draft-status")).toHaveText(/Not saved/i);
+  await expect(page.getByTestId("draft-status")).not.toHaveText(/Saving/i);
+
+  await page.waitForTimeout(1_000);
+  expect(api.log.commits.length).toBe(commitsBefore);
+
+  await page.getByLabel("Minimum salary").fill("1000");
+  await expect(page.getByTestId("draft-status")).toHaveText(/Saved/i, {
+    timeout: 8_000,
+  });
+
+  const last = api.log.commits
+    .filter((entry) => entry.complete === false)
+    .at(-1);
+  expect(last?.profile?.locations).toEqual(["Haifa"]);
+  expect(last?.profile?.salary).toEqual({
+    minimum: 1000,
+    maximum: null,
+    currency: "USD",
+    period: "year",
+  });
+});
+
+test("test_reset_waits_for_in_flight_draft_save_and_leaves_no_draft", async ({
+  page,
+}) => {
+  const api = await openOnboarding(page, "/onboarding", {
+    firstDraftCommitDelayMs: 2_500,
+  });
+
+  await page.getByLabel("Target roles").fill("Delayed Role");
+  await expect.poll(() => api.log.commits.length).toBe(1);
+  await expect(page.getByTestId("draft-status")).toHaveText(/Saving/i);
+
+  await page.getByRole("button", { name: "Reset draft" }).click();
+  await page.getByLabel("Locations").fill("After reset");
+
+  await expect
+    .poll(
+      () => api.log.responses.filter((entry) => entry.action === "commit").length,
+      { timeout: 8_000 },
+    )
+    .toBe(1);
+  await expect.poll(() => api.log.resets, { timeout: 8_000 }).toBe(1);
+  await expect.poll(() => page.getByLabel("Target roles").inputValue(), {
+    timeout: 8_000,
+  }).toBe("");
+
+  await page.waitForTimeout(300);
+  expect(api.state.draft).toBeNull();
+  const commitsAfterReset = api.log.commits.length;
+  await page.waitForTimeout(1_000);
+  expect(api.log.commits.length).toBe(commitsAfterReset);
+  await expect(page.getByTestId("draft-status")).not.toHaveText(/Saving|Saved/i);
+
+  await page.reload();
+  await expect(page.getByLabel("Target roles")).toHaveValue("");
+  await expect(page.getByLabel("Locations")).toHaveValue("");
+  await expect(page.getByTestId("draft-status")).not.toHaveText(/Saving|Saved/i);
+  expect(api.state.draft).toBeNull();
+});
+
+test("test_edit_mode_hides_skip_controls_and_finish_commits_the_edit", async ({
+  page,
+}) => {
+  const api = await openOnboarding(page, "/onboarding", { initialized: true });
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Onboarding complete" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Edit profile and sources" }).click();
+  await expect(page.getByTestId("onboarding-step-profile")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Skip this step" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Skip all steps" })).toHaveCount(0);
+
+  await page.getByLabel("Target roles").fill("Updated Role");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByTestId("onboarding-step-sources")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Skip this step" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Skip all steps" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByTestId("onboarding-step-ai")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Skip this step" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Skip all steps" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Finish setup" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  const finalCommit = api.log.commits.filter((entry) => entry.complete === true).at(-1);
+  expect(finalCommit?.profile?.role_titles).toEqual(["Updated Role"]);
+  expect(api.log.skips).toHaveLength(0);
 });
 
 test("test_autosave_serializes_concurrent_edits: a later edit is never dropped or shown as saved early", async ({
