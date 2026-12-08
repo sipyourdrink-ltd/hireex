@@ -43,6 +43,8 @@ JOB_SORTS: tuple[JobSort, ...] = ("recent", "posted", "adjusted", "raw")
 DEFAULT_SORT: JobSort = "recent"
 DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 100
+MAX_PAGE = 10000
+MAX_FACET_VALUES = 50
 MAX_SEARCH_LENGTH = 200
 
 _WHITESPACE = " \t\r\n\f\v"
@@ -51,12 +53,17 @@ _STATES = UserJobStateRow.__table__
 _DUPLICATES = JobDuplicateLinkRow.__table__
 
 
+def _is_control(character: str) -> bool:
+    code = ord(character)
+    return code < 32 or 127 <= code <= 159
+
+
 def _clean_text(value: object, name: str) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str):
         raise ValueError(f"{name} must be a string")
-    if any(ord(character) < 32 for character in value):
+    if any(_is_control(character) for character in value):
         raise ValueError(f"{name} must not contain control characters")
     text = unicodedata.normalize("NFKC", value).strip(_WHITESPACE)
     return text or None
@@ -65,10 +72,6 @@ def _clean_text(value: object, name: str) -> str | None:
 def _collapsed(value: str) -> str:
     text = unicodedata.normalize("NFKC", value)
     return " ".join(text.split())
-
-
-def _company_key(value: str) -> str:
-    return _collapsed(value).casefold()
 
 
 def _blocked_keys(value: object) -> tuple[str, ...]:
@@ -140,7 +143,7 @@ class JobFilter(BaseModel):
     min_score: float | None = Field(default=None, allow_inf_nan=False)
     max_score: float | None = Field(default=None, allow_inf_nan=False)
     sort: JobSort = DEFAULT_SORT
-    page: int = Field(default=1, ge=1)
+    page: int = Field(default=1, ge=1, le=MAX_PAGE)
     page_size: int = Field(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE)
     blocked_companies: tuple[str, ...] = ()
 
@@ -238,6 +241,7 @@ class JobFacets(BaseModel):
     work_types: list[FacetCount]
     locations: list[FacetCount]
     actions: list[FacetCount]
+    truncated: list[str] = Field(default_factory=list)
 
 
 class JobStats(BaseModel):
@@ -433,33 +437,120 @@ async def query_jobs(session: AsyncSession, *, user_id: UUID, filter: JobFilter)
     )
 
 
+def _detail_target_statement(user_id: UUID, filter: JobFilter, job_id: UUID) -> Any:
+    """The target row itself, under the same filter as the list and detail."""
+
+    return (
+        select(*_item_columns())
+        .select_from(_from_clause(user_id))
+        .where(*_conditions(filter), _JOBS.c.id == job_id)
+    )
+
+
+def _posted_previous_fallback_statement(user_id: UUID, filter: JobFilter) -> Any:
+    """The last non-null posted row before a null-posted target.
+
+    Nulls sort last, so when a null-posted target has no earlier null row in
+    id-descending order, its predecessor is the smallest (posted_at, id).
+    """
+
+    return (
+        select(_JOBS.c.id)
+        .select_from(_from_clause(user_id))
+        .where(*_conditions(filter), _JOBS.c.posted_at.is_not(None))
+        .order_by(_JOBS.c.posted_at.asc(), _JOBS.c.id.asc())
+        .limit(1)
+    )
+
+
+def _neighbor_statement(
+    user_id: UUID, filter: JobFilter, target: Any, direction: str
+) -> Any:
+    """A single LIMIT 1 seek to the row directly before or after ``target``."""
+
+    conditions = _conditions(filter)
+    target_id = target["id"]
+    previous = direction == "previous"
+
+    if filter.sort == "recent":
+        moment = target["collected_at"]
+        if previous:
+            seek = or_(
+                _JOBS.c.collected_at > moment,
+                and_(_JOBS.c.collected_at == moment, _JOBS.c.id > target_id),
+            )
+            order = [_JOBS.c.collected_at.asc(), _JOBS.c.id.asc()]
+        else:
+            seek = or_(
+                _JOBS.c.collected_at < moment,
+                and_(_JOBS.c.collected_at == moment, _JOBS.c.id < target_id),
+            )
+            order = [_JOBS.c.collected_at.desc(), _JOBS.c.id.desc()]
+    elif filter.sort == "posted":
+        moment = target["posted_at"]
+        if moment is not None:
+            if previous:
+                seek = or_(
+                    _JOBS.c.posted_at > moment,
+                    and_(_JOBS.c.posted_at == moment, _JOBS.c.id > target_id),
+                )
+                order = [_JOBS.c.posted_at.asc(), _JOBS.c.id.asc()]
+            else:
+                seek = or_(
+                    _JOBS.c.posted_at < moment,
+                    and_(_JOBS.c.posted_at == moment, _JOBS.c.id < target_id),
+                    _JOBS.c.posted_at.is_(None),
+                )
+                order = [
+                    _JOBS.c.posted_at.is_(None).asc(),
+                    _JOBS.c.posted_at.desc().nullslast(),
+                    _JOBS.c.id.desc(),
+                ]
+        elif previous:
+            seek = and_(_JOBS.c.posted_at.is_(None), _JOBS.c.id > target_id)
+            order = [_JOBS.c.id.asc()]
+        else:
+            seek = and_(_JOBS.c.posted_at.is_(None), _JOBS.c.id < target_id)
+            order = [_JOBS.c.id.desc()]
+    elif previous:
+        seek = and_(_score_expression().is_(None), _JOBS.c.id < target_id)
+        order = [_JOBS.c.id.desc()]
+    else:
+        seek = and_(_score_expression().is_(None), _JOBS.c.id > target_id)
+        order = [_JOBS.c.id.asc()]
+
+    return (
+        select(_JOBS.c.id)
+        .select_from(_from_clause(user_id))
+        .where(*conditions, seek)
+        .order_by(*order)
+        .limit(1)
+    )
+
+
 async def query_job_detail(
     session: AsyncSession, *, user_id: UUID, filter: JobFilter, job_id: UUID
 ) -> JobDetail | None:
-    order = _order_by(filter)
-    ordered = (
-        select(
-            _JOBS.c.id.label("id"),
-            func.lag(_JOBS.c.id).over(order_by=order).label("previous_id"),
-            func.lead(_JOBS.c.id).over(order_by=order).label("next_id"),
-        )
-        .select_from(_from_clause(user_id))
-        .where(*_conditions(filter))
-        .cte("ordered_jobs")
-    )
-    statement = (
-        select(*_item_columns(), ordered.c.previous_id, ordered.c.next_id)
-        .select_from(_from_clause(user_id).join(ordered, ordered.c.id == _JOBS.c.id))
-        .where(_JOBS.c.id == job_id)
-    )
-    row = (await session.execute(statement)).mappings().one_or_none()
+    row = (
+        await session.execute(_detail_target_statement(user_id, filter, job_id))
+    ).mappings().one_or_none()
     if row is None:
         return None
-    return JobDetail(
-        item=_item(row),
-        previous_id=row["previous_id"],
-        next_id=row["next_id"],
-    )
+
+    previous_id = (
+        await session.execute(_neighbor_statement(user_id, filter, row, "previous"))
+    ).scalar_one_or_none()
+    if previous_id is None and filter.sort == "posted" and row["posted_at"] is None:
+        previous_id = (
+            await session.execute(
+                _posted_previous_fallback_statement(user_id, filter)
+            )
+        ).scalar_one_or_none()
+    next_id = (
+        await session.execute(_neighbor_statement(user_id, filter, row, "next"))
+    ).scalar_one_or_none()
+
+    return JobDetail(item=_item(row), previous_id=previous_id, next_id=next_id)
 
 
 def _facet_entries(rows: Sequence[Any]) -> list[FacetCount]:
@@ -474,24 +565,46 @@ async def query_facets(
     conditions = _conditions(filter)
     from_clause = _from_clause(user_id)
 
-    async def grouped(expression: Any) -> list[FacetCount]:
+    async def grouped(expression: Any) -> tuple[list[FacetCount], bool]:
+        count = func.count()
         statement = (
-            select(expression, func.count())
+            select(expression, count)
             .select_from(from_clause)
             .where(*conditions)
             .group_by(expression)
+            .order_by(count.desc(), expression.asc().nullslast())
+            .limit(MAX_FACET_VALUES + 1)
         )
-        return _facet_entries((await session.execute(statement)).all())
+        rows = (await session.execute(statement)).all()
+        return (
+            _facet_entries(rows[:MAX_FACET_VALUES]),
+            len(rows) > MAX_FACET_VALUES,
+        )
 
     total = int(
         (await session.execute(_count_statement(user_id, filter))).scalar_one()
     )
+    sources, sources_truncated = await grouped(_JOBS.c.source)
+    work_types, work_types_truncated = await grouped(_JOBS.c.work_type)
+    locations, locations_truncated = await grouped(_JOBS.c.location)
+    actions, actions_truncated = await grouped(_action_expression())
+    truncated = [
+        name
+        for name, flag in (
+            ("sources", sources_truncated),
+            ("work_types", work_types_truncated),
+            ("locations", locations_truncated),
+            ("actions", actions_truncated),
+        )
+        if flag
+    ]
     return JobFacets(
         total=total,
-        sources=await grouped(_JOBS.c.source),
-        work_types=await grouped(_JOBS.c.work_type),
-        locations=await grouped(_JOBS.c.location),
-        actions=await grouped(_action_expression()),
+        sources=sources,
+        work_types=work_types,
+        locations=locations,
+        actions=actions,
+        truncated=truncated,
     )
 
 
@@ -539,6 +652,8 @@ __all__ = [
     "DEFAULT_PAGE_SIZE",
     "DEFAULT_SORT",
     "JOB_SORTS",
+    "MAX_FACET_VALUES",
+    "MAX_PAGE",
     "MAX_PAGE_SIZE",
     "FacetCount",
     "JobDetail",

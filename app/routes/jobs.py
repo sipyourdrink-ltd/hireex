@@ -4,7 +4,10 @@ Every route resolves the caller first, then applies the caller's own settings fo
 blocked companies for this request only. Queries run in a transaction stamped
 with that caller's identity, so per-user action and archive pivots are subject to
 row-level security. Invalid sort, work type, action, range, or page values are
-answered with a controlled ``400``; an unknown job id is ``404``.
+answered with a controlled ``400`` through the shared filter dependency;
+malformed query parameter types rejected by FastAPI parsing remain ``422``; an
+unknown job id is ``404``. Facet groups are bounded and report truncation rather
+than silently dropping values.
 """
 
 from __future__ import annotations

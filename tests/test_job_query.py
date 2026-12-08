@@ -423,6 +423,9 @@ async def test_jobs_api_validates_inputs_blocks_companies_and_deep_links(
         invalid_action = await client.get("/api/jobs", params={"action": "ghosted"})
         assert invalid_action.status_code == 400
 
+        huge_page = await client.get("/api/jobs", params={"page": 10**19})
+        assert huge_page.status_code == 400
+
         listing = await client.get("/api/jobs", params={"sort": "adjusted", "page_size": 3})
         assert listing.status_code == 200
         payload = listing.json()
@@ -487,6 +490,18 @@ def test_filter_rejects_invalid_enums_and_bounds() -> None:
         JobFilter(page_size=0)
     with pytest.raises(ValidationError):
         JobFilter(page_size=101)
+    from domain.job_query import MAX_PAGE
+
+    with pytest.raises(ValidationError):
+        JobFilter(page=10**19)
+    assert JobFilter(page=MAX_PAGE).page == MAX_PAGE
+    with pytest.raises(ValidationError):
+        JobFilter(page=MAX_PAGE + 1)
+    for field in ("q", "role", "company", "location"):
+        with pytest.raises(ValidationError):
+            JobFilter(**{field: "synthetic\x7f"})
+        with pytest.raises(ValidationError):
+            JobFilter(**{field: "synthetic\x85"})
     with pytest.raises(ValidationError):
         JobFilter(min_score=80, max_score=60)
     with pytest.raises(ValidationError):
@@ -597,3 +612,107 @@ async def test_blocked_company_normalization_covers_unicode_and_whitespace(
 
     async with session_scope() as session:
         assert await session.scalar(select(func.count()).select_from(JobPostingRow)) == 3
+
+
+async def test_facets_are_bounded_and_mark_truncation(jobs_database: str) -> None:
+    from domain.job_query import MAX_FACET_VALUES
+
+    total_locations = MAX_FACET_VALUES + 5
+    async with session_scope() as session:
+        owner = await get_or_create_owner(session)
+        owner_id = owner.id
+        for index in range(total_locations):
+            await upsert_posting(
+                session,
+                normalize_posting(
+                    _posting(
+                        source="greenhouse",
+                        source_job_id=f"facet-{index:03d}",
+                        title=f"Synthetic Facet Role {index:03d}",
+                        company="Globex Synthetic",
+                        location=f"Synthetic City {index:03d}",
+                        work_type="remote",
+                        posted_at=datetime(2026, 11, 20, 9, tzinfo=UTC),
+                        collected_at=datetime(2026, 12, 8, 9, tzinfo=UTC),
+                    )
+                ),
+            )
+
+    async with session_scope(user_id=owner_id) as session:
+        facets = await query_facets(session, user_id=owner_id, filter=JobFilter())
+
+    assert facets.total == total_locations
+    assert len(facets.locations) == MAX_FACET_VALUES
+    assert facets.truncated == ["locations"]
+    assert sum(entry.count for entry in facets.locations) == MAX_FACET_VALUES
+    values = [entry.value for entry in facets.locations]
+    assert values == sorted(values)
+    assert len(facets.sources) == 1
+    assert facets.work_types[0].value == "remote"
+    assert "sources" not in facets.truncated
+
+
+async def test_detail_posted_nulls_last_without_window_functions(
+    jobs_database: str,
+) -> None:
+    from sqlalchemy.dialects import postgresql
+
+    from domain.job_query import _detail_target_statement, _neighbor_statement
+
+    async with session_scope() as session:
+        owner = await get_or_create_owner(session)
+        owner_id = owner.id
+        postings = {}
+        for key, posted_at in (
+            ("newer", datetime(2026, 11, 20, 9, tzinfo=UTC)),
+            ("older", datetime(2026, 11, 10, 9, tzinfo=UTC)),
+            ("null_a", None),
+            ("null_b", None),
+        ):
+            row = await upsert_posting(
+                session,
+                normalize_posting(
+                    _posting(
+                        source="greenhouse",
+                        source_job_id=f"posted-null-{key}",
+                        title=f"Synthetic Posted {key}",
+                        company="Globex Synthetic",
+                        location="Remote - Synthetic",
+                        work_type="remote",
+                        posted_at=posted_at,
+                        collected_at=datetime(2026, 12, 8, 9, tzinfo=UTC),
+                    )
+                ),
+            )
+            postings[key] = row.id
+
+    null_ids = sorted([postings["null_a"], postings["null_b"]], reverse=True)
+    expected = [postings["newer"], postings["older"], *null_ids]
+
+    async with session_scope(user_id=owner_id) as session:
+        for index, posting_id in enumerate(expected):
+            detail = await query_job_detail(
+                session,
+                user_id=owner_id,
+                filter=JobFilter(sort="posted"),
+                job_id=posting_id,
+            )
+            assert detail is not None
+            assert detail.previous_id == (expected[index - 1] if index else None)
+            assert detail.next_id == (
+                expected[index + 1] if index + 1 < len(expected) else None
+            )
+
+        target = (
+            await session.execute(
+                _detail_target_statement(owner_id, JobFilter(sort="posted"), expected[2])
+            )
+        ).mappings().one()
+        for direction in ("previous", "next"):
+            statement = _neighbor_statement(
+                owner_id, JobFilter(sort="posted"), target, direction
+            )
+            sql = str(statement.compile(dialect=postgresql.dialect()))
+            assert "LAG" not in sql and "LEAD" not in sql
+            assert "LIMIT" in sql
+            assert "posted_at" in sql
