@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.settings_store import MAX_NAME_LENGTH, SettingsStore, UserSettings
 from app.tables.jobs import JobPostingRow
 from domain.jobs import JobAction
+from domain.undo import UndoConflict
 
 Action = Literal[
     "next",
@@ -261,6 +262,7 @@ async def _apply(
     note: str | None = None,
     reason: str | None = None,
     replace_note: bool = False,
+    replace_reason: bool = False,
 ) -> ActionResult:
     # A default pivot makes the following row lock stable: two concurrent first
     # actions both target an existing row, so the second waits and reads the
@@ -269,7 +271,7 @@ async def _apply(
         _ENSURE_STATE_SQL, {"user_id": user_id, "posting_id": posting_id}
     )
     previous = await _read_state(session, user_id, posting_id, lock=True)
-    if reason is not None:
+    if replace_reason or reason is not None:
         next_reason = reason
     elif action is not None and action != previous.action:
         next_reason = None
@@ -414,6 +416,49 @@ async def get_state(
     return await _read_state(session, user_id, posting_id, lock=False)
 
 
+async def restore_job_state(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    posting_id: UUID,
+    previous: JobState,
+    resulting: JobState,
+) -> tuple[JobState, JobState, bool]:
+    """Restore ``previous`` when the row still matches ``resulting``.
+
+    The compare-and-restore runs on one locked row: an intervening change raises
+    :class:`UndoConflict` instead of overwriting it, and a replay whose current
+    state already equals ``previous`` is a no-op that writes no state or audit
+    event. The return value is ``(state_before, state_after, changed)``.
+    """
+
+    unlocked = await _read_state(session, user_id, posting_id, lock=False)
+    if unlocked.updated_at is None and _same_state(unlocked, previous):
+        return unlocked, unlocked, False
+    await session.execute(
+        _ENSURE_STATE_SQL, {"user_id": user_id, "posting_id": posting_id}
+    )
+    before = await _read_state(session, user_id, posting_id, lock=True)
+    if _same_state(before, previous):
+        return before, before, False
+    if not _same_state(before, resulting):
+        raise UndoConflict(posting_id)
+    restored = await _apply(
+        session,
+        user_id,
+        posting_id,
+        action=previous.action,
+        archived=previous.archived,
+        note=previous.note,
+        reason=previous.reason,
+        replace_note=True,
+        replace_reason=True,
+    )
+    if not _same_state(restored.current, previous):
+        raise UndoConflict(posting_id)
+    return before, restored.current, not _same_state(before, restored.current)
+
+
 async def get_history(
     session: AsyncSession, *, user_id: UUID, posting_id: UUID
 ) -> JobHistory:
@@ -507,5 +552,6 @@ __all__ = [
     "record_action",
     "record_archive",
     "record_note",
+    "restore_job_state",
     "set_company_block",
 ]
