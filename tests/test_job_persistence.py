@@ -882,40 +882,7 @@ async def test_create_app_boots_with_runtime_role_and_security_definer(
             assert _sqlstate(denied.value) == "42501"
 
 
-async def test_runtime_role_reapplied_after_caller_commit_and_rollback(
-    jobs_database: str, synthetic_jobs: dict[str, object]
-) -> None:
-    url = jobs_database
-    await close_database()
-    configure_database(url, runtime_role=APP_ROLE)
-    posting = _posting(synthetic_jobs, 0)
-
-    async with session_scope() as session:
-        assert await session.scalar(text("SELECT current_user")) == APP_ROLE
-
-        await session.commit()
-        assert await session.scalar(text("SELECT current_user")) == APP_ROLE
-
-        await session.rollback()
-        assert await session.scalar(text("SELECT current_user")) == APP_ROLE
-
-        with pytest.raises(DBAPIError) as denied:
-            await session.execute(
-                update(JobPostingRow).values(title="Tampered after caller commit")
-            )
-        assert _sqlstate(denied.value) == "42501"
-
-        await session.rollback()
-        assert await session.scalar(text("SELECT current_user")) == APP_ROLE
-
-        row = await upsert_posting(session, posting)
-        assert row.title == posting.title
-
-        await session.commit()
-        assert await session.scalar(text("SELECT current_user")) == APP_ROLE
-
-
-async def test_runtime_user_context_reapplied_after_commit_and_rollback(
+async def test_caller_commit_and_rollback_are_rejected_before_sql(
     jobs_database: str, synthetic_jobs: dict[str, object]
 ) -> None:
     url = jobs_database
@@ -937,23 +904,32 @@ async def test_runtime_user_context_reapplied_after_commit_and_rollback(
 
     await close_database()
     configure_database(url, runtime_role=APP_ROLE)
+    pending = UserJobStateRow(
+        user_id=user_a,
+        posting_id=posting_id,
+        action="open",
+        archived=False,
+    )
 
     async with session_scope(user_id=user_a) as session:
-        session.add(
-            UserJobStateRow(
-                user_id=user_a,
-                posting_id=posting_id,
-                action="open",
-                archived=False,
-            )
-        )
-        await session.commit()
+        assert await session.scalar(text("SELECT current_user")) == APP_ROLE
+        assert await session.scalar(
+            text("SELECT current_setting('app.current_user_id', true)")
+        ) == str(user_a)
+
+        session.add(pending)
+        with pytest.raises(RuntimeError, match="new session_scope"):
+            await session.commit()
+        assert pending in session.new
+
+        with pytest.raises(RuntimeError, match="new session_scope"):
+            await session.rollback()
+        assert pending in session.new
 
         assert await session.scalar(text("SELECT current_user")) == APP_ROLE
         assert await session.scalar(
             text("SELECT current_setting('app.current_user_id', true)")
         ) == str(user_a)
-        assert (await session.scalars(select(UserJobStateRow))).all()[0].user_id == user_a
 
         own = await session.execute(
             update(UserJobStateRow)
@@ -961,74 +937,103 @@ async def test_runtime_user_context_reapplied_after_commit_and_rollback(
             .values(action="applied")
         )
         assert own.rowcount == 1
-        await session.commit()
-        assert await session.scalar(
-            text("SELECT current_setting('app.current_user_id', true)")
-        ) == str(user_a)
-
-        with pytest.raises(DBAPIError) as cross_insert:
-            session.add(
-                UserJobStateRow(
-                    user_id=user_b,
-                    posting_id=posting_id,
-                    action="offer",
-                    archived=False,
-                )
-            )
-            await session.flush()
-        assert _sqlstate(cross_insert.value) == "42501"
-        await session.rollback()
-
-        assert await session.scalar(text("SELECT current_user")) == APP_ROLE
-        assert await session.scalar(
-            text("SELECT current_setting('app.current_user_id', true)")
-        ) == str(user_a)
-        cross_update = await session.execute(
+        cross = await session.execute(
             update(UserJobStateRow)
             .where(UserJobStateRow.user_id == user_b)
             .values(action="rejected")
         )
-        assert cross_update.rowcount == 0
-        own_update = await session.execute(
+        assert cross.rowcount == 0
+
+        visible = (await session.scalars(select(UserJobStateRow))).all()
+        assert [(state.user_id, state.action) for state in visible] == [
+            (user_a, "applied")
+        ]
+
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            states = (
+                await connection.execute(
+                    text(
+                        "SELECT user_id, action FROM user_job_states "
+                        "ORDER BY user_id"
+                    )
+                )
+            ).all()
+    finally:
+        await engine.dispose()
+    assert sorted((str(row[0]), row[1]) for row in states) == sorted(
+        [(str(user_a), "applied"), (str(user_b), "saved")]
+    )
+
+    async with session_scope(user_id=user_b) as session:
+        assert await session.scalar(text("SELECT current_user")) == APP_ROLE
+        assert await session.scalar(
+            text("SELECT current_setting('app.current_user_id', true)")
+        ) == str(user_b)
+        visible = (await session.scalars(select(UserJobStateRow))).all()
+        assert [state.user_id for state in visible] == [user_b]
+        own = await session.execute(
             update(UserJobStateRow)
-            .where(UserJobStateRow.user_id == user_a)
+            .where(UserJobStateRow.user_id == user_b)
             .values(action="interview")
         )
-        assert own_update.rowcount == 1
-        await session.commit()
+        assert own.rowcount == 1
 
 
-async def test_runtime_context_is_lazy_and_begin_after_commit_is_allowed(
-    jobs_database: str,
-) -> None:
-    url = jobs_database
-    user_id = await _create_user()
-    await close_database()
-    configure_database(url, runtime_role=APP_ROLE)
-
-    async with session_scope(user_id=user_id) as session:
-        await session.commit()
-        assert session.in_transaction() is False
-
-        async with session.begin():
-            assert await session.scalar(text("SELECT current_user")) == APP_ROLE
-            assert await session.scalar(
-                text("SELECT current_setting('app.current_user_id', true)")
-            ) == str(user_id)
-        assert session.in_transaction() is False
-
-        assert await session.scalar(text("SELECT current_user")) == APP_ROLE
-        await session.rollback()
-        assert session.in_transaction() is False
-
-
-async def test_late_user_context_reapplied_after_commit_and_rollback(
+async def test_nested_begin_fails_without_flushing_pending_owner_write(
     jobs_database: str, synthetic_jobs: dict[str, object]
 ) -> None:
     url = jobs_database
     user_a = await _create_user()
     user_b = await _create_user()
-    posting = _posting(synthetic_jobs, 1)
+    posting = _posting(synthetic_jobs, 2)
+
+    async with session_scope() as session:
+        row = await upsert_posting(session, posting)
+        posting_id = row.id
+
+    await close_database()
+    configure_database(url, runtime_role=APP_ROLE)
+    pending = UserJobStateRow(
+        user_id=user_b,
+        posting_id=posting_id,
+        action="saved",
+        archived=False,
+    )
+
+    with pytest.raises(DBAPIError) as denied:
+        async with session_scope(user_id=user_a) as session:
+            session.add(pending)
+            with pytest.raises(RuntimeError, match="new session_scope"):
+                async with session.begin():
+                    pass
+            assert pending in session.new
+            await session.flush()
+    assert _sqlstate(denied.value) == "42501"
+
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            remaining = await connection.scalar(
+                text(
+                    "SELECT count(*) FROM user_job_states "
+                    "WHERE user_id = :user_id AND posting_id = :posting_id"
+                ),
+                {"user_id": user_b, "posting_id": posting_id},
+            )
+    finally:
+        await engine.dispose()
+    assert remaining == 0
+
+
+async def test_late_user_context_without_caller_boundaries(
+    jobs_database: str, synthetic_jobs: dict[str, object]
+) -> None:
+    url = jobs_database
+    user_a = await _create_user()
+    user_b = await _create_user()
+    posting = _posting(synthetic_jobs, 0)
 
     async with session_scope() as session:
         row = await upsert_posting(session, posting)
@@ -1055,30 +1060,28 @@ async def test_late_user_context_reapplied_after_commit_and_rollback(
 
     async with session_scope() as session:
         await set_current_user(session, user_a)
-        await session.commit()
+        assert await session.scalar(text("SELECT current_user")) == APP_ROLE
+        assert await session.scalar(
+            text("SELECT current_setting('app.current_user_id', true)")
+        ) == str(user_a)
+
+        with pytest.raises(RuntimeError, match="new session_scope"):
+            await session.commit()
+        with pytest.raises(RuntimeError, match="new session_scope"):
+            await session.rollback()
+
         assert await session.scalar(
             text("SELECT current_setting('app.current_user_id', true)")
         ) == str(user_a)
         visible_a = (await session.scalars(select(UserJobStateRow))).all()
         assert [state.user_id for state in visible_a] == [user_a]
 
-        await session.rollback()
-        assert await session.scalar(
-            text("SELECT current_setting('app.current_user_id', true)")
-        ) == str(user_a)
-
         await set_current_user(session, user_b)
-        await session.commit()
         assert await session.scalar(
             text("SELECT current_setting('app.current_user_id', true)")
         ) == str(user_b)
         visible_b = (await session.scalars(select(UserJobStateRow))).all()
         assert [state.user_id for state in visible_b] == [user_b]
-
-        await session.rollback()
-        assert await session.scalar(
-            text("SELECT current_setting('app.current_user_id', true)")
-        ) == str(user_b)
         cross_update = await session.execute(
             update(UserJobStateRow)
             .where(UserJobStateRow.user_id == user_a)

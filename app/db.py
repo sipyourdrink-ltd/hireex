@@ -19,7 +19,7 @@ from uuid import UUID
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import event, text
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -50,13 +50,13 @@ def _alembic_root() -> Path:
 
 
 class _RuntimeRoleSession(AsyncSession):
-    """Session that lazily re-adopts its runtime context after a transaction.
+    """Single-transaction session owned by ``session_scope``.
 
-    ``SET LOCAL ROLE`` and ``app.current_user_id`` belong to one transaction, so
-    a caller commit or rollback clears them. Commit and rollback therefore only
-    mark the context dirty: normal session semantics (``in_transaction()`` false
-    and ``begin()`` allowed) are preserved. The next session statement or ORM
-    operation re-applies the role first, then the latest user identity.
+    The scope opens the transaction, applies the runtime role and latest user
+    identity, and commits or rolls back through explicit scope methods. A caller
+    must not commit, roll back, or start a nested transaction inside the scope;
+    those attempts raise before any SQL or flush, so pending ORM writes cannot
+    escape as the migration owner. Open a new ``session_scope`` for a new batch.
     """
 
     def __init__(
@@ -69,93 +69,62 @@ class _RuntimeRoleSession(AsyncSession):
         super().__init__(*args, **kwargs)
         self._session_runtime_role = runtime_role
         self._session_runtime_user_id = runtime_user_id
-        self._context_dirty = False
-        self._applying_context = False
-        event.listen(
-            self.sync_session, "after_transaction_end", self._mark_context_dirty
-        )
+        self._scope_active = False
 
-    def _mark_context_dirty(self, session: Any, transaction: Any) -> None:
-        self._context_dirty = True
+    def enter_scope(self) -> None:
+        self._scope_active = True
 
-    async def _ensure_runtime_context(self) -> None:
-        if not self._context_dirty or self._applying_context:
-            return
-        self._applying_context = True
-        try:
-            if self._session_runtime_role is not None:
-                await super().execute(
-                    text(f"SET LOCAL ROLE {self._session_runtime_role}")
-                )
-            if self._session_runtime_user_id is not None:
-                await super().execute(
-                    text("SELECT set_config(:setting, :user_id, true)"),
-                    {
-                        "setting": _CURRENT_USER_SETTING,
-                        "user_id": str(self._session_runtime_user_id),
-                    },
-                )
-            self._context_dirty = False
-        finally:
-            self._applying_context = False
+    def exit_scope(self) -> None:
+        self._scope_active = False
 
     async def start_runtime_context(self) -> None:
-        self._context_dirty = True
-        await self._ensure_runtime_context()
+        if self._session_runtime_role is not None:
+            await super().execute(
+                text(f"SET LOCAL ROLE {self._session_runtime_role}")
+            )
+        if self._session_runtime_user_id is not None:
+            await set_current_user(self, self._session_runtime_user_id)
 
-    async def execute(self, *args: Any, **kwargs: Any) -> Any:
-        await self._ensure_runtime_context()
-        return await super().execute(*args, **kwargs)
+    async def commit_scope(self) -> None:
+        await super().commit()
 
-    async def scalar(self, *args: Any, **kwargs: Any) -> Any:
-        await self._ensure_runtime_context()
-        return await super().scalar(*args, **kwargs)
+    async def rollback_scope(self) -> None:
+        await super().rollback()
 
-    async def get(self, *args: Any, **kwargs: Any) -> Any:
-        await self._ensure_runtime_context()
-        return await super().get(*args, **kwargs)
+    def _reject_caller_boundary(self) -> None:
+        raise RuntimeError(
+            "session_scope owns the transaction; open a new session_scope "
+            "for a new transaction"
+        )
 
-    async def flush(self, objects: Any = None) -> None:
-        await self._ensure_runtime_context()
-        await super().flush(objects)
-    async def stream(self, *args: Any, **kwargs: Any) -> Any:
-        await self._ensure_runtime_context()
-        return await super().stream(*args, **kwargs)
+    def begin(self) -> Any:
+        if self._scope_active:
+            self._reject_caller_boundary()
+        return super().begin()
 
-    async def refresh(self, *args: Any, **kwargs: Any) -> None:
-        await self._ensure_runtime_context()
-        await super().refresh(*args, **kwargs)
-
-    async def merge(self, *args: Any, **kwargs: Any) -> Any:
-        await self._ensure_runtime_context()
-        return await super().merge(*args, **kwargs)
-
-    async def delete(self, *args: Any, **kwargs: Any) -> None:
-        await self._ensure_runtime_context()
-        await super().delete(*args, **kwargs)
-
-
-    async def connection(self, *args: Any, **kwargs: Any) -> Any:
-        await self._ensure_runtime_context()
-        return await super().connection(*args, **kwargs)
+    def begin_nested(self) -> Any:
+        if self._scope_active:
+            self._reject_caller_boundary()
+        return super().begin_nested()
 
     async def commit(self) -> None:
-        if self._context_dirty:
-            await self._ensure_runtime_context()
+        if self._scope_active:
+            self._reject_caller_boundary()
         await super().commit()
-        self._context_dirty = True
 
     async def rollback(self) -> None:
+        if self._scope_active:
+            self._reject_caller_boundary()
         await super().rollback()
-        self._context_dirty = True
 
 
 class Database:
     """An engine plus its session factory.
 
-    ``runtime_role`` is the optional unprivileged application role every session
-    adopts with ``SET LOCAL ROLE`` before any user or RLS work and again after
-    every caller commit or rollback. ``None`` keeps the direct owner session used
+    ``session_scope`` is exactly one transaction: it applies ``runtime_role`` and
+    the latest user identity once, then owns the only commit or rollback. Caller
+    commit, rollback, or nested transaction attempts inside the scope are
+    rejected before SQL. ``runtime_role=None`` keeps the direct owner session used
     by tests and tooling.
     """
 
@@ -180,15 +149,19 @@ class Database:
     @asynccontextmanager
     async def session_scope(self, *, user_id: UUID | None = None) -> AsyncIterator[AsyncSession]:
         async with self._sessionmaker(runtime_user_id=user_id) as session:
+            if not isinstance(session, _RuntimeRoleSession):
+                raise RuntimeError("runtime session factory returned an unexpected type")
+            session.enter_scope()
             try:
-                if not isinstance(session, _RuntimeRoleSession):
-                    raise RuntimeError("runtime session factory returned an unexpected type")
                 await session.start_runtime_context()
                 yield session
-                await session.commit()
             except BaseException:
-                await session.rollback()
+                await session.rollback_scope()
                 raise
+            else:
+                await session.commit_scope()
+            finally:
+                session.exit_scope()
 
     async def close(self) -> None:
         await self._engine.dispose()
@@ -215,7 +188,7 @@ def configured_database() -> Database:
 
 @asynccontextmanager
 async def session_scope(*, user_id: UUID | None = None) -> AsyncIterator[AsyncSession]:
-    """Yield a session bound to the configured database."""
+    """Yield exactly one database transaction; open a new scope for the next batch."""
 
     async with configured_database().session_scope(user_id=user_id) as session:
         yield session
@@ -231,7 +204,7 @@ async def close_database() -> None:
 
 
 async def set_current_user(session: AsyncSession, user_id: UUID) -> None:
-    """Stamp and remember the latest transaction-local RLS identity."""
+    """Stamp the transaction-local RLS identity and remember the latest value."""
 
     if isinstance(session, _RuntimeRoleSession):
         session._session_runtime_user_id = user_id
