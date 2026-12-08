@@ -219,5 +219,14 @@
   "onboarding.extractionWarningsBody": "Your profile was extracted, but these files were not used. Their contents need the document parser that is not wired yet.",
   "onboarding.settingsPendingProfile": "Your profile is saved, but the onboarding settings are still pending. Retry the same save.",
   "onboarding.settingsPendingNoProfile": "No profile data was written, but the onboarding settings are still pending. Retry the same save.",
-  "onboarding.retryDraft": "Retry draft save"
+  "onboarding.retryDraft": "Retry draft save",
+  "onboarding.error.fullNameTooLong": "Full name must be 200 characters or fewer.",
+  "onboarding.error.headlineTooLong": "Headline must be 200 characters or fewer.",
+  "onboarding.error.listItemTooLong": "{field} entries must be 200 characters or fewer.",
+  "onboarding.error.listTooMany": "{field} supports at most 100 entries.",
+  "onboarding.error.summaryTooLong": "Summary must be 4000 characters or fewer.",
+  "onboarding.error.profileField": "{field}: This value was rejected. Check the length and duplicate limits, then try again.",
+  "onboarding.error.profileInvalid": "The profile was rejected by validation. Check the values and try again.",
+  "onboarding.field.profile": "Profile",
+  "onboarding.resetError": "The draft could not be reset. Retry."
 }

@@ -29,6 +29,7 @@ import {
   type OnboardingProvider,
   type OnboardingStatus,
   type OnboardingStep,
+  type ProfileFieldError,
   type Salary,
   type SalaryPeriod,
   type SourceName,
@@ -84,6 +85,58 @@ const EMPTY_HIDDEN: HiddenProfile = {
   dealbreakers: [],
 };
 
+const MAX_PROFILE_NAME = 200;
+const MAX_PROFILE_TEXT = 4000;
+const MAX_PROFILE_LIST_ITEMS = 100;
+const MAX_PROFILE_LIST_ITEM = 200;
+
+type ProfileIssueField =
+  | "fullName"
+  | "headline"
+  | "roles"
+  | "locations"
+  | "skills"
+  | "summary";
+
+type ProfileIssue = {
+  field: ProfileIssueField;
+  key: MessageKey;
+};
+
+function profileFieldLabelKey(loc: (string | number)[]): MessageKey {
+  const [root, part] = loc;
+  if (root === "salary") {
+    if (part === "minimum") {
+      return "onboarding.field.minimum";
+    }
+    if (part === "maximum") {
+      return "onboarding.field.maximum";
+    }
+    if (part === "currency") {
+      return "onboarding.field.currency";
+    }
+    return "onboarding.salaryHeading";
+  }
+  switch (root) {
+    case "full_name":
+      return "onboarding.field.fullName";
+    case "headline":
+      return "onboarding.field.headline";
+    case "role_titles":
+      return "onboarding.field.roles";
+    case "locations":
+      return "onboarding.field.locations";
+    case "work_modes":
+      return "onboarding.field.workModes";
+    case "skills":
+      return "onboarding.field.skills";
+    case "summary":
+      return "onboarding.field.summary";
+    default:
+      return "onboarding.field.profile";
+  }
+}
+
 const SOURCE_LABEL_KEYS: Record<SourceName, MessageKey> = {
   greenhouse: "onboarding.source.greenhouse",
   lever: "onboarding.source.lever",
@@ -124,14 +177,48 @@ const ALL_SOURCES_OFF: Record<SourceName, boolean> = {
 };
 
 function splitList(value: string): string[] {
-  return value
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter(Boolean);
+  const seen = new Set<string>();
+  const entries: string[] = [];
+  for (const raw of value.split(",")) {
+    const entry = raw.trim();
+    if (entry && !seen.has(entry)) {
+      seen.add(entry);
+      entries.push(entry);
+    }
+  }
+  return entries;
 }
 
 function joinList(values: string[] | null | undefined): string {
   return (values ?? []).join(", ");
+}
+
+function validateProfile(form: FormProfile): ProfileIssue[] {
+  const issues: ProfileIssue[] = [];
+  if (form.fullName.trim().length > MAX_PROFILE_NAME) {
+    issues.push({ field: "fullName", key: "onboarding.error.fullNameTooLong" });
+  }
+  if (form.headline.trim().length > MAX_PROFILE_NAME) {
+    issues.push({ field: "headline", key: "onboarding.error.headlineTooLong" });
+  }
+  if (form.summary.trim().length > MAX_PROFILE_TEXT) {
+    issues.push({ field: "summary", key: "onboarding.error.summaryTooLong" });
+  }
+  const lists: { field: ProfileIssueField; value: string }[] = [
+    { field: "roles", value: form.roles },
+    { field: "locations", value: form.locations },
+    { field: "skills", value: form.skills },
+  ];
+  for (const list of lists) {
+    const entries = splitList(list.value);
+    if (entries.length > MAX_PROFILE_LIST_ITEMS) {
+      issues.push({ field: list.field, key: "onboarding.error.listTooMany" });
+    }
+    if (entries.some((entry) => entry.length > MAX_PROFILE_LIST_ITEM)) {
+      issues.push({ field: list.field, key: "onboarding.error.listItemTooLong" });
+    }
+  }
+  return issues;
 }
 
 function formFromProfile(profile: CandidateProfile | null): FormProfile {
@@ -333,7 +420,7 @@ type Snapshot = {
   completedSteps: OnboardingStep[];
   skippedSteps: OnboardingStep[];
   status: OnboardingStatus | null;
-  salaryBlocked: boolean;
+  validationBlocked: boolean;
 };
 
 function buildCommitBody(
@@ -460,11 +547,19 @@ export default function Onboarding({ locale }: { locale: Locale }) {
   const savingRef = useRef(false);
   const inFlightRef = useRef<Promise<boolean> | null>(null);
   const resettingRef = useRef(false);
+  const terminalRef = useRef(false);
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const focusStepRef = useRef<OnboardingStep | null>(null);
 
   const salaryValidation = useMemo(() => parseSalary(form), [form]);
-  const salaryBlocked = salaryValidation.issues.length > 0;
+  const profileValidation = useMemo(() => validateProfile(form), [form]);
+  const [serverProfileIssues, setServerProfileIssues] = useState<
+    ProfileFieldError[]
+  >([]);
+  const validationBlocked =
+    salaryValidation.issues.length > 0 ||
+    profileValidation.length > 0 ||
+    serverProfileIssues.length > 0;
 
   const latest = useRef<Snapshot>({
     form,
@@ -478,7 +573,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     completedSteps,
     skippedSteps,
     status,
-    salaryBlocked,
+    validationBlocked,
   });
 
   useEffect(() => {
@@ -494,7 +589,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
       completedSteps,
       skippedSteps,
       status,
-      salaryBlocked,
+      validationBlocked,
     };
   }, [
     form,
@@ -508,7 +603,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     completedSteps,
     skippedSteps,
     status,
-    salaryBlocked,
+    validationBlocked,
   ]);
 
   const hydrateFrom = useCallback((next: OnboardingStatus) => {
@@ -539,6 +634,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     setClientIssues([]);
     setServerErrors(draft?.errors ?? []);
     setApiErrors([]);
+    setServerProfileIssues([]);
     setRecovery(draft?.recovery ?? next.recovery ?? []);
     setSources(nextSources);
     setSourcesTouched(nextSourcesTouched);
@@ -629,11 +725,11 @@ export default function Onboarding({ locale }: { locale: Locale }) {
 
   const flushDraft = useCallback(
     async (overrideVersion?: number): Promise<boolean> => {
-      if (latest.current.salaryBlocked) {
+      if (latest.current.validationBlocked) {
         return false;
       }
       while (true) {
-        if (resettingRef.current) {
+        if (resettingRef.current || terminalRef.current) {
           return false;
         }
         const snapshot = latest.current;
@@ -689,10 +785,18 @@ export default function Onboarding({ locale }: { locale: Locale }) {
             );
             setActionError(null);
             setConflict(null);
+            setServerProfileIssues([]);
             return true;
           } catch (error) {
             if (error instanceof OnboardingRequestError) {
-              if (error.status === 409) {
+              if (error.status === 422) {
+                if (error.fieldErrors.length > 0) {
+                  setServerProfileIssues(error.fieldErrors);
+                  setActionError(null);
+                } else {
+                  setActionError("onboarding.error.profileInvalid");
+                }
+              } else if (error.status === 409) {
                 const version = conflictVersionOf(error);
                 if (version !== null) {
                   setConflict({ mode: "draft", version });
@@ -726,7 +830,12 @@ export default function Onboarding({ locale }: { locale: Locale }) {
   );
 
   useEffect(() => {
-    if (screen !== "flow" || salaryBlocked || resettingRef.current) {
+    if (
+      screen !== "flow" ||
+      validationBlocked ||
+      resettingRef.current ||
+      terminalRef.current
+    ) {
       return;
     }
     if (formSignature === lastSavedSignature.current) {
@@ -743,7 +852,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
         autosaveTimerRef.current = null;
       }
     };
-  }, [formSignature, screen, salaryBlocked, flushDraft]);
+  }, [formSignature, screen, validationBlocked, flushDraft]);
 
   useEffect(() => {
     if (screen !== "flow" || focusStepRef.current !== activeStep) {
@@ -781,6 +890,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     setHiddenProfile(nextHidden);
     setServerErrors(draft?.errors ?? []);
     setApiErrors([]);
+    setServerProfileIssues([]);
     setRecovery(draft?.recovery ?? []);
     setPasteText(draft?.paste_text ?? "");
     setCompletedSteps(completed);
@@ -823,7 +933,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     setClientIssues([]);
     setApiErrors([]);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 120_000);
+    const timer = setTimeout(() => controller.abort(), 125_000);
     try {
       const encoded = await Promise.all(
         files.map(async (file) => ({
@@ -841,6 +951,9 @@ export default function Onboarding({ locale }: { locale: Locale }) {
         controller.signal,
       );
       applyExtractionStatus(next);
+      if (next.draft?.extraction_status === "ok") {
+        setFiles([]);
+      }
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") {
         setActionError("onboarding.error.timeout");
@@ -857,13 +970,12 @@ export default function Onboarding({ locale }: { locale: Locale }) {
       }
     } finally {
       clearTimeout(timer);
-      setFiles([]);
       setBusy(null);
     }
   };
 
   const ensureSaved = async (): Promise<boolean> => {
-    if (salaryBlocked || latest.current.salaryBlocked) {
+    if (validationBlocked || latest.current.validationBlocked) {
       setActionError("onboarding.saveBlocked");
       setActiveStep("profile");
       focusStepRef.current = "profile";
@@ -882,7 +994,9 @@ export default function Onboarding({ locale }: { locale: Locale }) {
       if (!(await ensureSaved())) {
         return;
       }
+      focusStepRef.current = "sources";
       setActiveStep("sources");
+      setFocusNonce((value) => value + 1);
       return;
     }
     if (activeStep === "sources") {
@@ -891,7 +1005,9 @@ export default function Onboarding({ locale }: { locale: Locale }) {
       if (!(await ensureSaved())) {
         return;
       }
+      focusStepRef.current = "ai";
       setActiveStep("ai");
+      setFocusNonce((value) => value + 1);
     }
   };
 
@@ -901,18 +1017,23 @@ export default function Onboarding({ locale }: { locale: Locale }) {
       if (!(await ensureSaved())) {
         return;
       }
-      setActiveStep(ONBOARDING_STEPS[index - 1]);
+      const target = ONBOARDING_STEPS[index - 1];
+      focusStepRef.current = target;
+      setActiveStep(target);
+      setFocusNonce((value) => value + 1);
     }
   };
 
   const handleStepNavigate = async (step: OnboardingStep) => {
-    if (step === activeStep) {
+    if (busy !== null || step === activeStep) {
       return;
     }
     if (!(await ensureSaved())) {
       return;
     }
+    focusStepRef.current = step;
     setActiveStep(step);
+    setFocusNonce((value) => value + 1);
   };
 
   const handleSkip = async (step: OnboardingStep) => {
@@ -942,9 +1063,14 @@ export default function Onboarding({ locale }: { locale: Locale }) {
         router.replace(localePath(locale, "/"));
         return;
       }
-      setActiveStep(
-        nextStepAfter(step, new Set(nextCompleted), new Set(nextSkipped)),
+      const target = nextStepAfter(
+        step,
+        new Set(nextCompleted),
+        new Set(nextSkipped),
       );
+      focusStepRef.current = target;
+      setActiveStep(target);
+      setFocusNonce((value) => value + 1);
     } catch {
       setActionError("onboarding.skipError");
     } finally {
@@ -958,13 +1084,22 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     }
     setBusy("skipAll");
     setActionError(null);
+    terminalRef.current = true;
+    if (autosaveTimerRef.current !== null) {
+      clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
     try {
+      if (inFlightRef.current !== null) {
+        await inFlightRef.current;
+      }
       const next = await skipOnboarding([...ONBOARDING_STEPS]);
       setStatus(next);
       router.replace(localePath(locale, "/"));
     } catch {
       setActionError("onboarding.skipError");
     } finally {
+      terminalRef.current = false;
       setBusy(null);
     }
   };
@@ -989,7 +1124,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     if (busy !== null) {
       return;
     }
-    if (salaryBlocked) {
+    if (validationBlocked) {
       setActionError("onboarding.saveBlocked");
       setActiveStep("profile");
       focusStepRef.current = "profile";
@@ -1023,13 +1158,31 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     setActionError(null);
     setConflict(null);
     setSettingsPending(false);
+    terminalRef.current = true;
+    if (autosaveTimerRef.current !== null) {
+      clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
     try {
+      if (inFlightRef.current !== null) {
+        await inFlightRef.current;
+      }
       const snapshot = latest.current;
       await commitOnboarding(buildCommitBody(snapshot, true, overrideVersion));
       router.replace(localePath(locale, "/"));
     } catch (error) {
       if (error instanceof OnboardingRequestError) {
-        if (error.status === 409) {
+        if (error.status === 422) {
+          if (error.fieldErrors.length > 0) {
+            setServerProfileIssues(error.fieldErrors);
+            setActionError(null);
+            setActiveStep("profile");
+            focusStepRef.current = "profile";
+            setFocusNonce((value) => value + 1);
+          } else {
+            setActionError("onboarding.error.profileInvalid");
+          }
+        } else if (error.status === 409) {
           const version = conflictVersionOf(error);
           if (version !== null) {
             setConflict({ mode: "finish", version });
@@ -1056,6 +1209,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
         setActionError("onboarding.commitError");
       }
     } finally {
+      terminalRef.current = false;
       setBusy(null);
     }
   };
@@ -1124,7 +1278,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
         completedSteps: [],
         skippedSteps: [],
         status: next,
-        salaryBlocked: false,
+        validationBlocked: false,
       };
       lastSavedSignature.current = signature;
       setSavedSignature(signature);
@@ -1137,6 +1291,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
       setClientIssues([]);
       setServerErrors([]);
       setApiErrors([]);
+      setServerProfileIssues([]);
       setRecovery([]);
       setSources(nextSources);
       setSourcesTouched(false);
@@ -1154,7 +1309,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
       setBlockedStep(null);
       setNotice("onboarding.resetDone");
     } catch {
-      setActionError("onboarding.commitError");
+      setActionError("onboarding.resetError");
     } finally {
       resettingRef.current = false;
       setBusy(null);
@@ -1185,11 +1340,13 @@ export default function Onboarding({ locale }: { locale: Locale }) {
 
   const updateForm = (patch: Partial<FormProfile>) => {
     setProfileTouched(true);
+    setServerProfileIssues([]);
     setForm((current) => ({ ...current, ...patch }));
   };
 
   const toggleWorkMode = (mode: WorkMode) => {
     setProfileTouched(true);
+    setServerProfileIssues([]);
     setForm((current) => ({
       ...current,
       workModes: current.workModes.includes(mode)
@@ -1211,7 +1368,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
   });
   const currentSignatureSaved =
     savedSignature !== null && savedSignature === formSignature;
-  const truthfulness: DraftState = salaryBlocked
+  const truthfulness: DraftState = validationBlocked
     ? "blocked"
     : draftState === "saved" && !currentSignatureSaved
       ? "saving"
@@ -1236,6 +1393,11 @@ export default function Onboarding({ locale }: { locale: Locale }) {
   );
   const currencyIssue = salaryValidation.issues.find(
     (issue) => issue.field === "currency",
+  );
+  const profileIssueFor = (field: ProfileIssueField) =>
+    profileValidation.find((issue) => issue.field === field);
+  const serverIssueLabels = Array.from(
+    new Set(serverProfileIssues.map((error) => profileFieldLabelKey(error.loc))),
   );
   const extractionStatus = status?.draft?.extraction_status ?? "none";
   const extractionOk = extractionStatus === "ok";
@@ -1323,6 +1485,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                       data-testid={`step-${step}`}
                       aria-current={step === activeStep ? "step" : undefined}
                       data-state={stateKey}
+                      disabled={busy !== null}
                       onClick={() => void handleStepNavigate(step)}
                     >
                       <span>{t(locale, `onboarding.step.${step}` as MessageKey)}</span>
@@ -1379,7 +1542,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                 actionError === "onboarding.saveTimeout") &&
               draftState === "error" &&
               conflict === null &&
-              !salaryBlocked ? (
+              !validationBlocked ? (
                 <button
                   type="button"
                   className="control"
@@ -1390,6 +1553,24 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                   {t(locale, "onboarding.retryDraft")}
                 </button>
               ) : null}
+            </div>
+          ) : null}
+
+          {serverProfileIssues.length > 0 ? (
+            <div
+              className="shell-panel error"
+              data-testid="profile-field-errors"
+              role="alert"
+            >
+              <ul className="onboarding-errors">
+                {serverIssueLabels.map((labelKey) => (
+                  <li key={labelKey}>
+                    {t(locale, "onboarding.error.profileField", {
+                      field: t(locale, labelKey),
+                    })}
+                  </li>
+                ))}
+              </ul>
             </div>
           ) : null}
 
@@ -1608,48 +1789,116 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                     <input
                       className="control onboarding-input"
                       value={form.fullName}
+                      aria-invalid={profileIssueFor("fullName") ? true : undefined}
+                      aria-describedby={
+                        profileIssueFor("fullName")
+                          ? "profile-error-fullName"
+                          : undefined
+                      }
                       onChange={(event) =>
                         updateForm({ fullName: event.target.value })
                       }
                     />
+                    {profileIssueFor("fullName") ? (
+                      <span
+                        className="onboarding-hint onboarding-field-error"
+                        id="profile-error-fullName"
+                        data-testid="profile-error-fullName"
+                        role="alert"
+                      >
+                        {t(locale, profileIssueFor("fullName")!.key)}
+                      </span>
+                    ) : null}
                   </label>
                   <label className="onboarding-field">
                     <span>{t(locale, "onboarding.field.headline")}</span>
                     <input
                       className="control onboarding-input"
                       value={form.headline}
+                      aria-invalid={profileIssueFor("headline") ? true : undefined}
+                      aria-describedby={
+                        profileIssueFor("headline")
+                          ? "profile-error-headline"
+                          : undefined
+                      }
                       onChange={(event) =>
                         updateForm({ headline: event.target.value })
                       }
                     />
+                    {profileIssueFor("headline") ? (
+                      <span
+                        className="onboarding-hint onboarding-field-error"
+                        id="profile-error-headline"
+                        data-testid="profile-error-headline"
+                        role="alert"
+                      >
+                        {t(locale, profileIssueFor("headline")!.key)}
+                      </span>
+                    ) : null}
                   </label>
                   <label className="onboarding-field">
                     <span>{t(locale, "onboarding.field.roles")}</span>
                     <input
                       className="control onboarding-input"
                       value={form.roles}
+                      aria-invalid={profileIssueFor("roles") ? true : undefined}
                       onChange={(event) =>
                         updateForm({ roles: event.target.value })
                       }
-                      aria-describedby="roles-hint"
+                      aria-describedby={
+                        profileIssueFor("roles")
+                          ? "roles-hint profile-error-roles"
+                          : "roles-hint"
+                      }
                     />
                     <span className="onboarding-hint" id="roles-hint">
                       {t(locale, "onboarding.field.rolesHint")}
                     </span>
+                    {profileIssueFor("roles") ? (
+                      <span
+                        className="onboarding-hint onboarding-field-error"
+                        id="profile-error-roles"
+                        data-testid="profile-error-roles"
+                        role="alert"
+                      >
+                        {t(locale, profileIssueFor("roles")!.key, {
+                          field: t(locale, "onboarding.field.roles"),
+                        })}
+                      </span>
+                    ) : null}
                   </label>
                   <label className="onboarding-field">
                     <span>{t(locale, "onboarding.field.locations")}</span>
                     <input
                       className="control onboarding-input"
                       value={form.locations}
+                      aria-invalid={
+                        profileIssueFor("locations") ? true : undefined
+                      }
                       onChange={(event) =>
                         updateForm({ locations: event.target.value })
                       }
-                      aria-describedby="locations-hint"
+                      aria-describedby={
+                        profileIssueFor("locations")
+                          ? "locations-hint profile-error-locations"
+                          : "locations-hint"
+                      }
                     />
                     <span className="onboarding-hint" id="locations-hint">
                       {t(locale, "onboarding.field.locationsHint")}
                     </span>
+                    {profileIssueFor("locations") ? (
+                      <span
+                        className="onboarding-hint onboarding-field-error"
+                        id="profile-error-locations"
+                        data-testid="profile-error-locations"
+                        role="alert"
+                      >
+                        {t(locale, profileIssueFor("locations")!.key, {
+                          field: t(locale, "onboarding.field.locations"),
+                        })}
+                      </span>
+                    ) : null}
                   </label>
                 </div>
 
@@ -1674,14 +1923,31 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                   <input
                     className="control onboarding-input"
                     value={form.skills}
+                    aria-invalid={profileIssueFor("skills") ? true : undefined}
                     onChange={(event) =>
                       updateForm({ skills: event.target.value })
                     }
-                    aria-describedby="skills-hint"
+                    aria-describedby={
+                      profileIssueFor("skills")
+                        ? "skills-hint profile-error-skills"
+                        : "skills-hint"
+                    }
                   />
                   <span className="onboarding-hint" id="skills-hint">
                     {t(locale, "onboarding.field.skillsHint")}
                   </span>
+                  {profileIssueFor("skills") ? (
+                    <span
+                      className="onboarding-hint onboarding-field-error"
+                      id="profile-error-skills"
+                      data-testid="profile-error-skills"
+                      role="alert"
+                    >
+                      {t(locale, profileIssueFor("skills")!.key, {
+                        field: t(locale, "onboarding.field.skills"),
+                      })}
+                    </span>
+                  ) : null}
                 </label>
 
                 <label className="onboarding-field">
@@ -1689,10 +1955,26 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                   <textarea
                     className="control onboarding-textarea"
                     value={form.summary}
+                    aria-invalid={profileIssueFor("summary") ? true : undefined}
+                    aria-describedby={
+                      profileIssueFor("summary")
+                        ? "profile-error-summary"
+                        : undefined
+                    }
                     onChange={(event) =>
                       updateForm({ summary: event.target.value })
                     }
                   />
+                  {profileIssueFor("summary") ? (
+                    <span
+                      className="onboarding-hint onboarding-field-error"
+                      id="profile-error-summary"
+                      data-testid="profile-error-summary"
+                      role="alert"
+                    >
+                      {t(locale, profileIssueFor("summary")!.key)}
+                    </span>
+                  ) : null}
                 </label>
 
                 <fieldset className="onboarding-fieldset">

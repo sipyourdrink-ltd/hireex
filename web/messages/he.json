@@ -220,5 +220,14 @@
   "onboarding.extractionWarningsBody": "הפרופיל חולץ, אך הקבצים האלה לא שימשו. התוכן שלהם דורש מפענח שעדיין לא מחובר.",
   "onboarding.settingsPendingProfile": "הפרופיל נשמר, אך הגדרות החיפוש עדיין ממתינות. נסה שוב את אותה שמירה.",
   "onboarding.settingsPendingNoProfile": "לא נכתבו נתוני פרופיל, אך הגדרות החיפוש עדיין ממתינות. נסה שוב את אותה שמירה.",
-  "onboarding.retryDraft": "נסה לשמור את הטיוטה שוב"
+  "onboarding.retryDraft": "נסה לשמור את הטיוטה שוב",
+  "onboarding.error.fullNameTooLong": "השם המלא חייב להיות באורך 200 תווים לכל היותר.",
+  "onboarding.error.headlineTooLong": "כותרת מקצועית חייבת להיות באורך 200 תווים לכל היותר.",
+  "onboarding.error.listItemTooLong": "הערכים בשדה «{field}» חייבים להיות באורך 200 תווים לכל היותר.",
+  "onboarding.error.listTooMany": "אפשר להזין עד 100 ערכים בשדה «{field}».",
+  "onboarding.error.summaryTooLong": "התקציר חייב להיות באורך 4000 תווים לכל היותר.",
+  "onboarding.error.profileField": "השדה «{field}»: הערך נדחה. בדוק את מגבלות האורך והכפילויות ונסה שוב.",
+  "onboarding.error.profileInvalid": "הפרופיל נדחה בבדיקה. בדוק את הערכים ונסה שוב.",
+  "onboarding.field.profile": "פרופיל",
+  "onboarding.resetError": "לא ניתן היה לאפס את הטיוטה. נסה שוב."
 }

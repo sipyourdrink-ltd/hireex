@@ -52,6 +52,12 @@ export type OnboardingError = {
   file?: string | null;
 };
 
+export type ProfileFieldError = {
+  loc: (string | number)[];
+  msg: string;
+  type: string;
+};
+
 export type OnboardingFileInfo = {
   name: string;
   media_type: string;
@@ -122,12 +128,14 @@ export class OnboardingRequestError extends Error {
   readonly code: string | null;
   readonly detail: unknown;
   readonly errors: OnboardingError[];
+  readonly fieldErrors: ProfileFieldError[];
 
   constructor(
     status: number,
     code: string | null,
     detail: unknown,
     errors: OnboardingError[] = [],
+    fieldErrors: ProfileFieldError[] = [],
   ) {
     super(code ?? `onboarding request failed with ${status}`);
     this.name = "OnboardingRequestError";
@@ -135,6 +143,7 @@ export class OnboardingRequestError extends Error {
     this.code = code;
     this.detail = detail;
     this.errors = errors;
+    this.fieldErrors = fieldErrors;
   }
 }
 
@@ -164,6 +173,34 @@ function detailErrors(detail: unknown): OnboardingError[] {
     });
   }
   return errors;
+}
+
+function detailFieldErrors(detail: unknown): ProfileFieldError[] {
+  const object = detailRecord(detail);
+  const raw = object?.errors;
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const fieldErrors: ProfileFieldError[] = [];
+  for (const entry of raw) {
+    const record = detailRecord(entry);
+    if (record === null || !Array.isArray(record.loc)) {
+      continue;
+    }
+    const loc = record.loc.filter(
+      (part): part is string | number =>
+        typeof part === "string" || typeof part === "number",
+    );
+    if (loc.length === 0) {
+      continue;
+    }
+    fieldErrors.push({
+      loc,
+      msg: typeof record.msg === "string" ? record.msg : "",
+      type: typeof record.type === "string" ? record.type : "",
+    });
+  }
+  return fieldErrors;
 }
 
 function detailRecord(detail: unknown): Record<string, unknown> | null {
@@ -248,6 +285,7 @@ async function onboardingRequest(
       code,
       detail,
       detailErrors(detail),
+      detailFieldErrors(detail),
     );
   }
   return statusFrom(body);

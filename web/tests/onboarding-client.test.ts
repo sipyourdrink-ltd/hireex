@@ -60,6 +60,41 @@ describe("bounded onboarding requests", () => {
     expect(error).not.toBeInstanceOf(OnboardingRequestError);
   });
 
+  it("test_loc_shaped_422_field_errors_are_preserved", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            detail: {
+              error: "onboarding_invalid",
+              errors: [
+                {
+                  loc: ["skills", 0],
+                  msg: "String should have at most 200 characters",
+                  type: "string_too_long",
+                },
+              ],
+            },
+          }),
+          { status: 422, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    const error = (await commitOnboarding({ complete: false }).catch(
+      (caught: unknown) => caught,
+    )) as OnboardingRequestError;
+    expect(error.fieldErrors).toEqual([
+      {
+        loc: ["skills", 0],
+        msg: "String should have at most 200 characters",
+        type: "string_too_long",
+      },
+    ]);
+    expect(error.errors).toEqual([]);
+  });
+
   it("test_422_detail_errors_are_preserved_for_specific_messages", async () => {
     vi.stubGlobal(
       "fetch",

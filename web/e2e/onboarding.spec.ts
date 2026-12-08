@@ -114,6 +114,9 @@ type MockOptions = {
   draftProfile?: CandidateProfile;
   hangFinalCommitOnce?: boolean;
   firstDraftCommitDelayMs?: number;
+  commit422Once?: boolean;
+  draftCommitGate?: Promise<void>;
+  draftCommitGateAt?: number;
 };
 
 type CommitBody = {
@@ -157,6 +160,8 @@ async function installOnboardingApi(page: Page, options: MockOptions = {}) {
     draftSaveRemaining: options.draftSaveFailures ?? 0,
     firstDraftHeld: false,
     firstDraftDelayed: false,
+    commit422Sent: false,
+    draftSaves: 0,
     hungFinal: false,
     draft: initialDraft as Draft | null,
     profile: null as CandidateProfile | null,
@@ -309,6 +314,26 @@ async function installOnboardingApi(page: Page, options: MockOptions = {}) {
   await page.route("**/api/onboarding/commit", async (route) => {
     const body = route.request().postDataJSON() as CommitBody;
     log.commits.push(body);
+    if (options.commit422Once && !state.commit422Sent) {
+      state.commit422Sent = true;
+      return respond(
+        route,
+        {
+          detail: {
+            error: "onboarding_invalid",
+            errors: [
+              {
+                loc: ["skills", 0],
+                msg: "String should have at most 200 characters",
+                type: "string_too_long",
+              },
+            ],
+          },
+        },
+        422,
+        "commit",
+      );
+    }
     const draft = (state.draft ??= emptyDraft(state.profileVersion));
     const expected = body.expected_profile_version;
     const conflict =
@@ -330,9 +355,16 @@ async function installOnboardingApi(page: Page, options: MockOptions = {}) {
     }
 
     if (body.complete === false) {
+      state.draftSaves += 1;
       if (options.firstDraftCommitGate && !state.firstDraftHeld) {
         state.firstDraftHeld = true;
         await options.firstDraftCommitGate;
+      }
+      if (
+        options.draftCommitGate &&
+        options.draftCommitGateAt === state.draftSaves
+      ) {
+        await options.draftCommitGate;
       }
       if (options.firstDraftCommitDelayMs && !state.firstDraftDelayed) {
         state.firstDraftDelayed = true;
@@ -906,6 +938,148 @@ test("test_edit_mode_hides_skip_controls_and_finish_commits_the_edit", async ({
   const finalCommit = api.log.commits.filter((entry) => entry.complete === true).at(-1);
   expect(finalCommit?.profile?.role_titles).toEqual(["Updated Role"]);
   expect(api.log.skips).toHaveLength(0);
+});
+
+test("test_duplicate_skills_and_oversized_summary_are_blocked_then_deduped", async ({
+  page,
+}) => {
+  const api = await openOnboarding(page);
+
+  await page.getByLabel("Target roles").fill("Engineer");
+  await expect(page.getByTestId("draft-status")).toHaveText(/Saved/i);
+  const commitsBefore = api.log.commits.length;
+
+  await page.getByLabel("Skills").fill("Python, Python, React");
+  await page.getByLabel("Summary").fill("x".repeat(4001));
+  await expect(page.getByTestId("profile-error-summary")).toContainText(/4000/);
+  await expect(page.getByTestId("draft-status")).toHaveText(/Not saved/i);
+  await expect(page.getByTestId("draft-retry")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByTestId("onboarding-step-profile")).toBeVisible();
+  await page.waitForTimeout(1_000);
+  expect(api.log.commits.length).toBe(commitsBefore);
+
+  await page.getByLabel("Summary").fill("Short summary");
+  await expect(page.getByTestId("draft-status")).toHaveText(/Saved/i, {
+    timeout: 8_000,
+  });
+  const last = api.log.commits
+    .filter((entry) => entry.complete === false)
+    .at(-1);
+  expect(last?.profile?.skills).toEqual(["Python", "React"]);
+  expect(last?.profile?.summary).toBe("Short summary");
+});
+
+test("test_loc_shaped_422_maps_the_field_without_server_prose_or_retry", async ({
+  page,
+}) => {
+  const api = await openOnboarding(page, "/onboarding", { commit422Once: true });
+
+  await page.getByLabel("Skills").fill("Rejected Skill");
+  const panel = page.getByTestId("profile-field-errors");
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText("Skills");
+  await expect(panel).not.toContainText(/String should have at most/);
+  await expect(page.getByTestId("draft-retry")).toHaveCount(0);
+
+  await page.getByLabel("Skills").fill("Accepted Skill");
+  await expect(page.getByTestId("draft-status")).toHaveText(/Saved/i, {
+    timeout: 8_000,
+  });
+  const last = api.log.commits
+    .filter((entry) => entry.complete === false)
+    .at(-1);
+  expect(last?.profile?.skills).toEqual(["Accepted Skill"]);
+});
+
+test("test_terminal_finish_waits_for_in_flight_autosave_and_leaves_no_draft", async ({
+  page,
+}) => {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const api = await openOnboarding(page, "/onboarding", {
+    draftCommitGate: gate,
+    draftCommitGateAt: 3,
+  });
+
+  await page.getByLabel("Target roles").fill("Terminal Role");
+  await expect(page.getByTestId("draft-status")).toHaveText(/Saved/i);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByLabel("AI provider").selectOption("openai");
+
+  await expect.poll(() => api.log.commits.length).toBe(3);
+  await page.getByRole("button", { name: "Finish setup" }).click();
+  await page.waitForTimeout(300);
+  expect(api.log.commits.filter((entry) => entry.complete === true)).toHaveLength(0);
+
+  release();
+  await expect(page).toHaveURL(/\/$/);
+  await page.waitForTimeout(500);
+  expect(api.log.commits.filter((entry) => entry.complete === true)).toHaveLength(1);
+  expect(api.state.draft).toBeNull();
+});
+
+test("test_terminal_skip_all_waits_for_in_flight_autosave", async ({ page }) => {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const api = await openOnboarding(page, "/onboarding", {
+    draftCommitGate: gate,
+    draftCommitGateAt: 2,
+  });
+
+  await page.getByLabel("Target roles").fill("First Role");
+  await expect(page.getByTestId("draft-status")).toHaveText(/Saved/i);
+  await page.getByLabel("Headline").fill("Queued headline");
+  await expect.poll(() => api.log.commits.length).toBe(2);
+
+  await page.getByRole("button", { name: "Skip all steps" }).click();
+  await page.waitForTimeout(300);
+  expect(api.log.skips).toHaveLength(0);
+
+  release();
+  await expect(page).toHaveURL(/\/$/);
+  await page.waitForTimeout(500);
+  expect(api.log.skips).toHaveLength(1);
+  expect(api.state.draft).toBeNull();
+});
+
+test("test_failed_extraction_preserves_files_for_retry", async ({ page }) => {
+  const api = await openOnboarding(page, "/onboarding", {
+    extractLimitsError: true,
+  });
+
+  await page.getByLabel("Upload CV files").setInputFiles({
+    name: "cv.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4 sample"),
+  });
+  await page.getByRole("button", { name: "Extract from CV" }).click();
+  await expect(page.getByTestId("extraction-errors")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove cv.pdf" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Extract from CV" }).click();
+  await expect.poll(() => api.log.extracts.length).toBe(2);
+  await expect(page.getByRole("button", { name: "Remove cv.pdf" })).toBeVisible();
+});
+
+test("test_navigation_moves_focus_to_the_new_step", async ({ page }) => {
+  await openOnboarding(page);
+
+  await page.getByLabel("Target roles").fill("Focus Role");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByTestId("onboarding-step-sources")).toBeFocused();
+
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page.getByTestId("onboarding-step-profile")).toBeFocused();
+
+  await page.getByTestId("step-ai").click();
+  await expect(page.getByTestId("onboarding-step-ai")).toBeFocused();
 });
 
 test("test_autosave_serializes_concurrent_edits: a later edit is never dropped or shown as saved early", async ({

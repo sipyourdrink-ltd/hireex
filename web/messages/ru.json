@@ -221,5 +221,14 @@
   "onboarding.extractionWarningsBody": "Профиль извлечён, но эти файлы не использованы. Для их содержимого нужен разбор документов, который ещё не подключён.",
   "onboarding.settingsPendingProfile": "Профиль сохранён, но параметры настройки ещё не записаны. Повторите то же сохранение.",
   "onboarding.settingsPendingNoProfile": "Данные профиля не записаны, и параметры настройки тоже. Повторите то же сохранение.",
-  "onboarding.retryDraft": "Повторить сохранение черновика"
+  "onboarding.retryDraft": "Повторить сохранение черновика",
+  "onboarding.error.fullNameTooLong": "Полное имя должно быть не длиннее 200 символов.",
+  "onboarding.error.headlineTooLong": "Заголовок должен быть не длиннее 200 символов.",
+  "onboarding.error.listItemTooLong": "Записи в поле «{field}» должны быть не длиннее 200 символов.",
+  "onboarding.error.listTooMany": "В поле «{field}» можно указать не более 100 записей.",
+  "onboarding.error.summaryTooLong": "Раздел «О себе» должен быть не длиннее 4000 символов.",
+  "onboarding.error.profileField": "Поле «{field}»: значение отклонено. Проверьте ограничения длины и повторов и повторите попытку.",
+  "onboarding.error.profileInvalid": "Профиль отклонён при проверке. Проверьте значения и повторите попытку.",
+  "onboarding.field.profile": "Профиль",
+  "onboarding.resetError": "Не удалось сбросить черновик. Повторите попытку."
 }
