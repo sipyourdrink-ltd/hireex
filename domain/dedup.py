@@ -64,6 +64,8 @@ def validate_embedding(values: Sequence[float]) -> tuple[float, ...]:
         if not math.isfinite(value):
             raise ValueError("embedding values must be finite")
         square += value * value
+    if not math.isfinite(square):
+        raise ValueError("embedding squared norm must be finite")
     if square == 0.0:
         raise ValueError("embeddings must not be zero vectors")
     return vector
@@ -85,9 +87,15 @@ def cosine_similarity(left: Sequence[float], right: Sequence[float]) -> float:
         dot += a * b
         left_square += a * a
         right_square += b * b
+    if not math.isfinite(left_square) or not math.isfinite(right_square):
+        raise ValueError("embedding squared norm must be finite")
     if left_square == 0.0 or right_square == 0.0:
         raise ValueError("embeddings must not be zero vectors")
+    if not math.isfinite(dot):
+        raise ValueError("similarity must be finite")
     raw = dot / (math.sqrt(left_square) * math.sqrt(right_square))
+    if not math.isfinite(raw):
+        raise ValueError("similarity must be finite")
     return max(-1.0, min(1.0, raw))
 
 

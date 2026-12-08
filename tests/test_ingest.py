@@ -16,7 +16,7 @@ from app.db import session_scope
 from app.services.ingest import IngestFailure, IngestResult, IngestRun, IngestService
 from app.settings_store import SettingsPatch, SettingsStore, WorkspacePreferences
 from app.tables.jobs import JobPostingRow
-from domain.dedup import SemanticMatcher, SemanticOutcome
+from domain.dedup import SemanticMatcher, SemanticOutcome, cosine_similarity, validate_embedding
 from domain.jobs import JobPosting, dedup_key, normalize_posting
 from domain.sources.base import RawPosting, SourceFailureInfo
 from test_identity_db import _app_role_session, _create_user, _sqlstate
@@ -869,3 +869,45 @@ async def test_first_valid_embedding_sets_run_dimension(
         for failure in result.failures
         if failure.source == "greenhouse" and "semantic" in failure.reason
     ) == 3
+
+
+async def test_overflowing_embedding_is_unavailable_and_does_not_link(
+    jobs_database: str, tmp_path: Path
+) -> None:
+    store = SettingsStore(tmp_path / "users")
+    user_id = await _create_user()
+    overflow = (1e200, 1e200)
+    vectors = {"Overflow Source Role": overflow, "Overflow Copy Role": overflow}
+    service = IngestService(
+        settings=store, semantic=SemanticMatcher(embedder=_FakeEmbedder(vectors))
+    )
+    first = _raw(source_job_id="overflow-1", title="Overflow Source Role")
+    second = _raw(
+        source_job_id="overflow-2",
+        title="Overflow Copy Role",
+        url="https://boards.example.test/acme-synthetic/jobs/overflow-2",
+    )
+    result = await service.ingest(user_id, (first, second), IngestRun(observed_at=NOW))
+
+    first_key = dedup_key(normalize_posting(_posting_payload(first)))
+    second_key = dedup_key(normalize_posting(_posting_payload(second)))
+    assert _semantic(result, first_key).outcome == "unavailable"
+    assert _semantic(result, second_key).outcome == "unavailable"
+    assert result.linked == 0
+    assert len(await _rows()) == 2
+    assert sum(
+        1
+        for failure in result.failures
+        if failure.source == "greenhouse" and "semantic" in failure.reason
+    ) == 2
+    async with _app_role_session(jobs_database) as session:
+        assert (
+            await session.scalar(text("SELECT count(*) FROM job_duplicate_links"))
+        ) == 0
+
+
+def test_overflow_norms_are_rejected_before_similarity() -> None:
+    with pytest.raises(ValueError):
+        validate_embedding((1e200, 1e200))
+    with pytest.raises(ValueError):
+        cosine_similarity((1e200, 1e200), (1.0, 0.0))
