@@ -16,12 +16,12 @@ const LOCALIZED_ARTIFACTS = [
       'lang="ru"',
       'dir="ltr"',
       'aria-label="Основная навигация"',
-      "Недоступно в этой сборке",
+      "Уведомления",
     ],
   },
   {
     name: "he.html",
-    markers: ['lang="he"', 'dir="rtl"', 'aria-label="ניווט ראשי"', "לא זמין בבנייה הזו"],
+    markers: ['lang="he"', 'dir="rtl"', 'aria-label="ניווט ראשי"', "התראות"],
   },
 ];
 
