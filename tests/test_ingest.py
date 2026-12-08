@@ -356,12 +356,18 @@ async def test_duplicate_link_boundary_is_narrow_and_idempotent(
         title="Synthetic Link Copy",
         url="https://boards.example.test/acme-synthetic/jobs/link-2",
     )
+    third = _raw(
+        source_job_id="link-3",
+        title="Synthetic Link Candidate",
+        url="https://boards.example.test/acme-synthetic/jobs/link-3",
+    )
     result = await IngestService(settings=store).ingest(
-        user_id, (first, second), IngestRun(observed_at=NOW)
+        user_id, (first, second, third), IngestRun(observed_at=NOW)
     )
     ids = {item.dedup_key: item.posting_id for item in result.postings}
     source_id = dedup_key(normalize_posting(_posting_payload(first)))
     copy_id = dedup_key(normalize_posting(_posting_payload(second)))
+    third_id = dedup_key(normalize_posting(_posting_payload(third)))
 
     async with _app_role_session(jobs_database) as session:
         with pytest.raises(Exception) as direct_insert:
@@ -408,6 +414,49 @@ async def test_duplicate_link_boundary_is_narrow_and_idempotent(
             text("SELECT similarity FROM job_duplicate_links WHERE posting_id = :a"),
             {"a": ids[copy_id]},
         ) == Decimal("0.9950")
+
+    async with _app_role_session(jobs_database, user_id) as session:
+        worse_target = await session.scalar(
+            text("SELECT public.link_job_duplicate(:a, :c, 0.98)"),
+            {"a": ids[copy_id], "c": ids[third_id]},
+        )
+        assert worse_target is False
+        assert (
+            await session.scalar(
+                text("SELECT duplicate_of FROM job_duplicate_links WHERE posting_id = :a"),
+                {"a": ids[copy_id]},
+            )
+        ) == ids[source_id]
+        assert await session.scalar(
+            text("SELECT similarity FROM job_duplicate_links WHERE posting_id = :a"),
+            {"a": ids[copy_id]},
+        ) == Decimal("0.9950")
+
+    async with _app_role_session(jobs_database, user_id) as session:
+        better_target = await session.scalar(
+            text("SELECT public.link_job_duplicate(:a, :c, 0.999)"),
+            {"a": ids[copy_id], "c": ids[third_id]},
+        )
+        assert better_target is True
+        assert (
+            await session.scalar(
+                text("SELECT duplicate_of FROM job_duplicate_links WHERE posting_id = :a"),
+                {"a": ids[copy_id]},
+            )
+        ) == ids[third_id]
+        assert await session.scalar(
+            text("SELECT similarity FROM job_duplicate_links WHERE posting_id = :a"),
+            {"a": ids[copy_id]},
+        ) == Decimal("0.9990")
+        assert (
+            await session.scalar(
+                text("SELECT public.link_job_duplicate(:a, :c, 0.999)"),
+                {"a": ids[copy_id], "c": ids[third_id]},
+            )
+        ) is False
+        assert (
+            await session.scalar(text("SELECT count(*) FROM job_duplicate_links"))
+        ) == 1
 
 
 def _downgrade(url: str, revision: str) -> None:
@@ -540,3 +589,95 @@ async def test_null_work_type_downgrade_fails_honestly_then_recovers(
             text("SELECT has_function_privilege(current_user, :function, 'EXECUTE')"),
             {"function": "public.link_job_duplicate(uuid, uuid, numeric)"},
         ) is True
+
+
+async def test_wrong_dimension_embeddings_do_not_block_persistence(
+    jobs_database: str, tmp_path: Path
+) -> None:
+    store = SettingsStore(tmp_path / "users")
+    user_id = await _create_user()
+    vectors = {
+        "Senior Backend Engineer": (1.0, 0.0, 0.0),
+        "Principal Backend Engineer": (1.0, 0.0),
+    }
+    service = IngestService(
+        settings=store, semantic=SemanticMatcher(embedder=_FakeEmbedder(vectors))
+    )
+    first = _raw(source_job_id="dim-1", title="Senior Backend Engineer")
+    second = _raw(
+        source_job_id="dim-2",
+        title="Principal Backend Engineer",
+        url="https://boards.example.test/acme-synthetic/jobs/dim-2",
+    )
+    result = await service.ingest(user_id, (first, second), IngestRun(observed_at=NOW))
+
+    second_key = dedup_key(normalize_posting(_posting_payload(second)))
+    assert len(result.postings) == 2
+    assert _semantic(result, second_key).outcome == "unavailable"
+    assert any(
+        failure.source == "greenhouse" and "semantic" in failure.reason
+        for failure in result.failures
+    )
+    assert len(await _rows()) == 2
+
+
+async def test_zero_vector_embedding_does_not_block_persistence(
+    jobs_database: str, tmp_path: Path
+) -> None:
+    store = SettingsStore(tmp_path / "users")
+    user_id = await _create_user()
+    vectors = {
+        "Senior Backend Engineer": (1.0, 0.0),
+        "Principal Backend Engineer": (0.0, 0.0),
+    }
+    service = IngestService(
+        settings=store, semantic=SemanticMatcher(embedder=_FakeEmbedder(vectors))
+    )
+    first = _raw(source_job_id="zero-1", title="Senior Backend Engineer")
+    second = _raw(
+        source_job_id="zero-2",
+        title="Principal Backend Engineer",
+        url="https://boards.example.test/acme-synthetic/jobs/zero-2",
+    )
+    result = await service.ingest(user_id, (first, second), IngestRun(observed_at=NOW))
+
+    second_key = dedup_key(normalize_posting(_posting_payload(second)))
+    assert len(result.postings) == 2
+    assert _semantic(result, second_key).outcome == "unavailable"
+    assert any("semantic" in failure.reason for failure in result.failures)
+    assert len(await _rows()) == 2
+
+
+async def test_link_failure_is_contained_without_rolling_back_rows(
+    jobs_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.services.ingest as ingest_module
+
+    async def failing_link(session: object, *args: object, **kwargs: object) -> bool:
+        await session.execute(text("SELECT 1 / 0"))  # type: ignore[attr-defined]
+        return False
+
+    monkeypatch.setattr(ingest_module, "link_duplicate", failing_link)
+    store = SettingsStore(tmp_path / "users")
+    user_id = await _create_user()
+    vectors = {
+        "Senior Backend Engineer": (1.0, 0.0),
+        "Principal Backend Engineer": (0.995, 0.099875),
+    }
+    service = IngestService(
+        settings=store, semantic=SemanticMatcher(embedder=_FakeEmbedder(vectors))
+    )
+    first = _raw(source_job_id="link-fail-1", title="Senior Backend Engineer")
+    second = _raw(
+        source_job_id="link-fail-2",
+        title="Principal Backend Engineer",
+        url="https://boards.example.test/acme-synthetic/jobs/link-fail-2",
+    )
+    result = await service.ingest(user_id, (first, second), IngestRun(observed_at=NOW))
+
+    second_key = dedup_key(normalize_posting(_posting_payload(second)))
+    assert len(result.postings) == 2
+    assert _semantic(result, second_key).outcome == "unavailable"
+    assert result.linked == 0
+    assert any("semantic" in failure.reason for failure in result.failures)
+    assert len(await _rows()) == 2

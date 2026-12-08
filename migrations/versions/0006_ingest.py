@@ -11,6 +11,8 @@ near-duplicate pointer per posting. It is readable by every authenticated user,
 but direct application-role writes are denied: the only write path is the
 narrow SECURITY DEFINER ``public.link_job_duplicate`` function, which enforces a
 distinct, non-self pair and the same 0.97 similarity floor the application uses.
+A conflicting link is resolved monotonically: a better target and similarity
+replace the incumbent, while a worse or equal one leaves it untouched.
 This revision also replaces the 0005 upsert body so a newer sparse observation
 preserves a known work type instead of clearing it; a mode still refreshes when
 the incoming observation states one.
@@ -198,6 +200,7 @@ SET search_path = pg_catalog, public, pg_temp
 AS $function$
 DECLARE
     v_existing uuid;
+    v_similarity numeric;
 BEGIN
     IF p_posting_id IS NULL OR p_duplicate_of IS NULL THEN
         RAISE EXCEPTION 'duplicate link ids must be present'
@@ -217,19 +220,24 @@ BEGIN
             USING ERRCODE = '23503';
     END IF;
 
-    SELECT duplicate_of INTO v_existing
+    SELECT duplicate_of, similarity INTO v_existing, v_similarity
     FROM public.job_duplicate_links
     WHERE posting_id = p_posting_id
     FOR UPDATE;
 
     IF FOUND THEN
-        IF v_existing <> p_duplicate_of THEN
-            RAISE EXCEPTION 'posting already links to a different duplicate'
-                USING ERRCODE = '23505';
+        IF v_existing = p_duplicate_of THEN
+            UPDATE public.job_duplicate_links
+            SET similarity = GREATEST(similarity, p_similarity)
+            WHERE posting_id = p_posting_id;
+            RETURN false;
         END IF;
-        UPDATE public.job_duplicate_links
-        SET similarity = GREATEST(similarity, p_similarity)
-        WHERE posting_id = p_posting_id;
+        IF p_similarity > v_similarity THEN
+            UPDATE public.job_duplicate_links
+            SET duplicate_of = p_duplicate_of, similarity = p_similarity
+            WHERE posting_id = p_posting_id;
+            RETURN true;
+        END IF;
         RETURN false;
     END IF;
 

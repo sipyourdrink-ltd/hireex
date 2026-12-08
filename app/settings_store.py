@@ -163,21 +163,6 @@ class UserSettings(BaseModel):
     def _valid_names(cls, value: Sequence[object]) -> list[str]:
         return _validate_names(value)
 
-    @field_validator("followed_companies")
-    @classmethod
-    def _limit_companies(cls, value: list[str]) -> list[str]:
-        if len(value) > MAX_FOLLOWED_COMPANIES:
-            raise ValueError(f"at most {MAX_FOLLOWED_COMPANIES} followed companies are allowed")
-        return value
-
-    @field_validator("followed_keywords")
-    @classmethod
-    def _limit_keywords(cls, value: list[str]) -> list[str]:
-        if len(value) > MAX_FOLLOWED_KEYWORDS:
-            raise ValueError(f"at most {MAX_FOLLOWED_KEYWORDS} followed keywords are allowed")
-        return value
-
-
 def _company_key(value: str) -> str:
     text = unicodedata.normalize("NFKC", value)
     return _WHITESPACE.sub(" ", text).casefold().strip()
@@ -217,20 +202,6 @@ class WorkspacePreferences(BaseModel):
     @classmethod
     def _valid_names(cls, value: Sequence[object]) -> list[str]:
         return _validate_names(value)
-
-    @field_validator("followed_companies")
-    @classmethod
-    def _limit_companies(cls, value: list[str]) -> list[str]:
-        if len(value) > MAX_FOLLOWED_COMPANIES:
-            raise ValueError(f"at most {MAX_FOLLOWED_COMPANIES} followed companies are allowed")
-        return value
-
-    @field_validator("followed_keywords")
-    @classmethod
-    def _limit_keywords(cls, value: list[str]) -> list[str]:
-        if len(value) > MAX_FOLLOWED_KEYWORDS:
-            raise ValueError(f"at most {MAX_FOLLOWED_KEYWORDS} followed keywords are allowed")
-        return value
 
     @classmethod
     def from_settings(cls, settings: UserSettings) -> WorkspacePreferences:

@@ -19,6 +19,8 @@ from datetime import datetime
 from html.parser import HTMLParser
 from uuid import UUID
 
+from sqlalchemy import text
+
 from app.db import session_scope
 from app.settings_store import SettingsStore, WorkspacePreferences
 from app.tables.jobs import link_duplicate, upsert_posting
@@ -229,21 +231,37 @@ class IngestService:
                     if vector is None:
                         outcome = SemanticOutcome("unavailable")
                     else:
-                        best: tuple[float, UUID] | None = None
-                        for prior_key, prior_id, prior_vector in prior:
-                            if prior_key == key:
-                                continue
-                            similarity = cosine_similarity(vector, prior_vector)
-                            if best is None or similarity > best[0]:
-                                best = (similarity, prior_id)
-                        if best is None:
-                            outcome = SemanticOutcome("not_linked")
-                        elif best[0] >= threshold:
-                            await link_duplicate(session, row.id, best[1], best[0])
+                        await session.execute(text("SAVEPOINT semantic_match"))
+                        linked_this = False
+                        try:
+                            best: tuple[float, UUID] | None = None
+                            for prior_key, prior_id, prior_vector in prior:
+                                if prior_key == key:
+                                    continue
+                                similarity = cosine_similarity(vector, prior_vector)
+                                if best is None or similarity > best[0]:
+                                    best = (similarity, prior_id)
+                            if best is None:
+                                outcome = SemanticOutcome("not_linked")
+                            elif best[0] >= threshold:
+                                await link_duplicate(session, row.id, best[1], best[0])
+                                linked_this = True
+                                outcome = SemanticOutcome("duplicate", best[0], best[1])
+                            else:
+                                outcome = SemanticOutcome("below_threshold", best[0])
+                        except Exception:
+                            await session.execute(text("ROLLBACK TO SAVEPOINT semantic_match"))
+                            failures.append(
+                                IngestFailure(
+                                    _safe_source(posting.source),
+                                    "semantic match unavailable",
+                                )
+                            )
+                            outcome = SemanticOutcome("unavailable")
+                        finally:
+                            await session.execute(text("RELEASE SAVEPOINT semantic_match"))
+                        if linked_this:
                             linked += 1
-                            outcome = SemanticOutcome("duplicate", best[0], best[1])
-                        else:
-                            outcome = SemanticOutcome("below_threshold", best[0])
 
                 accepted[key] = IngestedPosting(
                     dedup_key=key,
@@ -251,7 +269,7 @@ class IngestService:
                     visible=not preferences.blocks(posting.company),
                     semantic=outcome,
                 )
-                if vector is not None:
+                if vector is not None and outcome.outcome != "unavailable":
                     prior.append((key, row.id, vector))
 
         return IngestResult(

@@ -1019,8 +1019,27 @@ def test_workspace_preferences_are_bounded_queries_and_stoplists() -> None:
         SettingsPatch(followed_keywords=["a", "b", "c", "d", "e", "f"])
     with pytest.raises(ValidationError):
         WorkspacePreferences(dedup_threshold=0.96)
-    with pytest.raises(ValidationError):
-        UserSettings.model_validate({"followed_companies": ["A", "B", "C", "D"]})
+
+    legacy = UserSettings.model_validate(
+        {
+            "followed_companies": ["A", "B", "C", "D"],
+            "followed_keywords": ["a", "b", "c", "d", "e", "f"],
+            "blocked_companies": ["Acme"],
+        }
+    )
+    assert len(legacy.followed_companies) == 4
+    assert len(legacy.followed_keywords) == 6
+    legacy_preferences = WorkspacePreferences.from_settings(legacy)
+    assert legacy_preferences.query.companies == ("A", "B", "C")
+    assert legacy_preferences.query.keywords == ("a", "b", "c", "d", "e")
+    assert legacy_preferences.blocks("acme") is True
+
+    long_workspace = WorkspacePreferences(
+        followed_companies=["A", "B", "C", "D"],
+        followed_keywords=["a", "b", "c", "d", "e", "f"],
+    )
+    assert long_workspace.query.companies == ("A", "B", "C")
+    assert long_workspace.query.keywords == ("a", "b", "c", "d", "e")
 
     preferences = WorkspacePreferences(
         followed_companies=["Acme", "Globex", "Initech"],
@@ -1054,3 +1073,36 @@ def test_workspace_preferences_are_bounded_queries_and_stoplists() -> None:
         "Globex",
         "Initech",
     )
+
+
+async def test_legacy_long_settings_still_load_and_query_first_three_five(
+    settings_database: str, tmp_path: Path
+) -> None:
+    user_id = await _create_user()
+    legacy_document = {
+        "followed_companies": ["Acme", "Globex", "Initech", "Umbrella"],
+        "followed_keywords": ["python", "postgresql", "fastapi", "remote", "backend", "sql"],
+        "blocked_companies": ["Umbrella"],
+    }
+    async with session_scope(user_id=user_id) as session:
+        session.add(UserSettingsRow(user_id=user_id, document=legacy_document))
+    store = SettingsStore(tmp_path / "users")
+
+    stored = await store.get(user_id)
+    assert stored.followed_companies == ["Acme", "Globex", "Initech", "Umbrella"]
+    assert len(stored.followed_keywords) == 6
+    preferences = WorkspacePreferences.from_settings(stored)
+    assert preferences.query.companies == ("Acme", "Globex", "Initech")
+    assert preferences.query.keywords == (
+        "python",
+        "postgresql",
+        "fastapi",
+        "remote",
+        "backend",
+    )
+    assert preferences.blocks("Umbrella") is True
+
+    with pytest.raises(ValidationError):
+        SettingsPatch(followed_companies=["A", "B", "C", "D"])
+    with pytest.raises(ValidationError):
+        SettingsPatch(followed_keywords=["a", "b", "c", "d", "e", "f"])
