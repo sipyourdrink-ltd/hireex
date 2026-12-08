@@ -189,7 +189,7 @@ describe("translation catalogs", () => {
       "разбор документов, который ещё не подключён",
     );
     expect(t("ru", "onboarding.error.extraction_failed")).toBe(
-      "Не удалось извлечь данные.",
+      "Не удалось извлечь данные. Вставьте текст или заполните данные вручную.",
     );
     expect(t("ru", "home.sampleItemBody")).toBe(
       "Это синтетические данные, а не реальная вакансия и не результат Jobs API.",
