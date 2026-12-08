@@ -755,6 +755,7 @@
   .shell-rail-footer {
     margin-block-start: auto;
     padding: var(--space-2);
+    position: relative;
   }
 
   .shell-shortcuts {
@@ -762,11 +763,20 @@
     gap: 4px;
     margin: 0;
     padding: 0 var(--space-2);
+    border: 1px solid var(--divider);
+    border-radius: var(--radius);
+    background: var(--card);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+    position: absolute;
+    inset-block-end: calc(100% + var(--space-1));
+    inset-inline-start: 0;
+    inset-inline-end: 0;
+    min-width: 240px;
     max-height: 0;
     overflow: hidden;
+    overflow-y: auto;
     opacity: 0;
     pointer-events: none;
-    border-block-start: 1px solid var(--divider);
     color: var(--muted-foreground);
     font-size: 0.72rem;
     list-style: none;
@@ -776,10 +786,10 @@
       padding-block 180ms ease;
   }
 
-  .app-rail:hover .shell-shortcuts,
-  .app-rail:focus-within .shell-shortcuts {
+  .shell-rail-footer:hover .shell-shortcuts,
+  .shell-rail-footer:focus-within .shell-shortcuts {
     padding-block: var(--space-2);
-    max-height: none;
+    max-height: 60vh;
     opacity: 1;
     pointer-events: auto;
   }
