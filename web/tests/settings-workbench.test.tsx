@@ -277,6 +277,53 @@ describe("settings workbench", () => {
     expect(screen.getByRole("checkbox", { name: /Greenhouse/ })).toBeChecked();
   });
 
+  it("test_registry_sources_render_dynamically_and_unavailable_ones_explain", async () => {
+    const user = userEvent.setup();
+    const { putBodies } = installFetch({
+      sources: () =>
+        jsonResponse([
+          ...sourceList(),
+          {
+            id: "workable",
+            label: "Workable",
+            description: "Public boards hosted by Workable.",
+            available: true,
+            enabled: false,
+            reason: null,
+            enabled_by_default: false,
+            slug_pattern: "[A-Za-z0-9][A-Za-z0-9_-]{0,63}",
+          },
+          {
+            id: "indeed",
+            label: "Indeed",
+            description: "Indeed partner feed.",
+            available: false,
+            enabled: false,
+            reason: "no API credentials configured",
+            enabled_by_default: false,
+            slug_pattern: null,
+          },
+        ]),
+    });
+    render(<SettingsWorkbench locale="en" />);
+
+    await user.click(await screen.findByRole("tab", { name: "Sources" }));
+    const workable = await screen.findByRole("checkbox", { name: /Workable/ });
+    expect(workable).not.toBeChecked();
+    expect(screen.getByText("Public boards hosted by Workable.")).toBeInTheDocument();
+    expect(screen.getByTestId("source-reason-indeed")).toHaveTextContent(
+      "no API credentials configured",
+    );
+    expect(screen.getByRole("checkbox", { name: /Indeed/ })).toBeDisabled();
+
+    await user.click(workable);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
+    expect(putBodies).toHaveLength(1);
+    expect((putBodies[0].body.sources as Record<string, boolean>).workable).toBe(true);
+    expect((putBodies[0].body.sources as Record<string, boolean>).indeed).toBe(false);
+  });
+
   it("test_preferences_validate_the_threshold_before_any_write", async () => {
     const user = userEvent.setup();
     const { putBodies } = installFetch();

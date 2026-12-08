@@ -165,7 +165,14 @@ def source_requests(
     failures: list[SourceFailureInfo] = []
     flags = settings.sources
     boards = settings.source_boards
-    for source in ("greenhouse", "lever", "ashby"):
+    for source in (
+        "greenhouse",
+        "lever",
+        "ashby",
+        "smartrecruiters",
+        "workable",
+        "rippling",
+    ):
         if not getattr(flags, source):
             continue
         tokens = getattr(boards, source)
@@ -174,6 +181,12 @@ def source_requests(
         requests.extend(FetchRequest(source=source, slug=token) for token in tokens)
     if flags.remoteok:
         requests.append(FetchRequest(source="remoteok"))
+    if getattr(flags, "airtable", False):
+        urls = getattr(boards, "airtable", [])
+        if urls:
+            requests.extend(FetchRequest(source="airtable", feed=url) for url in urls)
+        else:
+            requests.append(FetchRequest(source="airtable"))
     return requests, failures
 
 

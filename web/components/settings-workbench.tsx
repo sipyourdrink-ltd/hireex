@@ -106,6 +106,10 @@ function boardIssues(tokens: string[]): BoardIssue | null {
   return null;
 }
 
+function isBoardSource(id: string): id is BoardKey {
+  return (BOARD_SOURCES as readonly string[]).includes(id);
+}
+
 function boardIssueMessage(locale: Locale, issue: BoardIssue): string {
   if (issue.kind === "tooMany") {
     return tc(locale, "settings.boardsTooMany", { max: MAX_BOARD_TOKENS });
@@ -148,6 +152,10 @@ type SourceState = {
   label: string;
   available: boolean;
   enabled: boolean;
+  description: string;
+  reason: string | null;
+  enabledByDefault: boolean;
+  slugPattern: string | null;
 };
 
 type SectionStatus =
@@ -343,6 +351,10 @@ function parseSources(body: unknown): SourceState[] | null {  if (!Array.isArray
       label: entry.label,
       available: entry.available,
       enabled: entry.enabled,
+      description: typeof entry.description === "string" ? entry.description : "",
+      reason: typeof entry.reason === "string" ? entry.reason : null,
+      enabledByDefault: entry.enabled_by_default === true,
+      slugPattern: typeof entry.slug_pattern === "string" ? entry.slug_pattern : null,
     });
   }
   return sources;
@@ -1564,12 +1576,27 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                       {sources.map((source) => (
                         <li key={source.id} className="rounded-lg border border-border">
                           <label className="flex min-h-11 cursor-pointer flex-wrap items-center justify-between gap-3 p-3">
-                            <span className="flex items-center gap-2">
-                              <span className="text-sm font-medium">{source.label}</span>
-                              {source.available ? null : (
-                                <Badge variant="outline">
-                                  {t(locale, "settings.sourceUnavailable")}
-                                </Badge>
+                            <span className="flex min-w-0 flex-col gap-1">
+                              <span className="flex flex-wrap items-center gap-2">
+                                <span className="text-sm font-medium">{source.label}</span>
+                                {source.available ? null : (
+                                  <Badge variant="outline">
+                                    {t(locale, "settings.sourceUnavailable")}
+                                  </Badge>
+                                )}
+                              </span>
+                              {source.description ? (
+                                <span className="text-xs text-muted-foreground">
+                                  {source.description}
+                                </span>
+                              ) : null}
+                              {source.available || !source.reason ? null : (
+                                <span
+                                  className="text-xs text-destructive"
+                                  data-testid={`source-reason-${source.id}`}
+                                >
+                                  {source.reason}
+                                </span>
                               )}
                             </span>
                             <span className="flex items-center gap-2">
@@ -1594,7 +1621,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                               </span>
                             </span>
                           </label>
-                          {source.id !== "remoteok" && sourceForm[source.id] ? (
+                          {isBoardSource(source.id) && sourceForm[source.id] ? (
                             <div className="border-t border-border p-3">
                               <Label htmlFor={`boards-${source.id}`}>
                                 {t(locale, "settings.boardsLabel")}

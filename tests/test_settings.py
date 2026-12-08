@@ -32,6 +32,14 @@ from app.settings_store import (
     apply_patch,
 )
 from app.tables.settings import UserSettingsRow
+from domain.sources.registry import (
+    AdapterEntry,
+    adapter_names,
+    get_adapter,
+    list_adapters,
+    register_adapter,
+    unregister_adapter,
+)
 from test_boot import boot_postgres as boot_postgres
 from test_boot import fresh_boot_database as fresh_boot_database
 from test_identity_db import APP_ROLE, _app_role_session, _create_user, _sqlstate
@@ -39,12 +47,7 @@ from test_identity_db import identity_database as identity_database
 from test_identity_db import postgres_database as postgres_database
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-ALL_SOURCES_OFF = {
-    "greenhouse": False,
-    "lever": False,
-    "ashby": False,
-    "remoteok": False,
-}
+ALL_SOURCES_OFF = {entry.name: entry.enabled_by_default for entry in list_adapters()}
 SETTINGS_FIELDS = {
     "sources",
     "source_boards",
@@ -511,12 +514,7 @@ async def test_api_settings_validation_and_setup_after_restart(
                 sources = await client.get("/api/sources")
                 assert sources.status_code == 200
                 assert sources.headers["cache-control"] == "no-store"
-                assert [row["id"] for row in sources.json()] == [
-                    "greenhouse",
-                    "lever",
-                    "ashby",
-                    "remoteok",
-                ]
+                assert [row["id"] for row in sources.json()] == list(adapter_names())
                 assert all(row["available"] is True for row in sources.json())
                 assert all(row["enabled"] is False for row in sources.json())
 
@@ -1137,3 +1135,115 @@ async def test_legacy_long_settings_still_load_and_query_first_three_five(
         SettingsPatch(followed_companies=["A", "B", "C", "D"])
     with pytest.raises(ValidationError):
         SettingsPatch(followed_keywords=["a", "b", "c", "d", "e", "f"])
+
+
+def test_registry_registers_sources_without_editing_the_builtin_tuple() -> None:
+    entry = AdapterEntry(
+        name="zz_probe_available",
+        label="Example Board",
+        description="A test-only public board.",
+        base_url="https://apply.zz_probe_available.com",
+        slug_pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}",
+        factory=lambda runtime: runtime,
+    )
+    register_adapter(entry)
+    try:
+        assert "zz_probe_available" in adapter_names()
+        assert get_adapter("zz_probe_available") == entry
+        assert get_adapter("zz_probe_available").available is True
+
+        patch = SettingsPatch.model_validate({"sources": {"zz_probe_available": True}})
+        merged = apply_patch(UserSettings(), patch)
+        assert merged.sources.model_dump()["zz_probe_available"] is True
+        assert merged.sources.greenhouse is False
+
+        with pytest.raises(ValidationError):
+            SettingsPatch.model_validate({"sources": {"not_registered": True}})
+        with pytest.raises(ValueError, match="already registered"):
+            register_adapter(entry)
+    finally:
+        unregister_adapter("zz_probe_available")
+    assert get_adapter("zz_probe_available") is None
+    with pytest.raises(ValidationError):
+        SettingsPatch.model_validate({"sources": {"zz_probe_available": True}})
+
+
+def test_registry_lists_unavailable_adapters_with_a_reason() -> None:
+    entry = AdapterEntry(
+        name="zz_probe_unavailable",
+        label="Indeed",
+        description="Indeed partner feed.",
+        unavailable_reason="no API credentials configured",
+    )
+    register_adapter(entry)
+    try:
+        listed = get_adapter("zz_probe_unavailable")
+        assert listed is not None
+        assert listed.available is False
+        assert "zz_probe_unavailable" in adapter_names()
+        assert UserSettings().sources.model_dump()["zz_probe_unavailable"] is False
+    finally:
+        unregister_adapter("zz_probe_unavailable")
+
+
+async def test_sources_api_reports_every_registry_entry(
+    fresh_boot_database: str, tmp_path: Path
+) -> None:
+    register_adapter(
+        AdapterEntry(
+            name="zz_probe_available",
+            label="Example Board",
+            description="A test-only public board.",
+            base_url="https://apply.zz_probe_available.com",
+            slug_pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}",
+            factory=lambda runtime: runtime,
+        )
+    )
+    register_adapter(
+        AdapterEntry(
+            name="zz_probe_unavailable",
+            label="Indeed",
+            description="Indeed partner feed.",
+            unavailable_reason="no API credentials configured",
+        )
+    )
+    try:
+        app = create_app(
+            Settings(database_url=fresh_boot_database),
+            require_web=False,
+            data_dir=tmp_path / "users",
+        )
+        transport = httpx.ASGITransport(app=app)
+        async with app.router.lifespan_context(app):
+            client = httpx.AsyncClient(transport=transport, base_url="http://localhost")
+            async with client:
+                sources = await client.get("/api/sources")
+                assert sources.status_code == 200
+                rows = sources.json()
+                assert [row["id"] for row in rows] == list(adapter_names())
+
+                zz_probe_available = next(row for row in rows if row["id"] == "zz_probe_available")
+                assert zz_probe_available["available"] is True
+                assert zz_probe_available["reason"] is None
+                assert zz_probe_available["slug_pattern"] == "[A-Za-z0-9][A-Za-z0-9_-]{0,63}"
+
+                zz_probe_unavailable = next(
+                    row for row in rows if row["id"] == "zz_probe_unavailable"
+                )
+                assert zz_probe_unavailable["available"] is False
+                assert zz_probe_unavailable["reason"] == "no API credentials configured"
+                assert zz_probe_unavailable["enabled_by_default"] is False
+
+                accepted = await client.put(
+                    "/api/settings", json={"sources": {"zz_probe_available": True}}
+                )
+                assert accepted.status_code == 200
+                assert accepted.json()["sources"]["zz_probe_available"] is True
+
+                rejected = await client.put(
+                    "/api/settings", json={"sources": {"not_registered": True}}
+                )
+                assert rejected.status_code == 422
+    finally:
+        unregister_adapter("zz_probe_available")
+        unregister_adapter("zz_probe_unavailable")

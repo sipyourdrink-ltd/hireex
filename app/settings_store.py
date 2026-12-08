@@ -26,7 +26,7 @@ import os
 import re
 import tempfile
 import unicodedata
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -40,12 +40,24 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from app.db import session_scope
 from app.tables.settings import UserSettingsRow
 from domain.job_query import DEFAULT_PAGE_SIZE, DEFAULT_SORT, JobFilter
+from domain.sources.airtable import is_shared_view_url
+from domain.sources.registry import adapter_names, get_adapter, list_adapters
 
-SourceName = Literal["greenhouse", "lever", "ashby", "remoteok"]
+SourceName = Literal[
+    "greenhouse", "lever", "ashby", "remoteok", "smartrecruiters", "workable", "rippling"
+]
 StepId = Literal["profile", "sources", "ai"]
 LlmProvider = Literal["none", "ollama", "openai", "anthropic", "google"]
 
-SOURCE_NAMES: tuple[str, ...] = ("greenhouse", "lever", "ashby", "remoteok")
+SOURCE_NAMES: tuple[str, ...] = (
+    "greenhouse",
+    "lever",
+    "ashby",
+    "remoteok",
+    "smartrecruiters",
+    "workable",
+    "rippling",
+)
 STEP_NAMES: tuple[str, ...] = ("profile", "sources", "ai")
 LLM_PROVIDERS: tuple[str, ...] = ("none", "ollama", "openai", "anthropic", "google")
 DEFAULT_DEDUP_THRESHOLD = 0.97
@@ -240,14 +252,45 @@ class SavedView(BaseModel):
 
 
 class SourceFlags(BaseModel):
-    """The four public source adapters; every one starts disabled."""
+    """Every registered public source adapter; each starts at its registry default.
 
-    model_config = ConfigDict(extra="forbid")
+    The declared fields are the built-ins; adapters registered later through
+    ``domain.sources.registry`` are kept as validated extras, so adding a source
+    never requires editing this model. Every registered source gets a flag, at
+    its registry default when the stored document does not name it. A stored
+    document naming a source that is no longer registered is read with that key
+    dropped, while a settings patch naming an unregistered source is rejected
+    before it reaches this model.
+    """
+
+    model_config = ConfigDict(extra="allow")
 
     greenhouse: StrictBool = False
     lever: StrictBool = False
     ashby: StrictBool = False
     remoteok: StrictBool = False
+    smartrecruiters: StrictBool = False
+    workable: StrictBool = False
+    rippling: StrictBool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _registered_sources(cls, data: object) -> object:
+        if not isinstance(data, Mapping):
+            return data
+        values = dict(data)
+        declared = frozenset(cls.model_fields)
+        for entry in list_adapters():
+            values.setdefault(entry.name, entry.enabled_by_default)
+        for name in tuple(values):
+            if name in declared:
+                continue
+            if get_adapter(name) is None:
+                del values[name]
+                continue
+            if not isinstance(values[name], bool):
+                raise ValueError(f"source {name} must be a boolean")
+        return values
 
 
 class SourceBoards(BaseModel):
@@ -263,8 +306,12 @@ class SourceBoards(BaseModel):
     greenhouse: list[str] = Field(default_factory=list)
     lever: list[str] = Field(default_factory=list)
     ashby: list[str] = Field(default_factory=list)
+    smartrecruiters: list[str] = Field(default_factory=list)
+    workable: list[str] = Field(default_factory=list)
+    rippling: list[str] = Field(default_factory=list)
+    airtable: list[str] = Field(default_factory=list)
 
-    @field_validator("greenhouse", "lever", "ashby")
+    @field_validator("greenhouse", "lever", "ashby", "smartrecruiters", "workable", "rippling")
     @classmethod
     def _valid_tokens(cls, value: list[str]) -> list[str]:
         if len(value) > MAX_BOARD_TOKENS:
@@ -277,6 +324,18 @@ class SourceBoards(BaseModel):
                 raise ValueError("board token is malformed")
         if len(set(value)) != len(value):
             raise ValueError("board tokens must be unique")
+        return value
+
+    @field_validator("airtable")
+    @classmethod
+    def _valid_view_urls(cls, value: list[str]) -> list[str]:
+        if len(value) > MAX_BOARD_TOKENS:
+            raise ValueError("too many board URLs")
+        for url in value:
+            if not isinstance(url, str) or not is_shared_view_url(url):
+                raise ValueError("airtable shared view URL is malformed")
+        if len(set(value)) != len(value):
+            raise ValueError("airtable shared view URLs must be unique")
         return value
 
 
@@ -461,7 +520,7 @@ class SettingsPatch(BaseModel):
     def _known_sources(cls, value: dict[str, bool] | None) -> dict[str, bool] | None:
         if value is None:
             return None
-        unknown = set(value) - set(SOURCE_NAMES)
+        unknown = set(value) - set(adapter_names())
         if unknown:
             raise ValueError(f"unknown source: {sorted(unknown)[0]}")
         return value

@@ -1,0 +1,228 @@
+"""Airtable shared-view adapter: key requirement, API records and registry.
+
+Every HTTP interaction is a fake transport with synthetic rows. The Airtable
+REST API itself is not contacted; only the request shape and record mapping are
+exercised, because a live call requires the owner's real API key.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+
+import httpx
+import pytest
+
+from domain.sources import FetchRequest, RequestBudget, SourceFailure, build_registry
+from domain.sources.airtable import (
+    API_KEY_ENV,
+    DEFAULT_SHARED_VIEW_URL,
+    parse_shared_view_url,
+)
+
+CONTACT = "ops@hireex.example"
+IMAGE_VIEW = "https://airtable.com/appwewqLk7iUY4azc/shr00000000000000/tbl00000000000000"
+JOBS_URL = (
+    "https://api.airtable.com/v0/appwewqLk7iUY4azc/tblnk93ouV3B2ce9b"
+    "?view=shrQBuWjXd0YgPqV6&pageSize=2"
+)
+
+
+@dataclass
+class FakeClock:
+    now: float = 1_000.0
+    sleeps: list[float] = field(default_factory=list)
+
+    def monotonic(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+    def wall(self) -> datetime:
+        return datetime(2026, 12, 8, 9, 30, tzinfo=UTC)
+
+
+class FakeWeb:
+    def __init__(self) -> None:
+        self.routes: dict[str, tuple[int, bytes]] = {}
+        self.requests: list[httpx.Request] = []
+
+    def route(self, url: str, body: object, *, status: int = 200) -> None:
+        if isinstance(body, bytes):
+            payload = body
+        elif isinstance(body, str):
+            payload = body.encode()
+        else:
+            payload = json.dumps(body).encode()
+        self.routes[url] = (status, payload)
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        status, body = self.routes.get(str(request.url), (404, b""))
+        return httpx.Response(status, content=body)
+
+    @property
+    def urls(self) -> list[str]:
+        return [str(request.url) for request in self.requests]
+
+
+def make_registry(web: FakeWeb, clock: FakeClock) -> object:
+    return build_registry(
+        CONTACT,
+        transport=httpx.MockTransport(web),
+        clock=clock.wall,
+        monotonic=clock.monotonic,
+        sleep=clock.sleep,
+        budget=RequestBudget(max_requests=10),
+        page_size=2,
+        max_pages=5,
+    )
+
+
+def record(record_id: str, **fields: object) -> dict[str, object]:
+    return {"id": record_id, "createdTime": "2026-12-01T00:00:00.000Z", "fields": fields}
+
+
+@pytest.fixture(autouse=True)
+def _no_ambient_airtable_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(API_KEY_ENV, raising=False)
+    monkeypatch.delenv("AIRTABLE_SHARED_VIEW_URL", raising=False)
+
+
+def test_shared_view_url_derives_base_view_and_table() -> None:
+    assert parse_shared_view_url(DEFAULT_SHARED_VIEW_URL) == (
+        "appwewqLk7iUY4azc",
+        "shrQBuWjXd0YgPqV6",
+        "tblnk93ouV3B2ce9b",
+    )
+    for bad in (
+        "",
+        "http://airtable.com/appwewqLk7iUY4azc/shrQBuWjXd0YgPqV6/tblnk93ouV3B2ce9b",
+        "https://evil.example/appwewqLk7iUY4azc/shrQBuWjXd0YgPqV6/tblnk93ouV3B2ce9b",
+        "https://airtable.com/appwewqLk7iUY4azc/tblnk93ouV3B2ce9b",
+        "https://airtable.com/appwewqLk7iUY4azc/shrQBuWjXd0YgPqV6",
+    ):
+        with pytest.raises(ValueError, match="airtable"):
+            parse_shared_view_url(bad)
+
+
+async def test_fetch_without_api_key_refuses_with_setup_instructions() -> None:
+    web = FakeWeb()
+    registry = make_registry(web, FakeClock())
+
+    with pytest.raises(SourceFailure) as caught:
+        async for _ in registry.stream(FetchRequest(source="airtable")):
+            pass
+
+    message = str(caught.value)
+    assert caught.value.source == "airtable"
+    assert "API key" in message
+    assert "AIRTABLE_API_KEY" in message
+    assert "https://airtable.com/create/tokens" in message
+    assert web.requests == []
+
+
+async def test_api_records_normalize_to_raw_postings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(API_KEY_ENV, "pat_test_key")
+    web = FakeWeb()
+    web.route(
+        JOBS_URL,
+        {
+            "records": [
+                record(
+                    "rec-good",
+                    **{
+                        "Date": "8/12/2026",
+                        "Business Development": "Outbound",
+                        "job title": "Head of Growth & Partnerships",
+                        "company name": "BlackEdge Labs",
+                        "tags/industries": ["internet", "Security", "Software Development"],
+                        "posting URL": (
+                            "https://blackedge.co.il/careers/jobs/"
+                            "head-of-growth-partnerships/"
+                        ),
+                    },
+                ),
+                record("rec-no-title", **{"posting URL": "https://example.com/job"}),
+                record(
+                    "rec-no-url",
+                    **{"job title": "Unlinked role", "company name": "Acme"},
+                ),
+                record(
+                    "rec-bad-url",
+                    **{
+                        "job title": "Unsafe",
+                        "company name": "Acme",
+                        "posting URL": "javascript:alert(1)",
+                    },
+                ),
+                "not-a-record",
+            ]
+        },
+    )
+    clock = FakeClock()
+    registry = make_registry(web, clock)
+
+    report = await registry.collect([FetchRequest(source="airtable")])
+
+    assert report.failures == ()
+    assert len(report.postings) == 1
+    posting = report.postings[0]
+    assert posting.source == "airtable"
+    assert posting.source_job_id == "rec-good"
+    assert posting.title == "Head of Growth & Partnerships"
+    assert posting.company == "BlackEdge Labs"
+    assert posting.url == (
+        "https://blackedge.co.il/careers/jobs/head-of-growth-partnerships/"
+    )
+    assert posting.location is None
+    assert posting.work_type is None
+    assert posting.salary_min is None
+    assert posting.keywords == ("internet", "Security", "Software Development")
+    assert "Head of Growth & Partnerships" in posting.description
+    assert "internet, Security, Software Development" in posting.description
+    assert posting.posted_at == datetime(2026, 12, 8, tzinfo=UTC)
+    assert posting.collected_at == clock.wall()
+    assert posting.attribution == "Airtable shared view shrQBuWjXd0YgPqV6"
+
+    request = next(
+        item for item in web.requests if "tblnk93ouV3B2ce9b" in str(item.url)
+    )
+    assert request.headers["authorization"] == "Bearer pat_test_key"
+    assert request.headers["user-agent"] == f"Hireex/0.1 (contact: {CONTACT})"
+
+
+async def test_owner_supplied_view_url_overrides_the_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(API_KEY_ENV, "pat_test_key")
+    url = (
+        "https://api.airtable.com/v0/appwewqLk7iUY4azc/tbl00000000000000"
+        "?view=shr00000000000000&pageSize=2"
+    )
+    web = FakeWeb()
+    web.route(url, {"records": []})
+    registry = make_registry(web, FakeClock())
+
+    report = await registry.collect(
+        [FetchRequest(source="airtable", feed=IMAGE_VIEW)]
+    )
+
+    assert report.failures == ()
+    assert report.postings == ()
+    assert url in web.urls
+
+
+async def test_registry_rejects_unknown_sources() -> None:
+    web = FakeWeb()
+    registry = make_registry(web, FakeClock())
+
+    assert "airtable" in registry.sources
+    with pytest.raises(ValueError, match="unknown source"):
+        await registry.collect([FetchRequest(source="monster", slug="x")])
+    assert web.requests == []

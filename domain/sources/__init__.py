@@ -33,6 +33,15 @@ from domain.sources.base import (
     require_slug,
     user_agent_for,
 )
+from domain.sources.registry import (
+    AdapterEntry,
+    adapter_names,
+    get_adapter,
+    list_adapters,
+    list_sources,
+    register_adapter,
+    unregister_adapter,
+)
 
 __all__ = [
     "DEFAULT_MAX_PAGES",
@@ -42,6 +51,7 @@ __all__ = [
     "MAX_RESPONSE_BYTES",
     "REFUSAL_STATUSES",
     "SOURCE_NAMES",
+    "AdapterEntry",
     "FetchRequest",
     "HttpBody",
     "HttpFetcher",
@@ -57,9 +67,15 @@ __all__ = [
     "SourceRegistry",
     "SourceReport",
     "SourceRuntime",
+    "adapter_names",
     "build_registry",
+    "get_adapter",
+    "list_adapters",
+    "list_sources",
     "parse_robots",
+    "register_adapter",
     "require_ok",
     "require_slug",
+    "unregister_adapter",
     "user_agent_for",
 ]

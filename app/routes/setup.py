@@ -23,6 +23,9 @@ AVAILABLE_SOURCES: tuple[tuple[str, str], ...] = (
     ("lever", "Lever"),
     ("ashby", "Ashby"),
     ("remoteok", "RemoteOK"),
+    ("smartrecruiters", "SmartRecruiters"),
+    ("workable", "Workable"),
+    ("rippling", "Rippling"),
 )
 
 SETUP_STEPS: tuple[tuple[str, str], ...] = (

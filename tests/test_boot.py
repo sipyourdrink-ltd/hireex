@@ -275,6 +275,9 @@ async def test_boot_is_host_safe_and_truthful(
             "lever",
             "ashby",
             "remoteok",
+            "smartrecruiters",
+            "workable",
+            "rippling",
         ]
         assert all(source["available"] is True for source in body["sources"])
         assert all(source["enabled"] is False for source in body["sources"])

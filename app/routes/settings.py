@@ -12,18 +12,30 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ValidationError
 
 from app.auth import identity
-from app.routes.setup import AVAILABLE_SOURCES
 from app.settings_store import SettingsPatch, SettingsStore, UserSettings
 from app.tables.identity import User
+from domain.sources.registry import list_adapters
 
 router = APIRouter()
 
 
 class SourceState(BaseModel):
+    """One registry entry as the settings UI renders it.
+
+    Built-in entries keep the original ``id``/``label``/``available``/``enabled``
+    contract; the extra metadata is additive and lets the UI show every
+    registered adapter, including ones this build cannot run.
+    """
+
     id: str
     label: str
     available: bool
     enabled: bool
+    description: str = ""
+    reason: str | None = None
+    enabled_by_default: bool = False
+    base_url: str | None = None
+    slug_pattern: str | None = None
 
 
 def _store(request: Request) -> SettingsStore:
@@ -82,10 +94,15 @@ async def list_sources(
     flags = settings.sources.model_dump()
     return [
         SourceState(
-            id=source_id,
-            label=label,
-            available=True,
-            enabled=bool(flags[source_id]),
+            id=entry.name,
+            label=entry.label,
+            available=entry.available,
+            enabled=bool(flags.get(entry.name, entry.enabled_by_default)),
+            description=entry.description,
+            reason=None if entry.available else entry.unavailable_reason,
+            enabled_by_default=entry.enabled_by_default,
+            base_url=entry.base_url,
+            slug_pattern=entry.slug_pattern,
         )
-        for source_id, label in AVAILABLE_SOURCES
+        for entry in list_adapters()
     ]

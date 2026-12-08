@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import re
 import time
@@ -40,7 +41,18 @@ MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 MAX_ROBOTS_BYTES = 256_000
 MAX_CONTACT_LENGTH = 320
 REFUSAL_STATUSES = frozenset({401, 403, 429})
-SOURCE_NAMES: tuple[str, ...] = ("greenhouse", "lever", "ashby", "remoteok")
+SOURCE_NAMES: tuple[str, ...] = (
+    "greenhouse",
+    "lever",
+    "ashby",
+    "remoteok",
+    "smartrecruiters",
+    "workable",
+    "rippling",
+    "airtable",
+)
+
+logger = logging.getLogger("hireex.sources.base")
 
 DEFAULT_TIMEOUT = httpx.Timeout(connect=5.0, read=15.0, write=10.0, pool=5.0)
 
@@ -420,15 +432,23 @@ class HttpFetcher:
     max_response_bytes: int = MAX_RESPONSE_BYTES
     request_timeout: float = DEFAULT_REQUEST_TIMEOUT
 
-    async def get(self, url: str, source: str, *, robots: bool = False) -> HttpBody:
+    async def get(
+        self,
+        url: str,
+        source: str,
+        *,
+        robots: bool = False,
+        headers: Mapping[str, str] | None = None,
+    ) -> HttpBody:
         self.budget.consume(source)
         host = urlsplit(url).hostname or ""
         await self.limiter.wait(host)
         limit = MAX_ROBOTS_BYTES if robots else self.max_response_bytes
         try:
-            headers = {"User-Agent": self.user_agent}
+            request_headers = dict(headers or {})
+            request_headers["User-Agent"] = self.user_agent
             async with asyncio.timeout(self.request_timeout):
-                async with self.client.stream("GET", url, headers=headers) as response:
+                async with self.client.stream("GET", url, headers=request_headers) as response:
                     if response.status_code != 200:
                         return HttpBody(response.status_code, b"")
                     chunks: list[bytes] = []
@@ -640,15 +660,16 @@ def build_registry(
         max_pages=max_pages,
     )
 
-    from domain.sources.ats import AshbyAdapter, GreenhouseAdapter, LeverAdapter
-    from domain.sources.remoteok import RemoteOkAdapter
+    from domain.sources.registry import list_adapters
 
-    adapters: dict[str, SourceAdapter] = {
-        "greenhouse": GreenhouseAdapter(runtime),
-        "lever": LeverAdapter(runtime),
-        "ashby": AshbyAdapter(runtime),
-        "remoteok": RemoteOkAdapter(runtime),
-    }
+    adapters: dict[str, SourceAdapter] = {}
+    for entry in list_adapters():
+        if entry.factory is None:
+            continue
+        try:
+            adapters[entry.name] = entry.factory(runtime)
+        except Exception:  # noqa: BLE001 - one broken plugin must not disable the rest
+            logger.warning("job-source adapter %s could not be built", entry.name, exc_info=True)
     return SourceRegistry(adapters, run_budget, client)
 
 

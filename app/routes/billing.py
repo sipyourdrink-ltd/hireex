@@ -14,8 +14,6 @@ credentials themselves stay in deployment configuration and are never returned
 
 from __future__ import annotations
 
-from typing import Literal
-
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 

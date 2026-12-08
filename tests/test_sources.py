@@ -884,7 +884,16 @@ async def test_startup_builds_no_outbound_sockets(monkeypatch: pytest.MonkeyPatc
     registry = make_registry(web, FakeClock())
 
     assert isinstance(registry, SourceRegistry)
-    assert registry.sources == ("greenhouse", "lever", "ashby", "remoteok")
+    assert registry.sources == (
+        "greenhouse",
+        "lever",
+        "ashby",
+        "remoteok",
+        "smartrecruiters",
+        "workable",
+        "rippling",
+        "airtable",
+    )
     assert violations == []
     assert web.requests == []
 
