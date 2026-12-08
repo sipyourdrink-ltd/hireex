@@ -35,7 +35,9 @@ from app.tables.jobs import JobPostingRow
 from app.tables.scoring import JobScoreRow
 from domain.job_query import JobFilter, query_jobs
 from domain.llm import (
+    DEFAULT_APPLE_LOCAL_MODEL,
     DEFAULT_OWN_KEY_MODEL,
+    AppleLocalModelClient,
     LlmStoredSettings,
     LocalModelClient,
     ModelClient,
@@ -99,6 +101,8 @@ def _configured_model(settings: LlmStoredSettings) -> str:
         return settings.model
     if settings.provider == "own_key":
         return DEFAULT_OWN_KEY_MODEL
+    if settings.provider == "apple_local":
+        return DEFAULT_APPLE_LOCAL_MODEL
     return "local"
 
 
@@ -117,6 +121,10 @@ def build_client(
         if not settings.api_key:
             raise MissingScoreModel("an OpenRouter API key is required")
         return OwnKeyClient(settings.api_key, model=settings.model, transport=transport)
+    if settings.provider == "apple_local":
+        if not local_single_user:
+            raise MissingScoreModel("a remote deployment cannot use an on-device model")
+        return AppleLocalModelClient()
     if not local_single_user:
         raise MissingScoreModel("a remote deployment cannot use a local model")
     if not settings.local_base_url:

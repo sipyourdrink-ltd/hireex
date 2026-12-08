@@ -20,14 +20,18 @@ from app.config import Settings
 from app.db import session_scope
 from app.main import create_app
 from app.routes.llm import router as llm_router
+from app.services.scoring import build_client
 from app.settings_store import UserSettings
 from app.tables.identity import User
 from domain.llm import (
+    DEFAULT_APPLE_LOCAL_MODEL,
     DEFAULT_OWN_KEY_MODEL,
     OPENROUTER_ENDPOINT,
     OWN_KEY_MODEL_ALIAS,
+    AppleLocalModelClient,
     LlmSettingsPatch,
     LlmSettingsStore,
+    LlmStoredSettings,
     LocalModelClient,
     ModelConfigurationError,
     ModelMessage,
@@ -39,6 +43,7 @@ from domain.llm import (
     UnsafeLlmPath,
     validate_local_base_url,
 )
+from domain.scoring import MissingScoreModel
 from test_identity_db import identity_database as identity_database
 from test_identity_db import postgres_database as postgres_database
 from test_settings import settings_database as settings_database
@@ -704,3 +709,163 @@ async def test_secrets_do_not_leak_into_logs_or_exported_settings(
 
     exported = (await client.get("/api/settings")).json()
     assert SECRET_KEY not in json.dumps(exported)
+
+
+# ---------------------------------------------------------------------------
+# On-device Apple Foundation Models provider
+# ---------------------------------------------------------------------------
+
+
+def _fake_apple_binary(directory: Path, body: str) -> Path:
+    script = directory / "auto-extract-swift"
+    script.write_text("#!/usr/bin/env python3\n" + body, encoding="utf-8")
+    script.chmod(0o755)
+    return script
+
+
+def _apple_request(**overrides: Any) -> ModelRequest:
+    values: dict[str, Any] = {
+        "messages": [
+            ModelMessage(role="system", content="Extract a candidate profile."),
+            ModelMessage(role="user", content="Ada Lovelace, engineer, London"),
+        ],
+        "model": DEFAULT_APPLE_LOCAL_MODEL,
+    }
+    values.update(overrides)
+    return ModelRequest(**values)
+
+
+async def test_apple_local_client_passes_messages_on_stdin(tmp_path: Path) -> None:
+    capture = tmp_path / "stdin.txt"
+    binary = _fake_apple_binary(
+        tmp_path,
+        "import json, sys\n"
+        f"open({str(capture)!r}, 'w').write(sys.stdin.read())\n"
+        "print(json.dumps({'full_name': 'Ada Lovelace', 'skills': ['Python']}))\n",
+    )
+    client = AppleLocalModelClient(binary)
+
+    result = await client.complete(_apple_request())
+
+    sent = capture.read_text(encoding="utf-8")
+    assert "Extract a candidate profile." in sent
+    assert "Ada Lovelace, engineer, London" in sent
+    assert result.provider == "apple_local"
+    assert result.model == DEFAULT_APPLE_LOCAL_MODEL
+    assert json.loads(result.content) == {
+        "full_name": "Ada Lovelace",
+        "skills": ["Python"],
+    }
+    assert result.finish_reason == "stop"
+    assert result.usage.measured is False
+    assert result.endpoint == str(binary)
+
+
+def test_apple_local_binary_path_is_configurable_and_checked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    binary = _fake_apple_binary(
+        tmp_path, "import json\nprint(json.dumps({'full_name': 'x'}))\n"
+    )
+    monkeypatch.setenv("HIREEX_APPLE_LOCAL_BIN", str(binary))
+    assert AppleLocalModelClient().provider == "apple_local"
+
+    with pytest.raises(ModelConfigurationError):
+        AppleLocalModelClient(tmp_path / "missing-binary")
+    with pytest.raises(ModelConfigurationError):
+        AppleLocalModelClient(Path("relative/auto-extract-swift"))
+    for timeout in (0, -1, 10_000, float("nan")):
+        with pytest.raises(ValueError):
+            AppleLocalModelClient(binary, timeout=timeout)
+
+
+async def test_apple_local_malformed_stdout_is_a_response_error(tmp_path: Path) -> None:
+    binary = _fake_apple_binary(tmp_path, "print('not json')\n")
+    with pytest.raises(ModelResponseError):
+        await AppleLocalModelClient(binary).complete(_apple_request())
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "print('{}')\n",
+        "print('{\"error\": \"input_empty\"}')\n",
+        "print('{\"unexpected\": \"value\"}')\n",
+        "print('{\"full_name\": \"Ada\"}\\n second line')\n",
+        "import sys\nsys.exit(3)\n",
+    ],
+)
+async def test_apple_local_rejects_invalid_output(tmp_path: Path, body: str) -> None:
+    binary = _fake_apple_binary(tmp_path, body)
+    with pytest.raises(ModelResponseError):
+        await AppleLocalModelClient(binary).complete(_apple_request())
+
+
+async def test_apple_local_unavailable_model_is_reported_not_returned(
+    tmp_path: Path,
+) -> None:
+    binary = _fake_apple_binary(
+        tmp_path, "print('{\"error\": \"model_unavailable\"}')\n"
+    )
+    with pytest.raises(ModelUnavailable):
+        await AppleLocalModelClient(binary).complete(_apple_request())
+
+
+def test_apple_local_build_client_only_on_a_local_deployment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    binary = _fake_apple_binary(
+        tmp_path, "import json\nprint(json.dumps({'full_name': 'x'}))\n"
+    )
+    monkeypatch.setenv("HIREEX_APPLE_LOCAL_BIN", str(binary))
+    settings = LlmStoredSettings(provider="apple_local", model=DEFAULT_APPLE_LOCAL_MODEL)
+
+    client = build_client(settings, local_single_user=True)
+    assert isinstance(client, AppleLocalModelClient)
+
+    with pytest.raises(MissingScoreModel):
+        build_client(settings, local_single_user=False)
+
+
+def test_secret_store_accepts_apple_local_and_defaults_model(tmp_path: Path) -> None:
+    store = LlmSettingsStore(tmp_path / "users")
+    user_id = uuid4()
+    store.write(user_id, LlmSettingsPatch(provider="own_key", api_key=SECRET_KEY))
+
+    stored = store.write(user_id, LlmSettingsPatch(provider="apple_local"))
+
+    assert stored.provider == "apple_local"
+    assert stored.model == DEFAULT_APPLE_LOCAL_MODEL
+    assert stored.api_key is None
+    assert stored.local_base_url is None
+    assert LlmSettingsPatch(provider="apple_local").provider == "apple_local"
+
+
+async def test_apple_local_runs_end_to_end_through_the_test_route(
+    llm_api: tuple[Any, httpx.AsyncClient],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    binary = _fake_apple_binary(
+        tmp_path,
+        "import json, sys\n"
+        "sys.stdin.read()\n"
+        "print(json.dumps({'full_name': 'Ada Lovelace'}))\n",
+    )
+    monkeypatch.setenv("HIREEX_APPLE_LOCAL_BIN", str(binary))
+    _app, client = llm_api
+
+    saved = await client.put("/api/llm/settings", json={"provider": "apple_local"})
+    assert saved.status_code == 200
+    assert saved.json()["model"] == DEFAULT_APPLE_LOCAL_MODEL
+
+    catalog = await client.get("/api/llm/models")
+    assert catalog.status_code == 200
+    apple = next(item for item in catalog.json()["providers"] if item["id"] == "apple_local")
+    assert apple["available"] is True
+    assert apple["label"] == "On-device (Apple Foundation Models)"
+
+    tested = await client.post("/api/llm/test")
+    assert tested.status_code == 200
+    assert tested.json()["ok"] is True
+    assert tested.json()["provider"] == "apple_local"

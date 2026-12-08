@@ -89,6 +89,17 @@ const MAX_PROFILE_NAME = 200;
 const MAX_PROFILE_TEXT = 4000;
 const MAX_PROFILE_LIST_ITEMS = 100;
 const MAX_PROFILE_LIST_ITEM = 200;
+const EXTRACT_DEBOUNCE_MS = 500;
+
+function extractionInputSignature(files: File[], pasteText: string): string {
+  if (files.length === 0 && pasteText.trim() === "") {
+    return "";
+  }
+  return JSON.stringify({
+    files: files.map((file) => [file.name, file.size, file.lastModified]),
+    text: pasteText,
+  });
+}
 
 type ProfileIssueField =
   | "fullName"
@@ -550,6 +561,9 @@ export default function Onboarding({ locale }: { locale: Locale }) {
   const terminalRef = useRef(false);
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const focusStepRef = useRef<OnboardingStep | null>(null);
+  const extractTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastAutoExtract = useRef<string>("");
+  const extractRef = useRef<() => Promise<void>>(async () => {});
 
   const salaryValidation = useMemo(() => parseSalary(form), [form]);
   const profileValidation = useMemo(() => validateProfile(form), [form]);
@@ -631,6 +645,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     setProfileTouched(false);
     setFiles([]);
     setPasteText(draft?.paste_text ?? "");
+    lastAutoExtract.current = extractionInputSignature([], draft?.paste_text ?? "");
     setClientIssues([]);
     setServerErrors(draft?.errors ?? []);
     setApiErrors([]);
@@ -928,6 +943,11 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     if (busy !== null) {
       return;
     }
+    if (extractTimerRef.current !== null) {
+      clearTimeout(extractTimerRef.current);
+      extractTimerRef.current = null;
+    }
+    lastAutoExtract.current = extractionInputSignature(files, pasteText);
     setBusy("extract");
     setActionError(null);
     setClientIssues([]);
@@ -953,6 +973,10 @@ export default function Onboarding({ locale }: { locale: Locale }) {
       applyExtractionStatus(next);
       if (next.draft?.extraction_status === "ok") {
         setFiles([]);
+        lastAutoExtract.current = extractionInputSignature(
+          [],
+          next.draft?.paste_text ?? "",
+        );
       }
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") {
@@ -974,7 +998,46 @@ export default function Onboarding({ locale }: { locale: Locale }) {
     }
   };
 
+  useEffect(() => {
+    extractRef.current = handleExtract;
+  });
+
+  const extractionInput = useMemo(
+    () => extractionInputSignature(files, pasteText),
+    [files, pasteText],
+  );
+
+  useEffect(() => {
+    if (screen !== "flow" || activeStep !== "profile") {
+      return;
+    }
+    if (extractionInput === "" || extractionInput === lastAutoExtract.current) {
+      return;
+    }
+    if (busy === "extract") {
+      return;
+    }
+    const timer = setTimeout(() => {
+      extractTimerRef.current = null;
+      void extractRef.current();
+    }, EXTRACT_DEBOUNCE_MS);
+    extractTimerRef.current = timer;
+    return () => {
+      clearTimeout(timer);
+      if (extractTimerRef.current === timer) {
+        extractTimerRef.current = null;
+      }
+    };
+  }, [extractionInput, screen, activeStep, busy]);
+
   const ensureSaved = async (): Promise<boolean> => {
+    if (
+      extractionInput !== "" &&
+      extractionInput !== lastAutoExtract.current &&
+      busy === null
+    ) {
+      await handleExtract();
+    }
     if (validationBlocked || latest.current.validationBlocked) {
       setActionError("onboarding.saveBlocked");
       setActiveStep("profile");
@@ -1288,6 +1351,11 @@ export default function Onboarding({ locale }: { locale: Locale }) {
       setProfileTouched(false);
       setFiles([]);
       setPasteText("");
+      lastAutoExtract.current = "";
+      if (extractTimerRef.current !== null) {
+        clearTimeout(extractTimerRef.current);
+        extractTimerRef.current = null;
+      }
       setClientIssues([]);
       setServerErrors([]);
       setApiErrors([]);

@@ -1,6 +1,6 @@
 """Model clients, routing, and the write-only per-user secret store.
 
-Three providers exist and each has a deliberately different trust boundary:
+Four providers exist and each has a deliberately different trust boundary:
 
 * ``none`` performs no call at all and reports that no model is configured.
 * ``local`` talks to an Ollama-compatible ``/api/chat`` endpoint. Only an
@@ -15,6 +15,12 @@ Three providers exist and each has a deliberately different trust boundary:
 * ``own_key`` always calls the fixed OpenRouter HTTPS endpoint. The user's key
   travels only in the request's ``Authorization`` header; it is never stored in
   a response DTO, log record, or settings document.
+* ``apple_local`` shells out to the on-device ``auto-extract-swift`` executable,
+  which uses Apple Foundation Models and makes no network calls. The binary path
+  is fixed at construction (``HIREEX_APPLE_LOCAL_BIN`` or the tooling default),
+  never caller-supplied per request. Message text travels on stdin only; stdout
+  must be one compact JSON object, and a ``model_unavailable`` line is reported
+  as unavailable rather than as content.
 
 Results are measured, not guessed: token counts and cost are copied only when
 the provider reports them, and an empty, malformed, truncated, redirected or
@@ -29,6 +35,7 @@ factory; API views expose ``api_key_configured`` instead.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import ipaddress
 import json
@@ -49,13 +56,20 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-ProviderName = Literal["none", "local", "own_key"]
+ProviderName = Literal["none", "local", "own_key", "apple_local"]
 ReasoningEffort = Literal["off", "low", "medium", "high"]
 MessageRole = Literal["system", "user", "assistant"]
 
 OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_OWN_KEY_MODEL = "deepseek/deepseek-v4.1-flash-1017"
 OWN_KEY_MODEL_ALIAS = "deepseek/deepseek-v4.1-flash-20261017"
+
+DEFAULT_APPLE_LOCAL_MODEL = "apple-foundation-model"
+APPLE_LOCAL_BIN_ENV = "HIREEX_APPLE_LOCAL_BIN"
+APPLE_LOCAL_BIN_ROOT = Path("/Users/sasha/code/tooling/auto-extract-swift/.build")
+APPLE_LOCAL_PROFILE_KEYS = frozenset(
+    {"full_name", "headline", "role_titles", "locations", "work_modes", "skills", "summary"}
+)
 
 MAX_OUTPUT_TOKENS = 8192
 MIN_NUM_CTX = 512
@@ -584,6 +598,119 @@ class OwnKeyClient:
         return None
 
 
+class AppleLocalModelClient:
+    """On-device Foundation Models client backed by ``auto-extract-swift``."""
+
+    provider: ProviderName = "apple_local"
+
+    def __init__(
+        self,
+        binary: str | os.PathLike[str] | None = None,
+        *,
+        timeout: float = 60.0,
+    ) -> None:
+        resolved = Path(binary) if binary is not None else _default_apple_local_binary()
+        value = str(resolved)
+        if not resolved.is_absolute():
+            raise ModelConfigurationError("the Apple local model binary path must be absolute")
+        if any(character in _CONTROL_CHARS for character in value):
+            raise ModelConfigurationError("the Apple local model binary path is malformed")
+        if not resolved.is_file() or not os.access(resolved, os.X_OK):
+            raise ModelConfigurationError("the Apple local model binary is missing")
+        self._binary = value
+        self._timeout = _bounded_timeout(timeout)
+
+    async def complete(self, request: ModelRequest) -> ModelResult:
+        prompt = _apple_local_prompt(request.messages)
+        started = time.monotonic()
+        stdout = await self._run(prompt)
+        latency_ms = (time.monotonic() - started) * 1000
+        payload = _apple_local_payload(stdout)
+        content = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        return ModelResult(
+            provider="apple_local",
+            model=request.model or DEFAULT_APPLE_LOCAL_MODEL,
+            content=content,
+            finish_reason="stop",
+            usage=Usage(),
+            latency_ms=latency_ms,
+            endpoint=self._binary,
+        )
+
+    async def _run(self, prompt: str) -> bytes:
+        try:
+            process = await asyncio.create_subprocess_exec(
+                self._binary,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+        except OSError:
+            raise ModelUnavailable("the Apple local model binary is unreachable") from None
+        try:
+            stdout, _ = await asyncio.wait_for(
+                process.communicate(prompt.encode("utf-8")), timeout=self._timeout
+            )
+        except TimeoutError:
+            with contextlib.suppress(ProcessLookupError):
+                process.kill()
+            await process.wait()
+            raise ModelUnavailable("Apple local model request timed out") from None
+        if len(stdout) > MAX_RESPONSE_BYTES:
+            raise ModelResponseError("Apple local model response is too large")
+        if process.returncode != 0:
+            raise ModelResponseError("Apple local model exited with an error")
+        return stdout
+
+    async def aclose(self) -> None:
+        return None
+
+
+def _default_apple_local_binary() -> Path:
+    override = os.environ.get(APPLE_LOCAL_BIN_ENV)
+    if override:
+        return Path(override)
+    for configuration in ("release", "debug"):
+        candidate = APPLE_LOCAL_BIN_ROOT / configuration / "auto-extract-swift"
+        if candidate.is_file():
+            return candidate
+    return APPLE_LOCAL_BIN_ROOT / "debug" / "auto-extract-swift"
+
+
+def _apple_local_prompt(messages: Sequence[ModelMessage]) -> str:
+    parts: list[str] = []
+    for message in messages:
+        if message.role == "system":
+            parts.append(f"System instructions:\n{message.content}")
+        elif message.role == "user":
+            parts.append(f"User:\n{message.content}")
+        else:
+            parts.append(f"Assistant:\n{message.content}")
+    return "\n\n".join(parts)
+
+
+def _apple_local_payload(stdout: bytes) -> dict[str, Any]:
+    try:
+        text = stdout.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        raise ModelResponseError("Apple local model returned an invalid response") from None
+    if not text or "\n" in text or "\r" in text:
+        raise ModelResponseError("Apple local model returned an invalid response")
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        raise ModelResponseError("Apple local model returned an invalid response") from None
+    if not isinstance(payload, dict):
+        raise ModelResponseError("Apple local model returned an invalid response")
+    if "error" in payload:
+        if payload.get("error") == "model_unavailable":
+            raise ModelUnavailable("the Apple local model is unavailable")
+        raise ModelResponseError("Apple local model failed to produce a profile")
+    if not payload or not set(payload) <= APPLE_LOCAL_PROFILE_KEYS:
+        raise ModelResponseError("Apple local model returned an invalid profile")
+    return payload
+
+
 class LlmSettingsPatch(BaseModel):
     """Only writable model settings; an omitted field keeps its stored value."""
 
@@ -724,6 +851,11 @@ class LlmSettingsStore:
                 raise ModelConfigurationError("an OpenRouter API key is required")
             if not document["model"]:
                 document["model"] = DEFAULT_OWN_KEY_MODEL
+        elif provider == "apple_local":
+            document["local_base_url"] = None
+            document["api_key"] = None
+            if "model" not in changes or not document["model"]:
+                document["model"] = DEFAULT_APPLE_LOCAL_MODEL
 
         document["updated_at"] = datetime.now(UTC)
         updated = LlmStoredSettings.model_validate(document)
@@ -786,12 +918,15 @@ class LlmSettingsStore:
 
 
 __all__ = [
+    "APPLE_LOCAL_BIN_ENV",
+    "DEFAULT_APPLE_LOCAL_MODEL",
     "DEFAULT_OWN_KEY_MODEL",
     "MAX_NUM_CTX",
     "MAX_TIMEOUT_SECONDS",
     "MIN_NUM_CTX",
     "OPENROUTER_ENDPOINT",
     "OWN_KEY_MODEL_ALIAS",
+    "AppleLocalModelClient",
     "LlmSettingsPatch",
     "LlmSettingsStore",
     "LlmSettingsView",

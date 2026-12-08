@@ -20,9 +20,11 @@ from app.auth import identity
 from app.settings_store import SettingsStore
 from app.tables.identity import User
 from domain.llm import (
+    DEFAULT_APPLE_LOCAL_MODEL,
     DEFAULT_OWN_KEY_MODEL,
     OPENROUTER_ENDPOINT,
     OWN_KEY_MODEL_ALIAS,
+    AppleLocalModelClient,
     LlmSettingsPatch,
     LlmSettingsStore,
     LlmSettingsView,
@@ -46,6 +48,7 @@ PROVIDER_LABELS: dict[ProviderName, str] = {
     "none": "No model",
     "local": "Local (Ollama)",
     "own_key": "Own key (OpenRouter)",
+    "apple_local": "On-device (Apple Foundation Models)",
 }
 
 
@@ -125,6 +128,17 @@ async def list_models(
             models=local_models,
         ),
         ProviderCatalog(
+            id="apple_local",
+            label=PROVIDER_LABELS["apple_local"],
+            available=request.app.state.settings.local_single_user,
+            models=[
+                ModelOption(
+                    id=DEFAULT_APPLE_LOCAL_MODEL,
+                    label="Apple Foundation Model",
+                )
+            ],
+        ),
+        ProviderCatalog(
             id="own_key",
             label=PROVIDER_LABELS["own_key"],
             available=view.api_key_configured,
@@ -160,7 +174,7 @@ async def write_model_settings(
     response.headers["Cache-Control"] = "no-store"
     settings = request.app.state.settings
     if not settings.local_single_user and (
-        patch.provider == "local" or patch.local_base_url is not None
+        patch.provider in ("local", "apple_local") or patch.local_base_url is not None
     ):
         raise HTTPException(
             status_code=422,
@@ -203,6 +217,10 @@ async def test_model(
         raise _http_error(ModelConfigurationError("no model provider is configured"))
     if stored.provider == "local" and not request.app.state.settings.local_single_user:
         raise _http_error(ModelConfigurationError("a remote deployment cannot use a local model"))
+    if stored.provider == "apple_local" and not request.app.state.settings.local_single_user:
+        raise _http_error(
+            ModelConfigurationError("a remote deployment cannot use an on-device model")
+        )
     if stored.provider == "own_key" and not stored.api_key:
         raise _http_error(ModelConfigurationError("an OpenRouter API key is required"))
     if stored.provider == "local" and not stored.local_base_url:
@@ -217,6 +235,8 @@ async def test_model(
             transport=_transport(request),
             resolver=_resolver(request),
         )
+    elif stored.provider == "apple_local":
+        client = AppleLocalModelClient()
     else:
         client = OwnKeyClient(
             stored.api_key or "",
