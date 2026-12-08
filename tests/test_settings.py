@@ -200,6 +200,32 @@ async def test_settings_are_private_validated_and_persistent(
     assert cleared.onboarding.llm_model is None
 
 
+async def test_mutate_applies_a_delta_inside_the_settings_lock(
+    settings_database: str, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "users"
+    user_id = await _create_user()
+    store = SettingsStore(data_dir)
+    await store.update(
+        user_id,
+        SettingsPatch(blocked_companies=["seed"], followed_companies=["Keep"]),
+    )
+
+    def add_second(settings: UserSettings) -> UserSettings:
+        document = settings.model_dump(mode="python")
+        document["blocked_companies"] = [*document["blocked_companies"], "second"]
+        document["auto_pipeline"] = True
+        return UserSettings.model_validate(document)
+
+    updated = await store.mutate(user_id, add_second)
+    assert updated.blocked_companies == ["seed", "second"]
+    assert updated.followed_companies == ["Keep"]
+    assert updated.auto_pipeline is True
+    assert await store.get(user_id) == updated
+    mirror = json.loads(_mirror_path(data_dir, user_id).read_text(encoding="utf-8"))
+    assert mirror == updated.model_dump(mode="json")
+
+
 @pytest.mark.parametrize(
     "payload",
     [
@@ -436,7 +462,7 @@ async def test_user_settings_migration_is_reversible(settings_database: str) -> 
         return revision, tables
 
     revision, tables = await schema_state()
-    assert revision == "0006_ingest"
+    assert revision == "0007_actions"
     assert "user_settings" in tables
 
     await asyncio.to_thread(_downgrade_to, url, "0001_identity")
@@ -447,7 +473,7 @@ async def test_user_settings_migration_is_reversible(settings_database: str) -> 
 
     await upgrade_head(url)
     revision, tables = await schema_state()
-    assert revision == "0006_ingest"
+    assert revision == "0007_actions"
     assert "user_settings" in tables
 
 

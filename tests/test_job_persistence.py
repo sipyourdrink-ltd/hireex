@@ -1549,7 +1549,7 @@ async def test_jobs_migration_is_reversible_and_isolated(
 ) -> None:
     url = jobs_database
     revision, tables, rls, policies = await _schema_state(url)
-    assert revision == "0006_ingest"
+    assert revision == "0007_actions"
     assert {"users", "user_settings", "user_profiles"} <= tables
     assert {"job_postings", "user_job_states", "job_duplicate_links"} <= tables
     assert rls == {
@@ -1609,7 +1609,7 @@ async def test_jobs_migration_is_reversible_and_isolated(
 
     await upgrade_head(url)
     revision, tables, rls, policies = await _schema_state(url)
-    assert revision == "0006_ingest"
+    assert revision == "0007_actions"
     assert {"job_postings", "user_job_states", "job_duplicate_links"} <= tables
     assert rls == {
         "job_postings": (True, True),

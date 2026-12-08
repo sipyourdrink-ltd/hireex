@@ -224,7 +224,7 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 ### Task 16: Job list, facets, stats, digest, and detail APIs
 
 **Files:** `domain/job_query.py`, `app/routes/jobs.py`, `tests/test_job_query.py`.
-**Interfaces:** `JobFilter`, `JobPage`; `GET /api/jobs`, `/api/jobs/{id}`, `/api/jobs/facets`, `/api/jobs/stats`, `/api/jobs/digest`.
+**Interfaces:** `JobFilter`, `JobPage`; `GET /api/jobs`, `/api/jobs/{id}`, `/api/jobs/facets`, `/api/jobs/stats`, `/api/jobs/digest`. Default sort remains `recent` until real scoring exists; Task 32 owns the transition to adjusted-fit default.
 
 - [ ] RED: `test_every_filter_sort_and_total_is_consistent` asserts literal wildcard search, min/max 60–80 on list+stats, source/work/date/action/archive filters, stable adjusted/raw sort, null scores last and page bounds.
 - [ ] FAIL: focused API test fails on missing query implementation.
@@ -235,7 +235,7 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 ### Task 17: Job actions, archive, notes, and per-user company block
 
 **Files:** `app/services/actions.py`, `app/routes/actions.py`, `migrations/versions/0007_actions.py`, `tests/test_actions.py`.
-**Interfaces:** `Action = next|applied|interview|offer|rejected|skipped`; `ActionResult(previous, current, undo_token)`; single/bulk action/archive/note/block endpoints.
+**Interfaces:** persisted `Action = open|saved|applied|interview|offer|rejected|skipped`, with `next` accepted as an alias for `open`; `ActionResult(previous, current, undo_token)`; single/bulk action/archive/note/block endpoints. The canonical Task 18 bulk/selection transport is `POST /api/jobs/actions` with `{selection: {kind: "ids", ids} | {kind: "all_matching", token}, action}` and `POST /api/jobs/undo` with `{token}`, returning `{previous: JobState[], current: JobState[], undo_token: string|null, affected: integer}`.
 
 - [ ] RED: `test_actions_are_per_user_idempotent_and_audited` asserts unscored-row upsert, 404 unknown, reason≤500/note ownership, idempotent archive, non-admin block affects only caller, second user unchanged.
 - [ ] FAIL: focused API test fails on missing action service.
@@ -400,7 +400,7 @@ Backend commands use `uv run --frozen --extra dev pytest`; frontend commands run
 ### Task 32: Scoring engine, formula, claims, and receipts
 
 **Files:** `domain/scoring.py`, `app/services/scoring.py`, `app/routes/scoring.py`, `tests/test_scoring.py`.
-**Interfaces:** `ScoreCriteria`, `ScoreResult`, `score_job(user_id, job_id)`, `rescore(ids, model_override?)`; persisted axes/evidence/reasoning/tailoring and model receipts.
+**Interfaces:** `ScoreCriteria`, `ScoreResult`, `score_job(user_id, job_id)`, `rescore(ids, model_override?)`; persisted axes/evidence/reasoning/tailoring and model receipts. Once real adjusted scores are persisted and queryable, change the Jobs default from `recent` to adjusted fit with deterministic null-last tie-breaks in the same task and update backend/frontend contract tests.
 
 - [ ] RED: `test_scoring_formula_claims_and_evidence` asserts partial/malformed JSON behavior, axis clamps, exact tier boundaries/freshness monotonicity, duplicate claim protection/stale recovery, per-user receipt and missing-model outcome.
 - [ ] FAIL: focused test fails on missing engine.

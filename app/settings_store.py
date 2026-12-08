@@ -26,7 +26,7 @@ import os
 import re
 import tempfile
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -428,6 +428,21 @@ class SettingsStore:
         return committed if committed is not None else UserSettings()
 
     async def update(self, user_id: UUID, patch: SettingsPatch) -> UserSettings:
+        return await self.mutate(user_id, lambda current: apply_patch(current, patch))
+
+    async def mutate(
+        self, user_id: UUID, mutator: Callable[[UserSettings], UserSettings]
+    ) -> UserSettings:
+        """Apply a delta to the committed document under the per-user lock.
+
+        The callback receives the current committed settings inside the same
+        transaction and advisory lock that persists its result, so a read-merge-
+        write cannot overwrite a concurrent update. The callback must return a
+        validated :class:`UserSettings`; the result is written to PostgreSQL and
+        mirrored atomically before commit, with the same failure restoration as
+        :meth:`update`.
+        """
+
         identifier = _validate_user_id(user_id)
         try:
             async with session_scope(user_id=identifier) as session:
@@ -439,7 +454,9 @@ class SettingsStore:
                 current = (
                     UserSettings() if row is None else UserSettings.model_validate(row.document)
                 )
-                updated = apply_patch(current, patch)
+                updated = mutator(current)
+                if not isinstance(updated, UserSettings):
+                    raise TypeError("settings mutator must return UserSettings")
                 document = updated.model_dump(mode="json")
                 statement = pg_insert(UserSettingsRow).values(user_id=identifier, document=document)
                 statement = statement.on_conflict_do_update(
