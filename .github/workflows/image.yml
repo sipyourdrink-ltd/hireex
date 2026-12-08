@@ -1,6 +1,9 @@
 name: Image (build and smoke, no push)
 
 on:
+  push:
+    branches:
+      - main
   pull_request:
     paths:
       - "Dockerfile"
