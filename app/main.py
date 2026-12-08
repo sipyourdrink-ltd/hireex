@@ -31,11 +31,16 @@ from app.middleware import HostAllowlistMiddleware
 from app.profile_store import ProfileStore
 from app.routes.account import router as account_router
 from app.routes.actions import router as actions_router
+from app.routes.agent_data import router as agent_data_router
+from app.routes.discovery import router as discovery_router
+from app.routes.events import router as events_router
 from app.routes.ingest import router as ingest_router
 from app.routes.jobs import router as jobs_router
 from app.routes.llm import router as llm_router
+from app.routes.notifications import router as notifications_router
 from app.routes.onboarding import OnboardingDraftStore
 from app.routes.onboarding import router as onboarding_router
+from app.routes.posting_fields import router as posting_fields_router
 from app.routes.profile import router as profile_router
 from app.routes.profile_import import router as profile_import_router
 from app.routes.saved_views import router as saved_views_router
@@ -379,7 +384,12 @@ def create_app(
     app.include_router(profile_import_router)
     app.include_router(onboarding_router)
     app.include_router(actions_router)
+    app.include_router(agent_data_router)
+    app.include_router(discovery_router)
+    app.include_router(events_router)
     app.include_router(ingest_router)
+    app.include_router(notifications_router)
+    app.include_router(posting_fields_router)
     app.include_router(saved_views_router)
     app.include_router(scoring_router)
     app.include_router(jobs_router)
