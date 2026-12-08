@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import hashlib
+import importlib.util
 import json
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -19,10 +20,12 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
+import app.main as app_main
 from app.config import Settings
 from app.db import (
     Database,
     close_database,
+    configure_database,
     configured_database,
     session_scope,
     upgrade_head,
@@ -470,6 +473,72 @@ async def test_partial_newer_salary_preserves_known_bound(
     assert snapshot["salary_period"] == "year"
 
 
+async def test_partial_salary_unit_change_is_rejected(
+    jobs_database: str, synthetic_jobs: dict[str, object]
+) -> None:
+    user_id = await _create_user()
+    base_payload = _payload(synthetic_jobs, 0)
+    base_payload["salary_min"] = 100
+    base_payload["salary_max"] = 200
+    base = normalize_posting(base_payload)
+    base_snapshot = await _upsert_snapshot(jobs_database, user_id, base)
+
+    cases = (
+        {"salary_min": 150, "salary_max": None, "salary_currency": "GBP"},
+        {
+            "salary_min": 150,
+            "salary_max": None,
+            "salary_currency": "USD",
+            "salary_period": "month",
+        },
+        {"salary_min": None, "salary_max": 250, "salary_currency": "GBP"},
+    )
+    for case in cases:
+        payload = _payload(synthetic_jobs, 0)
+        payload.update(case)
+        payload["collected_at"] = "2026-12-07T09:00:00Z"
+        payload["last_seen_at"] = "2026-12-07T09:00:00Z"
+        partial = normalize_posting(payload)
+        with pytest.raises(DBAPIError) as rejected:
+            async with _app_role_session(jobs_database, user_id) as session:
+                await upsert_posting(session, partial)
+        assert _sqlstate(rejected.value) == "22023"
+
+        async with session_scope() as session:
+            row = await session.get(JobPostingRow, base_snapshot["id"])
+            assert row is not None
+            assert row.salary_min == base.salary_min
+            assert row.salary_max == base.salary_max
+            assert row.salary_currency == base.salary_currency
+            assert row.salary_period == base.salary_period
+
+
+async def test_partial_salary_matching_units_and_unspecified_period_merge(
+    jobs_database: str, synthetic_jobs: dict[str, object]
+) -> None:
+    user_id = await _create_user()
+    base_payload = _payload(synthetic_jobs, 0)
+    base_payload["salary_min"] = 100
+    base_payload["salary_max"] = 200
+    base = normalize_posting(base_payload)
+
+    partial_payload = _payload(synthetic_jobs, 0)
+    partial_payload["salary_min"] = 150
+    partial_payload["salary_max"] = None
+    partial_payload["salary_currency"] = "USD"
+    partial_payload["salary_period"] = None
+    partial_payload["collected_at"] = "2026-12-07T09:00:00Z"
+    partial_payload["last_seen_at"] = "2026-12-07T09:00:00Z"
+    partial = normalize_posting(partial_payload)
+
+    await _upsert_snapshot(jobs_database, user_id, base)
+    snapshot = await _upsert_snapshot(jobs_database, user_id, partial)
+    assert snapshot["salary_min"] == Decimal("150.00")
+    assert snapshot["salary_max"] == Decimal("200.00")
+    assert snapshot["salary_currency"] == "USD"
+    assert snapshot["salary_period"] == "year"
+
+
 async def test_impossible_merged_salary_range_is_rejected(
     jobs_database: str, synthetic_jobs: dict[str, object]
 ) -> None:
@@ -765,6 +834,160 @@ async def test_create_app_boots_with_runtime_role_and_security_definer(
                 async with configured_database().session_scope() as session:
                     await session.execute(statement)
             assert _sqlstate(denied.value) == "42501"
+
+
+async def test_runtime_role_reapplied_after_caller_commit_and_rollback(
+    jobs_database: str, synthetic_jobs: dict[str, object]
+) -> None:
+    url = jobs_database
+    await close_database()
+    configure_database(url, runtime_role=APP_ROLE)
+    posting = _posting(synthetic_jobs, 0)
+
+    async with session_scope() as session:
+        assert await session.scalar(text("SELECT current_user")) == APP_ROLE
+
+        await session.commit()
+        assert await session.scalar(text("SELECT current_user")) == APP_ROLE
+
+        await session.rollback()
+        assert await session.scalar(text("SELECT current_user")) == APP_ROLE
+
+        with pytest.raises(DBAPIError) as denied:
+            await session.execute(
+                update(JobPostingRow).values(title="Tampered after caller commit")
+            )
+        assert _sqlstate(denied.value) == "42501"
+
+        await session.rollback()
+        assert await session.scalar(text("SELECT current_user")) == APP_ROLE
+
+        row = await upsert_posting(session, posting)
+        assert row.title == posting.title
+
+        await session.commit()
+        assert await session.scalar(text("SELECT current_user")) == APP_ROLE
+
+
+def _migration_module() -> Any:
+    spec = importlib.util.spec_from_file_location(
+        "task13_migration_0005",
+        PROJECT_ROOT / "migrations" / "versions" / "0005_jobs.py",
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+async def _prepare_role_test_roles(url: str) -> None:
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                text(
+                    """
+                    DO $$
+                    BEGIN
+                        IF NOT EXISTS (
+                            SELECT 1 FROM pg_roles
+                            WHERE rolname = 'hireex_task13_member_owner'
+                        ) THEN
+                            CREATE ROLE hireex_task13_member_owner NOLOGIN;
+                        END IF;
+                        IF NOT EXISTS (
+                            SELECT 1 FROM pg_roles
+                            WHERE rolname = 'hireex_task13_plain_owner'
+                        ) THEN
+                            CREATE ROLE hireex_task13_plain_owner NOLOGIN;
+                        END IF;
+                    END
+                    $$;
+                    """
+                )
+            )
+            await connection.execute(
+                text(f"GRANT {APP_ROLE} TO hireex_task13_member_owner")
+            )
+            await connection.execute(
+                text(f"REVOKE {APP_ROLE} FROM hireex_task13_plain_owner")
+            )
+    finally:
+        await engine.dispose()
+
+
+async def test_preprovisioned_role_membership_succeeds_without_admin(
+    jobs_database: str,
+) -> None:
+    module = _migration_module()
+    await _prepare_role_test_roles(jobs_database)
+    engine = create_async_engine(jobs_database, poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            await connection.execute(text("SET LOCAL ROLE hireex_task13_member_owner"))
+            owner = await connection.run_sync(
+                lambda sync_connection: module._provision_app_role(sync_connection)
+            )
+            assert owner == "hireex_task13_member_owner"
+            assert (
+                await connection.scalar(
+                    text("SELECT pg_has_role(current_user, :role, 'MEMBER')"),
+                    {"role": APP_ROLE},
+                )
+                is True
+            )
+    finally:
+        await engine.dispose()
+
+
+async def test_missing_role_membership_fails_honestly_without_admin(
+    jobs_database: str,
+) -> None:
+    module = _migration_module()
+    await _prepare_role_test_roles(jobs_database)
+    engine = create_async_engine(jobs_database, poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            await connection.execute(text("SET LOCAL ROLE hireex_task13_plain_owner"))
+            with pytest.raises(DBAPIError) as denied:
+                await connection.run_sync(
+                    lambda sync_connection: module._provision_app_role(sync_connection)
+                )
+            assert _sqlstate(denied.value) == "42501"
+            await connection.rollback()
+        async with engine.connect() as connection:
+            assert (
+                await connection.scalar(
+                    text("SELECT pg_has_role(:owner, :role, 'MEMBER')"),
+                    {"owner": "hireex_task13_plain_owner", "role": APP_ROLE},
+                )
+                is False
+            )
+    finally:
+        await engine.dispose()
+
+
+async def test_readiness_false_when_role_provisioning_fails(
+    jobs_database: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await close_database()
+
+    async def failing_upgrade(database_url: str) -> None:
+        raise RuntimeError("role provisioning unavailable")
+
+    monkeypatch.setattr(app_main, "upgrade_head", failing_upgrade)
+    app = create_app(
+        Settings(database_url=jobs_database),
+        require_web=False,
+        data_dir=tmp_path / "users",
+    )
+    async with app.router.lifespan_context(app):
+        readiness = app.state.readiness
+        assert readiness.ready is False
+        assert readiness.migrations is False
+        assert readiness.errors
 
 
 def _alembic_config(url: str) -> Config:

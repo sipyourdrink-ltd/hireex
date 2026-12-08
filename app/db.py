@@ -14,6 +14,7 @@ import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 from alembic import command
@@ -48,19 +49,51 @@ def _alembic_root() -> Path:
     raise RuntimeError("Alembic configuration is not installed")
 
 
+class _RuntimeRoleSession(AsyncSession):
+    """Session that re-adopts the validated runtime role after every boundary.
+
+    ``SET LOCAL ROLE`` belongs to one transaction, so a caller-driven commit or
+    rollback would otherwise return the next statement to the migration-owner
+    connection identity. Re-applying the role immediately after each commit and
+    rollback keeps later work unprivileged without changing the caller's normal
+    commit/rollback semantics.
+    """
+
+    def __init__(self, *args: Any, runtime_role: str | None = None, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._session_runtime_role = runtime_role
+
+    async def _apply_runtime_role(self) -> None:
+        if self._session_runtime_role is not None:
+            await self.execute(text(f"SET LOCAL ROLE {self._session_runtime_role}"))
+
+    async def commit(self) -> None:
+        await super().commit()
+        await self._apply_runtime_role()
+
+    async def rollback(self) -> None:
+        await super().rollback()
+        await self._apply_runtime_role()
+
+
 class Database:
     """An engine plus its session factory.
 
     ``runtime_role`` is the optional unprivileged application role every session
-    adopts with ``SET LOCAL ROLE`` before any user or RLS work. The setting is
-    transaction-local, so commit and rollback restore the connection's original
-    role. ``None`` keeps the direct owner session used by tests and tooling.
+    adopts with ``SET LOCAL ROLE`` before any user or RLS work and again after
+    every caller commit or rollback. ``None`` keeps the direct owner session used
+    by tests and tooling.
     """
 
     def __init__(self, database_url: str, *, runtime_role: str | None = None) -> None:
         self._runtime_role = _validated_runtime_role(runtime_role)
         self._engine = create_async_engine(database_url, pool_pre_ping=True)
-        self._sessionmaker = async_sessionmaker(self._engine, expire_on_commit=False)
+        self._sessionmaker = async_sessionmaker(
+            self._engine,
+            class_=_RuntimeRoleSession,
+            expire_on_commit=False,
+            runtime_role=self._runtime_role,
+        )
 
     @property
     def engine(self) -> AsyncEngine:

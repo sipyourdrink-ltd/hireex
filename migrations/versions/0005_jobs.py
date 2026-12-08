@@ -10,6 +10,14 @@ narrow, fixed ``public.upsert_job_posting`` SECURITY DEFINER function owned by
 the migration owner and guarded by an owner-only RLS policy. ``user_job_states``
 is the per-user pivot and is constrained by row-level security to the identity
 stamped as ``app.current_user_id``.
+
+Deployment privilege requirement: this revision creates and grants a role.
+The migration owner must either hold CREATEROLE plus ADMIN OPTION on
+``hireex_app`` (or be a superuser), or the deployment must pre-provision a
+NOLOGIN ``hireex_app`` whose membership already includes the migration owner.
+Task 49 owns deployment role provisioning. The application never silently falls
+back to the migration-owner runtime identity when this cannot be provisioned;
+boot readiness stays false.
 """
 
 from __future__ import annotations
@@ -57,90 +65,144 @@ CREATE FUNCTION public.upsert_job_posting(
     p_first_seen_at timestamptz,
     p_last_seen_at timestamptz
 ) RETURNS uuid
-LANGUAGE sql
+LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $function$
-    INSERT INTO public.job_postings AS existing (
-        dedup_key, source, source_job_id, url, title, company, location,
-        work_type, salary_min, salary_max, salary_currency, salary_period,
-        keywords, description, attribution, posted_at, collected_at,
-        first_seen_at, last_seen_at
-    )
-    VALUES (
-        p_dedup_key, p_source, p_source_job_id, p_url, p_title, p_company,
-        p_location, p_work_type, p_salary_min, p_salary_max, p_salary_currency,
-        p_salary_period, p_keywords, p_description, p_attribution, p_posted_at,
-        p_collected_at, p_first_seen_at, p_last_seen_at
-    )
-    ON CONFLICT (dedup_key) DO UPDATE SET
-        last_seen_at = GREATEST(existing.last_seen_at, EXCLUDED.last_seen_at),
-        collected_at = GREATEST(existing.collected_at, EXCLUDED.collected_at),
-        title = CASE
-            WHEN EXCLUDED.collected_at > existing.collected_at THEN EXCLUDED.title
-            ELSE existing.title
-        END,
-        company = CASE
-            WHEN EXCLUDED.collected_at > existing.collected_at THEN EXCLUDED.company
-            ELSE existing.company
-        END,
-        location = CASE
-            WHEN EXCLUDED.collected_at > existing.collected_at
-                THEN COALESCE(NULLIF(EXCLUDED.location, ''), existing.location)
-            ELSE existing.location
-        END,
-        work_type = CASE
-            WHEN EXCLUDED.collected_at > existing.collected_at THEN EXCLUDED.work_type
-            ELSE existing.work_type
-        END,
-        posted_at = CASE
-            WHEN EXCLUDED.collected_at > existing.collected_at
-                THEN COALESCE(EXCLUDED.posted_at, existing.posted_at)
-            ELSE existing.posted_at
-        END,
-        keywords = CASE
-            WHEN EXCLUDED.collected_at > existing.collected_at
-                AND jsonb_array_length(EXCLUDED.keywords) > 0
-                THEN EXCLUDED.keywords
-            ELSE existing.keywords
-        END,
-        salary_min = CASE
-            WHEN EXCLUDED.collected_at > existing.collected_at
-                AND (EXCLUDED.salary_min IS NOT NULL OR EXCLUDED.salary_max IS NOT NULL)
-                THEN COALESCE(EXCLUDED.salary_min, existing.salary_min)
-            ELSE existing.salary_min
-        END,
-        salary_max = CASE
-            WHEN EXCLUDED.collected_at > existing.collected_at
-                AND (EXCLUDED.salary_min IS NOT NULL OR EXCLUDED.salary_max IS NOT NULL)
-                THEN COALESCE(EXCLUDED.salary_max, existing.salary_max)
-            ELSE existing.salary_max
-        END,
-        salary_currency = CASE
-            WHEN EXCLUDED.collected_at > existing.collected_at
-                AND (EXCLUDED.salary_min IS NOT NULL OR EXCLUDED.salary_max IS NOT NULL)
-                THEN COALESCE(EXCLUDED.salary_currency, existing.salary_currency)
-            ELSE existing.salary_currency
-        END,
-        salary_period = CASE
-            WHEN EXCLUDED.collected_at > existing.collected_at
-                AND (EXCLUDED.salary_min IS NOT NULL OR EXCLUDED.salary_max IS NOT NULL)
-                THEN COALESCE(EXCLUDED.salary_period, existing.salary_period)
-            ELSE existing.salary_period
-        END,
-        description = CASE
-            WHEN EXCLUDED.collected_at > existing.collected_at THEN EXCLUDED.description
-            ELSE existing.description
-        END
-    RETURNING existing.id
+DECLARE
+    v_existing public.job_postings%ROWTYPE;
+    v_id uuid;
+    v_salary_partial boolean;
+BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended(p_dedup_key, 0));
+
+    SELECT * INTO v_existing
+    FROM public.job_postings
+    WHERE dedup_key = p_dedup_key;
+
+    IF NOT FOUND THEN
+        INSERT INTO public.job_postings (
+            dedup_key, source, source_job_id, url, title, company, location,
+            work_type, salary_min, salary_max, salary_currency, salary_period,
+            keywords, description, attribution, posted_at, collected_at,
+            first_seen_at, last_seen_at
+        )
+        VALUES (
+            p_dedup_key, p_source, p_source_job_id, p_url, p_title, p_company,
+            p_location, p_work_type, p_salary_min, p_salary_max,
+            p_salary_currency, p_salary_period, p_keywords, p_description,
+            p_attribution, p_posted_at, p_collected_at, p_first_seen_at,
+            p_last_seen_at
+        )
+        RETURNING id INTO v_id;
+        RETURN v_id;
+    END IF;
+
+    IF p_collected_at > v_existing.collected_at THEN
+        v_salary_partial := (p_salary_min IS NULL) <> (p_salary_max IS NULL);
+        IF v_salary_partial THEN
+            IF p_salary_currency IS NOT NULL
+                AND v_existing.salary_currency IS NOT NULL
+                AND p_salary_currency <> v_existing.salary_currency THEN
+                RAISE EXCEPTION 'partial salary update changes currency'
+                    USING ERRCODE = '22023';
+            END IF;
+            IF p_salary_period IS NOT NULL
+                AND v_existing.salary_period IS NOT NULL
+                AND p_salary_period <> v_existing.salary_period THEN
+                RAISE EXCEPTION 'partial salary update changes period'
+                    USING ERRCODE = '22023';
+            END IF;
+        END IF;
+
+        UPDATE public.job_postings AS existing SET
+            last_seen_at = GREATEST(existing.last_seen_at, p_last_seen_at),
+            collected_at = GREATEST(existing.collected_at, p_collected_at),
+            title = p_title,
+            company = p_company,
+            location = COALESCE(NULLIF(p_location, ''), existing.location),
+            work_type = p_work_type,
+            posted_at = COALESCE(p_posted_at, existing.posted_at),
+            keywords = CASE
+                WHEN jsonb_array_length(p_keywords) > 0 THEN p_keywords
+                ELSE existing.keywords
+            END,
+            salary_min = CASE
+                WHEN p_salary_min IS NOT NULL OR p_salary_max IS NOT NULL
+                    THEN COALESCE(p_salary_min, existing.salary_min)
+                ELSE existing.salary_min
+            END,
+            salary_max = CASE
+                WHEN p_salary_min IS NOT NULL OR p_salary_max IS NOT NULL
+                    THEN COALESCE(p_salary_max, existing.salary_max)
+                ELSE existing.salary_max
+            END,
+            salary_currency = CASE
+                WHEN p_salary_min IS NOT NULL AND p_salary_max IS NOT NULL
+                    THEN p_salary_currency
+                WHEN p_salary_min IS NOT NULL OR p_salary_max IS NOT NULL
+                    THEN COALESCE(p_salary_currency, existing.salary_currency)
+                ELSE existing.salary_currency
+            END,
+            salary_period = CASE
+                WHEN p_salary_min IS NOT NULL AND p_salary_max IS NOT NULL
+                    THEN p_salary_period
+                WHEN p_salary_min IS NOT NULL OR p_salary_max IS NOT NULL
+                    THEN COALESCE(p_salary_period, existing.salary_period)
+                ELSE existing.salary_period
+            END,
+            description = p_description
+        WHERE existing.dedup_key = p_dedup_key
+        RETURNING existing.id INTO v_id;
+        RETURN v_id;
+    END IF;
+
+    UPDATE public.job_postings AS existing SET
+        last_seen_at = GREATEST(existing.last_seen_at, p_last_seen_at),
+        collected_at = GREATEST(existing.collected_at, p_collected_at)
+    WHERE existing.dedup_key = p_dedup_key
+    RETURNING existing.id INTO v_id;
+    RETURN v_id;
+END;
 $function$;
 """
 
 
-def _migration_owner() -> tuple[str, str]:
-    bind = op.get_bind()
-    owner = bind.execute(sa.text("SELECT current_user")).scalar_one()
-    return owner, bind.dialect.identifier_preparer.quote(owner)
+def _migration_owner(connection: sa.Connection) -> tuple[str, str]:
+    owner = connection.execute(sa.text("SELECT current_user")).scalar_one()
+    return owner, connection.dialect.identifier_preparer.quote(owner)
+
+
+def _provision_app_role(connection: sa.Connection) -> str:
+    """Create the NOLOGIN group role and membership only when needed.
+
+    A pre-provisioned role with existing membership needs neither CREATEROLE nor
+    ADMIN OPTION; skipping the redundant GRANT keeps a less-privileged migration
+    owner working. Missing role or membership privileges fail here honestly.
+    """
+
+    owner, owner_identifier = _migration_owner(connection)
+    connection.execute(
+        sa.text(
+            f"""
+            DO $$
+            BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{APP_ROLE}') THEN
+                    CREATE ROLE {APP_ROLE} NOLOGIN;
+                END IF;
+            END
+            $$;
+            """
+        )
+    )
+    if owner != APP_ROLE:
+        already_member = connection.execute(
+            sa.text("SELECT pg_has_role(current_user, :role, 'MEMBER')"),
+            {"role": APP_ROLE},
+        ).scalar_one()
+        if not already_member:
+            connection.execute(sa.text(f"GRANT {APP_ROLE} TO {owner_identifier}"))
+    return owner
 
 
 def upgrade() -> None:
@@ -275,7 +337,8 @@ def upgrade() -> None:
     op.execute("ALTER TABLE user_job_states ENABLE ROW LEVEL SECURITY")
     op.execute("ALTER TABLE user_job_states FORCE ROW LEVEL SECURITY")
 
-    owner, owner_identifier = _migration_owner()
+    bind = op.get_bind()
+    owner, owner_identifier = _migration_owner(bind)
     op.execute(
         """
         CREATE POLICY job_postings_public_read ON job_postings
@@ -301,19 +364,7 @@ def upgrade() -> None:
         """
     )
 
-    op.execute(
-        f"""
-        DO $$
-        BEGIN
-            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{APP_ROLE}') THEN
-                CREATE ROLE {APP_ROLE} NOLOGIN;
-            END IF;
-        END
-        $$;
-        """
-    )
-    if owner != APP_ROLE:
-        op.execute(f"GRANT {APP_ROLE} TO {owner_identifier}")
+    _provision_app_role(bind)
     op.execute(f"GRANT USAGE ON SCHEMA public TO {APP_ROLE}")
     op.execute(f"GRANT SELECT, INSERT ON users TO {APP_ROLE}")
     op.execute(
