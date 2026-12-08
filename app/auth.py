@@ -316,11 +316,14 @@ async def identity(request: Request) -> User:
     """
 
     settings: Settings = request.app.state.settings
-    if not settings.local_single_user and (
-        getattr(request.app.state, "credential_verifier", None) is None
-    ):
+    credential_verifier = getattr(request.app.state, "credential_verifier", None)
+    if not settings.local_single_user and credential_verifier is None:
         raise _unauthenticated()
-    if not settings.local_single_user and SESSION_COOKIE not in request.cookies:
+    if (
+        not settings.local_single_user
+        and credential_verifier is session_verifier
+        and SESSION_COOKIE not in request.cookies
+    ):
         # No credential was presented: the answer must not depend on a
         # configured or migrated database.
         raise _unauthenticated()
