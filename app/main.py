@@ -41,6 +41,7 @@ from app.routes.notifications import router as notifications_router
 from app.routes.onboarding import OnboardingDraftStore
 from app.routes.onboarding import router as onboarding_router
 from app.routes.posting_fields import router as posting_fields_router
+from app.routes.privacy import router as privacy_router
 from app.routes.profile import router as profile_router
 from app.routes.profile_import import router as profile_import_router
 from app.routes.saved_views import router as saved_views_router
@@ -390,6 +391,7 @@ def create_app(
     app.include_router(ingest_router)
     app.include_router(notifications_router)
     app.include_router(posting_fields_router)
+    app.include_router(privacy_router)
     app.include_router(saved_views_router)
     app.include_router(scoring_router)
     app.include_router(jobs_router)
