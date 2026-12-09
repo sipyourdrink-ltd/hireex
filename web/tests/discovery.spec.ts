@@ -433,7 +433,11 @@ describe("discovery runs", () => {
     render(createElement(DiscoveryPage, { locale: "en" }));
 
     expect(await screen.findByText("25 runs")).toBeInTheDocument();
-    expect(screen.getByText("Page 1 of 3")).toBeInTheDocument();
+    // The initial page_size=5 history fetch and the settled page_size=10
+    // fetch both report total=25, so "25 runs" can appear before pagination
+    // settles at 3 pages. Await the settled pagination text instead of a
+    // synchronous getByText that races the second history render.
+    expect(await screen.findByText("Page 1 of 3")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Next" }));
     await waitFor(() =>
