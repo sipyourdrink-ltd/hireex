@@ -1,0 +1,58 @@
+Synthetic résumé snippet — backend / platform engineer (no real person)
+
+Headline
+--------
+Senior Backend / Platform Engineer, 9 years across distributed APIs,
+payments systems, and internal developer tooling. Strongest in
+Python and Go; runs Postgres, Kafka, and Kubernetes in production.
+
+Core stack
+----------
+- Python 3.11+ (FastAPI, Pydantic v2, asyncio, SQLAlchemy 2.x).
+- Go 1.21+ (chi router, sqlc, golang-migrate, testcontainers-go).
+- PostgreSQL 14-16 (logical replication, partitioning, EXPLAIN
+  tuning, pgvector for embeddings).
+- Apache Kafka (3-broker self-hosted + MSK), exactly-once consumer
+  group patterns.
+- Redis 7 (cluster + Sentinel, Lua scripts, streams).
+- Kubernetes (EKS, GKE), Helm, kustomize, ArgoCD.
+- Terraform 1.6+, modular layout, AWS + GCP.
+- OpenTelemetry, Datadog APM, structured JSON logs.
+
+Selected experience
+-------------------
+1. ContraGrid Labs (2023-present) — Senior Staff Engineer.
+   Owns the public Payments API. Cut p95 latency from 480 ms to
+   150 ms by replacing in-app middleware with a Redis-backed
+   sidecar. Designed the multi-tenant double-entry ledger handling
+   ~12 B rows/month at peak. Led a zero-downtime migration off
+   Heroku Postgres onto Aurora.
+2. ProvinceShip (2020-2023) — Backend Engineer / Tech Lead.
+   Owned the merchant onboarding pipeline (KYB, identity, payout
+   wallet provisioning); throughput went from 30 to 1500
+   merchants/day with no headcount growth. Replaced Celery +
+   RabbitMQ with Temporal; wrote a 14-state chargeback adjudication
+   worker reviewed by compliance.
+3. Mossbank Software (2018-2020) — Senior Software Engineer.
+   Built the developer experience platform: OpenAPI viewer,
+   Postman/Insomnia collections, three SDK targets generated nightly
+   for ~16 k external developers. Authored the first ADR template
+   (~40 ADRs).
+
+Skill self-assessment
+---------------------
+- Python: Senior (9 years, daily, comfortable in async + perf-tight
+  loops).
+- Go: Senior (7 years, prefer for system code).
+- PostgreSQL: Senior (read EXPLAIN plans for fun).
+- Kafka: Senior (operated multi-DC, exactly-once worker patterns).
+- Kubernetes: Mid-to-Senior (comfortable up to platform-team work,
+  lean on SRE for cluster-level changes).
+- Terraform: Mid-to-Senior.
+
+Looking for
+-----------
+Backend, platform, or developer-experience roles. Open to staff or
+tech-lead level; not pursuing pure ML / data engineer roles. Prefers
+small-to-medium teams (40-200 engineers), calm Slack, async docs.
+Willing to mentor mid-level engineers and pair with SRE.

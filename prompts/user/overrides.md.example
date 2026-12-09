@@ -1,0 +1,14 @@
+Personal scoring overrides — appended after the archetype focus block.
+
+Rules here take precedence over the base prompt and archetype nudges,
+because the LLM reads them last. Keep it short (≤ 1500 tokens) — long
+override blocks drown out the base prompt.
+
+Examples:
+
+- "Hard cap any job requiring in-office presence outside my region to 0.10."
+- "Boost any role mentioning Pydantic, FastAPI, or httpx to at least 0.70."
+- "Down-cap any job mentioning Java Spring Boot to 0.40 — I do not want
+   it even if the title says 'backend'."
+- "Visa dealbreaker: no US-only-no-sponsorship."
+- "Company whitelist: Example Corp, Sample Inc → 0.95 floor."

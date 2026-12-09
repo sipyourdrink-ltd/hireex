@@ -1,0 +1,28 @@
+Alex Rivera — Staff Backend Engineer
+
+Summary
+-------
+Distributed-systems backend engineer with 10 years of Python and Go.
+Designed and shipped payment-settlement services handling 2B events/day
+on Kafka + Postgres + Redis. Strong on API design, idempotency, and
+write-heavy database modelling.
+
+Tech
+----
+- Python (FastAPI, Django, httpx, asyncio), Go (Fiber, grpc-go)
+- Postgres, CockroachDB, Redis, Kafka, NATS, ClickHouse
+- gRPC, REST, GraphQL (Strawberry), OpenAPI, Protobuf
+- Temporal workflows for long-running sagas
+- Docker, Kubernetes (consumer — infra team owns the cluster)
+
+Recent roles
+------------
+Staff Backend @ Fintech-Alpha (2022-now)
+- Led the ledger-service rewrite from Python to Go; tail latency
+  dropped 4x, capacity doubled.
+- Owned idempotent event-sourcing pipeline; exactly-once semantics
+  via Kafka + Postgres outbox.
+
+Senior Backend @ Mid-SaaS-Startup (2018-2022)
+- Designed the multi-tenant FastAPI monolith-to-services split.
+- Authored the rate-limiting subsystem (Redis + token bucket).

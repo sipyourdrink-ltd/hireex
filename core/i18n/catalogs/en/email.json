@@ -1,0 +1,14 @@
+{
+  "magic_link_subject": "Your tomorrow Briefing is being prepared",
+  "magic_link_body_intro": "Sign in with one tap:",
+  "shortlist_ready_subject": "Your morning Briefing is ready. One tap to open it.",
+  "welcome_subject": "Your first Briefing is loading. We'll wake you up.",
+  "invite_pending_subject": "We received your request — an administrator will review it",
+  "invite_pending_body": "Thanks for signing up for HireEx. On this instance new accounts open after an administrator reviews the request. You will get another email once it is approved. — HireEx",
+  "invite_pending_eyebrow": "Request received · pending review",
+  "invite_approved_subject": "You're in. HireEx is ready when you are.",
+  "invite_approved_body": "Welcome aboard. Tap the magic link in the next email to sign in. Your agent team starts its first read the moment you arrive. — HireEx",
+  "decline_polite_subject": "An update on your HireEx access request",
+  "decline_polite_body": "Thanks for your interest in HireEx. The administrator of this instance cannot open access for you at this time. — HireEx",
+  "decline_polite_eyebrow": "Access request · update"
+}

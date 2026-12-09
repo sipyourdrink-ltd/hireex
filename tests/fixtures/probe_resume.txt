@@ -1,0 +1,157 @@
+Synthetic Probe Resume — A. Quincy Sample (no real person)
+
+Headline
+--------
+Senior Backend / Platform Engineer with 9 years building distributed
+APIs, payment systems, and developer-facing tooling. Deeply hands-on
+with Python, Go, and the infrastructure pieces that bind them
+(Postgres, Kafka, Kubernetes, Terraform). Comfortable across the full
+stack but happiest in the back end.
+
+Summary
+-------
+A. Quincy Sample is a fictional senior engineer who has shipped
+high-throughput services in fintech, marketplaces, and developer
+tools companies. Track record of taking ambiguous platform problems
+and turning them into well-typed, observable, refactorable systems
+that other teams can build on. Strong on operational hygiene: feature
+flags, rollouts, postmortems, runbooks. Comfortable mentoring a small
+team and trading craft for shipping when the deadline argues for it.
+
+Core stack (production, last 5 years)
+-------------------------------------
+- Python 3.11+ (FastAPI, Pydantic v2, asyncio, SQLAlchemy 2.x,
+  Alembic, Prefect, Typer, Rich)
+- Go 1.21+ (chi router, sqlc, golang-migrate, golangci-lint,
+  testcontainers-go, pprof)
+- TypeScript / Node.js (Next.js 14 app router, Vitest, tsup, pnpm
+  workspaces, OpenAPI codegen)
+- PostgreSQL 14-16 (logical replication, partitioning by tenant,
+  pg_stat_statements, EXPLAIN tuning, pgvector for embeddings)
+- Apache Kafka (3-broker self-hosted + MSK), Kafka Connect, Schema
+  Registry, exactly-once semantics on consumer groups
+- Redis 7 (cluster + Sentinel, Lua scripts, streams, BullMQ for jobs)
+- Kubernetes (EKS, GKE, kind for local), Helm, kustomize, ArgoCD
+- Terraform 1.6+ (modular layout, AWS + GCP, atlantis for review)
+- Datadog APM + OpenTelemetry, Sentry, structured JSON logs piped
+  into Loki / Vector
+- Stripe billing (Connect, payment intents, subscriptions, webhooks),
+  Plaid, Wise
+
+Selected experience (most recent first)
+---------------------------------------
+1. ContraGrid Labs — Senior Staff Engineer (2023–present)
+   - Owned the public Payments API. Took p95 latency from 480 ms to
+     150 ms by moving the rate-limit + idempotency layer from in-app
+     middleware to a Redis-backed sidecar with a 30-line Lua script;
+     freed two CPU cores per pod and let us shrink from m6i.large to
+     t3.medium for the same throughput.
+   - Designed and shipped the multi-tenant ledger: append-only
+     double-entry, per-tenant partitions, materialized views for
+     daily settlement. ~12 B rows / month at peak; the partition
+     pruning bought a 35x query-time win on the merchant dashboard.
+   - Led the migration off Heroku Postgres onto self-hosted Aurora.
+     Wrote a logical-replication-based zero-downtime cutover; six
+     services, 0 minutes of downtime, ~1.2 TB of data.
+   - Mentored two mid-level engineers through their first on-call
+     rotations. Wrote the team's "first 30 minutes of an incident"
+     runbook; cited in the company-wide ops manual.
+
+2. ProvinceShip — Backend Engineer / Tech Lead (2020–2023)
+   - Joined as employee #14, left at #120. Owned the merchant
+     onboarding pipeline: KYB checks, identity verification, payout
+     wallet provisioning. Throughput went from 30 merchants/day to
+     ~1500 merchants/day with no headcount growth on the team.
+   - Replaced a hand-rolled Celery + RabbitMQ job system with
+     Temporal. Reduced "ghost job" tickets from 6/week to <1/month
+     thanks to durable timers and built-in retries.
+   - Wrote the chargeback adjudication worker. State machine of 14
+     states, audited by the compliance team; never had a finding.
+   - Coached the eng-manager track interview loop for backend
+     candidates. Refactored the take-home into a 90-minute pairing
+     session; offer-acceptance rate went from 38% to 71%.
+
+3. Mossbank Software — Senior Software Engineer (2018–2020)
+   - Built the developer experience platform: OpenAPI spec viewer,
+     Postman/Insomnia collections, three SDK targets generated
+     nightly. ~16k external developers used it monthly.
+   - Authored the company's first ADR template. Wrote ~40 ADRs
+     covering everything from "why we use Postgres advisory locks"
+     to "stop using Cassandra".
+   - Ran a 6-month effort to move the test suite from 22 minutes to
+     4 minutes. Containerised database fixtures, parallelised by
+     schema tag, killed three flaky tests that were costing 30
+     re-runs/week.
+
+4. Tidemark Holdings — Software Engineer (2015–2018)
+   - Wrote a high-throughput order matching engine in Go for an
+     internal market-making desk. ~80k orders/sec on a single
+     m5.xlarge; horizontal scaling by symbol shard.
+   - Hardened the price-feed ingestion path: zero-allocation
+     parsing for FIX 4.4 messages, p999 ingest latency 1.1 ms.
+   - First on-call rotation. Took the long route from "scared at
+     2 a.m." to "loved a clean MTTR runbook".
+
+Open-source / community
+-----------------------
+- Maintainer of `pgwaiter` (fictional): a Go library that wraps
+  pg_advisory_lock with a contextual deadline. ~3.2k GitHub stars.
+- Contributor to `httpx`, `pydantic`, and the `pgvector` Python
+  client. PRs around CI, type hints, and small bug fixes.
+- Speaker, BackendCon 2024: "Stop reinventing the saga" (45-minute
+  talk, ~600 in-person attendees).
+- Speaker, PostgresCon EU 2023: "Logical replication: production
+  realities" (lightning, ~200 attendees).
+
+Skills (self-rated)
+-------------------
+- Python:        Senior — 9 years, daily, comfortable in async +
+                 tight-loop perf.
+- Go:            Senior — 7 years, prefer for system code.
+- TypeScript:    Mid — fluent, but lean on senior FE engineers for
+                 anything past API integration.
+- SQL / Postgres: Senior — read EXPLAIN plans for fun.
+- Kafka:         Senior — operated multi-DC, exactly-once worker
+                 patterns, schema evolution.
+- Kubernetes:    Mid-Senior — comfortable up to platform-team work,
+                 lean on SRE for cluster-level changes.
+- Terraform:     Mid-Senior — wrote three reusable modules used by
+                 ~12 internal teams.
+- LLM tooling:   Mid — built a couple of internal RAG bots,
+                 comfortable with prompt evaluation harnesses; not
+                 my deep specialty but happy to operate.
+
+Education
+---------
+- BSc Computer Science, Northgate University, 2015. Thesis on
+  consensus algorithms (Raft / Paxos comparison; supervised by
+  Prof. Henrika Voll).
+
+Certifications
+--------------
+- AWS Certified Solutions Architect — Associate (2021, expired).
+- CKAD (Kubernetes Application Developer), 2022.
+- HashiCorp Terraform Associate, 2023.
+
+Languages
+---------
+- English (fluent / professional).
+- Spanish (B2, conversational; written technical comments okay).
+- Italian (A2, polite-tourist level).
+
+Working preferences
+-------------------
+- Remote / hybrid (1-2 days in office); CET-friendly hours (UTC+1
+  to UTC+3).
+- Likes: small teams, calm Slack, async docs, post-mortem culture.
+- Dislikes: 7-stage interview gauntlets, "rockstar ninja" job ads,
+  uncalibrated rubric reviews.
+- Open to: backend / platform / infra / DX. Curious about ML infra
+  but would not claim to be an MLE.
+- Compensation: open to conversation; would prefer the company
+  share their band first.
+
+References
+----------
+Available on request from the fictional managers above. (This is a
+synthetic résumé; please do not contact the listed companies.)

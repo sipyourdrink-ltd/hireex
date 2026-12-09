@@ -1,0 +1,17 @@
+---
+# yamllint config for the production compose stack.
+#
+# Matches the repo's ruff line-length (100) and accepts the unstarted YAML
+# style Docker Compose files use. Run with:
+#   yamllint -c deploy/vps/.yamllint.yaml deploy/vps/compose.yaml
+
+extends: default
+
+rules:
+  line-length:
+    max: 140
+    level: warning
+  document-start: disable
+  truthy:
+    allowed-values: ["true", "false"]
+    check-keys: false

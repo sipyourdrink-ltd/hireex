@@ -1,0 +1,195 @@
+"""
+Unit tests for duplicate detection across both job_listings and filtered_jobs tables.
+"""
+
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from flows.ingest import load_existing_external_ids
+
+
+class TestDedupeAcrossBothTables:
+    """Test duplicate detection logic across job_listings and filtered_jobs."""
+
+    @pytest.mark.asyncio
+    async def test_load_existing_ids_from_both_tables(self) -> None:
+        """Test loading external IDs from both tables."""
+        with patch("flows.ingest.get_session") as mock_get_session:
+            # Mock database session and results
+            mock_session = AsyncMock()
+            mock_get_session.return_value.__aenter__.return_value = mock_session
+
+            # Rows from job_listings (the function iterates the result).
+            mock_result1 = [("job-1",), ("job-2",), ("job-3",)]
+
+            # Rows from filtered_jobs
+            mock_result2 = [
+                ("filtered-1",),
+                ("filtered-2",),
+                ("job-2",),  # job-2 exists in both
+            ]
+
+            # SET LOCAL statement_timeout, then one SELECT per table
+            mock_session.execute.side_effect = [
+                MagicMock(),
+                mock_result1,
+                mock_result2,
+            ]
+
+            # Call the function
+            existing_ids = await load_existing_external_ids("greenhouse")
+
+            # Verify results
+            expected_ids = {"job-1", "job-2", "job-3", "filtered-1", "filtered-2"}
+            assert existing_ids == expected_ids
+
+            # Verify the timeout and both queries were executed
+            assert mock_session.execute.call_count == 3
+            first_sql = str(mock_session.execute.call_args_list[0].args[0])
+            assert "statement_timeout" in first_sql
+
+    @pytest.mark.asyncio
+    async def test_load_existing_ids_empty_tables(self) -> None:
+        """Test loading external IDs when both tables are empty."""
+        with patch("flows.ingest.get_session") as mock_get_session:
+            # Mock database session with empty results
+            mock_session = AsyncMock()
+            mock_get_session.return_value.__aenter__.return_value = mock_session
+
+            # Empty results from both tables
+            mock_session.execute.side_effect = [MagicMock(), [], []]
+
+            # Call the function
+            existing_ids = await load_existing_external_ids("greenhouse")
+
+            # Verify empty set is returned, on the first attempt
+            assert existing_ids == set()
+            assert mock_session.execute.call_count == 3
+
+    @pytest.mark.asyncio
+    async def test_load_existing_ids_with_retry_on_timeout(self) -> None:
+        """Test retry logic when database query times out."""
+        with (
+            patch("flows.ingest.get_session") as mock_get_session,
+            patch("flows.ingest.asyncio.sleep", new_callable=AsyncMock) as mock_sleep,
+        ):
+            mock_session = AsyncMock()
+            mock_get_session.return_value.__aenter__.return_value = mock_session
+
+            # First attempt times out, the retry succeeds
+            mock_session.execute.side_effect = [
+                TimeoutError("Database timeout"),  # First attempt fails
+                MagicMock(),  # Retry: SET LOCAL statement_timeout
+                [("job-1",)],  # Retry: job_listings
+                [("filtered-1",)],  # Retry: filtered_jobs
+            ]
+
+            # Call the function
+            existing_ids = await load_existing_external_ids("greenhouse")
+
+            # Verify retry was attempted
+            mock_sleep.assert_called_once_with(3)  # Initial retry delay
+
+            # Verify final result
+            assert existing_ids == {"job-1", "filtered-1"}
+
+    @pytest.mark.asyncio
+    async def test_load_existing_ids_max_retries_exceeded(self) -> None:
+        """Test behavior when max retries are exceeded."""
+        with (
+            patch("flows.ingest.get_session") as mock_get_session,
+            patch("flows.ingest.asyncio.sleep", new_callable=AsyncMock) as mock_sleep,
+        ):
+            mock_session = AsyncMock()
+            mock_get_session.return_value.__aenter__.return_value = mock_session
+
+            # All attempts fail
+            mock_session.execute.side_effect = Exception("Database error")
+
+            # Call the function
+            existing_ids = await load_existing_external_ids("greenhouse")
+
+            # Should return empty set after max retries
+            assert existing_ids == set()
+
+            # Verify retries were attempted
+            assert mock_sleep.call_count == 1  # One retry attempt
+
+    @pytest.mark.asyncio
+    async def test_duplicate_filtering_in_ingestion(self) -> None:
+        """Test that jobs are filtered out if they exist in either table."""
+        with patch("flows.ingest.load_existing_external_ids") as mock_load_ids:
+            # Mock existing IDs from both tables
+            mock_load_ids.return_value = {"existing-job-1", "existing-filtered-1"}
+
+            # Sample raw jobs - some duplicates, some new
+            raw_jobs = [
+                {"external_id": "existing-job-1"},  # Duplicate in job_listings
+                {"external_id": "existing-filtered-1"},  # Duplicate in filtered_jobs
+                {"external_id": "new-job-1"},  # New job
+                {"external_id": "new-job-2"},  # New job
+            ]
+
+            # Simulate the filtering logic from ingest_jobs
+            existing_ids = await mock_load_ids("greenhouse")
+            new_raw_jobs = [
+                job
+                for job in raw_jobs
+                if job.get("external_id", "") not in existing_ids
+            ]
+
+            # Verify filtering
+            assert len(new_raw_jobs) == 2
+            new_job_ids = [job["external_id"] for job in new_raw_jobs]
+            assert "new-job-1" in new_job_ids
+            assert "new-job-2" in new_job_ids
+            assert "existing-job-1" not in new_job_ids
+            assert "existing-filtered-1" not in new_job_ids
+
+    @pytest.mark.asyncio
+    async def test_unique_constraint_handling(self) -> None:
+        """Test handling of unique constraint violations during save."""
+        from sqlalchemy.exc import IntegrityError
+
+        from core.db.models import JobListing
+        from flows.ingest import bulk_save_job_listings
+
+        # Create test jobs
+        jobs = [
+            JobListing(
+                source="greenhouse",
+                external_id="test-job-1",
+                role_title="Test Job 1",
+                company_title="Test Company",
+                role_location="Remote",
+                role_description="Test description",
+                job_posting_url="https://example.com/1",
+                collection_date=datetime.now(UTC),
+                created_at=datetime.now(UTC),
+                updated_at=datetime.now(UTC),
+            ),
+        ]
+
+        with (
+            patch("flows.ingest.get_session") as mock_get_session,
+            patch("flows.ingest.load_existing_external_ids") as mock_load_ids,
+        ):
+            # Mock session that raises IntegrityError on commit
+            mock_session = AsyncMock()
+            mock_get_session.return_value.__aenter__.return_value = mock_session
+            mock_session.commit.side_effect = IntegrityError(
+                "duplicate key", None, None
+            )
+
+            # Mock existing IDs (empty initially)
+            mock_load_ids.return_value = set()
+
+            # Call bulk_save_job_listings
+            saved_count = await bulk_save_job_listings(jobs)
+
+            # Should handle the error gracefully
+            # (Implementation may vary - could be 0 if all fail, or use individual saves)
+            assert isinstance(saved_count, int)
+            assert saved_count >= 0

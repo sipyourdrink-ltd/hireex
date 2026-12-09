@@ -1,0 +1,42 @@
+name: Stale issues and PRs
+
+# MT-938: daily cron commented out — minutes-budget protection.
+# Stale-marking is a nicety, not load-bearing.
+on:
+  workflow_dispatch:
+  # schedule:
+  #   - cron: "0 3 * * *"
+
+permissions: read-all
+
+jobs:
+  stale:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/stale@5bef64f19d7facfb25b37b414482c7164d639639 # v9.1.0
+        with:
+          days-before-stale: 60
+          days-before-close: 14
+          days-before-pr-stale: 45
+          days-before-pr-close: 14
+          stale-issue-message: >-
+            This issue was automatically marked as stale because it has had
+            no activity for 60 days. It will be closed in 14 days unless
+            there is new activity.
+          stale-pr-message: >-
+            This pull request was automatically marked as stale because it
+            has had no activity for 45 days. It will be closed in 14 days
+            unless there is new activity.
+          close-issue-message: "Closing as stale due to inactivity."
+          close-pr-message: "Closing as stale due to inactivity."
+          stale-issue-label: stale
+          stale-pr-label: stale
+          exempt-issue-labels: "pinned,security,help-wanted,blocked"
+          exempt-pr-labels: "pinned,work-in-progress,do-not-close,security"
+          # Free Actions tier — keep operations bounded so a backlog spike
+          # can't drain a daily run's minutes budget.
+          operations-per-run: 100

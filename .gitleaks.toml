@@ -1,0 +1,92 @@
+# gitleaks configuration for HireEx (MT-17).
+#
+# Scope: catch the secret shapes that actually appear in this repo (Resend,
+# OpenRouter, Lemon Squeezy, GoTrue JWT, generic webhook secrets) plus a
+# few legacy Stripe shapes — Stripe is not the active billing provider
+# (we use Lemon Squeezy as of MT-09), but the rules stay so a stray test
+# key cannot slip in unnoticed.
+#
+# Keep the rule list small and high-signal. Add a rule only if (a) the
+# shape is unambiguous and (b) we actually use the provider. False
+# positives are filtered via the `[allowlist]` block below.
+
+title = "HireEx gitleaks config"
+
+[extend]
+# We do NOT inherit the upstream default ruleset — it is noisy on a repo
+# that already lints `.env.example`, `dev/reports/`, and the lock files.
+# Every rule we want is declared explicitly below.
+useDefault = false
+
+# ---------------------------------------------------------------------------
+# Custom rules — one per provider shape we care about.
+# ---------------------------------------------------------------------------
+
+[[rules]]
+id          = "resend-api-key"
+description = "Resend API key (re_…)"
+regex       = '''\bre_[A-Za-z0-9]{20,}\b'''
+tags        = ["secret", "resend"]
+
+[[rules]]
+id          = "openrouter-api-key"
+description = "OpenRouter API key (sk-or-v1-…)"
+regex       = '''\bsk-or-v1-[A-Za-z0-9]{32,}\b'''
+tags        = ["secret", "openrouter"]
+
+[[rules]]
+id          = "openrouter-provisioning-key"
+description = "OpenRouter provisioning key (sk-or-prov-…)"
+regex       = '''\bsk-or-prov-[A-Za-z0-9]{32,}\b'''
+tags        = ["secret", "openrouter"]
+
+[[rules]]
+id          = "stripe-secret-key"
+description = "Stripe secret key (sk_test_… / sk_live_…) — legacy guard"
+regex       = '''\bsk_(test|live)_[A-Za-z0-9]{16,}\b'''
+tags        = ["secret", "stripe", "legacy"]
+
+[[rules]]
+id          = "stripe-publishable-key"
+description = "Stripe publishable key (pk_test_…) — legacy guard"
+regex       = '''\bpk_test_[A-Za-z0-9]{16,}\b'''
+tags        = ["secret", "stripe", "legacy"]
+
+[[rules]]
+id          = "jwt-token"
+description = "Long JWT (Lemon Squeezy API key, GoTrue access token)"
+# Three base64url segments separated by dots; require length to avoid
+# matching short, demo-shaped tokens used in tests.
+regex       = '''\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\b'''
+tags        = ["secret", "jwt"]
+
+[[rules]]
+id          = "webhook-secret"
+description = "Generic webhook signing secret (whsec_…)"
+regex       = '''\bwhsec_[A-Za-z0-9]{20,}\b'''
+tags        = ["secret", "webhook"]
+
+# ---------------------------------------------------------------------------
+# Allowlist — files and paths where matches are expected and harmless.
+# ---------------------------------------------------------------------------
+
+[allowlist]
+description = "Paths excluded from secret scanning"
+paths = [
+  '''(^|/)\.env\.example$''',
+  '''(^|/)test_fixtures/''',
+  '''^tests/.*/fixtures/''',
+  '''^web/pnpm-lock\.yaml$''',
+  '''^uv\.lock$''',
+  '''(^|/)__pycache__/''',
+  '''^dev/reports/''',
+  # Historical paths — files removed from the working tree before MT-17
+  # but still resident in older commits. Their secrets have been rotated;
+  # the allowlist keeps `gitleaks detect` exit-0 on full-history scans.
+  '''^backups/backup_\d+_\d+\.sql$''',
+  '''^disable_invalid_keys\.py$''',
+  '''^\.env\.supabase\.backup$''',
+  '''^config/single_key\.json$''',
+  '''^\.env\.cloud$''',
+  '''^add_new_key\.sql$''',
+]

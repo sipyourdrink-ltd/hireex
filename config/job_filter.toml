@@ -1,0 +1,47 @@
+# Minimal job filter stoplist - high-confidence non-tech terms only
+# Keep this short to reduce false positives. Default: disabled.
+
+[hard_block_terms]
+# Non-technical roles
+terms = [
+    "sales representative",
+    "marketing coordinator", 
+    "hr specialist",
+    "customer service",
+    "account manager",
+    "business development",
+    "retail associate",
+    "warehouse worker",
+    "truck driver",
+    "construction worker",
+    "nurse practitioner",
+    "medical assistant",
+    "teacher",
+    "professor",
+    "lawyer",
+    "attorney",
+    "accountant",
+    "financial advisor"
+]
+
+[positive_override_terms]
+# Terms that override hard blocks if present
+terms = [
+    "software",
+    "engineer",
+    "developer",
+    "programmer",
+    "technical",
+    "platform",
+    "api",
+    "backend",
+    "frontend",
+    "automation",
+    "integration",
+    "data",
+    "analytics",
+    "ai",
+    "machine learning",
+    "devops",
+    "cloud"
+]

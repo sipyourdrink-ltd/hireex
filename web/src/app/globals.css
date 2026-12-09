@@ -1,0 +1,136 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-heading: var(--font-sans);
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) - 3px);
+  --radius-md: calc(var(--radius) - 1px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 3px);
+}
+
+/* Restrained light palette with one calm deep-teal accent colour. */
+:root {
+  --background: #f9fafb;
+  --foreground: #111827;
+  --card: #ffffff;
+  --card-foreground: #111827;
+  --popover: #ffffff;
+  --popover-foreground: #111827;
+  --primary: #0f5c6e;
+  --primary-foreground: #ffffff;
+  --secondary: #eef2f6;
+  --secondary-foreground: #1f2937;
+  --muted: #f1f5f9;
+  --muted-foreground: #4b5563;
+  --accent: #e6f2f5;
+  --accent-foreground: #0c4a59;
+  --destructive: #9a3412;
+  --border: #d8e0e8;
+  --input: #cbd5e1;
+  --ring: #0f5c6e;
+  --radius: 0.4375rem;
+}
+
+/* Independently tuned calm dark theme (not inverted). */
+.dark {
+  --background: #101418;
+  --foreground: #eef2f6;
+  --card: #171c22;
+  --card-foreground: #eef2f6;
+  --popover: #1b2229;
+  --popover-foreground: #eef2f6;
+  --primary: #5cb8cc;
+  --primary-foreground: #09171c;
+  --secondary: #222a33;
+  --secondary-foreground: #e2e8f0;
+  --muted: #1e262e;
+  --muted-foreground: #bcc8d6;
+  --accent: #19313a;
+  --accent-foreground: #d0eff6;
+  --destructive: #e07a5f;
+  --border: #2a3440;
+  --input: #344150;
+  --ring: #5cb8cc;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+/* Motion cap <= 200 ms under normal motion; disabled via html[data-motion="reduced"] set from matchMedia in layout. */
+html:not([data-motion="reduced"]) button,
+html:not([data-motion="reduced"]) a,
+html:not([data-motion="reduced"]) input,
+html:not([data-motion="reduced"]) select,
+html:not([data-motion="reduced"]) textarea {
+  animation-duration: 180ms;
+  transition-property: color, background-color, border-color, box-shadow;
+  transition-duration: 160ms;
+}
+
+html[data-motion="reduced"] *,
+html[data-motion="reduced"] *::before,
+html[data-motion="reduced"] *::after {
+  animation-duration: 0ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* Density switch (comfortable vs compact). */
+[data-density="compact"] .hx-card-pad {
+  padding: 0.75rem;
+}
+
+[data-density="comfortable"] .hx-card-pad {
+  padding: 1.25rem;
+}
+
+[data-density="compact"] .hx-row-pad {
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+
+[data-density="comfortable"] .hx-row-pad {
+  padding-top: 0.875rem;
+  padding-bottom: 0.875rem;
+}

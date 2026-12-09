@@ -1,0 +1,26 @@
+Priya Iyer — Senior Frontend Engineer
+
+Summary
+-------
+Frontend engineer with 8 years of React work, 4 of those on the
+Next.js App Router. Led the design-system migration at a 40-person
+SaaS company and shipped the streaming SSR rewrite that cut LCP
+from 3.2s to 0.9s.
+
+Stack
+-----
+- React 18/19, Next.js App Router, Remix, SvelteKit (side projects)
+- TypeScript, TanStack Query / Router, Zustand, Jotai, Zod
+- Tailwind CSS, Radix UI, shadcn/ui, Framer Motion, CSS-in-JS
+- Vite, Turbopack, pnpm, Turborepo
+- Playwright, Testing Library, Vitest, Storybook, Chromatic
+- Core Web Vitals, bundle analysis, image optimisation, PPR
+
+Selected work
+-------------
+- Led the Next.js 13 → 14 migration; incremental adoption, zero
+  regressions shipped to prod.
+- Shipped the component library (shadcn + Radix) used by 12 product
+  teams; Storybook-driven with visual regression.
+- Accessibility lead: WCAG 2.2 AA compliance audit, semantic-HTML
+  refactor, keyboard-navigation test harness.

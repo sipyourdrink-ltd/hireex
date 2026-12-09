@@ -1,0 +1,24 @@
+# Per-ATS list of public board slugs.
+# The slug is the last path segment of the board URL —
+#   https://boards.greenhouse.io/anthropic → "anthropic".
+# Keep the list tight; every entry = one HTTP call per ingest cycle.
+#
+# ``config/ats_companies.toml`` (gitignored, per-deployment) wins over
+# this file. If the private file is missing, the lists below are used
+# as a fallback so a fresh install still surfaces something from the
+# ATS adapters on the first ingest cycle.
+#
+# Add / remove slugs freely. Slugs must be verified against the live
+# board — an unknown slug returns 404 and logs a warning every cycle.
+
+[greenhouse]
+slugs = [
+    # "example-company",  # add the board slugs of companies you track
+]
+
+[lever]
+slugs = []
+
+[ashby]
+slugs = []
+

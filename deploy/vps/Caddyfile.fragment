@@ -1,0 +1,16 @@
+# MOVED — 2026-05-09
+#
+# This file is no longer the source of truth. Hireex's Caddy vhost blocks
+# now live in `deploy/vps/sites.d/hireex.caddy` and are deployed via:
+#
+#     python scripts/manage.py -a caddy-fragment
+#
+# which scp's the file to /srv/homepage/deploy/sites.d/hireex.caddy and
+# triggers a graceful Caddy reload. No more hand-pasting into the
+# homepage repo.
+#
+# Architecture rationale: pr/infra/caddy-architecture.md
+# Caddy reference:        https://caddyserver.com/docs/caddyfile/directives/import
+#
+# This stub is left in place so anyone who follows old runbooks lands
+# on the redirect and doesn't introduce drift.
