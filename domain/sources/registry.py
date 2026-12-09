@@ -7,11 +7,13 @@ entries. Discovery imports such modules lazily on the first registry read, so a
 plugin's own imports are not executed at package import time.
 
 An entry carries the public metadata the API and the settings UI need (``name``,
-``label``, ``description``, ``base_url``, ``slug_pattern``,
+``label``, ``description``, ``base_url``, ``slug_pattern``, ``feed_boards``,
 ``enabled_by_default``) and a ``factory`` that turns a ``SourceRuntime`` into an
 adapter instance. An entry without a factory is still listed, but it is reported
 as unavailable with ``unavailable_reason`` so a client can show it disabled
-instead of silently omitting it.
+instead of silently omitting it. ``slug_pattern`` (board slugs) and
+``feed_boards`` (feed values) declare the Settings board kind; an entry with
+neither takes a bare request.
 
 Registration order is preserved; the four built-in adapters are registered last
 in this module so a plugin cannot shadow them by accident. Nothing here performs
@@ -54,6 +56,7 @@ _PACKAGE = "domain.sources"
 # Adapter construction can legitimately fail for a plugin that targets an older
 # runtime; such an entry is still listed, but as unavailable with a reason.
 _entries: dict[str, AdapterEntry] = {}
+_builtin_names: tuple[str, ...] = ()
 _discovered = False
 
 
@@ -64,6 +67,11 @@ class AdapterEntry:
     ``factory`` receives a ``SourceRuntime`` and returns a ``SourceAdapter``.
     ``None`` means the adapter is registered but not runnable here; clients see
     ``available=False`` plus ``unavailable_reason``.
+
+    The board kind is declared, never inferred from the name: an entry with
+    ``slug_pattern`` takes board slugs, an entry with ``feed_boards`` takes
+    feed values, and an entry with neither takes a bare request (the RemoteOK
+    shape). The two are mutually exclusive.
     """
 
     name: str
@@ -74,6 +82,7 @@ class AdapterEntry:
     enabled_by_default: bool = False
     factory: Callable[[Any], Any] | None = None
     unavailable_reason: str | None = None
+    feed_boards: bool = False
 
     @property
     def available(self) -> bool:
@@ -100,6 +109,10 @@ def _validate(entry: object) -> AdapterEntry:
         raise ValueError(f"adapter {entry.name} description is too long")
     if entry.factory is None and not entry.unavailable_reason:
         raise ValueError(f"adapter {entry.name} needs a reason when it is unavailable")
+    if entry.feed_boards and entry.slug_pattern is not None:
+        raise ValueError(
+            f"adapter {entry.name} cannot take both feed boards and a slug pattern"
+        )
     return entry
 
 
@@ -173,6 +186,28 @@ def adapter_names() -> tuple[str, ...]:
     return tuple(entry.name for entry in list_adapters())
 
 
+def builtin_adapter_names() -> tuple[str, ...]:
+    """The shipped built-in names in registration order, without discovery.
+
+    Reading this never imports plugin modules; it reports only the entries
+    :func:`_register_builtins` stored at registry import time, so callers that
+    need the fixed shipped set do not trigger plugin discovery as a side
+    effect.
+    """
+
+    return _builtin_names
+
+
+def needs_boards(entry: AdapterEntry) -> bool:
+    """Whether :class:`AdapterEntry` takes a board list in Settings.
+
+    Slug boards come from ``slug_pattern``; feed boards from ``feed_boards``.
+    A bare entry takes no board list and is requested once, as RemoteOK is.
+    """
+
+    return entry.slug_pattern is not None or entry.feed_boards
+
+
 def _lazy(module: str, attribute: str) -> Callable[[Any], Any]:
     def factory(runtime: Any) -> Any:
         adapter_class = getattr(importlib.import_module(module), attribute)
@@ -182,6 +217,8 @@ def _lazy(module: str, attribute: str) -> Callable[[Any], Any]:
 
 
 def _register_builtins() -> None:
+    global _builtin_names
+    names: list[str] = []
     for entry in (
         AdapterEntry(
             name="greenhouse",
@@ -257,9 +294,12 @@ def _register_builtins() -> None:
             slug_pattern=None,
             enabled_by_default=False,
             factory=_lazy("domain.sources.airtable", "AirtableAdapter"),
+            feed_boards=True,
         ),
     ):
         _store(entry, replace=False)
+        names.append(entry.name)
+    _builtin_names = tuple(names)
 
 
 _register_builtins()
@@ -268,9 +308,11 @@ __all__ = [
     "ADAPTER_NAME",
     "AdapterEntry",
     "adapter_names",
+    "builtin_adapter_names",
     "get_adapter",
     "list_adapters",
     "list_sources",
+    "needs_boards",
     "register_adapter",
     "unregister_adapter",
 ]

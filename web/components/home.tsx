@@ -25,6 +25,8 @@ import { experienceCopy, guidedStepLabel, GUIDED_STEPS } from "@/lib/experience"
 import { useAccount } from "@/lib/account";
 import { useExperience } from "@/lib/use-experience";
 import { API_BASE } from "@/lib/api-base";
+import { createDemoSession, getDemoStatus } from "@/lib/demo-client";
+import { demoCopyFor } from "@/lib/demo-copy";
 import {
   getJobDetail,
   listJobs,
@@ -352,6 +354,67 @@ function failureDetail(error: unknown): string | null {
     : null;
 }
 
+function HomeDemoEntry({ locale, account }: { locale: Locale; account: { user: unknown; status: string } }) {
+  const [available, setAvailable] = useState(false);
+  const [entering, setEntering] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const router = useRouter();
+
+  useEffect(() => {
+    if (account.user !== null || account.status !== "unavailable") {
+      return;
+    }
+    const controller = new AbortController();
+    getDemoStatus(controller.signal)
+      .then((isAvailable) => setAvailable(isAvailable))
+      .catch(() => setAvailable(false));
+    return () => controller.abort();
+  }, [account.user, account.status]);
+
+  if (account.user !== null || account.status !== "unavailable" || !available) {
+    return null;
+  }
+
+  return (
+    <section data-testid="home-demo-entry" className="grid gap-2">
+      <h2 className="text-base font-semibold">{demoCopyFor(locale, "demo.entry.title")}</h2>
+      <p className="max-w-prose text-sm text-muted-foreground">{demoCopyFor(locale, "demo.entry.lede")}</p>
+      {failed ? (
+        <p role="alert" className="text-sm text-destructive">
+          {demoCopyFor(locale, "demo.entry.error")}
+        </p>
+      ) : null}
+      <div>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={entering}
+          onClick={() => {
+            if (entering) return;
+            setFailed(false);
+            setEntering(true);
+            createDemoSession()
+              .then(() => {
+                router.refresh();
+                router.push(localePath(locale, "/"));
+              })
+              .catch(() => {
+                setFailed(true);
+                setEntering(false);
+              });
+          }}
+        >
+          {entering
+            ? demoCopyFor(locale, "demo.entry.entering")
+            : failed
+              ? demoCopyFor(locale, "demo.entry.retry")
+              : demoCopyFor(locale, "demo.entry.cta")}
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 export default function Home({ locale }: { locale: Locale }) {
   const router = useRouter();
   const account = useAccount();
@@ -677,6 +740,7 @@ export default function Home({ locale }: { locale: Locale }) {
             {t(locale, "home.title")}
           </h1>
           <p className="max-w-prose text-sm text-muted-foreground">{t(locale, "home.today.lede")}</p>
+          <HomeDemoEntry locale={locale} account={account} />
           {guidedMode ? (
             <div className="grid gap-2">
               <h2 className="text-base font-semibold">{experienceCopy(locale, "experience.guided.title")}</h2>

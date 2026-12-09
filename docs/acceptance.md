@@ -178,22 +178,18 @@ volume; it never pushes.
 
 These are confirmed by reading the tree. They are not aspirations.
 
-### G1 — No mail transport (SMTP / magic link / email digest)
+### G1 — SMTP requires explicit operator configuration
 
-- `app/routes/auth.py:84` requires `request.app.state.mailer`; nothing in
-  `app/main.py`, `app/worker.py`, or the entrypoint ever installs one. A login
-  request therefore answers `503 "email delivery is not configured"`.
-- `app/services/notifications.py:391` (`email_configured`) is true only when a
-  sender was injected. `/api/notifications/email-status` truthfully reports
-  `"unavailable"`.
-- Consequence: passwordless e-mail login (AUTH-02) and any e-mailed digest or
-  unsubscribe link (NOT-02) are **not configured**, never "done". Invitation
-  acceptance does work: `POST /api/admin/invitations` returns a token and
-  `accept_path` for the admin to deliver out of band.
-- Contract mismatch to resolve before production: `deploy/production.yml`
-  requires `HIREEX_SMTP_URL` / `HIREEX_SMTP_FROM`, but the application never
-  reads those variables. The wrapper validates them; the runtime does not use
-  them.
+- `app/services/mail.py` implements bounded `smtps://` and `smtp://` + STARTTLS
+  delivery; `app/main.py` installs it when `HIREEX_SMTP_URL` and
+  `HIREEX_SMTP_FROM` are both configured. Neither credentials nor message bodies
+  appear in errors or logs. `tests/test_mail.py` verifies the transport without
+  network calls.
+- Unconfigured local/default installs still answer `503` honestly. Demo mode
+  never installs the mailer. Invitation tokens remain available out of band.
+- Magic links and opt-in e-mail notifications are therefore implemented, but
+  production use still needs an actual SMTP account, delivery verification and
+  the production rollout gate. No successful live e-mail delivery is claimed.
 
 ### G2 — Billing / LemonSqueezy is off by default
 
@@ -205,15 +201,16 @@ These are confirmed by reading the tree. They are not aspirations.
   or checkout-success claim is made anywhere.
 - The signed-webhook and fake-provider paths are covered by `tests/test_billing.py`.
 
-### G3 — Demo mode flags are not implemented in the app
+### G3 — Demo runtime is implemented; deployment is still external
 
-- `HIREEX_DEMO_MODE`, `HIREEX_DEMO_SEED`, and `HIREEX_DEMO_RESET_ON_START` are
-  declared in `deploy/demo.yml` and validated by `scripts/deploy_hireex.py`, but
-  no module under `app/` or `domain/` reads them.
-- So the isolated demo composition exists and the wrapper refuses demo secrets,
-  yet the promised runtime masking (disabled billing/provider/destructive
-  mutations) and explicit seed reset are not yet implemented. DEP-01 stays
-  external and incomplete.
+- `app/demo.py` and `DemoGuardMiddleware` refuse provider configuration, billing,
+  invitations, profile/settings writes and destructive operations. Demo never
+  runs passwordless-local auth and cannot install the SMTP mailer.
+- `HIREEX_DEMO_SEED` loads only explicitly synthetic postings after migrations at
+  startup. The import is idempotent and offline; failed seeding blocks readiness.
+  `HIREEX_DEMO_RESET_ON_START` is refused; reset is never automatic.
+- `tests/test_demo.py` proves the blocked/allowed HTTP contracts and seed safety
+  with synthetic fixtures. No public demo deployment is claimed yet.
 
 ### G4 — Admin surface narrower than ADMIN-02/03
 

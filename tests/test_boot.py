@@ -352,6 +352,7 @@ async def test_boot_is_host_safe_and_truthful(
                         "database": True,
                         "static": True,
                         "static_required": True,
+                        "demo_seed": True,
                     },
                 }
                 root_after = await client.get("/")

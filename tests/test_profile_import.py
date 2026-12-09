@@ -869,3 +869,213 @@ def _json(payload: object) -> str:
 def _detail_codes(response: httpx.Response) -> list[str]:
     detail = response.json().get("detail") or {}
     return [item["code"] for item in detail.get("errors", [])]
+
+
+# --------------------------------------------------------------------------- #
+# Remote-CV consent: explicit flag required before any remote provider call
+# --------------------------------------------------------------------------- #
+
+
+class RecordingTransport(httpx.AsyncBaseTransport):
+    """Fake HTTP transport: records requests, never touches the network."""
+
+    def __init__(self, payload: dict[str, object]) -> None:
+        self.payload = payload
+        self.requests: list[httpx.Request] = []
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        await request.aread()
+        self.requests.append(request)
+        return httpx.Response(200, json=self.payload, request=request)
+
+
+def _consent_app(
+    store: ProfileStore, user_id: UUID, transport: httpx.AsyncBaseTransport
+) -> FastAPI:
+    """Production routing: no chain override, stored LLM settings resolve."""
+
+    application = FastAPI()
+    application.state.profile_store = store
+    application.state.settings_store = _DummySettingsStore(store.data_dir)  # type: ignore[attr-defined]
+    application.state.settings = _DummyAppSettings()
+    application.state.llm_transport = transport
+    application.state.llm_resolver = _test_resolver
+    application.dependency_overrides[identity] = lambda: User(id=user_id, is_owner=False)
+    application.include_router(profile_import.router)
+    return application
+
+
+class _DummySettingsStore:
+    def __init__(self, data_dir: Path) -> None:
+        self.data_dir = data_dir
+
+
+class _DummyAppSettings:
+    local_single_user = True
+    demo_mode = False
+
+
+def _test_resolver(host: str, port: int) -> list[str]:
+    return ["127.0.0.1"]
+
+
+async def test_profile_extract_refuses_remote_provider_without_consent(
+    tmp_path: Path,
+) -> None:
+    from uuid import uuid4
+    """422 remote_cv_consent_required before any remote call; no sticky flag."""
+
+    user_id = uuid4()
+    store = _store(tmp_path)
+    transport = RecordingTransport(
+        {
+            "model": "custom-model-1",
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "message": {"role": "assistant", "content": _json(GOOD_DRAFT)},
+                }
+            ],
+            "usage": {"prompt_tokens": 9, "completion_tokens": 3, "total_tokens": 12},
+        }
+    )
+    app = _consent_app(store, user_id, transport)
+
+    from domain.llm import LlmSettingsPatch, LlmSettingsStore
+
+    LlmSettingsStore(store.data_dir).write(
+        user_id,
+        LlmSettingsPatch(
+            provider="own_key",
+            api_key="synthetic-test-key-0000",
+            model="synthetic-model-1",
+        ),
+    )
+
+    async with await _client(app) as client:
+        # Default off: extract never reaches the transport.
+        refused = await client.post(
+            "/api/profile/import/extract",
+            json={"text": "Synthetic Candidate CV text"},
+        )
+        assert refused.status_code == 422
+        assert refused.headers["cache-control"] == "no-store"
+        assert refused.json()["detail"]["error"] == "remote_cv_consent_required"
+        assert transport.requests == []
+
+        # Explicit false is the same as omitted.
+        refused_false = await client.post(
+            "/api/profile/import/extract",
+            json={"text": "Synthetic Candidate CV text", "confirm_remote_cv": False},
+        )
+        assert refused_false.status_code == 422
+        assert refused_false.json()["detail"]["error"] == "remote_cv_consent_required"
+        assert transport.requests == []
+
+        # Explicit true makes the single remote call.
+        accepted = await client.post(
+            "/api/profile/import/extract",
+            json={"text": "Synthetic Candidate CV text", "confirm_remote_cv": True},
+        )
+        assert accepted.status_code == 200
+        assert accepted.json()["status"] == "ok"
+        assert len(transport.requests) == 1
+
+        # The flag is per-request, not persisted: the next call without it
+        # is refused again and never retries remotely on its own.
+        refused_again = await client.post(
+            "/api/profile/import/extract",
+            json={"text": "Synthetic Candidate CV text"},
+        )
+        assert refused_again.status_code == 422
+        assert refused_again.json()["detail"]["error"] == "remote_cv_consent_required"
+        assert len(transport.requests) == 1
+
+
+async def test_profile_extract_custom_providers_require_consent(
+    tmp_path: Path,
+) -> None:
+    """openai_compatible / anthropic_compatible both gate on the flag."""
+
+    from uuid import uuid4
+
+    user_id = uuid4()
+    store = _store(tmp_path)
+
+    from domain.llm import LlmSettingsPatch, LlmSettingsStore
+
+    for provider, payload in (
+        (
+            "openai_compatible",
+            {
+                "model": "custom-model-1",
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": _json(GOOD_DRAFT)},
+                    }
+                ],
+                "usage": {"prompt_tokens": 9, "completion_tokens": 3, "total_tokens": 12},
+            },
+        ),
+        (
+            "anthropic_compatible",
+            {
+                "id": "msg_synthetic",
+                "type": "message",
+                "role": "assistant",
+                "model": "custom-model-1",
+                "content": [{"type": "text", "text": _json(GOOD_DRAFT)}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 8, "output_tokens": 4},
+            },
+        ),
+    ):
+        transport = RecordingTransport(payload)
+        app = _consent_app(store, user_id, transport)
+        LlmSettingsStore(store.data_dir).write(
+            user_id,
+            LlmSettingsPatch(
+                provider=provider,  # type: ignore[arg-type]
+                api_key="synthetic-test-key-0000",
+                custom_base_url="https://api.example.test/v1",
+                model="custom-model-1",
+            ),
+        )
+        async with await _client(app) as client:
+            refused = await client.post(
+                "/api/profile/import/extract",
+                json={"text": "Synthetic Candidate CV text"},
+            )
+            assert refused.status_code == 422, provider
+            assert refused.json()["detail"]["error"] == "remote_cv_consent_required"
+            assert transport.requests == [], provider
+
+            accepted = await client.post(
+                "/api/profile/import/extract",
+                json={"text": "Synthetic Candidate CV text", "confirm_remote_cv": True},
+            )
+            assert accepted.status_code == 200, provider
+            assert len(transport.requests) == 1, provider
+
+
+async def test_profile_extract_local_provider_needs_no_consent(
+    tmp_path: Path,
+) -> None:
+    """Local provider flow is unchanged: no flag, fake completer, ok."""
+
+    from uuid import uuid4
+
+    user_id = uuid4()
+    store = _store(tmp_path)
+    completer = FakeCompleter(_json(GOOD_DRAFT))
+    app = _app(store, CVExtractionChain(completer), user_id)
+
+    async with await _client(app) as client:
+        response = await client.post(
+            "/api/profile/import/extract",
+            json={"text": "Synthetic Candidate CV text", "provider": "ollama"},
+        )
+        assert response.status_code == 200
+        assert response.json()["status"] == "ok"
+        assert len(completer.calls) == 1

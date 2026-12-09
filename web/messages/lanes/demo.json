@@ -1,0 +1,26 @@
+{
+  "en": {
+    "demo.entry.title": "Try the synthetic demo",
+    "demo.entry.lede": "Explore a read-only demo with synthetic data. It creates a fresh demo account for this visit; nothing you see is production data.",
+    "demo.entry.cta": "Enter the synthetic demo",
+    "demo.entry.entering": "Opening the demo…",
+    "demo.entry.error": "The demo is unavailable right now. No demo account was created; nothing was changed.",
+    "demo.entry.retry": "Try again"
+  },
+  "ru": {
+    "demo.entry.title": "Попробовать синтетическое демо",
+    "demo.entry.lede": "Изучите демо только для чтения на синтетических данных. Для этого визита создаётся свежий демо-аккаунт; ничего из показанного не является производственными данными.",
+    "demo.entry.cta": "Войти в синтетическое демо",
+    "demo.entry.entering": "Открываем демо…",
+    "demo.entry.error": "Демо сейчас недоступно. Демо-аккаунт не создан; ничего не изменилось.",
+    "demo.entry.retry": "Попробовать снова"
+  },
+  "he": {
+    "demo.entry.title": "נסו את הדמו הסינתטי",
+    "demo.entry.lede": "חקרו דמו לקריאה בלבד עם נתונים סינתטיים. עבור הביקור הזה נוצר חשבון דמו חדש; דבר ממה שתראו אינו נתוני ייצור.",
+    "demo.entry.cta": "היכנסו לדמו הסינתטי",
+    "demo.entry.entering": "פותח את הדמו…",
+    "demo.entry.error": "הדמו אינו זמין כרגע. לא נוצר חשבון דמו; שום דבר לא השתנה.",
+    "demo.entry.retry": "נסו שוב"
+  }
+}

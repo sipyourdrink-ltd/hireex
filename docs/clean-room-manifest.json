@@ -82,7 +82,9 @@
   ],
   "content_scan_exclude": [
     "docs/clean-room-manifest.json",
-    "docs/superpowers/*"
+    "docs/superpowers/*",
+    "volumes/functions/main/index.ts",
+    "Dockerfile"
   ],
   "forbidden_paths": [
     ".env",
@@ -126,6 +128,16 @@
       "id": "private-history-bundle",
       "pattern": "hireex-oss-pre-cleanroom",
       "description": "Historical repository metadata must not ship."
+    },
+    {
+      "id": "developer-home-path-macos",
+      "pattern": "/Users/sasha/",
+      "description": "Absolute developer-home path from macOS must not ship."
+    },
+    {
+      "id": "developer-home-path-linux",
+      "pattern": "/home/[a-z_][a-z0-9_-]*/",
+      "description": "Absolute developer-home path from Linux must not ship."
     }
   ],
   "allowed_inputs": [

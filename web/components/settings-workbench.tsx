@@ -55,9 +55,19 @@ const DEFAULT_THRESHOLD = 0.97;
 const MAX_FOLLOWED_COMPANIES = 3;
 const MAX_FOLLOWED_KEYWORDS = 5;
 const MAX_BOARD_TOKENS = 20;
+const MAX_SCORE_LIMIT = 1000;
+const DEFAULT_SCORE_LIMIT = 20;
 const BOARD_TOKEN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 const BOARD_SOURCES = ["greenhouse", "lever", "ashby"] as const;
-const PROVIDERS = ["none", "own_key", "local"] as const;
+const PROVIDERS = [
+  "none",
+  "own_key",
+  "local",
+  "openai_compatible",
+  "anthropic_compatible",
+  "apple_local",
+] as const;
+const CUSTOM_PROVIDERS = ["openai_compatible", "anthropic_compatible"] as const;
 const REASONING = ["off", "low", "medium", "high"] as const;
 const TABS = ["ai", "sources", "preferences", "automation", "profile"] as const;
 
@@ -135,6 +145,7 @@ type LlmSettings = {
   provider: Provider;
   model: string | null;
   local_base_url: string | null;
+  custom_base_url: string | null;
   num_ctx: number;
   reasoning: Reasoning;
   api_key_configured: boolean;
@@ -149,7 +160,21 @@ type UserSettings = {
   followed_keywords: string[];
   blocked_companies: string[];
   auto_pipeline: boolean;
+  score_limit: number;
 };
+
+type ScoringStatus = {
+  auto_pipeline: boolean;
+  score_limit: number;
+  unscored_backlog: number;
+  last_match: Record<string, unknown> | null;
+  skipped_reasons: Record<string, number>;
+};
+
+type ScoringStatusView =
+  | { kind: "loading" }
+  | { kind: "loaded"; status: ScoringStatus }
+  | { kind: "error" };
 
 type SourceState = {
   id: string;
@@ -178,9 +203,30 @@ type AiForm = {
   provider: Provider;
   model: string;
   localBaseUrl: string;
+  customBaseUrl: string;
   reasoning: Reasoning;
   apiKey: string;
 };
+
+type LocalRecommendations = {
+  memory_gb: number | null;
+  cpu_count: number;
+  platform: string;
+  machine: string;
+  supports_local_model: boolean;
+  recommended_model: string;
+  reason: string;
+  known_models: string[];
+  ollama_installed: boolean;
+  available: boolean;
+};
+
+type LocalPullStatus =
+  | { kind: "idle" }
+  | { kind: "confirming" }
+  | { kind: "pulling" }
+  | { kind: "done"; model: string }
+  | { kind: "error" };
 
 type RecommendedModel = {
   id: string;
@@ -252,10 +298,51 @@ function parseLlm(body: unknown): LlmSettings | null {
     provider: body.provider,
     model: typeof body.model === "string" ? body.model : null,
     local_base_url: typeof body.local_base_url === "string" ? body.local_base_url : null,
+    custom_base_url: typeof body.custom_base_url === "string" ? body.custom_base_url : null,
     num_ctx: body.num_ctx,
     reasoning: body.reasoning,
     api_key_configured: body.api_key_configured,
     updated_at: typeof body.updated_at === "string" ? body.updated_at : null,
+  };
+}
+
+const LOCAL_UNAVAILABLE: LocalRecommendations = {
+  memory_gb: null,
+  cpu_count: 0,
+  platform: "",
+  machine: "",
+  supports_local_model: false,
+  recommended_model: "",
+  reason: "",
+  known_models: [],
+  ollama_installed: false,
+  available: false,
+};
+
+function parseLocalRecommendations(body: unknown): LocalRecommendations | null {
+  if (!isRecord(body) || !isRecord(body.hardware)) {
+    return null;
+  }
+  const hardware = body.hardware;
+  if (
+    typeof body.recommended_model !== "string" ||
+    typeof body.reason !== "string" ||
+    !Array.isArray(body.known_models) ||
+    !body.known_models.every((entry): entry is string => typeof entry === "string")
+  ) {
+    return null;
+  }
+  return {
+    memory_gb: finiteNumber(hardware.memory_gb),
+    cpu_count: typeof hardware.cpu_count === "number" ? hardware.cpu_count : 0,
+    platform: typeof hardware.platform === "string" ? hardware.platform : "",
+    machine: typeof hardware.machine === "string" ? hardware.machine : "",
+    supports_local_model: hardware.supports_local_model === true,
+    recommended_model: body.recommended_model,
+    reason: body.reason,
+    known_models: body.known_models,
+    ollama_installed: body.ollama_installed === true,
+    available: true,
   };
 }
 
@@ -287,6 +374,39 @@ function parseSettings(body: unknown): UserSettings | null {
     followed_keywords: stringList(body.followed_keywords),
     blocked_companies: stringList(body.blocked_companies),
     auto_pipeline: body.auto_pipeline,
+    score_limit:
+      typeof body.score_limit === "number" &&
+      Number.isInteger(body.score_limit) &&
+      body.score_limit >= 0 &&
+      body.score_limit <= MAX_SCORE_LIMIT
+        ? body.score_limit
+        : DEFAULT_SCORE_LIMIT,
+  };
+}
+
+function parseScoringStatus(body: unknown): ScoringStatus | null {
+  if (
+    !isRecord(body) ||
+    typeof body.auto_pipeline !== "boolean" ||
+    typeof body.score_limit !== "number" ||
+    typeof body.unscored_backlog !== "number"
+  ) {
+    return null;
+  }
+  const skippedReasons: Record<string, number> = {};
+  if (isRecord(body.skipped_reasons)) {
+    for (const [key, value] of Object.entries(body.skipped_reasons)) {
+      if (typeof value === "number" && Number.isFinite(value)) {
+        skippedReasons[key] = value;
+      }
+    }
+  }
+  return {
+    auto_pipeline: body.auto_pipeline,
+    score_limit: body.score_limit,
+    unscored_backlog: body.unscored_backlog,
+    last_match: isRecord(body.last_match) ? body.last_match : null,
+    skipped_reasons: skippedReasons,
   };
 }
 
@@ -385,6 +505,7 @@ function toAiForm(view: LlmSettings): AiForm {
     provider: view.provider,
     model: view.model ?? (view.provider === "own_key" ? DEFAULT_OWN_KEY_MODEL : ""),
     localBaseUrl: view.local_base_url ?? "",
+    customBaseUrl: view.custom_base_url ?? "",
     reasoning: view.reasoning,
     apiKey: "",
   };
@@ -475,6 +596,8 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
   const [startKey, setStartKey] = useState("");
   const [startStatus, setStartStatus] = useState<StartStatus>({ kind: "idle" });
   const [recommendation, setRecommendation] = useState<Recommendation | null>(null);
+  const [localRec, setLocalRec] = useState<LocalRecommendations | null>(null);
+  const [localPullStatus, setLocalPullStatus] = useState<LocalPullStatus>({ kind: "idle" });
 
   const [settings, setSettings] = useState<UserSettings | null>(null);
   const [sources, setSources] = useState<SourceState[] | null>(null);
@@ -503,11 +626,15 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
   const [preferencesStatus, setPreferencesStatus] = useState<SectionStatus>({ kind: "idle" });
 
   const [automationForm, setAutomationForm] = useState<boolean | null>(null);
+  const [scoreLimitForm, setScoreLimitForm] = useState<string | null>(null);
+  const [scoreLimitInvalid, setScoreLimitInvalid] = useState(false);
+  const [scoringView, setScoringView] = useState<ScoringStatusView>({ kind: "loading" });
   const [automationStatus, setAutomationStatus] = useState<SectionStatus>({ kind: "idle" });
   // Optimistic-toggle snapshots for rollback: the last value before the pending
   // write. A failed write restores these and offers a one-click retry.
   const pendingSources = useRef<Record<string, boolean> | null>(null);
   const pendingAutomation = useRef<boolean | null>(null);
+  const pendingScoreLimit = useRef<number | null>(null);
 
   // Serialized, cancelable writer for low-risk PUT /api/settings fields.
   // The chain guarantees at most one write in flight; a queued write aborts the
@@ -587,6 +714,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
         setSettings(nextSettings);
         setPreferencesForm(toPreferencesForm(nextSettings));
         setAutomationForm(nextSettings.auto_pipeline);
+        setScoreLimitForm(String(nextSettings.score_limit));
         setSources(nextSources);
         const flags = { ...nextSettings.sources };
         for (const source of nextSources) {
@@ -621,6 +749,35 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
         setOnboardingFailed(true);
       });
 
+    // Scoring status is non-blocking: its failure never fails the settings load.
+    // The initial "loading" state is declared above; the effect body itself
+    // must not set state synchronously (react-hooks/set-state-in-effect).
+    json("/jobs/scoring/status")
+      .then(({ ok, body }) => {
+        if (cancelled) return;
+        const parsed = ok ? parseScoringStatus(body) : null;
+        setScoringView(parsed ? { kind: "loaded", status: parsed } : { kind: "error" });
+      })
+      .catch((error: unknown) => {
+        if (!cancelled && !isAbort(error)) {
+          setScoringView({ kind: "error" });
+        }
+      });
+
+    json("/llm/local/recommendations")
+      .then(({ ok, body }) => {
+        if (cancelled) return;
+        if (ok) {
+          const parsed = parseLocalRecommendations(body);
+          if (parsed) setLocalRec(parsed);
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled && !isAbort(error)) {
+          setLocalRec({ ...LOCAL_UNAVAILABLE, available: false });
+        }
+      });
+
     return () => {
       cancelled = true;
       controller.abort();
@@ -635,6 +792,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
       aiForm.provider !== llm.provider ||
       aiForm.model.trim() !== (llm.model ?? "") ||
       aiForm.localBaseUrl.trim() !== (llm.local_base_url ?? "") ||
+      aiForm.customBaseUrl.trim() !== (llm.custom_base_url ?? "") ||
       aiForm.reasoning !== llm.reasoning ||
       aiForm.apiKey.length > 0
     );
@@ -725,6 +883,18 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
         keywords: "local ollama url address endpoint",
       },
       {
+        id: "settings-custom-url",
+        tab: "ai",
+        label: t(locale, "settings.customBaseUrl"),
+        keywords: "custom openai anthropic base url endpoint compatible",
+      },
+      {
+        id: "settings-local-setup",
+        tab: "ai",
+        label: t(locale, "settings.localSetupTitle"),
+        keywords: "local ollama download recommended hardware memory disk",
+      },
+      {
         id: "settings-reasoning",
         tab: "ai",
         label: t(locale, "settings.reasoning"),
@@ -741,6 +911,12 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
         tab: "automation",
         label: t(locale, "settings.autoPipeline"),
         keywords: "automatic pipeline automation auto_pipeline queue",
+      },
+      {
+        id: "settings-score-limit",
+        tab: "automation",
+        label: tc(locale, "settings.scoreLimitLabel"),
+        keywords: "score_limit jobs per run scored sweep unscored backlog sample",
       },
       {
         id: "settings-followed-companies",
@@ -892,6 +1068,12 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
     if (aiForm.provider === "local" && aiForm.localBaseUrl.trim()) {
       patch.local_base_url = aiForm.localBaseUrl.trim();
     }
+    if (
+      (CUSTOM_PROVIDERS as readonly string[]).includes(aiForm.provider) &&
+      aiForm.customBaseUrl.trim()
+    ) {
+      patch.custom_base_url = aiForm.customBaseUrl.trim();
+    }
     if (aiForm.apiKey.trim()) {
       patch.api_key = aiForm.apiKey.trim();
     }
@@ -920,6 +1102,26 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
       setAiStatus({ kind: "saved" });
     } catch {
       setAiStatus({ kind: "error", status: 0 });
+    }
+  };
+
+  const pullLocalModel = async () => {
+    if (!localRec?.recommended_model) return;
+    setLocalPullStatus({ kind: "pulling" });
+    try {
+      const { response, body } = await request("/llm/local/pull", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: localRec.recommended_model, confirm: true }),
+      });
+      const status = isRecord(body) && typeof body.status === "string" ? body.status : null;
+      if (response.ok && status === "pulled") {
+        setLocalPullStatus({ kind: "done", model: localRec.recommended_model });
+      } else {
+        setLocalPullStatus({ kind: "error" });
+      }
+    } catch {
+      setLocalPullStatus({ kind: "error" });
     }
   };
 
@@ -1201,6 +1403,76 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
     });
   };
 
+  // Autosave for the scoring limit: validated integer 0..1000, written on
+  // blur only. 0 is truly unlimited (the backend batches in bounded chunks).
+  // Like auto_pipeline it only ever writes score_limit, and it never calls
+  // a paid model or triggers scoring — saving settings is not a sweep.
+  const autosaveScoreLimit = () => {
+    if (!settings || scoreLimitForm === null) {
+      return;
+    }
+    const value = Number(scoreLimitForm.trim());
+    if (
+      scoreLimitForm.trim() === "" ||
+      !Number.isInteger(value) ||
+      value < 0 ||
+      value > MAX_SCORE_LIMIT
+    ) {
+      setScoreLimitInvalid(true);
+      return;
+    }
+    setScoreLimitInvalid(false);
+    if (value === settings.score_limit && pendingScoreLimit.current === null) {
+      return;
+    }
+    pendingScoreLimit.current = value;
+    setAutomationStatus({ kind: "saving" });
+    void enqueueSettings(async (signal) => {
+      const { response, body } = await request("/settings", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ score_limit: value }),
+        signal,
+      });
+      if (!response.ok) {
+        setScoreLimitForm(String(pendingScoreLimit.current ?? settings.score_limit));
+        setAutomationStatus({
+          kind: "error",
+          status: response.status,
+          retry: autosaveScoreLimit,
+        });
+        return;
+      }
+      const next = parseSettings(body);
+      if (!next) {
+        setScoreLimitForm(String(pendingScoreLimit.current ?? settings.score_limit));
+        setAutomationStatus({ kind: "error", status: 502, retry: autosaveScoreLimit });
+        return;
+      }
+      setSettings(next);
+      setScoreLimitForm(String(next.score_limit));
+      pendingScoreLimit.current = null;
+      setAutomationStatus({ kind: "saved" });
+    }).catch((error: unknown) => {
+      if (isAbort(error)) return;
+      setScoreLimitForm(String(pendingScoreLimit.current ?? settings.score_limit));
+      setAutomationStatus({ kind: "error", status: 0, retry: autosaveScoreLimit });
+    });
+  };
+
+  const reloadScoring = () => {
+    setScoringView({ kind: "loading" });
+    void (async () => {
+      try {
+        const { response, body } = await request("/jobs/scoring/status", { method: "GET" });
+        const parsed = response.ok ? parseScoringStatus(body) : null;
+        setScoringView(parsed ? { kind: "loaded", status: parsed } : { kind: "error" });
+      } catch {
+        setScoringView({ kind: "error" });
+      }
+    })();
+  };
+
   const confirmReset = async () => {
     const sourcesReset: Record<string, boolean> = {};
     for (const key of Object.keys(sourceForm)) {
@@ -1239,6 +1511,8 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
       });
       setPreferencesForm(toPreferencesForm(next));
       setAutomationForm(next.auto_pipeline);
+      setScoreLimitForm(String(next.score_limit));
+      setScoreLimitInvalid(false);
       setSourcesStatus({ kind: "idle" });
       setPreferencesStatus({ kind: "saved" });
       setAutomationStatus({ kind: "idle" });
@@ -1581,6 +1855,9 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                         <SelectItem value="none">{t(locale, "settings.providerNone")}</SelectItem>
                         <SelectItem value="own_key">{t(locale, "settings.providerOwnKey")}</SelectItem>
                         <SelectItem value="local">{t(locale, "settings.providerLocal")}</SelectItem>
+                        <SelectItem value="openai_compatible">{t(locale, "settings.providerOpenAiCompatible")}</SelectItem>
+                        <SelectItem value="anthropic_compatible">{t(locale, "settings.providerAnthropicCompatible")}</SelectItem>
+                        <SelectItem value="apple_local">{t(locale, "settings.providerAppleLocal")}</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -1603,6 +1880,97 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                     </div>
                   ) : null}
 
+                  {aiForm && (CUSTOM_PROVIDERS as readonly string[]).includes(aiForm.provider) ? (
+                    <div className="grid gap-2">
+                      <Label htmlFor="settings-custom-url">{t(locale, "settings.customBaseUrl")}</Label>
+                      <Input
+                        id="settings-custom-url"
+                        className="h-11 sm:h-8"
+                        value={aiForm.customBaseUrl}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setAiForm({ ...aiForm, customBaseUrl: value });
+                          setAiStatus({ kind: "idle" });
+                        }}
+                        placeholder="https://api.example.com/v1"
+                        autoComplete="off"
+                        aria-describedby="settings-custom-url-hint"
+                      />
+                      <p id="settings-custom-url-hint" className="text-xs text-muted-foreground">
+                        {t(locale, "settings.customBaseUrlHint")}
+                      </p>
+                    </div>
+                  ) : null}
+
+                  {aiForm?.provider === "local" ? (
+                    <div className="grid gap-3 rounded-lg border bg-muted/30 p-4" data-testid="local-ollama-setup">
+                      <div className="grid gap-1">
+                        <h3 className="text-sm font-semibold">{t(locale, "settings.localSetupTitle")}</h3>
+                        {localRec?.available ? (
+                          <>
+                            <p className="text-xs text-muted-foreground">
+                              {t(locale, "settings.localSetupMemory", {
+                                memory: localRec.memory_gb !== null ? `${localRec.memory_gb} GB` : "—",
+                              })}
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              {t(locale, "settings.localSetupRecommended", { model: localRec.recommended_model })}
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              {t(locale, "settings.localSetupReason", { reason: localRec.reason })}
+                            </p>
+                          </>
+                        ) : (
+                          <p className="text-xs text-muted-foreground">{t(locale, "settings.localSetupUnavailable")}</p>
+                        )}
+                        <p className="text-xs text-muted-foreground">{t(locale, "settings.localSetupWarning")}</p>
+                      </div>
+                      {localRec?.available ? (
+                        <div className="flex flex-col gap-2 sm:flex-row">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            className="min-h-11 shrink-0 sm:min-h-8"
+                            disabled={localPullStatus.kind === "pulling" || !localRec.ollama_installed}
+                            onClick={() => setLocalPullStatus({ kind: "confirming" })}
+                          >
+                            {localPullStatus.kind === "pulling"
+                              ? t(locale, "settings.localSetupDownloading")
+                              : t(locale, "settings.localSetupDownload")}
+                          </Button>
+                        </div>
+                      ) : null}
+                      {localPullStatus.kind === "confirming" && localRec ? (
+                        <div className="grid gap-2" role="dialog" aria-label={t(locale, "settings.localSetupConfirmTitle")}>
+                          <p className="text-sm font-medium">{t(locale, "settings.localSetupConfirmTitle")}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {t(locale, "settings.localSetupConfirmBody", { model: localRec.recommended_model })}
+                          </p>
+                          <div className="flex flex-col gap-2 sm:flex-row">
+                            <Button type="button" className="min-h-11 sm:min-h-8" onClick={() => void pullLocalModel()}>
+                              {t(locale, "settings.localSetupConfirmDownload")}
+                            </Button>
+                            <Button type="button" variant="outline" className="min-h-11 sm:min-h-8" onClick={() => setLocalPullStatus({ kind: "idle" })}>
+                              {t(locale, "settings.localSetupCancel")}
+                            </Button>
+                          </div>
+                        </div>
+                      ) : null}
+                      {localPullStatus.kind === "done" ? (
+                        <p className="flex items-center gap-1.5 text-sm" role="status">
+                          <CircleCheck className="size-4" aria-hidden />
+                          {t(locale, "settings.localSetupDownloaded", { model: localPullStatus.model })}
+                        </p>
+                      ) : null}
+                      {localPullStatus.kind === "error" ? (
+                        <p className="flex items-center gap-1.5 text-sm text-destructive" role="alert">
+                          <CircleAlert className="size-4" aria-hidden />
+                          {t(locale, "settings.localSetupDownloadFailed")}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+
                   <div className="grid gap-2">
                     <Label htmlFor="settings-model">{t(locale, "settings.model")}</Label>
                     <Input
@@ -1621,6 +1989,9 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                     />
                     <p className="text-xs text-muted-foreground">
                       {t(locale, "settings.modelHint")}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {t(locale, "settings.advancedModelIdHint")}
                     </p>
                   </div>
 
@@ -1648,32 +2019,35 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                     </Select>
                   </div>
 
-                  <div className="grid gap-2">
-                    <Label htmlFor="settings-api-key">{t(locale, "settings.apiKey")}</Label>
-                    <Input
-                      id="settings-api-key"
-                      className="h-11 sm:h-8"
-                      type="password"
-                      value={aiForm?.apiKey ?? ""}
-                      onChange={(event) => {
-                        if (!aiForm) {
-                          return;
+                  {(aiForm?.provider === "own_key" ||
+                    (aiForm && (CUSTOM_PROVIDERS as readonly string[]).includes(aiForm.provider))) ? (
+                    <div className="grid gap-2">
+                      <Label htmlFor="settings-api-key">{t(locale, "settings.apiKey")}</Label>
+                      <Input
+                        id="settings-api-key"
+                        className="h-11 sm:h-8"
+                        type="password"
+                        value={aiForm?.apiKey ?? ""}
+                        onChange={(event) => {
+                          if (!aiForm) {
+                            return;
+                          }
+                          setAiForm({ ...aiForm, apiKey: event.target.value });
+                          setAiStatus({ kind: "idle" });
+                        }}
+                        placeholder={
+                          llm?.api_key_configured
+                            ? t(locale, "settings.apiKeyConfigured")
+                            : t(locale, "settings.apiKeyMissing")
                         }
-                        setAiForm({ ...aiForm, apiKey: event.target.value });
-                        setAiStatus({ kind: "idle" });
-                      }}
-                      placeholder={
-                        llm?.api_key_configured
-                          ? t(locale, "settings.apiKeyConfigured")
-                          : t(locale, "settings.apiKeyMissing")
-                      }
-                      autoComplete="new-password"
-                      aria-describedby="settings-api-key-hint"
-                    />
-                    <p id="settings-api-key-hint" className="text-xs text-muted-foreground">
-                      {t(locale, "settings.apiKeyHint")}
-                    </p>
-                  </div>
+                        autoComplete="new-password"
+                        aria-describedby="settings-api-key-hint"
+                      />
+                      <p id="settings-api-key-hint" className="text-xs text-muted-foreground">
+                        {t(locale, "settings.apiKeyHint")}
+                      </p>
+                    </div>
+                  ) : null}
                 </CardContent>
                 <CardFooter className="flex-wrap gap-2">
                   <Button
@@ -2080,6 +2454,90 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                         autosaveAutomation(Boolean(checked));
                       }}
                     />
+                  </div>
+                  <Separator className="my-4" />
+                  <div className="grid gap-2">
+                    <Label htmlFor="settings-score-limit">
+                      {tc(locale, "settings.scoreLimitLabel")}
+                    </Label>
+                    <Input
+                      id="settings-score-limit"
+                      className="h-11 w-32 sm:h-8"
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={MAX_SCORE_LIMIT}
+                      step={1}
+                      value={scoreLimitForm ?? ""}
+                      onBlur={autosaveScoreLimit}
+                      onChange={(event) => {
+                        setScoreLimitForm(event.target.value);
+                        setScoreLimitInvalid(false);
+                        if (automationStatus.kind === "error") {
+                          setAutomationStatus({ kind: "idle" });
+                        }
+                      }}
+                      aria-describedby="settings-score-limit-hint settings-score-limit-note settings-score-limit-range"
+                      aria-invalid={scoreLimitInvalid || undefined}
+                    />
+                    <p id="settings-score-limit-hint" className="text-xs text-muted-foreground">
+                      {tc(locale, "settings.scoreLimitHint")}
+                    </p>
+                    <p id="settings-score-limit-note" className="text-xs text-muted-foreground">
+                      {tc(locale, "settings.scoreLimitNote")}
+                    </p>
+                    <p id="settings-score-limit-range" className="text-xs text-muted-foreground">
+                      {tc(locale, "settings.scoreLimitRange", { max: MAX_SCORE_LIMIT })}
+                    </p>
+                    {scoreLimitInvalid ? (
+                      <p className="text-sm text-destructive" role="alert">
+                        {tc(locale, "settings.scoreLimitInvalid", { max: MAX_SCORE_LIMIT })}
+                      </p>
+                    ) : null}
+                  </div>
+                  <Separator className="my-4" />
+                  <div className="grid gap-2" data-testid="scoring-status-panel">
+                    <p className="text-sm font-medium">{tc(locale, "settings.scoringStatusTitle")}</p>
+                    {scoringView.kind === "loading" ? (
+                      <p className="text-sm text-muted-foreground" role="status" aria-live="polite">
+                        {tc(locale, "settings.scoringStatusLoading")}
+                      </p>
+                    ) : null}
+                    {scoringView.kind === "error" ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="flex items-center gap-1.5 text-sm text-destructive" role="alert" data-testid="scoring-status-error">
+                          <CircleAlert className="size-4" aria-hidden />
+                          {tc(locale, "settings.scoringStatusError")}
+                        </p>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={reloadScoring}
+                          className="min-h-8"
+                        >
+                          {t(locale, "settings.retry")}
+                        </Button>
+                      </div>
+                    ) : null}
+                    {scoringView.kind === "loaded" ? (
+                      <div className="grid gap-2" data-testid="scoring-status">
+                        <p className="text-sm" role="status">
+                          {tc(locale, "settings.scoringUnscored", {
+                            count: formatNumber(locale, scoringView.status.unscored_backlog),
+                          })}
+                        </p>
+                        {Object.keys(scoringView.status.skipped_reasons).length > 0 ? (
+                          <ul className="grid list-none gap-1 p-0 text-xs text-muted-foreground">
+                            {Object.entries(scoringView.status.skipped_reasons).map(([reason, count]) => (
+                              <li key={reason}>
+                                {`${reason}: ${formatNumber(locale, count)}`}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
                 </CardContent>
                 <CardFooter className="flex-wrap gap-2">

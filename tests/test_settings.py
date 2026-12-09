@@ -56,6 +56,7 @@ SETTINGS_FIELDS = {
     "followed_keywords",
     "blocked_companies",
     "auto_pipeline",
+    "score_limit",
     "onboarding",
     "saved_views",
     "experience_mode",
@@ -471,7 +472,7 @@ async def test_user_settings_migration_is_reversible(settings_database: str) -> 
         return revision, tables
 
     revision, tables = await schema_state()
-    assert revision == "0014_billing"
+    assert revision == "0015_scoring_v2"
     assert "user_settings" in tables
 
     await asyncio.to_thread(_downgrade_to, url, "0001_identity")
@@ -482,7 +483,7 @@ async def test_user_settings_migration_is_reversible(settings_database: str) -> 
 
     await upgrade_head(url)
     revision, tables = await schema_state()
-    assert revision == "0014_billing"
+    assert revision == "0015_scoring_v2"
     assert "user_settings" in tables
 
 
@@ -1248,6 +1249,114 @@ async def test_sources_api_reports_every_registry_entry(
     finally:
         unregister_adapter("zz_probe_available")
         unregister_adapter("zz_probe_unavailable")
+
+
+def test_plugin_source_boards_accept_slug_and_feed_boards() -> None:
+    from app.settings_store import SourceBoards
+
+    slug_entry = AdapterEntry(
+        name="zz_probe_board",
+        label="Probe Board",
+        description="A test-only slug board.",
+        slug_pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}",
+        factory=lambda runtime: runtime,
+    )
+    feed_entry = AdapterEntry(
+        name="zz_probe_feed",
+        label="Probe Feed",
+        description="A test-only feed board.",
+        feed_boards=True,
+        factory=lambda runtime: runtime,
+    )
+    register_adapter(slug_entry)
+    register_adapter(feed_entry)
+    try:
+        assert UserSettings().source_boards.model_dump()["zz_probe_board"] == []
+        assert UserSettings().source_boards.model_dump()["zz_probe_feed"] == []
+
+        assert SourceBoards(zz_probe_board=["acme-labs"]).model_dump()[
+            "zz_probe_board"
+        ] == ["acme-labs"]
+        with pytest.raises(ValueError):
+            SourceBoards(zz_probe_board=["bad token"])
+        with pytest.raises(ValueError):
+            SourceBoards(zz_probe_board=["acme", "acme"])
+        with pytest.raises(ValueError):
+            SourceBoards(zz_probe_board=[f"acme-{index}" for index in range(21)])
+
+        assert SourceBoards(zz_probe_feed=["https://feeds.example.test/jobs"]).model_dump()[
+            "zz_probe_feed"
+        ] == ["https://feeds.example.test/jobs"]
+        with pytest.raises(ValueError):
+            SourceBoards(zz_probe_feed=["not a feed url"])
+        with pytest.raises(ValueError):
+            SourceBoards(
+                zz_probe_feed=[
+                    "https://feeds.example.test/a",
+                    "https://feeds.example.test/a",
+                ]
+            )
+
+        patch = SettingsPatch.model_validate(
+            {
+                "sources": {"zz_probe_board": True, "zz_probe_feed": True},
+                "source_boards": {
+                    "zz_probe_board": ["acme"],
+                    "zz_probe_feed": ["https://feeds.example.test/jobs"],
+                },
+            }
+        )
+        merged = apply_patch(UserSettings(), patch)
+        assert merged.sources.model_dump()["zz_probe_board"] is True
+        assert merged.sources.model_dump()["zz_probe_feed"] is True
+        assert merged.source_boards.model_dump()["zz_probe_board"] == ["acme"]
+        assert merged.source_boards.model_dump()["zz_probe_feed"] == [
+            "https://feeds.example.test/jobs"
+        ]
+
+        with pytest.raises(ValidationError):
+            SettingsPatch.model_validate({"source_boards": {"not_registered": ["x"]}})
+        with pytest.raises(ValidationError):
+            SettingsPatch.model_validate({"source_boards": {"remoteok": ["x"]}})
+    finally:
+        unregister_adapter("zz_probe_board")
+        unregister_adapter("zz_probe_feed")
+
+    stored = UserSettings.model_validate(
+        {
+            "source_boards": {"zz_probe_board": ["acme"], "greenhouse": ["g"]},
+            "dedup_threshold": 0.98,
+        }
+    )
+    assert stored.source_boards.model_dump()["greenhouse"] == ["g"]
+    assert "zz_probe_board" not in stored.source_boards.model_dump()
+    with pytest.raises(ValidationError):
+        SettingsPatch.model_validate({"source_boards": {"zz_probe_board": ["acme"]}})
+
+
+def test_score_limit_defaults_and_patch() -> None:
+    assert UserSettings().score_limit == 20
+    assert SettingsPatch.model_validate({"score_limit": 0}).score_limit == 0
+    assert SettingsPatch.model_validate({"score_limit": 5}).score_limit == 5
+    merged = apply_patch(
+        UserSettings(), SettingsPatch.model_validate({"score_limit": 7})
+    )
+    assert merged.score_limit == 7
+    for bad in (-1, 1001, 1.5, "5", True):
+        with pytest.raises(ValidationError):
+            SettingsPatch.model_validate({"score_limit": bad})
+        with pytest.raises(ValidationError):
+            UserSettings.model_validate(
+                {**UserSettings().model_dump(), "score_limit": bad}
+            )
+    # None in a patch means "reset to default"
+    assert (
+        apply_patch(
+            UserSettings(score_limit=9),
+            SettingsPatch.model_validate({"score_limit": None}),
+        ).score_limit
+        == 20
+    )
 
 
 @pytest.mark.parametrize("mode", ["guided", "standard", "power"])

@@ -1,49 +1,116 @@
 # Hireex
 
-![Hireex — evidence-led job matching](docs/assets/hero.svg)
+![Hireex — local job-search workspace](docs/assets/hero.svg)
 
-A self-hosted job-search workspace. Hireex collects job postings from public
-sources, scores them against your own profile with an AI model you choose, and
-keeps your applications, notes, and history in a local database on a server you
-control.
+Hireex is a small local workspace for keeping a job search in order. It collects postings from public sources, scores them against your own profile with an AI model you choose, and keeps your applications, notes, and history in a local database on a machine you control.
 
-Hireex runs as a single container with embedded PostgreSQL 17 (pgvector) and
-Redis. It is designed for one person on `localhost` by default, and can be
-configured for invite-only multi-user use on a server you operate. It ships no
-central service and makes no outbound request at startup.
+It will not find you a job. It will only help you keep track of the ones that did not answer.
 
-- License: Apache-2.0
+There is no central operator collecting CVs. Your CV, profile, and views are stored locally, and the AI, if you use one, is one you pick. A local or free model can cost nothing. A paid model costs what its provider charges, on your own account, and only if you choose to use it.
+
+Hireex runs as a single container with embedded PostgreSQL 17 (pgvector) and Redis. By default it is for one person on `localhost`, with no login and no external setup. Invite-only multi-user use on a server you operate is possible, but it is not the default and needs more careful setup.
+
+- License: Apache-2.0 (see [LICENSE](LICENSE))
 - Python 3.12, FastAPI, PostgreSQL 17 + pgvector, Redis
 - Next.js static export served by the same API process
 - English, Russian, and Hebrew UI (`/`, `/ru`, `/he`)
+
+> **Release status (read this before installing).** A release is tagged, but publishing the image to the registry is in progress and is not yet confirmed. Do not expect the one-command pull below to succeed until that is confirmed; if it fails, build from source instead. Nothing below claims a successful install until the published image is confirmed.
+
+## What it does
+
+### Jobs and applications
+
+`/` opens the decision queue. `/jobs` shows the same records as cards, a compact list, or a table.
+
+- Literal search plus source, work type, location, date, score, status, and archive filters; filters live in the URL so a view can be restored.
+- Minimum and maximum score apply to the job list and the stats.
+- Per-user states: open, saved, applied, interview, offer, rejected, skipped, and an independent archive. Bulk actions, “all matching” selection, and undo that survives reload.
+- Original-site links never change status by themselves; marking applied is a separate, explicit action. Per-user company blocking.
+- Job drawer with description, score, criteria, evidence, posting fields, source link, notes, and similar jobs.
+- History views (`/history`, `/applied`, `/skipped`, `/rejected`, `/archived`) with timestamps, reason, and private note.
+
+### Discovery and sources
+
+`/discovery` and `/ingest` drive one discovery engine shared with the MCP tools and the scheduler.
+
+- Supported sources: Greenhouse, Lever, Ashby, RemoteOK, SmartRecruiters, Workable, Rippling, and Airtable. Every source is off by default; enable the ones you want in settings.
+- Airtable works from pasted CSV of a public shared view and from live REST import with your own token. It does not scrape a shared-view page anonymously, because that site’s robots policy disallows it.
+- Polite fetching with attribution, robots/refusal handling, and per-source failure isolation: one failing source does not stop the others.
+- Run states (queued, active, paused, completed, stopped, limit reached, failed), with stop, pause, and resume; one active run per user. Time, network, and token limits, ordered events, live stream with polling fallback, optional schedules, idempotent ingest with deduplication.
+- `/stats` shows score distribution, tier mix, funnel, conversion, activity, and model-cost trends.
+
+### Profile, models, and scoring
+
+`/onboarding` (skippable) and Settings manage profile data.
+
+- Upload or paste a CV (PDF, DOCX, RTF, MD, TXT; six files, 10 MiB each). CV bytes are never stored, only extracted text and drafts, which survive 24 hours.
+- Editable extraction review; typed/raw editing, import/export, diff, atomic writes, backup.
+- Pick `none`, local Ollama, your own OpenRouter key, or on-device Apple models. Local and on-device options make no external AI call. Keys are write-only: never echoed, exported, or logged. `none` makes no model call.
+- Local model addresses must resolve only to loopback or private addresses; link-local and metadata addresses are refused, redirects not followed, environment proxies ignored.
+- Structured scoring with evidence, missing criteria, bonus, reasoning, and a documented deterministic unified score with freshness adjustment. Scores are an aid; the original posting is the source of truth.
+- `/agent` covers companies, signals, queries, and probes, with CSV export.
+
+### Notifications and tools
+
+- In-app notifications with unread badge, bulk dismissal, SSE stream with polling fallback, and per-user opt-in topics, quiet hours, and digest frequency.
+- `mcp/` exposes loopback-only tools sharing the UI services: `status`, `hardware_check`, `recommend_model`, `pull_model` (with confirmation), `extract_cv`, `setup_cv`, `read_settings`, `choose_sources`, `start_discovery`.
+
+## Set up with Claude (recommended)
+
+The fastest path is the Claude plugin: it bundles the `hireex-setup` skill
+and starts the local `hireex` MCP server, so the agent asks four questions
+(experience mode, AI and budget, CV path or text, sources) and does the setup
+with you. Install it with:
+
+```
+/plugin marketplace add sipyourdrink-ltd/hireex
+/plugin install hireex@hireex
+```
+
+With a local clone, register the local marketplace and run the same install
+slash commands. In Claude Code's terminal, the equivalent CLI commands are
+`claude plugin marketplace add sipyourdrink-ltd/hireex` and
+`claude plugin install hireex@hireex`. Then paste the exact prompt from [docs/agent-setup.md](docs/agent-setup.md#the-prompt)
+into your Claude session. The same prompt works in Codex, Gemini and other
+clients, using their native question tool where available and plain text
+otherwise — it does not claim those clients can install Claude plugins.
+
+The web cannot install the local app: a browser-only assistant cannot reach
+your Hireex on `http://localhost:8080`. This repo is private until
+pre-publication ends; cloning and `uvx --from git+https://...` need repo
+access first (`gh auth login` or a token with `repo` scope). Privacy:
+with a local model, CV extraction stays on your device and the only other
+outbound traffic here is the confirmed model download and enabled-source
+searches. If you explicitly choose and re-confirm a remote AI provider, the
+CV you paste may be sent to that provider; the setup asks again before
+sending it.
+
+## Privacy, in plain terms
+
+- Everything lives on your machine: local database and data volume. No central copy of your CVs or profile is collected.
+- Local mode needs no account and makes no outbound request at startup. With every source off, running discovery contacts nothing; the only periodic network use is re-checking postings from sources you enabled.
+- `/data` gives a full export with secrets redacted, and typed-confirmation deletion (`DELETE MY DATA`) of your own records. Shared job postings stay; a few append-only records cannot be purged by the app and are reported as retained rather than silently dropped.
+- Keys live in a mode `0600` file in a `0700` directory, are never returned by the API, and logs never print a connection string or secret.
+- With an `own_key` model or any keyed search, your key and queries go to that provider under your account and its terms. Nothing ships with a key already filled in.
 
 ## Install
 
 ### Requirements
 
-- A running Docker engine (Docker Desktop or Docker Engine) for `amd64` or
-  `arm64`
-- `curl`
+- A running Docker engine (Docker Desktop or Docker Engine) for `amd64` or `arm64`, plus `curl`
 - Enough free disk for the image plus a fresh data volume
 
-### One command
+### One command (once the image is published)
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/sipyourdrink-ltd/hireex-oss/main/install.sh
+curl -fsSLO https://raw.githubusercontent.com/sipyourdrink-ltd/hireex/main/install.sh
 sh install.sh
 ```
 
-The installer:
+The installer refuses an existing container or volume with the same name, pulls (or loads) the image for your platform, optionally verifies a pinned digest, starts on `127.0.0.1:8080` with volume `hireex-lite-data` at `/data`, waits for `/api/healthz` to report ready, and removes what it created on failure.
 
-1. refuses an existing container or volume with the same name,
-2. pulls (or loads) the image for your platform,
-3. optionally verifies a pinned image digest,
-4. starts the container on `127.0.0.1:8080` with the named volume
-   `hireex-lite-data` mounted at `/data`,
-5. waits for `/api/healthz` to report ready and checks that the UI is served,
-6. removes the container and volume it created if any step fails.
-
-When it finishes it prints the local URL. Open <http://localhost:8080>.
+If the pull fails before the image is published, that is the reason in the release note above, not your machine: use the source build below.
 
 ### Offline install
 
@@ -61,22 +128,18 @@ The archive platform must match the host, and the checksum is mandatory.
 docker compose -f compose.lite.yml up --build
 ```
 
-This builds the image locally as `hireex:candidate` and serves
-<http://localhost:8080>. The named volume `hireex-lite-data` holds PostgreSQL,
-Redis, generated secrets, and per-user settings, so restarts and image upgrades
-on the same volume keep your data.
+This builds the image locally as `hireex:candidate` and serves <http://localhost:8080>. The volume `hireex-lite-data` holds PostgreSQL, Redis, generated secrets, and per-user settings, so restarts and upgrades on the same volume keep your data. In a prebuilt image those secrets are generated once under `/data/secrets` and reused; the entrypoint refuses remote access without authenticated mode and binds every service to loopback.
 
 ### Installer options
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `HIREEX_IMAGE` | `ghcr.io/sipyourdrink-ltd/hireex-oss` | Image name |
+| `HIREEX_IMAGE` | `ghcr.io/sipyourdrink-ltd/hireex` | Image name |
 | `HIREEX_VERSION` | `v0.1.0` | Image tag (ignored with an archive) |
 | `HIREEX_PLATFORM` | from `uname -m` | `amd64` or `arm64` |
-| `HIREEX_IMAGE_DIGEST` | — | Full platform or multi-arch manifest `sha256:…` digest; when set, it selects the pulled image |
-| `HIREEX_REUSE_VOLUME` | `0` | Set to `1` to upgrade/roll back against an existing data volume when no container with the target name exists |
-| `HIREEX_ARCHIVE` | — | Local image archive (`.tar`) |
-| `HIREEX_CHECKSUM` | — | SHA-256 of the archive |
+| `HIREEX_IMAGE_DIGEST` | — | `sha256:…` digest; when set, pulls and verifies by digest |
+| `HIREEX_REUSE_VOLUME` | `0` | `1` reuses an existing volume for an upgrade |
+| `HIREEX_ARCHIVE` / `HIREEX_CHECKSUM` | — | Local archive and its SHA-256 |
 | `HIREEX_PORT` | `8080` | Host loopback port |
 | `HIREEX_CONTAINER` | `hireex` | Container name |
 | `HIREEX_VOLUME` | `hireex-lite-data` | Data volume |
@@ -84,126 +147,33 @@ on the same volume keep your data.
 
 ### Upgrade and rollback
 
-Upgrade by replacing the container while keeping the volume:
+Keep the volume, replace the container:
 
 ```sh
 docker stop hireex && docker rm hireex
 HIREEX_VERSION=<new-tag> HIREEX_REUSE_VOLUME=1 sh install.sh
 ```
 
-Migrations run at startup, and the process reports ready only after they have
-applied. To roll back, stop and remove the container and repeat the install with
-the previous tag or, for a pinned release, the previous digest. The volume is
-never deleted by these steps. For the image-based production and demo
-compositions, `scripts/deploy_hireex.py --rollback` uses the recorded previous
-digest; see [docs/release-plan.md](docs/release-plan.md).
+Migrations run at startup; ready is reported only after they apply. To roll back, repeat with the previous tag or digest. The volume is never deleted.
 
-## What it does
+## Running safely (read this)
 
-### Today, jobs, and applications
+- Local mode has **no login**. It is safe only while the port is published on loopback (`127.0.0.1:8080`), as above. Do not publish a lite container on a public address; anyone reaching it would have full access.
+- The API answers `400` whose `Host` is not `localhost`, `127.0.0.1`, or `[::1]`, so a web page cannot reach it via DNS rebinding. Extra hosts can be added with `HIREEX_ALLOWED_HOSTS`.
+- Remote or LAN access is an opt-in (`HIREEX_ALLOW_REMOTE=true`) in authenticated mode: JWT secret (≥ 32 chars), allowed hosts, per-user data directory, invite-only sessions with revocation and CSRF protection. Mail transport is not configured (below), so invitation tokens go out of band.
+- Billing is optional and **off by default**. `/pricing` and `/billing` exist, but plans and checkout activate only when an operator configures a payment provider (LemonSqueezy) and publishes plans. Nothing charges you otherwise.
 
-`/` opens the current decision queue. `/jobs` presents the same records as
-cards, a compact list, or a full table with one query model.
+Admin (`/admin`): monitoring, users, sessions, invitations, jobs and discovery runs, audit. Operator (`/operator`): component status and maintenance runs. `GET /api/healthz` reports readiness (`migrations`, `database`, `static`); until ready, UI routes answer `503` “starting”. Startup verifies schema and static export; logs never print secrets.
 
-- Literal search plus source, work type, location, date, score, status, and
-  archive filters; filters are restorable from the URL.
-- Minimum and maximum score apply to both the job list and the stats universe.
-- Deterministic sorting with stable tie-breaks and bounded pagination.
-- Per-user states: open, saved, applied, interview, offer, rejected, skipped,
-  and an independent archive.
-- Bulk actions and a server-side selection token for “all matching”, plus durable
-  undo that survives reload.
-- Original-site links never change status by themselves; marking applied is a
-  separate explicit action.
-- Per-user company blocking.
-- Job drawer with description, score, criteria, evidence, posting fields, source
-  link, notes, and similar jobs.
-- History views (`/history`, `/applied`, `/skipped`, `/rejected`, `/archived`)
-  with timestamps, reason, and private note.
+## What is not there yet
 
-### Discovery and sources
-
-`/discovery` and `/ingest` drive one discovery engine shared with the MCP tools
-and the scheduler.
-
-- Greenhouse, Lever, Ashby, RemoteOK, SmartRecruiters, Workable, Rippling, and
-  Airtable shared-view adapters, off by default.
-- Airtable supports pasted CSV from a public shared view and live REST API
-  import with an owner-supplied personal access token. Anonymous browser
-  extraction is not used: Airtable's robots policy disallows the shared-view
-  page, and its signed data policy cannot be obtained without opening it.
-- Enablement per source; attribution and polite fetching; robots/refusal
-  handling with per-source failure isolation.
-- Run states: queued, active, paused, completed, stopped, limit reached, failed.
-  Stop, pause, and resume across processes; one active run per user.
-- Time, network, and token limits with real consumption, attempt history,
-  ordered events, and a live event stream with polling fallback.
-- Schedule enablement, cadence, and trigger history.
-- Idempotent ingest with canonical deduplication.
-- `/agent` covers companies, signals, queries, and probes, with filtered CSV
-  exports.
-- `/stats` shows score distribution, tier mix, funnel, conversion, activity
-  heatmap, and model-cost trends.
-
-### Profile, models, and scoring
-
-`/onboarding` (skippable) and the Settings workbench manage profile data.
-
-- Upload or paste a CV (PDF, DOCX, RTF, MD, TXT), up to six files of 10 MiB each,
-  with per-file errors and paste recovery.
-- Editable extraction review; drafts survive reload for 24 hours.
-- Typed and raw profile editing, import/export, diff, per-user atomic writes, and
-  backup.
-- Model providers: local Ollama, your own provider key, or none. Keys are
-  write-only and never returned, exported, or logged. `none` performs no model
-  call.
-- Local provider URLs are validated against metadata, link-local, and credential
-  abuse; remote base URLs are operator-only.
-- Structured scoring with evidence, missing criteria, bonus, reasoning, and a
-  documented deterministic unified score with freshness adjustment.
-- Eight grounded posting fields with verbatim evidence; user overrides survive a
-  rerun.
-
-### Notifications, privacy, and data
-
-- In-app notifications with unread badge, individual and bulk dismissal, an SSE
-  stream with polling fallback, and opt-in topics, quiet hours, and digest
-  frequency per user.
-- `/data` (privacy): full export with secrets redacted, and typed-confirmation
-  deletion of all user-owned records while shared job data stays.
-- Batched retention maintenance is available from the operator surface.
-- E-mail delivery is **not configured** in this build: there is no SMTP
-  transport, so login e-mail and e-mailed digests are unavailable and the
-  product reports that honestly. See
-  [docs/acceptance.md](docs/acceptance.md#g1--no-mail-transport-smtp--magic-link--email-digest).
-
-### Authentication and admin
-
-- Default local mode: a single owner enters without a login, and only loopback
-  hosts are accepted.
-- Remote mode is invite-only authenticated use: explicit JWT secret, allowed
-  hosts, per-user data directory, magic-link or invitation sessions with
-  revocation and CSRF protection. Mail transport is required for magic links and
-  is not configured here.
-- Admin (`/admin`): monitoring, users, sessions, invitations, jobs and discovery
-  runs, and audit. Non-admins never see admin chrome.
-- Operator (`/operator`): component status and maintenance runs.
-- Billing is optional and **off by default**. `/pricing` and `/billing` exist,
-  but plans, checkout, portal, top-ups, and referrals activate only when an
-  operator configures a payment provider (LemonSqueezy) and publishes plans.
-  Nothing charges or invents a price otherwise.
-
-### MCP
-
-`mcp/` exposes loopback-only tools that share the same services as the UI:
-`status`, `hardware_check`, `recommend_model`, `pull_model` (with explicit
-confirmation), `setup_cv`, `read_settings`, `choose_sources`, and
-`start_discovery`. A `start_discovery` call returns the same run id the UI sees.
+- **No e-mail.** There is no SMTP transport in this build. Passwordless e-mail login and e-mailed digests answer “not configured” (login: `503`), and the app reports that honestly. In-app notifications work.
+- **Demo masking is not implemented.** `HIREEX_DEMO_MODE`, `HIREEX_DEMO_SEED`, and `HIREEX_DEMO_RESET_ON_START` exist in the demo composition, but the app does not read them, so the promised runtime masking and seed reset are not available. Do not treat the demo flags as a safety control.
+- **No published image yet.** CI builds and smoke-tests both architectures without pushing; the release publish to the registry is in progress and unconfirmed, so install success is not claimed until then.
 
 ## Configuration
 
-All settings are read from explicit environment variables; Hireex never loads a
-`.env` file.
+Settings come from explicit environment variables; Hireex never loads a `.env` file.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -215,27 +185,6 @@ All settings are read from explicit environment variables; Hireex never loads a
 | `HIREEX_JWT_SECRET` | — | Required in authenticated mode (≥ 32 chars) |
 | `HIREEX_DATA_DIR` | ignored `data/users` in Lite | Per-user settings files |
 | `HIREEX_PORT` | `8080` | Container listen port |
-
-Optional billing (inactive unless the provider is fully configured):
-
-`HIREEX_BILLING_PROVIDER`, `HIREEX_BILLING_API_KEY`,
-`HIREEX_BILLING_STORE_ID`, `HIREEX_BILLING_WEBHOOK_SECRET`,
-`HIREEX_BILLING_TOPUP_CENTS`, `HIREEX_BILLING_REFERRALS`,
-`HIREEX_BILLING_REFERRAL_PAYOUT_CENTS`, `HIREEX_BILLING_QUARTERLY`.
-
-In a prebuilt image, secrets for the embedded database, Redis, and JWT are
-generated once under `/data/secrets` and reused on later starts. The entrypoint
-refuses remote access without authenticated mode and binds every service to
-loopback.
-
-## Health and operations
-
-- `GET /healthz` — liveness.
-- `GET /api/healthz` — readiness (`migrations`, `database`, `static`). Every UI
-  route answers `503` with a refreshing “starting” page until readiness is true.
-- Startup applies migrations and verifies the schema and the static export; it
-  opens no socket except the configured PostgreSQL connection.
-- Container logs never print a connection string or secret.
 
 ## Development
 
@@ -251,68 +200,35 @@ cd web
 pnpm install --frozen-lockfile
 pnpm lint && pnpm typecheck && pnpm test
 pnpm build:static
-```
 
-The backend serves `web/out` (or an installed `app/web-dist`) as static files
-and exposes `/api/*` from the same process. To run from source, provide a
-PostgreSQL and Redis instance through `HIREEX_DATABASE_URL` and
-`HIREEX_REDIS_URL`, build the static export, then start the app with the same
-factory the entrypoint uses:
-
-```sh
-HIREEX_DATABASE_URL=postgresql+asyncpg://… \
-HIREEX_REDIS_URL=redis://… \
-uv run python - <<'PY'
-import os
-import uvicorn
-from app.config import load_settings
-from app.main import create_app
-
-uvicorn.run(create_app(load_settings(os.environ)), host="127.0.0.1", port=8080)
-PY
-```
-
-PostgreSQL needs the `vector` extension. Redis is part of the bundled Lite
-stack and is reported in component status; the discovery event stream itself
-reads ordered events from the database.
-
-### Image and installer checks
-
-```sh
+# Image smoke (CI does this for both architectures, without pushing)
 docker build -t hireex:candidate .
 sh scripts/lite_smoke.sh hireex:candidate linux/amd64
 ```
 
-CI builds and smoke-tests both `linux/amd64` and `linux/arm64` on a fresh volume
-without pushing any image (`.github/workflows/image.yml`).
+The backend serves `web/out` (or an installed `app/web-dist`) and exposes `/api/*` from the same process. To run from source, provide PostgreSQL (needs the `vector` extension) and Redis through `HIREEX_DATABASE_URL` and `HIREEX_REDIS_URL`, build the static export, then start the app with the same factory the entrypoint uses.
 
 ## Project layout
 
 ```
-app/            FastAPI application: routes, services, persistence, tables
-domain/         Pure domain logic: queries, scoring, sources, dedup, run state
+app/            FastAPI: routes, services, persistence
+domain/         Pure domain logic: queries, scoring, sources, dedup
 mcp/            Loopback-only MCP server and tools
 migrations/     Alembic migrations
 web/            Next.js app, static export, and tests
-deploy/         Lite entrypoint, production/demo compositions, Caddyfile
+deploy/         Lite entrypoint, production/demo compositions
 scripts/        Image smoke test, deploy wrapper, clean-room scanner
 install.sh      One-command Lite installer
-docs/           Acceptance checklist, parity matrix, legal drafts, release plan
+docs/           Acceptance checklist, release plan, legal drafts
 ```
 
 ## Documentation
 
-- [Acceptance checklist](docs/acceptance.md) — parity matrix to implemented
-  surface, with not-configured integrations called out.
-- [Release plan](docs/release-plan.md) — staged local, image, demo, and
-  production rollout with rollback and the publication gate.
-- [Privacy policy](docs/legal/privacy.md) and [Terms of use](docs/legal/terms.md)
-  — served at `/legal/privacy` and `/legal/terms` when built.
+- [Acceptance checklist](docs/acceptance.md) — implemented surface, with not-configured integrations called out.
+- [Release plan](docs/release-plan.md) — staged rollout with rollback and the publication gate.
+- [Lite mode](docs/lite-mode.md) — one-container local use in detail.
+- [Privacy policy](docs/legal/privacy.md) and [Terms of use](docs/legal/terms.md) — also served at `/legal/privacy` and `/legal/terms` when built.
 
 ## Status
 
-This tree is a clean-room rebuild in progress. Backend, frontend, and migration
-suites, the image build, and the Lite installer are implemented and exercised in
-CI. Remote e-mail login, a configured payment provider, and the demo runtime
-masking are not configured; see the confirmed gaps in
-[docs/acceptance.md](docs/acceptance.md#confirmed-gaps).
+A release is tagged and the image publish is in progress; until the published image is confirmed, the verified path is the source build. Backend, frontend, and migration suites and the Lite installer pass in CI. E-mail, a configured payment provider, and demo runtime masking remain unconfigured; see [docs/acceptance.md](docs/acceptance.md#confirmed-gaps).

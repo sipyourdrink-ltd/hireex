@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth import identity
 from app.db import session_scope
+from app.demo import require_not_demo
 from app.services.agent_data import (
     DEFAULT_PAGE_SIZE,
     PROBE_KINDS,
@@ -179,8 +180,10 @@ def _csv_response(content: str, filename: str, truncated: bool) -> Response:
 @router.post("/api/agent/companies", response_model=CompanyView)
 async def create_company(
     body: CompanyCreate,
+    request: Request,
     user: User = Depends(identity),
 ) -> CompanyView:
+    require_not_demo(request)
     try:
         async with session_scope(user_id=user.id) as session:
             return await watch_company(
@@ -202,8 +205,9 @@ async def companies(user: User = Depends(identity)) -> CompanyList:
 
 @router.delete("/api/agent/companies/{company_id}", status_code=204)
 async def delete_company(
-    company_id: UUID, user: User = Depends(identity)
+    company_id: UUID, request: Request, user: User = Depends(identity)
 ) -> Response:
+    require_not_demo(request)
     try:
         async with session_scope(user_id=user.id) as session:
             await unwatch_company(session, user.id, company_id)
@@ -218,6 +222,7 @@ async def collect_signals(
     request: Request,
     user: User = Depends(identity),
 ) -> SignalCollectView:
+    require_not_demo(request)
     factory = getattr(request.app.state, "signal_registry_factory", None)
     async with session_scope(user_id=user.id) as session:
         companies = await list_companies(session, user.id)
@@ -323,8 +328,9 @@ async def signals(
 
 @router.post("/api/agent/signals/consume", response_model=SignalConsumeResult)
 async def consume_signals(
-    body: SignalConsume, user: User = Depends(identity)
+    body: SignalConsume, request: Request, user: User = Depends(identity)
 ) -> SignalConsumeResult:
+    require_not_demo(request)
     try:
         async with session_scope(user_id=user.id) as session:
             items = [
@@ -338,8 +344,9 @@ async def consume_signals(
 
 @router.post("/api/agent/queries", response_model=QueryList)
 async def create_queries(
-    body: QueryBatch | QueryPlan, user: User = Depends(identity)
+    body: QueryBatch | QueryPlan, request: Request, user: User = Depends(identity)
 ) -> QueryList:
+    require_not_demo(request)
     plans = body.items if isinstance(body, QueryBatch) else [body]
     try:
         async with session_scope(user_id=user.id) as session:
@@ -395,6 +402,7 @@ async def queries(
 async def fire(
     query_id: UUID, request: Request, user: User = Depends(identity)
 ) -> FireOutcome:
+    require_not_demo(request)
     try:
         async with session_scope(user_id=user.id) as session:
             return await fire_query(
@@ -408,6 +416,7 @@ async def fire(
 async def resolve(
     body: ProbeResolve, request: Request, user: User = Depends(identity)
 ) -> ProbeOutcome:
+    require_not_demo(request)
     if body.kind not in PROBE_KINDS:
         raise HTTPException(status_code=400, detail="unrecognized probe kind")
     try:
@@ -454,15 +463,17 @@ async def probes(
 
 
 @router.post("/api/agent/hunts", response_model=HuntView)
-async def start_hunt(user: User = Depends(identity)) -> HuntView:
+async def start_hunt(request: Request, user: User = Depends(identity)) -> HuntView:
+    require_not_demo(request)
     async with session_scope(user_id=user.id) as session:
         return await create_hunt(session, user.id)
 
 
 @router.post("/api/agent/hunts/{run_id}/results", response_model=HuntResultView)
 async def add_hunt_result(
-    run_id: UUID, body: HuntResultCreate, user: User = Depends(identity)
+    run_id: UUID, body: HuntResultCreate, request: Request, user: User = Depends(identity)
 ) -> HuntResultView:
+    require_not_demo(request)
     try:
         async with session_scope(user_id=user.id) as session:
             return await record_hunt_result(

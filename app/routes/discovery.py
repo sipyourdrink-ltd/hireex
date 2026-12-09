@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth import identity
+from app.demo import require_not_demo
 from app.services.discovery import (
     DiscoveryService,
     ExecutionOutcome,
@@ -218,6 +219,7 @@ async def start_run(
     payload: StartRequest | None = None,
     user: User = Depends(identity),
 ) -> RunView:
+    require_not_demo(request)
     _no_store(response)
     service = service_for(request)
     explicit = payload.mode if payload is not None else None
@@ -318,6 +320,7 @@ async def resume_run(
     response: Response,
     user: User = Depends(identity),
 ) -> RunView:
+    require_not_demo(request)
     _no_store(response)
     return RunView.from_run(await _control(request, user, run_id, "resume", None))
 
@@ -331,6 +334,7 @@ async def execute_run(
 ) -> ExecutionView:
     """Run one bounded slice in-process; the worker uses the same service call."""
 
+    require_not_demo(request)
     _no_store(response)
     service = service_for(request)
     try:
@@ -371,6 +375,7 @@ async def update_schedule(
     response: Response,
     user: User = Depends(identity),
 ) -> ScheduleView:
+    require_not_demo(request)
     _no_store(response)
     schedule = await scheduler_for(request).configure(user.id, patch)
     return ScheduleView.from_schedule(schedule)
@@ -380,6 +385,7 @@ async def update_schedule(
 async def disable_schedule(
     request: Request, response: Response, user: User = Depends(identity)
 ) -> ScheduleView:
+    require_not_demo(request)
     _no_store(response)
     return ScheduleView.from_schedule(await scheduler_for(request).disable(user.id))
 

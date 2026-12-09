@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError
 
 from app.auth import identity
+from app.demo import require_not_demo
 from app.profile_store import (
     ProfileImportResult,
     ProfileLimitError,
@@ -106,6 +107,7 @@ async def write_profile(
     user: User = Depends(identity),
     _: None = Depends(limit_body),
 ) -> ProfileSnapshot:
+    require_not_demo(request)
     response.headers["Cache-Control"] = "no-store"
     try:
         return await _store(request).update(user.id, patch)
@@ -182,6 +184,7 @@ async def import_profile(
     user: User = Depends(identity),
     _: None = Depends(limit_body),
 ) -> ProfileImportResult:
+    require_not_demo(request)
     response.headers["Cache-Control"] = "no-store"
     return await _import_result(_store(request), user, body)
 
@@ -208,6 +211,7 @@ async def write_raw_profile(
     user: User = Depends(identity),
     _: None = Depends(limit_body),
 ) -> ProfileImportResult:
+    require_not_demo(request)
     response.headers["Cache-Control"] = "no-store"
     return await _import_result(_store(request), user, body)
 
@@ -218,6 +222,7 @@ async def disable_backup(
     response: Response,
     user: User = Depends(identity),
 ) -> BackupState:
+    require_not_demo(request)
     response.headers["Cache-Control"] = "no-store"
     enabled = await _store(request).set_backup_enabled(user.id, False)
     return BackupState(backup_enabled=enabled)
@@ -229,6 +234,7 @@ async def enable_backup(
     response: Response,
     user: User = Depends(identity),
 ) -> BackupState:
+    require_not_demo(request)
     response.headers["Cache-Control"] = "no-store"
     enabled = await _store(request).set_backup_enabled(user.id, True)
     return BackupState(backup_enabled=enabled)

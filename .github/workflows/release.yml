@@ -81,10 +81,10 @@ jobs:
           file: ./Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ghcr.io/sipyourdrink-ltd/hireex-oss:${{ github.event.release.tag_name }}
+          tags: ghcr.io/sipyourdrink-ltd/hireex:${{ github.event.release.tag_name }}
           provenance: true
           sbom: true
           cache-from: type=gha,scope=hireex-release
           cache-to: type=gha,mode=max,scope=hireex-release
       - name: Record the immutable manifest digest
-        run: echo "ghcr.io/sipyourdrink-ltd/hireex-oss@${{ steps.image.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
+        run: echo "ghcr.io/sipyourdrink-ltd/hireex@${{ steps.image.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"

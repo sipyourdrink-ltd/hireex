@@ -25,6 +25,7 @@ from sqlalchemy import text
 
 from app.auth import identity
 from app.db import session_scope
+from app.demo import require_not_demo
 from app.routes.discovery import scheduler_for, service_for
 from app.services.maintenance import (
     RETENTION_WINDOWS,
@@ -334,6 +335,7 @@ async def run_maintenance(
     response: Response,
     user: User = Depends(identity),
 ) -> MaintenanceRunResponse:
+    require_not_demo(request)
     _no_store(response)
     service = MaintenanceService(_data_dir(request))
     run = await service.run(user.id)

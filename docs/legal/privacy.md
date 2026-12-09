@@ -1,27 +1,40 @@
 # Privacy Policy
 
-Hireex is a personal, self-hosted job-search tool. It runs on a server that you control, for a single person's use. This policy describes what the software does with data.
+Hireex is a local-first, self-hosted job-search tool. It runs on a computer or server you control, for your own use. This policy describes what the software does with data. It is not legal advice.
 
-## Where your data lives
+## Operator
 
-Your profile, saved jobs, application history, notes, and settings are stored in the local database of the server you run. The project does not operate a central service that receives this data. Data leaves the server only through the third-party services described below.
+The upstream project is operated by Alex Chernysh, an individual in Haifa, Israel. Sip Your Drink is his unincorporated studio name, not a registered company or limited-liability entity.
 
-## AI model access
+Privacy contact: hey@sipyourdrink.ltd.
 
-Scoring and drafting use an AI model through an API key that you supply, for example an OpenRouter key. Requests go from your server directly to that provider under your own account, and the provider's terms and privacy policy govern those requests. Hireex does not pool, resell, or proxy API keys.
+If you host Hireex for other people, you are responsible for those users and for how that instance is operated.
 
-## Public job-board collection
+## What a default local install stores
 
-Hireex reads publicly available job postings from job boards and company career pages. The original attribution for each posting is kept with the job and shown in the interface. The software does not bypass access controls or collect content that is not already public.
+A default local install stores your profile, saved jobs, application history, notes, and settings in the local database on the machine you run it on. The project does not operate a central service that collects your profile or CV.
 
-## What is not done
+- You control the data on your own machine. You can export it from the app, and you can delete it from the app or by removing the server's data.
+- Hireex does not sell, rent, or share your personal data with advertising or data-broker services. There is no analytics, tracking, or account system operated by the project.
 
-Hireex does not sell, rent, or share your personal data with advertising or data-broker services. There is no analytics product, tracking pixel, or account system operated by the project.
+## AI modes and external calls
 
-## Your control
+You choose how AI features work. The modes are:
 
-Because the data is stored locally, you can inspect, export, or delete it directly from the database or by removing the server's data directory. Removing a third-party API key from settings stops all outbound AI requests.
+- `local` (on-device): AI calls go to a local model server, such as Ollama, on your own computer. No external AI provider is called.
+- `none`: AI features are off. No external AI call is made.
+- `own_key`: you supply your own provider key. Your profile and the job posting reach that provider directly, under your own account, and that provider's terms and privacy policy govern the request. Hireex does not pool, resell, or proxy keys, and it does not hold your key centrally.
+
+Switching to `local` or `none`, or removing a provider key from settings, stops external AI calls.
+
+## Job sources
+
+Public job sources are off by default. Hireex reads public postings only from the sources you turn on. Keep the original attribution with each posting, and follow the terms of the job boards you collect from and the laws that apply to you.
+
+## Your rights and complaints
+
+You do not have to give personal data to use a local install. In Israel, Section 11 of the Privacy Protection Law, 5741-1981, applies as described in the project legal review. Under the GDPR and Israeli law, you can ask for access, correction, or deletion, and for a portable copy where the law provides it. Write to hey@sipyourdrink.ltd and you will get a reply within 30 days. If you believe your privacy rights were infringed, you can complain to your local EU/EEA or UK data-protection authority, or in Israel to the Privacy Protection Authority (הרשות להגנת הפרטיות).
 
 ## Changes
 
-This is a draft policy for personal use. If the software changes how it handles data, update this document alongside the change.
+If the software changes how it handles data, this document is updated with it.

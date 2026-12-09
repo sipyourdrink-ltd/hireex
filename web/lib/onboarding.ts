@@ -121,6 +121,12 @@ export type ExtractBody = {
   text?: string;
   provider?: OnboardingProvider;
   model?: string | null;
+  /**
+   * Per-request consent to send CV text to the resolved remote provider.
+   * Only include this key when the user explicitly checked the consent box
+   * for the currently selected provider; never persist or default it.
+   */
+  confirm_remote_cv?: true;
 };
 
 export class OnboardingRequestError extends Error {

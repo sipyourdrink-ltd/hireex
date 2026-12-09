@@ -1,0 +1,15 @@
+{
+  "name": "hireex",
+  "version": "0.1.0",
+  "description": "Local Hireex job-search assistant: check the install, pick a local model, set up the CV profile, choose job sources and start discovery. Runs entirely on the user's own computer; the web cannot install the local app or reach the local server.",
+  "author": {
+    "name": "Hireex contributors"
+  },
+  "license": "Apache-2.0",
+  "keywords": [
+    "hireex",
+    "job-search",
+    "local-models",
+    "mcp"
+  ]
+}

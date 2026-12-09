@@ -35,6 +35,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from domain.llm import ModelMessage, ModelRequest, ReasoningEffort, Usage
 from domain.profile import CandidateProfile
+from domain.scoring_v2 import (
+    FORMULA_VERSION_V2,
+    V2Assessment,
+    V2Computation,
+    compute_v2_score,
+)
 
 DimensionName = Literal["skills", "seniority", "location", "compensation"]
 EvidenceSource = Literal["posting", "profile"]
@@ -110,11 +116,18 @@ class Criterion(BaseModel):
 
 
 class ModelScorePayload(BaseModel):
-    """The exact JSON object the model must return."""
+    """The exact JSON object the model must return.
+
+    ``assessment`` is optional: older payloads omit it and stay on formula
+    version 1. When present it must be a complete v2 assessment (every numeric
+    field required, strict finite values, no defaults) and selects formula
+    version 2.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
     dimensions: dict[DimensionName, float]
+    assessment: V2Assessment | None = None
     criteria: list[Criterion] = Field(default_factory=list, max_length=MAX_CRITERIA)
     evidence: list[Evidence] = Field(default_factory=list, max_length=MAX_EVIDENCE)
     missing_requirements: list[str] = Field(default_factory=list, max_length=MAX_MISSING)
@@ -155,10 +168,20 @@ class ParsedScore(BaseModel):
     missing_requirements: list[str]
     reasoning: str
     tailoring: str
+    formula_version: int = 1
+    assessment: V2Assessment | None = None
+    v2_computation: V2Computation | None = None
 
 
 class ScoreResult(BaseModel):
-    """The persisted scoring result returned to the caller."""
+    """The persisted scoring result returned to the caller.
+
+    ``formula_version`` 1 is legacy: assessment/multipliers/tier stay empty
+    (``{}``/``None``) and are never reinterpreted from a v1 row. Version 2
+    carries the full nine-field ``assessment``, both multipliers, ``tier`` and
+    ``recommendation``; ``score`` is then the v2 final and ``raw_score`` /
+    ``model_fit`` the positive base.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -179,6 +202,12 @@ class ScoreResult(BaseModel):
     cost_usd: Decimal | None
     created_at: datetime
     updated_at: datetime
+    formula_version: int = 1
+    assessment: dict[str, float] = Field(default_factory=dict)
+    haircut_multiplier: float | None = None
+    age_multiplier: float | None = None
+    tier: str | None = None
+    recommendation: str | None = None
 
 
 def _number(value: float) -> float:
@@ -254,12 +283,29 @@ Schema:
 {
   "dimensions": {"skills": 0-10, "seniority": 0-10, "location": 0-10,
                  "compensation": 0-10},
+  "assessment": {"match_score": 0-100, "penalty": 0-100, "risk": 0-100,
+    "friction": 0-100, "role_fit": 0-10, "stack_match": 0-10,
+    "ai_depth": 0-10, "salary_potential": 0-10, "growth": 0-10},
   "criteria": [{"name": "...", "met": true, "note": "..."}],
   "evidence": [{"source": "posting" | "profile", "quote": "exact substring"}],
   "missing_requirements": ["..."],
   "reasoning": "...",
   "tailoring": "concrete application guidance"
 }
+
+The assessment object is required on every answer and must contain exactly the
+nine fields above: "match_score", "penalty", "risk", "friction" are numbers
+from 0-100 (0 is none) and "role_fit", "stack_match", "ai_depth",
+"salary_potential", "growth" are numbers from 0-10. Do not omit any field and
+do not add any other field. Do not provide any defaults inside the assessment:
+every value must be your own judgement grounded in the posting and the profile;
+an absent or invented value is rejected and the whole answer is discarded.
+The final score is computed deterministically from these numbers, so score
+only what the evidence supports: "match_score" is the overall requirement
+match, "penalty" the severity of missing hard requirements, "risk" the
+uncertainty or mismatch risk, "friction" the application or process friction,
+and the five 0-10 axes the role fit, stack match, AI depth, salary potential
+and growth respectively. All nine are required; none may be omitted.
 
 Every evidence quote MUST be copied verbatim from the named source. Do not invent
 quotes and do not paraphrase them inside the quote field.
@@ -407,9 +453,20 @@ def _extract_json_object(text: str) -> str:
 
 
 def parse_model_output(
-    content: str, *, posting_text: str, profile_text: str
+    content: str,
+    *,
+    posting_text: str,
+    profile_text: str,
+    age_days: float = 0.0,
 ) -> ParsedScore:
-    """Parse exactly one grounded JSON object, unwrapping one fence/prose shell."""
+    """Parse exactly one grounded JSON object, unwrapping one fence/prose shell.
+
+    Payloads carrying an ``assessment`` run the v2 computation at ``age_days``
+    and report formula version 2; the parsed ``model_fit`` then stays the v2
+    positive base (the audit ``raw_score``), while the final score lives on
+    ``v2_computation.final_score``. Payloads without one stay on formula
+    version 1 and keep the original weighted-axes ``model_fit``.
+    """
 
     if not isinstance(content, str):
         raise MalformedScoreOutput("model output is not text")
@@ -434,6 +491,25 @@ def parse_model_output(
     dimensions: dict[str, float] = {
         name: _number(payload.dimensions[name]) for name in DIMENSION_NAMES
     }
+    if payload.assessment is not None:
+        try:
+            computation = compute_v2_score(payload.assessment, age_days=age_days)
+        except ValueError:
+            raise MalformedScoreOutput(
+                "model output does not match the score schema"
+            ) from None
+        return ParsedScore(
+            dimensions=dimensions,
+            model_fit=computation.positive_base,
+            criteria=payload.criteria,
+            evidence=evidence,
+            missing_requirements=payload.missing_requirements,
+            reasoning=payload.reasoning,
+            tailoring=payload.tailoring,
+            formula_version=FORMULA_VERSION_V2,
+            assessment=payload.assessment,
+            v2_computation=computation,
+        )
     return ParsedScore(
         dimensions=dimensions,
         model_fit=compute_model_fit(dimensions),
@@ -457,11 +533,14 @@ __all__ = [
     "FRESHNESS_WEIGHT",
     "Criterion",
     "Evidence",
+    "FORMULA_VERSION_V2",
     "MalformedScoreOutput",
     "MissingScoreModel",
     "MissingScoreProfile",
     "ModelScorePayload",
     "ParsedScore",
+    "V2Assessment",
+    "V2Computation",
     "ScoreResult",
     "ScoringError",
     "UnknownScoreJob",
@@ -469,6 +548,7 @@ __all__ = [
     "compute_freshness",
     "compute_model_fit",
     "compute_score",
+    "compute_v2_score",
     "parse_model_output",
     "posting_text",
     "profile_text",

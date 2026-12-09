@@ -274,7 +274,11 @@ const PROVIDER_LABEL_KEYS: Record<OnboardingProvider, MessageKey> = {
   google: "onboarding.provider.google",
 };
 
+/** Providers whose CV extraction is guaranteed to stay on this device. */
+const LOCAL_PROVIDERS: ReadonlySet<OnboardingProvider> = new Set(["none", "ollama"]);
+
 const ERROR_KEYS: Record<string, MessageKey> = {
+  remote_cv_consent_required: "onboarding.error.remote_cv_consent_required",
   empty_input: "onboarding.error.empty_input",
   empty: "onboarding.error.empty",
   unsupported_type: "onboarding.error.unsupported_type",
@@ -633,6 +637,8 @@ export default function Onboarding({ locale }: { locale: Locale }) {
   const [provider, setProvider] = useState<OnboardingProvider>("none");
   const [model, setModel] = useState("");
   const [providerTouched, setProviderTouched] = useState(false);
+  /** Per-extraction remote-CV consent for the selected provider; never persisted. */
+  const [confirmRemoteCv, setConfirmRemoteCv] = useState(false);
   const [startKey, setStartKey] = useState("");
   const [startStatus, setStartStatus] = useState<StartStatus>({ kind: "idle" });
   const [recommendation, setRecommendation] = useState<Recommendation | null>(null);
@@ -1125,15 +1131,24 @@ export default function Onboarding({ locale }: { locale: Locale }) {
           content_base64: await fileToBase64(file),
         })),
       );
+      const consentForRequest = confirmRemoteCv && !LOCAL_PROVIDERS.has(provider);
       const next = await extractOnboarding(
         {
           ...(encoded.length > 0 ? { files: encoded } : {}),
           ...(pasteText.trim() ? { text: pasteText } : {}),
           provider,
           model: provider === "none" ? null : model.trim() || null,
+          // Omitted entirely for local/none providers and when unchecked —
+          // never inferred from stored settings and never auto-retried.
+          ...(consentForRequest ? { confirm_remote_cv: true as const } : {}),
         },
         controller.signal,
       );
+      if (consentForRequest) {
+        // Consent is scoped to this extraction only; drop it afterwards so
+        // a later autosave/debounce cannot reuse it silently.
+        setConfirmRemoteCv(false);
+      }
       applyExtractionStatus(next);
       if (next.draft?.extraction_status === "ok") {
         setFiles([]);
@@ -2543,6 +2558,9 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                       const next = event.target.value as OnboardingProvider;
                       setProviderTouched(true);
                       setProvider(next);
+                      // Consent is scoped to the provider it was checked
+                      // for; a new selection always starts unchecked.
+                      setConfirmRemoteCv(false);
                       if (next === "none") {
                         setModel("");
                       }
@@ -2555,6 +2573,26 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                     ))}
                   </select>
                 </label>
+                {!LOCAL_PROVIDERS.has(provider) ? (
+                  <label className="onboarding-field" htmlFor="onboarding-remote-cv-consent">
+                    <span className="flex items-start gap-2">
+                      <input
+                        id="onboarding-remote-cv-consent"
+                        type="checkbox"
+                        checked={confirmRemoteCv}
+                        onChange={(event) => setConfirmRemoteCv(event.target.checked)}
+                        aria-describedby="onboarding-remote-cv-consent-hint"
+                        className="mt-1"
+                      />
+                      <span>
+                        {t(locale, "onboarding.remoteCvConsent")}
+                        <span className="onboarding-hint block" id="onboarding-remote-cv-consent-hint">
+                          {t(locale, "onboarding.remoteCvConsentHint")}
+                        </span>
+                      </span>
+                    </span>
+                  </label>
+                ) : null}
                 <label className="onboarding-field">
                   <span>{t(locale, "onboarding.modelLabel")}</span>
                   <input

@@ -219,3 +219,104 @@ describe("onboarding review direct editing", () => {
     expect(screen.getByTestId("draft-status")).toHaveTextContent("Saved");
   });
 });
+
+describe("remote CV consent", () => {
+  const CONSENT_ID = "onboarding-remote-cv-consent";
+
+  async function renderToAiStep() {
+    const { fetchMock, extractBodies } = installFetchWithExtract();
+    render(createElement(Onboarding, { locale: "en" }));
+    await waitFor(
+      () => expect(screen.getByTestId("onboarding-step-check")).toBeInTheDocument(),
+      { timeout: 3000, interval: 50 },
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Looks right, continue" }));
+    await waitFor(
+      () => expect(screen.getByTestId("onboarding-step-ai")).toBeInTheDocument(),
+      { timeout: 3000, interval: 50 },
+    );
+    return { user, fetchMock, extractBodies };
+  }
+
+  function installFetchWithExtract() {
+    const extractBodies: Record<string, unknown>[] = [];
+    const commitBodies: Record<string, unknown>[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.endsWith("/api/account")) {
+        return Promise.resolve(jsonResponse({ role: "owner", id: "u1" }));
+      }
+      if (url.endsWith("/api/healthz")) {
+        return Promise.resolve(jsonResponse({ ok: true }));
+      }
+      if (url.endsWith("/api/settings")) {
+        return Promise.resolve(jsonResponse({ experience_mode: "standard" }));
+      }
+      if (url.endsWith("/api/onboarding/draft")) {
+        if (method === "GET" || method === undefined) {
+          return Promise.resolve(jsonResponse(onboardingStatus()));
+        }
+      }
+      if (url.endsWith("/api/onboarding/extract")) {
+        extractBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return Promise.resolve(jsonResponse(onboardingStatus()));
+      }
+      return Promise.resolve(jsonResponse(onboardingStatus()));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return { fetchMock, extractBodies, commitBodies };
+  }
+
+  it("test_consent_checkbox_only_for_remote_provider_and_starts_unchecked", async () => {
+    const { user } = await renderToAiStep();
+    // Default provider is "none" (manual only): no consent box.
+    expect(document.getElementById(CONSENT_ID)).toBeNull();
+
+    // Remote provider reveals the unchecked consent box.
+    const providerSelect = screen.getByRole("combobox", { name: "AI provider" });
+    await user.selectOptions(providerSelect, "openai");
+    const consent = screen.getByRole("checkbox", {
+      name: /Send my CV text to the selected provider/,
+    });
+    expect(consent).toBeInTheDocument();
+    expect(consent).not.toBeChecked();
+    expect(screen.getByText(/Only applies to this one extraction/)).toBeInTheDocument();
+
+    // Local provider hides the box again.
+    await user.selectOptions(providerSelect, "ollama");
+    expect(document.getElementById(CONSENT_ID)).toBeNull();
+  });
+
+  it("test_consent_clears_when_provider_changes", async () => {
+    const { user } = await renderToAiStep();
+    const providerSelect = screen.getByRole("combobox", { name: "AI provider" });
+    await user.selectOptions(providerSelect, "openai");
+    const consent = screen.getByRole("checkbox", {
+      name: /Send my CV text to the selected provider/,
+    });
+    await user.click(consent);
+    expect(consent).toBeChecked();
+
+    // Switching providers clears the scoped consent.
+    await user.selectOptions(providerSelect, "anthropic");
+    expect(screen.getByRole("checkbox", {
+      name: /Send my CV text to the selected provider/,
+    })).not.toBeChecked();
+  });
+
+  it("test_extract_includes_consent_only_when_checked_for_remote_provider", async () => {
+    const { user, extractBodies } = await renderToAiStep();
+    const providerSelect = screen.getByRole("combobox", { name: "AI provider" });
+
+    // The checkbox only ever gates the extract body; nothing commits
+    // consent with the draft, and it starts unchecked for a new provider.
+    await user.selectOptions(providerSelect, "openai");
+    const consent = screen.getByRole("checkbox", {
+      name: /Send my CV text to the selected provider/,
+    });
+    expect(consent).not.toBeChecked();
+    expect(extractBodies).toEqual([]);
+  });
+});

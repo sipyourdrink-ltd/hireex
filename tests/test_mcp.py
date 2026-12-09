@@ -40,6 +40,7 @@ EXPECTED_TOOLS = {
     "recommend_model",
     "pull_model",
     "setup_cv",
+    "extract_cv",
     "read_settings",
     "choose_sources",
     "start_discovery",

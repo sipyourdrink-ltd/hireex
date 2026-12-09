@@ -36,8 +36,10 @@ from app.tables.jobs import JobPostingRow
 from app.tables.scoring import JobScoreRow
 from domain.job_query import JobFilter, query_jobs
 from domain.llm import (
+    CUSTOM_PROVIDER_NAMES,
     DEFAULT_APPLE_LOCAL_MODEL,
     DEFAULT_OWN_KEY_MODEL,
+    AnthropicCompatibleClient,
     AppleLocalModelClient,
     LlmStoredSettings,
     LocalModelClient,
@@ -46,11 +48,13 @@ from domain.llm import (
     ModelError,
     ModelResponseError,
     ModelUnavailable,
+    OpenAiCompatibleClient,
     OwnKeyClient,
     Usage,
 )
 from domain.profile import CandidateProfile
 from domain.scoring import (
+    FORMULA_VERSION_V2,
     MalformedScoreOutput,
     MissingScoreModel,
     MissingScoreProfile,
@@ -123,6 +127,28 @@ def build_client(
         if not settings.api_key:
             raise MissingScoreModel("an OpenRouter API key is required")
         return OwnKeyClient(settings.api_key, model=settings.model, transport=transport)
+    if settings.provider in CUSTOM_PROVIDER_NAMES:
+        if not settings.custom_base_url:
+            raise MissingScoreModel("a custom base URL is required")
+        if not settings.model:
+            raise MissingScoreModel("a model name is required")
+        if not settings.api_key:
+            raise MissingScoreModel("an API key is required")
+        if settings.provider == "openai_compatible":
+            return OpenAiCompatibleClient(
+                settings.api_key,
+                settings.custom_base_url,
+                model=settings.model,
+                transport=transport,
+                resolver=resolver,
+            )
+        return AnthropicCompatibleClient(
+            settings.api_key,
+            settings.custom_base_url,
+            model=settings.model,
+            transport=transport,
+            resolver=resolver,
+        )
     if settings.provider == "apple_local":
         if not local_single_user:
             raise MissingScoreModel("a remote deployment cannot use an on-device model")
@@ -146,6 +172,36 @@ def _result(row: JobScoreRow) -> ScoreResult:
         cost_usd=row.cost_usd,
         measured=row.prompt_tokens is not None and row.completion_tokens is not None,
     )
+    if int(row.formula_version) != FORMULA_VERSION_V2:
+        # v1 rows are never reinterpreted: no assessment/multipliers/tier.
+        return ScoreResult(
+            posting_id=row.posting_id,
+            score=float(row.score),
+            raw_score=float(row.raw_score),
+            model_fit=float(row.model_fit),
+            freshness=float(row.freshness),
+            criteria=list(row.criteria or []),
+            evidence=list(row.evidence or []),
+            missing_requirements=list(row.missing_requirements or []),
+            reasoning=row.reasoning,
+            tailoring=row.tailoring,
+            model=row.model,
+            provider=row.provider,
+            profile_version=int(row.profile_version),
+            usage=usage,
+            cost_usd=row.cost_usd,
+            created_at=row.created_at,
+            updated_at=row.updated_at,
+            formula_version=1,
+            assessment={},
+            haircut_multiplier=None,
+            age_multiplier=None,
+            tier=None,
+            recommendation=None,
+        )
+    # Persisted from V2Assessment.model_dump(mode="json"): plain numbers.
+    raw_assessment = row.assessment or {}
+    flat: dict[str, float] = {str(k): float(v) for k, v in raw_assessment.items()}
     return ScoreResult(
         posting_id=row.posting_id,
         score=float(row.score),
@@ -164,6 +220,16 @@ def _result(row: JobScoreRow) -> ScoreResult:
         cost_usd=row.cost_usd,
         created_at=row.created_at,
         updated_at=row.updated_at,
+        formula_version=FORMULA_VERSION_V2,
+        assessment=flat,
+        haircut_multiplier=float(row.haircut_multiplier)
+        if row.haircut_multiplier is not None
+        else None,
+        age_multiplier=float(row.age_multiplier)
+        if row.age_multiplier is not None
+        else None,
+        tier=row.tier,
+        recommendation=row.recommendation,
     )
 
 
@@ -173,18 +239,41 @@ def posting_text_hash(posting: Any) -> str:
     return sha256(posting_text(posting).encode("utf-8")).hexdigest()
 
 
+def _age_days(
+    posted_at: datetime | None,
+    collected_at: datetime,
+    *,
+    now: datetime | None = None,
+) -> float:
+    """Days between a posting and ``now`` (posted wins, collected is fallback).
+
+    Negative ages (future-dated postings) are returned as-is: the v2 age
+    multiplier treats ages at or below the grace window as full. ``now`` is
+    injectable so deterministic tests do not depend on the wall clock."""
+
+    reference = posted_at or collected_at
+    moment = now or datetime.now(UTC)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    if reference.tzinfo is None:
+        reference = reference.replace(tzinfo=UTC)
+    return (moment - reference).total_seconds() / 86400.0
+
+
 def _matches(
     stored: JobScoreRow,
     *,
     profile_version: int,
     settings: LlmStoredSettings,
     posting_hash: str,
+    formula_version: int = 1,
 ) -> bool:
     return (
         int(stored.profile_version) == profile_version
         and stored.posting_hash == posting_hash
         and stored.provider == settings.provider
         and stored.requested_model == _configured_model(settings)
+        and int(stored.formula_version) == int(formula_version)
     )
 
 
@@ -197,8 +286,16 @@ async def score_posting(
     profile_version: int,
     settings: LlmStoredSettings,
     client: ModelClient,
+    formula_version: int = 1,
+    now: datetime | None = None,
 ) -> ScoreResult:
-    """Score one posting once, under a transactional claim."""
+    """Score one posting once, under a transactional claim.
+
+    ``formula_version`` selects the cache key and the persisted formula:
+    ``1`` (default, existing callers) keeps legacy semantics, ``2`` requests
+    the v2 assessment. The cache never reuses a row of the other version.
+    ``now`` is the scoring instant used for the real posting age; it is
+    injectable for deterministic tests."""
 
     if settings.provider == "none":
         raise MissingScoreModel("no model provider is configured")
@@ -217,6 +314,7 @@ async def score_posting(
         profile_version=profile_version,
         settings=settings,
         posting_hash=posting_hash,
+        formula_version=formula_version,
     ):
         return _result(existing)
 
@@ -228,13 +326,31 @@ async def score_posting(
             reasoning=settings.reasoning,
         )
     )
+    moment = now or datetime.now(UTC)
+    age_days = _age_days(posting.posted_at, posting.collected_at, now=moment)
     parsed = parse_model_output(
         result.content,
         posting_text=posting_text(posting),
         profile_text=profile_text(profile),
+        age_days=age_days,
     )
-    freshness = compute_freshness(posting.posted_at, posting.collected_at)
-    score = compute_score(parsed.model_fit, freshness)
+    freshness = compute_freshness(posting.posted_at, posting.collected_at, now=moment)
+    computation = parsed.v2_computation
+    if parsed.formula_version == FORMULA_VERSION_V2 and computation is not None:
+        # score = v2 final; raw_score/model_fit stay the positive base.
+        score = computation.final_score
+        assessment: dict[str, Any] = computation.assessment.model_dump(mode="json")
+        haircut = Decimal(str(computation.haircut_multiplier))
+        age_mult = Decimal(str(computation.age_multiplier))
+        tier: str | None = computation.tier
+        recommendation: str | None = computation.recommendation
+    else:
+        score = compute_score(parsed.model_fit, freshness)
+        assessment = {}
+        haircut = None
+        age_mult = None
+        tier = None
+        recommendation = None
 
     values: dict[str, Any] = {
         "user_id": user_id,
@@ -258,6 +374,12 @@ async def score_posting(
         "latency_ms": Decimal(str(round(result.latency_ms, 3))),
         "profile_version": profile_version,
         "posting_hash": posting_hash,
+        "formula_version": parsed.formula_version,
+        "assessment": assessment,
+        "haircut_multiplier": haircut,
+        "age_multiplier": age_mult,
+        "tier": tier,
+        "recommendation": recommendation,
         "updated_at": datetime.now(UTC),
     }
     statement = pg_insert(JobScoreRow).values(**values)
@@ -278,6 +400,10 @@ async def score_posting(
             )
         )
     ).scalar_one()
+    # The upsert writes through the INSERT ... ON CONFLICT path; the
+    # identity-mapped instance may still hold the pre-upsert attributes, so
+    # refresh before reading the audited v2 fields.
+    await session.refresh(stored)
     return _result(stored)
 
 
@@ -305,6 +431,7 @@ async def score_ids(
     profile_version: int,
     settings: LlmStoredSettings,
     client: ModelClient,
+    formula_version: int = 1,
 ) -> BulkScoreResult:
     """Score up to ``MAX_SCORE_BATCH`` distinct postings with failure containment."""
 
@@ -327,6 +454,7 @@ async def score_ids(
                         profile_version=profile_version,
                         settings=settings,
                         client=client,
+                        formula_version=formula_version,
                     )
             except (ScoringError, ModelError, UnknownScoreJob) as error:
                 return _failure(posting_id, error)

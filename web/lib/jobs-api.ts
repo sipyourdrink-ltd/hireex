@@ -70,6 +70,19 @@ export type ScoreUsageDTO = {
   measured: boolean;
 };
 
+/** The complete nine-field v2 assessment (match/negatives 0..100, axes 0..10). */
+export type ScoreAssessmentDTO = {
+  match_score: number;
+  penalty: number;
+  risk: number;
+  friction: number;
+  role_fit: number;
+  stack_match: number;
+  ai_depth: number;
+  salary_potential: number;
+  growth: number;
+};
+
 /** The complete `POST /api/jobs/{id}/score` result. */
 export type ScoreResult = {
   posting_id: string;
@@ -89,6 +102,12 @@ export type ScoreResult = {
   cost_usd: number | string | null;
   created_at: string;
   updated_at: string;
+  formula_version?: number;
+  assessment?: ScoreAssessmentDTO | Record<string, never>;
+  haircut_multiplier?: number | null;
+  age_multiplier?: number | null;
+  tier?: string | null;
+  recommendation?: string | null;
 };
 
 /** The persisted evaluation embedded in a job detail (no usage receipt). */
@@ -305,6 +324,53 @@ function isScoreEvidence(value: unknown): value is ScoreEvidenceDTO {
   );
 }
 
+const ASSESSMENT_FIELDS = [
+  "match_score",
+  "penalty",
+  "risk",
+  "friction",
+  "role_fit",
+  "stack_match",
+  "ai_depth",
+  "salary_potential",
+  "growth",
+] as const;
+
+function parseAssessment(value: unknown): ScoreAssessmentDTO | Record<string, never> {
+  if (!isRecord(value) || Object.keys(value).length === 0) {
+    return {};
+  }
+  const assessment: Record<string, number> = {};
+  for (const field of ASSESSMENT_FIELDS) {
+    const fieldValue = value[field];
+    if (!isFiniteNumber(fieldValue)) {
+      throw new JobsRequestError(502, "invalid_payload", value);
+    }
+    assessment[field] = fieldValue;
+  }
+  return assessment as ScoreAssessmentDTO;
+}
+
+function parseOptionalNumber(value: unknown): number | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (!isFiniteNumber(value)) {
+    throw new JobsRequestError(502, "invalid_payload", value);
+  }
+  return value;
+}
+
+function parseOptionalString(value: unknown): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value !== "string") {
+    throw new JobsRequestError(502, "invalid_payload", value);
+  }
+  return value;
+}
+
 function parseEvaluationFields(value: Record<string, unknown>): JobEvaluation {
   if (
     typeof value.posting_id !== "string" ||
@@ -327,6 +393,15 @@ function parseEvaluationFields(value: Record<string, unknown>): JobEvaluation {
   ) {
     throw new JobsRequestError(502, "invalid_payload", value);
   }
+  const formulaVersion =
+    value.formula_version === undefined ? 1 : value.formula_version;
+  if (
+    typeof formulaVersion !== "number" ||
+    !Number.isInteger(formulaVersion) ||
+    formulaVersion < 1
+  ) {
+    throw new JobsRequestError(502, "invalid_payload", value);
+  }
   return {
     posting_id: value.posting_id,
     score: value.score,
@@ -342,6 +417,12 @@ function parseEvaluationFields(value: Record<string, unknown>): JobEvaluation {
     provider: value.provider,
     profile_version: value.profile_version,
     updated_at: value.updated_at,
+    formula_version: formulaVersion,
+    assessment: parseAssessment(value.assessment),
+    haircut_multiplier: parseOptionalNumber(value.haircut_multiplier),
+    age_multiplier: parseOptionalNumber(value.age_multiplier),
+    tier: parseOptionalString(value.tier),
+    recommendation: parseOptionalString(value.recommendation),
   };
 }
 

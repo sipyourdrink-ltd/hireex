@@ -107,14 +107,14 @@ real data.
 
 Preconditions:
 
-- **Blocker:** demo runtime masking is not implemented in this tree.
-  `HIREEX_DEMO_MODE`, `HIREEX_DEMO_SEED`, and `HIREEX_DEMO_RESET_ON_START` are
-  validated by `scripts/deploy_hireex.py` but never read by the application
-  (`app/`, `domain/`). Do not expose a demo until the application actually
-  disables billing, provider writes, and destructive account operations.
-- SMTP is not implemented either; the demo must not promise e-mail login.
+- `app/demo.py` and the demo middleware now enforce disabled billing, provider
+  configuration, invitations, and destructive operations. Startup imports only
+  explicitly synthetic seed postings; `tests/test_demo.py` covers the contract.
+  The demo must still pass the isolated deployment checks below before exposure.
+- SMTP transport exists in `app/services/mail.py` but the demo never installs a
+  mailer and must not promise e-mail login.
 
-Procedure once the blocker is closed:
+Procedure:
 
 1. Create a host-side env file (mode `0600`) from the release digests. The
    wrapper rejects missing auth, demo secrets, and provider/billing values.

@@ -930,7 +930,7 @@
   }
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 1450px) {
   .shell-theme-label {
     position: absolute;
     inline-size: 1px;
@@ -1043,7 +1043,7 @@ div[data-slot="dialog-overlay"].drawer-overlay {
     white-space: nowrap;
   }
 
-  @media (max-width: 1100px) {
+  @media (max-width: 1450px) {
     .shell-health-time {
       position: absolute;
       inline-size: 1px;

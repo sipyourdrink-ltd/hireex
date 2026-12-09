@@ -84,7 +84,7 @@ DOCKER_STUB = textwrap.dedent(
                 exit 1
             fi
             if [ "$1" = "imagetools" ] && [ "$2" = "inspect" ]; then
-                printf 'Name: ghcr.io/sipyourdrink-ltd/hireex-oss:v0.1.0\\n'
+                printf 'Name: ghcr.io/sipyourdrink-ltd/hireex:v0.1.0\\n'
                 printf 'Digest: %s\\n' "${STUB_MANIFEST_DIGEST:-}"
             fi
             exit 0
@@ -259,7 +259,7 @@ def test_installer_success_prints_the_ready_url_for_the_selected_platform(
     calls = _calls(state)
     assert (
         "docker pull --platform linux/arm64 "
-        "ghcr.io/sipyourdrink-ltd/hireex-oss:v0.1.0"
+        "ghcr.io/sipyourdrink-ltd/hireex:v0.1.0"
     ) in calls
     assert "docker volume create hireex-lite-data" in calls
     assert "-p 127.0.0.1:8080:8080" in calls
@@ -280,7 +280,7 @@ def test_installer_accepts_a_multiarch_manifest_digest(
     environment, _state = stub_environment
     environment["HIREEX_IMAGE_DIGEST"] = VALID_DIGEST
     environment["STUB_REPO_DIGEST"] = (
-        f"ghcr.io/sipyourdrink-ltd/hireex-oss@{OTHER_DIGEST}"
+        f"ghcr.io/sipyourdrink-ltd/hireex@{OTHER_DIGEST}"
     )
     environment["STUB_MANIFEST_DIGEST"] = VALID_DIGEST
     result = _install(environment)
@@ -293,7 +293,7 @@ def test_installer_accepts_a_whole_repo_digest_match(
     environment, _state = stub_environment
     environment["HIREEX_IMAGE_DIGEST"] = VALID_DIGEST
     environment["STUB_REPO_DIGEST"] = (
-        f"ghcr.io/sipyourdrink-ltd/hireex-oss@{VALID_DIGEST}\n"
+        f"ghcr.io/sipyourdrink-ltd/hireex@{VALID_DIGEST}\n"
         f"ghcr.io/other/image@{OTHER_DIGEST}"
     )
     result = _install(environment)
@@ -327,7 +327,7 @@ def test_installer_rejects_malformed_image_digest_before_any_pull_or_load(
     environment["HIREEX_IMAGE_DIGEST"] = bad_digest
     environment["STUB_MANIFEST_DIGEST"] = VALID_DIGEST
     environment["STUB_REPO_DIGEST"] = (
-        f"ghcr.io/sipyourdrink-ltd/hireex-oss@{VALID_DIGEST}"
+        f"ghcr.io/sipyourdrink-ltd/hireex@{VALID_DIGEST}"
     )
     # Archive request must also fail validation before any image is loaded:
     # point at a real file with the (unused) placeholder checksum.
@@ -352,7 +352,7 @@ def test_installer_rejects_a_substring_of_the_real_digest(
     # pulled image's real RepoDigest must not match.
     environment["HIREEX_IMAGE_DIGEST"] = "sha256:" + "a" * 32
     environment["STUB_REPO_DIGEST"] = (
-        f"ghcr.io/sipyourdrink-ltd/hireex-oss@{VALID_DIGEST}"
+        f"ghcr.io/sipyourdrink-ltd/hireex@{VALID_DIGEST}"
     )
     environment["STUB_MANIFEST_DIGEST"] = OTHER_DIGEST
     result = _install(environment)
@@ -366,7 +366,7 @@ def test_installer_rejects_well_formed_but_wrong_repo_and_manifest_digest(
     environment, state = stub_environment
     environment["HIREEX_IMAGE_DIGEST"] = VALID_DIGEST
     environment["STUB_REPO_DIGEST"] = (
-        f"ghcr.io/sipyourdrink-ltd/hireex-oss@{OTHER_DIGEST}"
+        f"ghcr.io/sipyourdrink-ltd/hireex@{OTHER_DIGEST}"
     )
     environment["STUB_MANIFEST_DIGEST"] = OTHER_DIGEST
     result = _install(environment)
@@ -410,7 +410,7 @@ def test_installer_archive_digest_no_buildx_mismatch_still_fails(
     ).hexdigest()
     environment["HIREEX_IMAGE_DIGEST"] = VALID_DIGEST
     environment["STUB_REPO_DIGEST"] = (
-        f"ghcr.io/sipyourdrink-ltd/hireex-oss@{OTHER_DIGEST}"
+        f"ghcr.io/sipyourdrink-ltd/hireex@{OTHER_DIGEST}"
     )
     (state / "no_buildx").touch()
     result = _install(environment)
@@ -432,7 +432,7 @@ def test_installer_archive_digest_verifies_loaded_image_not_remote_manifest(
     ).hexdigest()
     environment["HIREEX_IMAGE_DIGEST"] = VALID_DIGEST
     environment["STUB_REPO_DIGEST"] = (
-        f"ghcr.io/sipyourdrink-ltd/hireex-oss@{VALID_DIGEST}"
+        f"ghcr.io/sipyourdrink-ltd/hireex@{VALID_DIGEST}"
     )
     result = _install(environment)
     assert result.returncode == 0, result.stderr
@@ -447,14 +447,14 @@ def test_installer_pulls_by_digest_when_pinned(
     environment, state = stub_environment
     environment["HIREEX_IMAGE_DIGEST"] = VALID_DIGEST
     environment["STUB_REPO_DIGEST"] = (
-        f"ghcr.io/sipyourdrink-ltd/hireex-oss@{VALID_DIGEST}"
+        f"ghcr.io/sipyourdrink-ltd/hireex@{VALID_DIGEST}"
     )
     result = _install(environment)
     assert result.returncode == 0, result.stderr
     calls = _calls(state)
     assert (
         "docker pull --platform linux/amd64 "
-        f"ghcr.io/sipyourdrink-ltd/hireex-oss@{VALID_DIGEST}"
+        f"ghcr.io/sipyourdrink-ltd/hireex@{VALID_DIGEST}"
     ) in calls
 
 
@@ -849,7 +849,7 @@ def test_release_workflow_publishes_multi_arch_image_to_project_ghcr() -> None:
     assert "GITHUB_STEP_SUMMARY" in workflow
     assert "linux/amd64,linux/arm64" in workflow
     assert "push: true" in workflow
-    assert "ghcr.io/sipyourdrink-ltd/hireex-oss" in workflow
+    assert "ghcr.io/sipyourdrink-ltd/hireex" in workflow
     assert "github.event.release.tag_name" in workflow
     assert "docker/login-action@v3" in workflow
 
@@ -883,7 +883,7 @@ def test_release_workflow_validates_tag_and_requires_green_checks_on_tagged_sha(
 
 def test_installer_defaults_to_the_project_ghcr_image() -> None:
     installer = INSTALLER.read_text(encoding="utf-8")
-    assert "IMAGE=${HIREEX_IMAGE:-ghcr.io/sipyourdrink-ltd/hireex-oss}" in installer
+    assert "IMAGE=${HIREEX_IMAGE:-ghcr.io/sipyourdrink-ltd/hireex}" in installer
 
 
 def test_ci_workflow_runs_lint_types_tests_and_the_scanner() -> None:

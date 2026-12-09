@@ -1512,3 +1512,173 @@ async def test_extraction_sends_only_text_and_keeps_payload_out_of_logs_and_disk
 
     assert secret not in caplog.text
     assert "Traceback" not in caplog.text
+
+
+# --------------------------------------------------------------------------- #
+# Remote-CV consent: explicit flag required before any remote provider call
+# --------------------------------------------------------------------------- #
+
+
+class RecordingTransport(httpx.AsyncBaseTransport):
+    """Fake HTTP transport: records requests, never touches the network."""
+
+    def __init__(self, payload: dict[str, object]) -> None:
+        self.payload = payload
+        self.requests: list[httpx.Request] = []
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        await request.aread()
+        self.requests.append(request)
+        return httpx.Response(200, json=self.payload, request=request)
+
+
+def _test_resolver(host: str, port: int) -> list[str]:
+    return ["127.0.0.1"]
+
+
+async def test_onboarding_extract_refuses_remote_provider_without_consent(
+    onboarding_database: str, tmp_path: Path
+) -> None:
+    """422 remote_cv_consent_required before any remote call; no sticky flag."""
+
+    data_dir = tmp_path / "users"
+    app = _lite_app(onboarding_database, data_dir)
+    transport = RecordingTransport(
+        {
+            "model": "synthetic-model-1",
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "message": {
+                        "role": "assistant",
+                        "content": json.dumps({"full_name": "Synthetic Candidate"}),
+                    },
+                }
+            ],
+            "usage": {"prompt_tokens": 9, "completion_tokens": 3, "total_tokens": 12},
+        }
+    )
+    app.state.llm_transport = transport
+    app.state.llm_resolver = _test_resolver
+
+    async with await _client(app) as client:
+        owner_id = await _account_id(client)
+        from domain.llm import LlmSettingsPatch, LlmSettingsStore
+
+        LlmSettingsStore(data_dir).write(
+            owner_id,
+            LlmSettingsPatch(
+                provider="own_key",
+                api_key="synthetic-test-key-0000",
+                model="synthetic-model-1",
+            ),
+        )
+
+        refused = await client.post(
+            "/api/onboarding/extract",
+            json={"text": "Synthetic Candidate CV text"},
+        )
+        assert refused.status_code == 422
+        assert refused.headers["cache-control"] == "no-store"
+        assert refused.json()["detail"]["error"] == "remote_cv_consent_required"
+        assert transport.requests == []
+
+        refused_false = await client.post(
+            "/api/onboarding/extract",
+            json={"text": "Synthetic Candidate CV text", "confirm_remote_cv": False},
+        )
+        assert refused_false.status_code == 422
+        assert refused_false.json()["detail"]["error"] == "remote_cv_consent_required"
+        assert transport.requests == []
+
+        accepted = await client.post(
+            "/api/onboarding/extract",
+            json={"text": "Synthetic Candidate CV text", "confirm_remote_cv": True},
+        )
+        assert accepted.status_code == 200
+        assert accepted.json()["draft"]["extraction_status"] == "ok"
+        assert len(transport.requests) == 1
+
+        refused_again = await client.post(
+            "/api/onboarding/extract",
+            json={"text": "Synthetic Candidate CV text"},
+        )
+        assert refused_again.status_code == 422
+        assert refused_again.json()["detail"]["error"] == "remote_cv_consent_required"
+        assert len(transport.requests) == 1
+
+
+async def test_onboarding_extract_custom_providers_require_consent(
+    onboarding_database: str, tmp_path: Path
+) -> None:
+    """openai_compatible / anthropic_compatible both gate on the flag."""
+
+    data_dir = tmp_path / "users"
+    app = _lite_app(onboarding_database, data_dir)
+    transport = RecordingTransport(
+        {
+            "model": "custom-model-1",
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "message": {
+                        "role": "assistant",
+                        "content": json.dumps({"full_name": "Synthetic Candidate"}),
+                    },
+                }
+            ],
+            "usage": {"prompt_tokens": 9, "completion_tokens": 3, "total_tokens": 12},
+        }
+    )
+    app.state.llm_transport = transport
+    app.state.llm_resolver = _test_resolver
+
+    async with await _client(app) as client:
+        owner_id = await _account_id(client)
+        from domain.llm import LlmSettingsPatch, LlmSettingsStore
+
+        for provider in ("openai_compatible", "anthropic_compatible"):
+            LlmSettingsStore(data_dir).write(
+                owner_id,
+                LlmSettingsPatch(
+                    provider=provider,  # type: ignore[arg-type]
+                    api_key="synthetic-test-key-0000",
+                    custom_base_url="https://api.example.test/v1",
+                    model="custom-model-1",
+                ),
+            )
+            refused = await client.post(
+                "/api/onboarding/extract",
+                json={"text": "Synthetic Candidate CV text"},
+            )
+            assert refused.status_code == 422, provider
+            assert refused.json()["detail"]["error"] == "remote_cv_consent_required"
+            assert transport.requests == [], provider
+
+            accepted = await client.post(
+                "/api/onboarding/extract",
+                json={"text": "Synthetic Candidate CV text", "confirm_remote_cv": True},
+            )
+            assert accepted.status_code == 200, provider
+            assert len(transport.requests) == 1, provider
+            transport.requests.clear()
+
+
+async def test_onboarding_extract_local_provider_needs_no_consent(
+    onboarding_database: str, tmp_path: Path
+) -> None:
+    """Fake extractor (ollama) flow is unchanged: no flag, one call, ok."""
+
+    data_dir = tmp_path / "users"
+    app = _lite_app(onboarding_database, data_dir)
+    extractor = FakeExtractor()
+    app.state.onboarding_extractor = extractor
+
+    async with await _client(app) as client:
+        response = await client.post(
+            "/api/onboarding/extract",
+            json={"text": "Synthetic Candidate CV text", "provider": "ollama"},
+        )
+        assert response.status_code == 200
+        assert response.json()["draft"]["extraction_status"] == "ok"
+        assert len(extractor.calls) == 1

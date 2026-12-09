@@ -211,3 +211,90 @@ describe("ScoreBreakdown — edge cases", () => {
     expect(disclosure).toHaveFocus();
   });
 });
+
+describe("ScoreBreakdown — v2 overall and inputs", () => {
+  const V2 = {
+    formula_version: 2,
+    score: 72,
+    assessment: {
+      match_score: 80,
+      penalty: 10,
+      risk: 20,
+      friction: 5,
+      role_fit: 8,
+      stack_match: 7,
+      ai_depth: 6,
+      salary_potential: 9,
+      growth: 8,
+    },
+    haircut_multiplier: 0.95,
+    age_multiplier: 0.9,
+    tier: "B",
+    recommendation: "Apply",
+  };
+  const EVIDENCE = [
+    { id: "ev-1", label: "Posting", quote: "We need Python services.", section: null },
+  ];
+
+  it("shows tier/recommendation, all nine named inputs and both multipliers", async () => {
+    const user = userEvent.setup();
+    render(<ScoreBreakdown criteria={EIGHT} v2={V2} evidence={EVIDENCE} />);
+    await user.click(screen.getByRole("button", { name: "Show all 8 criteria" }));
+    const section = screen.getByTestId("score-v2");
+    expect(section).toHaveTextContent("Overall v2 score");
+    expect(section).toHaveTextContent("Tier B");
+    expect(section).toHaveTextContent("Apply");
+    expect(section).toHaveTextContent("Assessment inputs");
+    const labels = [
+      "Match score", "Penalty", "Risk", "Friction",
+      "Role fit", "Stack match", "AI depth", "Salary potential", "Growth",
+    ];
+    for (const label of labels) {
+      expect(section).toHaveTextContent(label);
+    }
+    expect(screen.getByTestId("score-v2-match_score")).toHaveTextContent("80 / 100");
+    expect(screen.getByTestId("score-v2-role_fit")).toHaveTextContent("8 / 10");
+    expect(screen.getByTestId("score-v2-growth")).toHaveTextContent("8 / 10");
+    expect(section).toHaveTextContent("Haircut multiplier");
+    expect(section).toHaveTextContent("Age multiplier");
+    expect(section).toHaveTextContent("0.95");
+    expect(section).toHaveTextContent("0.9");
+    expect(screen.getByText("We need Python services.")).toBeInTheDocument();
+  });
+
+  it("renders v2 labels in Russian and Hebrew with RTL", async () => {
+    const user = userEvent.setup();
+    render(<ScoreBreakdown criteria={EIGHT} v2={V2} evidence={EVIDENCE} locale="ru" />);
+    await user.click(screen.getByRole("button", { name: "Показать все критерии (8)" }));
+    expect(screen.getByTestId("score-v2")).toHaveTextContent("Итоговая оценка v2");
+    expect(screen.getByTestId("score-v2")).toHaveTextContent("Уровень B");
+    expect(screen.getByTestId("score-v2")).toHaveTextContent("Совпадение");
+    expect(screen.getByTestId("score-v2")).toHaveTextContent("Коэффициент удержания");
+    expect(screen.getByTestId("score-breakdown")).toHaveAttribute("dir", "ltr");
+  });
+
+  it("renders v2 labels in Hebrew with RTL direction", async () => {
+    const user = userEvent.setup();
+    render(<ScoreBreakdown criteria={EIGHT} v2={V2} evidence={EVIDENCE} locale="he" />);
+    await user.click(screen.getByRole("button", { name: "הצג את כל 8 הקריטריונים" }));
+    expect(screen.getByTestId("score-v2")).toHaveTextContent("ציון כולל v2");
+    expect(screen.getByTestId("score-v2")).toHaveTextContent("רמה B");
+    expect(screen.getByTestId("score-v2")).toHaveTextContent("ציון התאמה");
+    expect(screen.getByTestId("score-breakdown")).toHaveAttribute("dir", "rtl");
+  });
+
+  it("never fabricates v2 or evidence for legacy rows", () => {
+    render(<ScoreBreakdown criteria={EIGHT} />);
+    expect(screen.queryByTestId("score-v2")).toBeNull();
+    expect(screen.getByTestId("score-breakdown")).not.toHaveTextContent("Overall v2 score");
+    expect(screen.getByTestId("score-breakdown")).not.toHaveTextContent("Evidence");
+  });
+
+  it("shows no evidence section when the backend supplied none", async () => {
+    const user = userEvent.setup();
+    render(<ScoreBreakdown criteria={EIGHT} v2={V2} evidence={[]} />);
+    await user.click(screen.getByRole("button", { name: "Show all 8 criteria" }));
+    expect(screen.queryByText("Evidence")).toBeNull();
+    expect(screen.getByTestId("score-v2")).toBeInTheDocument();
+  });
+});

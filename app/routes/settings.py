@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ValidationError
 
 from app.auth import identity
+from app.demo import require_not_demo
 from app.settings_store import SettingsPatch, SettingsStore, UserSettings
 from app.tables.identity import User
 from domain.sources.registry import list_adapters
@@ -76,6 +77,7 @@ async def write_settings(
     response: Response,
     user: User = Depends(identity),
 ) -> UserSettings:
+    require_not_demo(request)
     response.headers["Cache-Control"] = "no-store"
     try:
         return await _store(request).update(user.id, patch)

@@ -45,6 +45,9 @@ dependencies = [
     "uvicorn[standard]>=0.32",
 ]
 
+[project.scripts]
+hireex-mcp = "mcp.__main__:run"
+
 [project.optional-dependencies]
 dev = [
     "mypy>=1.13",
@@ -109,6 +112,7 @@ python_files = [
     "test_job_persistence.py",
     "test_job_query.py",
     "test_llm.py",
+    "test_claude_plugin.py",
     "test_local_auth.py",
     "test_match_local_http.py",
     "test_mcp.py",
@@ -124,6 +128,8 @@ python_files = [
     "test_saved_views.py",
     "test_scheduler_events.py",
     "test_scoring.py",
+    "test_scoring_v2.py",
+    "test_scoring_v2_integration.py",
     "test_scoring_concurrency.py",
     "test_scoring_regressions.py",
     "test_settings.py",

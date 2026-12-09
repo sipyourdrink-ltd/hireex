@@ -36,6 +36,8 @@ from app.auth import (
 )
 from app.config import Settings
 from app.db import session_scope, set_current_user
+from app.demo import is_demo, require_not_demo
+from app.services.mail import MailError
 from app.tables.identity import User
 
 router = APIRouter()
@@ -77,6 +79,13 @@ def _require_authenticated_mode(request: Request) -> Settings:
     return settings
 
 
+def _require_demo_mode(request: Request) -> Settings:
+    settings: Settings = request.app.state.settings
+    if not is_demo(settings):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
+    return settings
+
+
 def _no_store(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"
 
@@ -102,6 +111,7 @@ async def _set_lookup(session: object, value: str) -> None:
 async def request_magic_link(
     body: MagicLinkRequest, request: Request, response: Response
 ) -> dict[str, str]:
+    require_not_demo(request)
     _require_authenticated_mode(request)
     _no_store(response)
     mailer = _mailer(request)
@@ -134,11 +144,25 @@ async def request_magic_link(
         created = created_row is not None
     if created:
         link = f"{str(request.base_url).rstrip('/')}/login/consume?token={token}"
-        await mailer(  # type: ignore[operator]
-            to=body.email.strip(),
-            subject="Your Hireex sign-in link",
-            body=f"Open this single-use link to sign in: {link}",
-        )
+        try:
+            result = await mailer(  # type: ignore[operator]
+                to=body.email.strip(),
+                subject="Your Hireex sign-in link",
+                body=f"Open this single-use link to sign in: {link}",
+            )
+        except MailError:
+            # Never leak the relay reply: the link was created but not
+            # delivered. The caller retries; the token is single-use once
+            # consumed, and the generic 503 does not enumerate accounts.
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="email delivery failed; check HIREEX_SMTP_URL and try again",
+            ) from None
+        if result is False:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="email delivery failed; check HIREEX_SMTP_URL and try again",
+            )
     return {"status": "accepted"}
 
 
@@ -146,6 +170,7 @@ async def request_magic_link(
 async def consume_magic_link(
     body: TokenRequest, request: Request, response: Response
 ) -> SessionAccount:
+    require_not_demo(request)
     _require_authenticated_mode(request)
     _no_store(response)
     digest = hash_secret(body.token)
@@ -183,6 +208,7 @@ async def consume_magic_link(
 async def accept_invitation(
     body: TokenRequest, request: Request, response: Response
 ) -> SessionAccount:
+    require_not_demo(request)
     _require_authenticated_mode(request)
     _no_store(response)
     digest = hash_secret(body.token)
@@ -234,6 +260,63 @@ async def accept_invitation(
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="invitation could not be accepted",
+            )
+        token, csrf, expires_at = await issue_session(session, user)
+    set_session_cookies(response, token, csrf, expires_at)
+    assert user is not None
+    return SessionAccount.from_user(user, "authenticated")
+
+
+@router.get("/api/demo/status")
+async def demo_status(request: Request, response: Response) -> dict[str, bool]:
+    """Read-only demo availability probe; never creates an account.
+
+    Answers ``{"available": true}`` only when the deployment is in demo
+    mode. Every other mode answers the generic 404 (via ``_require_demo_mode``)
+    with no demo hint and no PII, so unauthenticated browsers can offer the
+    explicit demo entry without learning anything about production.
+    """
+
+    _require_demo_mode(request)
+    _no_store(response)
+    return {"available": True}
+
+
+@router.post("/api/demo/session", response_model=SessionAccount)
+async def create_demo_session(request: Request, response: Response) -> SessionAccount:
+    """Create one synthetic, read-only demo session.
+
+    Demo settings already require authenticated remote mode and forbid the
+    local owner fallback. This route takes no caller-supplied data: every call
+    creates a fresh non-owner member with no email, profile, or API key, then
+    issues the standard revocable session cookies. It never sets a redirect
+    target. Demo write guards continue to block mutations; reads resolve this
+    identity through the normal session verifier and RLS tenancy.
+    """
+
+    _require_demo_mode(request)
+    _no_store(response)
+    user: User | None = None
+    async with session_scope() as session:
+        await _set_lookup(session, "")
+        await session.execute(
+            text("SELECT set_config('app.invitation_signup', '1', true)")
+        )
+        created = (
+            await session.execute(
+                text(
+                    "INSERT INTO users (is_owner, email, role, status) "
+                    "VALUES (false, NULL, 'member', 'active') "
+                    "RETURNING id"
+                )
+            )
+        ).one()
+        await set_current_user(session, created.id)
+        user = await session.get(User, created.id)
+        if user is None or not user.is_active():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="demo session could not be created",
             )
         token, csrf, expires_at = await issue_session(session, user)
     set_session_cookies(response, token, csrf, expires_at)

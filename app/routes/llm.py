@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import shutil
 from pathlib import Path
 from typing import Any, Literal
 
@@ -21,13 +22,16 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from app.auth import identity
+from app.demo import require_not_demo
 from app.settings_store import SettingsStore
 from app.tables.identity import User
 from domain.llm import (
+    CUSTOM_PROVIDER_NAMES,
     DEFAULT_APPLE_LOCAL_MODEL,
     DEFAULT_OWN_KEY_MODEL,
     OPENROUTER_ENDPOINT,
     OWN_KEY_MODEL_ALIAS,
+    AnthropicCompatibleClient,
     AppleLocalModelClient,
     LlmSettingsPatch,
     LlmSettingsStore,
@@ -39,21 +43,23 @@ from domain.llm import (
     ModelMessage,
     ModelRequest,
     ModelUnavailable,
+    OpenAiCompatibleClient,
     OwnKeyClient,
     ProviderName,
     UnsafeLlmPath,
     Usage,
+    validate_custom_base_url,
     validate_local_base_url,
 )
+from domain.local_models import pull_model as _pull_model
+from domain.local_models import recommendations_payload
 
 router = APIRouter()
 
 OPENROUTER_KEY_ENDPOINT = "https://openrouter.ai/api/v1/auth/key"
-OPENROUTER_KEYS_PAGE = (
-    "https://openrouter.ai/sign-in?redirect_url=%2Fworkspace-redirect%2Fkeys"
-)
+OPENROUTER_KEYS_PAGE = "https://openrouter.ai/sign-in?redirect_url=%2Fworkspace-redirect%2Fkeys"
 HARNESS_BIN_ENV = "HIREEX_OPENROUTER_HARNESS"
-HARNESS_DEFAULT_BIN = Path("/Users/sasha/code/tooling/bin/openrouter-harness")
+HARNESS_BIN_NAME = "openrouter-harness"
 HARNESS_TIMEOUT_SECONDS = 10.0
 HARNESS_MAX_OUTPUT_BYTES = 64 * 1024
 RECOMMENDED_MODEL_LIMIT = 5
@@ -73,6 +79,8 @@ PROVIDER_LABELS: dict[ProviderName, str] = {
     "local": "Local (Ollama)",
     "own_key": "Own key (OpenRouter)",
     "apple_local": "On-device (Apple Foundation Models)",
+    "openai_compatible": "Custom OpenAI-compatible",
+    "anthropic_compatible": "Custom Anthropic-compatible",
 }
 
 
@@ -131,8 +139,53 @@ class ModelRecommendation(BaseModel):
     keys_url: str
 
 
-def _harness_path() -> Path:
-    return Path(os.environ.get(HARNESS_BIN_ENV) or HARNESS_DEFAULT_BIN)
+class LocalHardwareSnapshot(BaseModel):
+    platform: str
+    machine: str
+    cpu_count: int
+    memory_gb: float | None
+    supports_local_model: bool
+
+
+class LocalRecommendations(BaseModel):
+    hardware: LocalHardwareSnapshot
+    recommended_model: str
+    reason: str
+    requires_pull: bool
+    requires_confirmation: bool
+    known_models: list[str]
+    ollama_installed: bool
+
+
+class LocalPullRequest(BaseModel):
+    model: str
+    confirm: bool = False
+
+
+class LocalPullResult(BaseModel):
+    ok: bool
+    status: str
+    model: str | None
+    message: str | None = None
+
+
+def _harness_path() -> Path | None:
+    """Fixed trusted catalog binary: absolute env override, else ``PATH`` lookup.
+
+    No request input can select the executable. A ``PATH`` hit is accepted
+    only when it is already absolute, so a relative ``PATH`` entry (which
+    could resolve inside the working directory) is ignored rather than
+    silently downgraded. Returns ``None`` when nothing usable is installed.
+    """
+
+    override = os.environ.get(HARNESS_BIN_ENV)
+    if override:
+        return Path(override)
+    found = shutil.which(HARNESS_BIN_NAME)
+    if found is None:
+        return None
+    candidate = Path(found)
+    return candidate if candidate.is_absolute() else None
 
 
 def parse_harness_catalog(output: str, limit: int) -> list[RecommendedModel]:
@@ -164,15 +217,13 @@ async def _run_harness_catalog(limit: int) -> list[RecommendedModel]:
     """Run the harness with a hard deadline and no inherited secret variables."""
 
     binary = _harness_path()
-    if not binary.is_file() or not os.access(binary, os.X_OK):
+    if binary is None or not binary.is_file() or not os.access(binary, os.X_OK):
         raise HTTPException(
             status_code=503,
             detail="the free-model catalog tool is not installed",
             headers={"Cache-Control": "no-store"},
         )
-    environment = {
-        key: value for key, value in os.environ.items() if key != "OPENROUTER_API_KEY"
-    }
+    environment = {key: value for key, value in os.environ.items() if key != "OPENROUTER_API_KEY"}
     try:
         process = await asyncio.create_subprocess_exec(
             str(binary),
@@ -194,9 +245,7 @@ async def _run_harness_catalog(limit: int) -> list[RecommendedModel]:
             headers={"Cache-Control": "no-store"},
         ) from None
     try:
-        stdout, _ = await asyncio.wait_for(
-            process.communicate(), timeout=HARNESS_TIMEOUT_SECONDS
-        )
+        stdout, _ = await asyncio.wait_for(process.communicate(), timeout=HARNESS_TIMEOUT_SECONDS)
     except TimeoutError:
         process.kill()
         await process.wait()
@@ -226,11 +275,7 @@ def _requests_today(is_free_tier: bool | None) -> int:
     # OpenRouter reports ``is_free_tier`` as false once credits were purchased,
     # which is the only signal a non-management key exposes about the lifetime
     # purchase that raises the free-model daily ceiling.
-    return (
-        FREE_REQUESTS_PER_DAY_PURCHASED
-        if is_free_tier is False
-        else FREE_REQUESTS_PER_DAY
-    )
+    return FREE_REQUESTS_PER_DAY_PURCHASED if is_free_tier is False else FREE_REQUESTS_PER_DAY
 
 
 def _unchecked_allowance(status: KeyStatus) -> KeyAllowance:
@@ -359,6 +404,30 @@ async def list_models(
                 ModelOption(id=OWN_KEY_MODEL_ALIAS, label="DeepSeek V4.1 Flash (dated alias)"),
             ],
         ),
+        ProviderCatalog(
+            id="openai_compatible",
+            label=PROVIDER_LABELS["openai_compatible"],
+            available=view.provider == "openai_compatible"
+            and view.custom_base_url is not None
+            and view.api_key_configured,
+            models=(
+                [ModelOption(id=view.model, label=view.model)]
+                if view.provider == "openai_compatible" and view.model
+                else []
+            ),
+        ),
+        ProviderCatalog(
+            id="anthropic_compatible",
+            label=PROVIDER_LABELS["anthropic_compatible"],
+            available=view.provider == "anthropic_compatible"
+            and view.custom_base_url is not None
+            and view.api_key_configured,
+            models=(
+                [ModelOption(id=view.model, label=view.model)]
+                if view.provider == "anthropic_compatible" and view.model
+                else []
+            ),
+        ),
     ]
     return ModelCatalog(providers=providers)
 
@@ -383,6 +452,7 @@ async def write_model_settings(
     response: Response,
     user: User = Depends(identity),
 ) -> LlmSettingsView:
+    require_not_demo(request)
     response.headers["Cache-Control"] = "no-store"
     settings = request.app.state.settings
     if not settings.local_single_user and (
@@ -396,6 +466,8 @@ async def write_model_settings(
     try:
         if patch.local_base_url is not None:
             validate_local_base_url(patch.local_base_url, resolver=_resolver(request))
+        if patch.custom_base_url is not None:
+            validate_custom_base_url(patch.custom_base_url, resolver=_resolver(request))
         stored = _store(request).write(user.id, patch)
     except ModelError as error:
         raise _http_error(error) from None
@@ -405,6 +477,7 @@ async def write_model_settings(
         provider=stored.provider,
         model=stored.model,
         local_base_url=stored.local_base_url,
+        custom_base_url=stored.custom_base_url,
         num_ctx=stored.num_ctx,
         reasoning=stored.reasoning,
         api_key_configured=stored.api_key is not None,
@@ -418,6 +491,7 @@ async def test_model(
     response: Response,
     user: User = Depends(identity),
 ) -> ModelTestResult:
+    require_not_demo(request)
     response.headers["Cache-Control"] = "no-store"
     store = _store(request)
     try:
@@ -439,6 +513,13 @@ async def test_model(
         raise _http_error(ModelConfigurationError("a local base URL is required"))
     if stored.provider == "local" and not stored.model:
         raise _http_error(ModelConfigurationError("a local model name is required"))
+    if stored.provider in CUSTOM_PROVIDER_NAMES:
+        if not stored.custom_base_url:
+            raise _http_error(ModelConfigurationError("a custom base URL is required"))
+        if not stored.model:
+            raise _http_error(ModelConfigurationError("a model name is required"))
+        if not stored.api_key:
+            raise _http_error(ModelConfigurationError("an API key is required"))
 
     client: ModelClient
     if stored.provider == "local":
@@ -449,6 +530,22 @@ async def test_model(
         )
     elif stored.provider == "apple_local":
         client = AppleLocalModelClient()
+    elif stored.provider == "openai_compatible":
+        client = OpenAiCompatibleClient(
+            stored.api_key or "",
+            stored.custom_base_url or "",
+            model=stored.model,
+            transport=_transport(request),
+            resolver=_resolver(request),
+        )
+    elif stored.provider == "anthropic_compatible":
+        client = AnthropicCompatibleClient(
+            stored.api_key or "",
+            stored.custom_base_url or "",
+            model=stored.model,
+            transport=_transport(request),
+            resolver=_resolver(request),
+        )
     else:
         client = OwnKeyClient(
             stored.api_key or "",
@@ -497,6 +594,7 @@ async def recommend_models(
     it is returned.
     """
 
+    require_not_demo(request)
     response.headers["Cache-Control"] = "no-store"
     try:
         stored = _store(request).read(user.id)
@@ -513,6 +611,84 @@ async def recommend_models(
         recommended_model=models[0].id if models else None,
         key=allowance,
         keys_url=OPENROUTER_KEYS_PAGE,
+    )
+
+
+def _require_local_single_user(request: Request) -> None:
+    if not request.app.state.settings.local_single_user:
+        raise HTTPException(
+            status_code=422,
+            detail="local model setup is available in local single-user mode only",
+            headers={"Cache-Control": "no-store"},
+        )
+
+
+def _local_pull_runner(request: Request) -> Any:
+    """Test seam: ``app.state.local_pull_runner`` when a test installs one."""
+
+    runner = getattr(request.app.state, "local_pull_runner", None)
+    return runner if callable(runner) else None
+
+
+@router.get("/api/llm/local/recommendations", response_model=LocalRecommendations)
+async def local_recommendations(
+    request: Request,
+    response: Response,
+    user: User = Depends(identity),
+) -> LocalRecommendations:
+    """Hardware snapshot + memory-tier recommendation; never pulls anything."""
+
+    _require_local_single_user(request)
+    response.headers["Cache-Control"] = "no-store"
+    payload = recommendations_payload()
+    hardware = payload["hardware"]
+    return LocalRecommendations(
+        hardware=LocalHardwareSnapshot(
+            platform=str(hardware["platform"]),
+            machine=str(hardware["machine"]),
+            cpu_count=int(hardware["cpu_count"]),
+            memory_gb=hardware["memory_gb"],
+            supports_local_model=bool(hardware["supports_local_model"]),
+        ),
+        recommended_model=str(payload["recommended_model"]),
+        reason=str(payload["reason"]),
+        requires_pull=bool(payload["requires_pull"]),
+        requires_confirmation=bool(payload["requires_confirmation"]),
+        known_models=[str(model) for model in payload["known_models"]],
+        ollama_installed=bool(payload["ollama_installed"]),
+    )
+
+
+@router.post("/api/llm/local/pull", response_model=LocalPullResult)
+async def local_pull(
+    body: LocalPullRequest,
+    request: Request,
+    response: Response,
+    user: User = Depends(identity),
+) -> LocalPullResult:
+    """Download one allowlisted model after explicit confirmation.
+
+    No provider/model fallback: the exact allowlisted ``model`` is pulled
+    once, or a safe status explains why not. Pulling never changes the
+    saved provider/model settings -- that stays a separate explicit Save.
+    """
+
+    require_not_demo(request)
+    _require_local_single_user(request)
+    response.headers["Cache-Control"] = "no-store"
+    if body.confirm is not True:
+        return LocalPullResult(
+            ok=False,
+            status="confirmation_required",
+            model=body.model,
+            message="confirm=true is required to download the model",
+        )
+    result = await _pull_model(body.model, runner=_local_pull_runner(request))
+    return LocalPullResult(
+        ok=bool(result.get("ok")),
+        status=str(result.get("status", "failed")),
+        model=result.get("model") if isinstance(result.get("model"), str) else None,
+        message=result.get("message") if isinstance(result.get("message"), str) else None,
     )
 
 

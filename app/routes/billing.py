@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app.auth import identity, require_admin
+from app.demo import require_not_demo
 from app.services import billing as service
 from app.services.billing import (
     SIGNATURE_HEADER,
@@ -109,6 +110,7 @@ async def checkout(
     response: Response,
     user: User = Depends(identity),
 ) -> RedirectResponse:
+    require_not_demo(request)
     _no_store(response)
     config = _config(request)
     provider = _provider(request, config)
@@ -125,6 +127,7 @@ async def portal(
     response: Response,
     user: User = Depends(identity),
 ) -> RedirectResponse:
+    require_not_demo(request)
     _no_store(response)
     config = _config(request)
     provider = _provider(request, config)
@@ -142,6 +145,7 @@ async def topup(
     response: Response,
     user: User = Depends(identity),
 ) -> RedirectResponse:
+    require_not_demo(request)
     _no_store(response)
     config = _config(request)
     provider = _provider(request, config)
@@ -167,6 +171,7 @@ async def redeem_referral(
     response: Response,
     user: User = Depends(identity),
 ) -> ReferralView:
+    require_not_demo(request)
     _no_store(response)
     try:
         return await service.redeem_referral(user, _config(request), payload.code)
@@ -176,6 +181,7 @@ async def redeem_referral(
 
 @router.post("/api/billing/webhook", response_model=WebhookResult)
 async def webhook(request: Request) -> WebhookResult:
+    require_not_demo(request)
     config = _config(request)
     body = await request.body()
     signature = request.headers.get(SIGNATURE_HEADER)
@@ -200,6 +206,7 @@ async def admin_plans(
     response: Response,
     actor: User = Depends(require_admin),
 ) -> AdminBillingView:
+    require_not_demo(request)
     _no_store(response)
     try:
         return await service.configure_plans(actor, _config(request), payload.plans)

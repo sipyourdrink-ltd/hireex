@@ -46,7 +46,10 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from domain.llm import (
+    CUSTOM_PROVIDER_NAMES,
     DEFAULT_OWN_KEY_MODEL,
+    AnthropicCompatibleClient,
+    AppleLocalModelClient,
     LlmSettingsStore,
     LocalModelClient,
     ModelClient,
@@ -55,9 +58,11 @@ from domain.llm import (
     ModelMessage,
     ModelResponseError,
     ModelUnavailable,
+    OpenAiCompatibleClient,
     OwnKeyClient,
     ProviderName,
     UnsafeLlmPath,
+    validate_custom_base_url,
     validate_local_base_url,
 )
 from domain.llm import (
@@ -912,6 +917,47 @@ def build_selected_extractor(
                 model=stored.model or DEFAULT_OWN_KEY_MODEL,
                 transport=transport,
             )
+        except ModelError:
+            return None
+    elif stored.provider in CUSTOM_PROVIDER_NAMES:
+        # No provider substitution: only the stored custom base URL, model,
+        # and key are used. Missing or invalid pieces yield None so the
+        # caller reports an honest unavailable path.
+        if not stored.custom_base_url or not stored.model or not stored.api_key:
+            return None
+        try:
+            base_url = validate_custom_base_url(stored.custom_base_url, resolver=resolver)
+            if stored.provider == "openai_compatible":
+                client = OpenAiCompatibleClient(
+                    stored.api_key,
+                    base_url,
+                    model=stored.model,
+                    transport=transport,
+                    resolver=resolver,
+                )
+            else:
+                client = AnthropicCompatibleClient(
+                    stored.api_key,
+                    base_url,
+                    model=stored.model,
+                    transport=transport,
+                    resolver=resolver,
+                )
+        except ModelError:
+            return None
+    elif stored.provider == "apple_local":
+        if not local_single_user:
+            return SelectedExtractor(
+                extractor=CVExtractionChain(
+                    UnavailableCompleter(),
+                    limits=limits,
+                    model_timeout_seconds=model_timeout_seconds,
+                ),
+                provider="apple_local",
+                model=stored.model,
+            )
+        try:
+            client = AppleLocalModelClient()
         except ModelError:
             return None
     elif stored.provider == "local":

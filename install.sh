@@ -14,7 +14,7 @@
 # never deleted or reinitialized, including during failure cleanup.
 #
 # Environment:
-#   HIREEX_IMAGE            image name (default ghcr.io/sipyourdrink-ltd/hireex-oss)
+#   HIREEX_IMAGE            image name (default ghcr.io/sipyourdrink-ltd/hireex)
 #   HIREEX_VERSION          image tag (default v0.1.0; ignored with an archive)
 #   HIREEX_PLATFORM         amd64|arm64 (default from uname -m; override for tests)
 #   HIREEX_IMAGE_DIGEST     expected platform or multi-arch manifest digest;
@@ -37,7 +37,7 @@
 #                           must be a positive integer
 set -eu
 
-IMAGE=${HIREEX_IMAGE:-ghcr.io/sipyourdrink-ltd/hireex-oss}
+IMAGE=${HIREEX_IMAGE:-ghcr.io/sipyourdrink-ltd/hireex}
 VERSION=${HIREEX_VERSION:-v0.1.0}
 PORT=${HIREEX_PORT:-8080}
 CONTAINER=${HIREEX_CONTAINER:-hireex}

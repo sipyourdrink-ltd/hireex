@@ -74,6 +74,7 @@ from domain.sources import (
     SourceRefused,
     build_registry,
 )
+from domain.sources.registry import list_adapters
 
 logger = logging.getLogger("hireex.discovery")
 
@@ -160,36 +161,49 @@ def source_requests(
 ) -> tuple[list[FetchRequest], list[SourceFailureInfo]]:
     """Derive requests only from the caller's enabled sources and boards.
 
-    A source that is enabled without a board token is reported as an honest
-    failure: no slug is invented and nothing is enumerated.
+    Every registered adapter is considered in registration order; a source
+    enabled without a board token is reported as an honest failure: no slug
+    is invented and nothing is enumerated.
+
+    Requests are grouped by board kind so the shipped order is preserved:
+    slug boards first (Greenhouse, Lever, Ashby, SmartRecruiters, Workable,
+    Rippling), then bare feeds (RemoteOK), then feed boards (Airtable). A
+    plugin joins its kind's group in registration order.
     """
 
     requests: list[FetchRequest] = []
     failures: list[SourceFailureInfo] = []
-    flags = settings.sources
-    boards = settings.source_boards
-    for source in (
-        "greenhouse",
-        "lever",
-        "ashby",
-        "smartrecruiters",
-        "workable",
-        "rippling",
-    ):
-        if not getattr(flags, source):
+    flags = settings.sources.model_dump()
+    boards = settings.source_boards.model_dump()
+    entries = list_adapters()
+    # Kind ranks: slug=0, bare=1, feed=2. Within a kind, registry order wins.
+    ranked = sorted(
+        enumerate(entries),
+        key=lambda item: (
+            0 if item[1].slug_pattern is not None else (2 if item[1].feed_boards else 1),
+            item[0],
+        ),
+    )
+    for _, entry in ranked:
+        if not flags.get(entry.name, entry.enabled_by_default):
             continue
-        tokens = getattr(boards, source)
-        if not tokens:
-            failures.append(SourceFailureInfo(source, "no board configured", False))
-        requests.extend(FetchRequest(source=source, slug=token) for token in tokens)
-    if flags.remoteok:
-        requests.append(FetchRequest(source="remoteok"))
-    if getattr(flags, "airtable", False):
-        urls = getattr(boards, "airtable", [])
-        if urls:
-            requests.extend(FetchRequest(source="airtable", feed=url) for url in urls)
+        if entry.slug_pattern is not None:
+            tokens = boards.get(entry.name) or []
+            if not tokens:
+                failures.append(SourceFailureInfo(entry.name, "no board configured", False))
+            requests.extend(
+                FetchRequest(source=entry.name, slug=token) for token in tokens
+            )
+        elif entry.feed_boards:
+            feeds = boards.get(entry.name) or []
+            if feeds:
+                requests.extend(
+                    FetchRequest(source=entry.name, feed=feed) for feed in feeds
+                )
+            else:
+                requests.append(FetchRequest(source=entry.name))
         else:
-            requests.append(FetchRequest(source="airtable"))
+            requests.append(FetchRequest(source=entry.name))
     return requests, failures
 
 

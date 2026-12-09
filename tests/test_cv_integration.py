@@ -355,7 +355,7 @@ async def test_onboarding_pdf_is_parsed_locally_and_reaches_selected_own_key_cli
         )
         response = await client.post(
             "/api/onboarding/extract",
-            json={"files": [_upload("private-cv.pdf", pdf)]},
+            json={"files": [_upload("private-cv.pdf", pdf)], "confirm_remote_cv": True},
         )
 
         assert response.status_code == 200
@@ -461,12 +461,12 @@ async def test_two_users_cannot_share_selected_model_clients(
     async with await _client(app, "http://hireex.ai") as client:
         first = await client.post(
             "/api/onboarding/extract",
-            json={"text": "Synthetic profile for user A."},
+            json={"text": "Synthetic profile for user A.", "confirm_remote_cv": True},
             headers={"x-test-user": "a"},
         )
         second = await client.post(
             "/api/onboarding/extract",
-            json={"text": "Synthetic profile for user B."},
+            json={"text": "Synthetic profile for user B.", "confirm_remote_cv": True},
             headers={"x-test-user": "b"},
         )
 
@@ -517,7 +517,7 @@ async def test_provider_and_malformed_replies_map_to_content_free_recovery(
 
         provider_error = await client.post(
             "/api/onboarding/extract",
-            json={"files": [_upload("cv.pdf", pdf)]},
+            json={"files": [_upload("cv.pdf", pdf)], "confirm_remote_cv": True},
         )
         assert provider_error.status_code == 200
         assert provider_error.json()["draft"]["extraction_status"] == "recovery"
@@ -527,7 +527,7 @@ async def test_provider_and_malformed_replies_map_to_content_free_recovery(
         state["mode"] = "malformed"
         malformed = await client.post(
             "/api/onboarding/extract",
-            json={"files": [_upload("cv.pdf", pdf)]},
+            json={"files": [_upload("cv.pdf", pdf)], "confirm_remote_cv": True},
         )
         assert malformed.status_code == 200
         assert malformed.json()["draft"]["extraction_status"] == "recovery"
@@ -552,7 +552,7 @@ async def test_profile_import_route_uses_the_selected_client(
         )
         response = await client.post(
             "/api/profile/import/extract",
-            json={"files": [_upload("cv.pdf", pdf)]},
+            json={"files": [_upload("cv.pdf", pdf)], "confirm_remote_cv": True},
         )
 
     assert response.status_code == 200

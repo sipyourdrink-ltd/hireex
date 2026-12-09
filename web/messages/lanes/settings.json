@@ -15,7 +15,16 @@
     "settings.resetTitle": "Reset settings to defaults?",
     "settings.resetBody": "Sources switch off, company page links and followed lists are cleared, the duplicate threshold returns to 0.97 and automatic pipeline turns off. Your profile is not changed.",
     "settings.resetConfirm": "Reset settings",
-    "settings.resetCancel": "Cancel"
+    "settings.resetCancel": "Cancel",
+    "settings.scoreLimitLabel": "Jobs scored per run",
+    "settings.scoreLimitHint": "How many waiting jobs one automatic scoring sweep handles. 0 = all eligible jobs.",
+    "settings.scoreLimitNote": "Automatic scoring never calls a paid model — it only runs with a free or local model. Changing this number does not turn automatic scoring on or off; the switch above does that.",
+    "settings.scoreLimitRange": "Enter a whole number from 0 to {max}. 0 means every eligible job is scored.",
+    "settings.scoreLimitInvalid": "Enter a whole number from 0 to {max}. Nothing was saved.",
+    "settings.scoringStatusTitle": "Automatic scoring status",
+    "settings.scoringStatusLoading": "Loading the scoring status…",
+    "settings.scoringStatusError": "Could not load the scoring status. Your settings are not affected.",
+    "settings.scoringUnscored": "Unscored jobs waiting: {count}"
   },
   "ru": {
     "settings.searchLabel": "Поиск по настройкам",
@@ -33,7 +42,16 @@
     "settings.resetTitle": "Сбросить настройки по умолчанию?",
     "settings.resetBody": "Источники выключатся, ссылки на страницы компаний и списки очистятся, порог дублей вернётся к 0.97, автоматический конвейер выключится. Профиль не изменится.",
     "settings.resetConfirm": "Сбросить настройки",
-    "settings.resetCancel": "Отмена"
+    "settings.resetCancel": "Отмена",
+    "settings.scoreLimitLabel": "Вакансий с оценкой за запуск",
+    "settings.scoreLimitHint": "Сколько ожидающих вакансий обрабатывает один автоматический запуск оценки. 0 = все подходящие вакансии.",
+    "settings.scoreLimitNote": "Автоматическая оценка никогда не использует платную модель — она работает только с бесплатной или локальной моделью. Изменение этого числа не включает и не выключает автоматическую оценку; это делает переключатель выше.",
+    "settings.scoreLimitRange": "Введите целое число от 0 до {max}. 0 означает, что оценятся все подходящие вакансии.",
+    "settings.scoreLimitInvalid": "Введите целое число от 0 до {max}. Ничего не сохранено.",
+    "settings.scoringStatusTitle": "Статус автоматической оценки",
+    "settings.scoringStatusLoading": "Загружаем статус оценки…",
+    "settings.scoringStatusError": "Не удалось загрузить статус оценки. Ваши настройки не изменились.",
+    "settings.scoringUnscored": "Ожидает оценки вакансий: {count}"
   },
   "he": {
     "settings.searchLabel": "חיפוש בהגדרות",
@@ -51,6 +69,15 @@
     "settings.resetTitle": "לאפס את ההגדרות לברירת מחדל?",
     "settings.resetBody": "המקורות ייכבו, קישורים לדפי חברה והרשימות ינוקו, סף הכפילויות יחזור ל-0.97 והצינור האוטומטי ייכבה. הפרופיל לא ישתנה.",
     "settings.resetConfirm": "איפוס הגדרות",
-    "settings.resetCancel": "ביטול"
+    "settings.resetCancel": "ביטול",
+    "settings.scoreLimitLabel": "משרות עם ציון בכל הרצה",
+    "settings.scoreLimitHint": "כמה משרות ממתינות מטפלת הרצת ציון אוטומטית אחת. 0 = כל המשרות המתאימות.",
+    "settings.scoreLimitNote": "ציון אוטומטי לעולם לא קורא למודל בתשלום — הוא עובד רק עם מודל חינמי או מקומי. שינוי המספר הזה לא מפעיל ולא מכבה את הציון האוטומטי; המתג למעלה הוא שעושה זאת.",
+    "settings.scoreLimitRange": "הזינו מספר שלם מ-0 עד {max}. 0 פירושו שכל המשרות המתאימות יקבלו ציון.",
+    "settings.scoreLimitInvalid": "הזינו מספר שלם מ-0 עד {max}. לא נשמר דבר.",
+    "settings.scoringStatusTitle": "מצב הציון האוטומטי",
+    "settings.scoringStatusLoading": "טוען את מצב הציון…",
+    "settings.scoringStatusError": "לא ניתן לטעון את מצב הציון. ההגדרות שלכם לא נפגעו.",
+    "settings.scoringUnscored": "משרות ממתינות לציון: {count}"
   }
 }

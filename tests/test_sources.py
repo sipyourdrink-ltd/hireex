@@ -971,6 +971,103 @@ def test_request_timeout_default_is_publicly_exported() -> None:
     assert source_base.DEFAULT_REQUEST_TIMEOUT == DEFAULT_REQUEST_TIMEOUT
 
 
+def test_source_names_are_the_registry_builtins() -> None:
+    from domain.sources import SOURCE_NAMES
+    from domain.sources.registry import (
+        AdapterEntry,
+        list_adapters,
+        register_adapter,
+        unregister_adapter,
+    )
+
+    builtins = (
+        "greenhouse",
+        "lever",
+        "ashby",
+        "remoteok",
+        "smartrecruiters",
+        "workable",
+        "rippling",
+        "airtable",
+    )
+    assert builtins == SOURCE_NAMES
+    assert tuple(entry.name for entry in list_adapters()[:8]) == SOURCE_NAMES
+
+    entry = AdapterEntry(
+        name="zz_probe_built",
+        label="Probe Built",
+        description="A test-only board.",
+        slug_pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}",
+        factory=lambda runtime: runtime,
+    )
+    register_adapter(entry)
+    try:
+        assert builtins == SOURCE_NAMES
+    finally:
+        unregister_adapter("zz_probe_built")
+
+
+async def test_plugin_adapter_is_built_and_collects() -> None:
+    from collections.abc import AsyncIterator
+    from datetime import UTC, datetime
+
+    from domain.sources.registry import (
+        AdapterEntry,
+        register_adapter,
+        unregister_adapter,
+    )
+
+    collected = datetime(2026, 12, 8, 9, tzinfo=UTC)
+
+    class ProbeAdapter:
+        source = "zz_probe_built"
+
+        def __init__(self, runtime: object) -> None:
+            self.runtime = runtime
+
+        async def fetch(self, request: FetchRequest) -> AsyncIterator[RawPosting]:
+            if request.slug != "acme":
+                raise ValueError("zz_probe_built board token is invalid")
+            yield RawPosting(
+                source=self.source,
+                source_job_id="probe-1",
+                url="https://boards.example.test/probe/acme/1",
+                title="Probe Engineer",
+                company="Acme",
+                location="Remote",
+                work_type="remote",
+                salary_min=None,
+                salary_max=None,
+                salary_currency=None,
+                salary_period=None,
+                keywords=("python",),
+                description="Probe posting.",
+                attribution="Probe board acme",
+                posted_at=collected,
+                collected_at=collected,
+            )
+
+    register_adapter(
+        AdapterEntry(
+            name="zz_probe_built",
+            label="Probe Built",
+            description="A test-only board.",
+            slug_pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}",
+            factory=ProbeAdapter,
+        )
+    )
+    try:
+        async with make_registry(FakeWeb(), FakeClock()) as registry:
+            assert "zz_probe_built" in registry.sources
+            report = await registry.collect(
+                [FetchRequest(source="zz_probe_built", slug="acme")]
+            )
+            assert report.failures == ()
+            assert [posting.source for posting in report.postings] == ["zz_probe_built"]
+    finally:
+        unregister_adapter("zz_probe_built")
+
+
 def test_defaults_are_explicit_and_build_requires_a_contact() -> None:
     assert DEFAULT_PAGE_SIZE == 100
     request = FetchRequest(source="greenhouse", slug="Acme-Labs")

@@ -95,7 +95,10 @@ async def test_schedule_recovery_stream_and_shared_start(
     store = await _remoteok_store(tmp_path / "data", user)
     registry = FakeRegistry(clock, {("remoteok", None): [_raw("sched-1", "remoteok")]})
     scheduler = _scheduler(store, clock, registry)
-    worker = DiscoveryWorker(discovery=scheduler.discovery, clock=clock)
+    async def allowed(_user_id: UUID | None) -> bool:
+        return True
+
+    worker = DiscoveryWorker(discovery=scheduler.discovery, clock=clock, eligible=allowed)
 
     # Construction and a first idle pass enqueue nothing and fetch nothing.
     assert (await scheduler.discovery.history(user)).total == 0

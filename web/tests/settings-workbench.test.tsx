@@ -30,10 +30,30 @@ function llmSettings(overrides: Record<string, unknown> = {}) {
     provider: "own_key",
     model: "deepseek/deepseek-v4.1-flash-1017",
     local_base_url: null,
+    custom_base_url: null,
     num_ctx: 4096,
     reasoning: "off",
     api_key_configured: true,
     updated_at: "2026-12-01T00:00:00Z",
+    ...overrides,
+  };
+}
+
+function localRecommendations(overrides: Record<string, unknown> = {}) {
+  return {
+    hardware: {
+      platform: "Darwin",
+      machine: "arm64",
+      cpu_count: 10,
+      memory_gb: 16,
+      supports_local_model: true,
+    },
+    recommended_model: "qwen2.5:7b-instruct",
+    reason: "16 GB or more of memory",
+    requires_pull: true,
+    requires_confirmation: true,
+    known_models: ["qwen2.5:7b-instruct", "qwen2.5:3b-instruct"],
+    ollama_installed: true,
     ...overrides,
   };
 }
@@ -89,12 +109,16 @@ type Overrides = {
   onboarding?: () => Response | Promise<Response>;
   test?: () => Response | Promise<Response>;
   airtableCsv?: () => Response | Promise<Response>;
+  localRecommendations?: () => Response | Promise<Response>;
+  localPull?: () => Response | Promise<Response>;
+  scoringStatus?: () => Response | Promise<Response>;
 };
 
 function installFetch(overrides: Overrides = {}) {
   let settingsBody = userSettings();
   const putBodies: { url: string; body: Record<string, unknown> }[] = [];
   const ingestBodies: { url: string; body: unknown }[] = [];
+  const pullBodies: { url: string; body: unknown }[] = [];
 
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -106,12 +130,25 @@ function installFetch(overrides: Overrides = {}) {
         const view = llmSettings({
           provider: patch.provider ?? "own_key",
           model: patch.model ?? "deepseek/deepseek-v4.1-flash-1017",
+          local_base_url: patch.local_base_url ?? null,
+          custom_base_url: patch.custom_base_url ?? null,
           reasoning: patch.reasoning ?? "off",
           api_key_configured: Boolean(patch.api_key) || true,
         });
         return jsonResponse(view);
       }
       return overrides.llm ? overrides.llm() : jsonResponse(llmSettings());
+    }
+    if (url.endsWith("/api/llm/local/recommendations")) {
+      return overrides.localRecommendations
+        ? overrides.localRecommendations()
+        : jsonResponse(localRecommendations());
+    }
+    if (url.endsWith("/api/llm/local/pull")) {
+      pullBodies.push({ url, body: JSON.parse(String(init?.body ?? "{}")) });
+      return overrides.localPull
+        ? overrides.localPull()
+        : jsonResponse({ ok: true, status: "pulled", model: "qwen2.5:7b-instruct", message: null });
     }
     if (url.endsWith("/api/llm/test")) {
       return overrides.test
@@ -159,11 +196,22 @@ function installFetch(overrides: Overrides = {}) {
         ? overrides.onboarding()
         : jsonResponse(onboardingStatus());
     }
+    if (url.endsWith("/api/jobs/scoring/status")) {
+      return overrides.scoringStatus
+        ? overrides.scoringStatus()
+        : jsonResponse({
+            auto_pipeline: false,
+            score_limit: 20,
+            unscored_backlog: 7,
+            last_match: null,
+            skipped_reasons: { no_profile: 2, provider_unpaid: 1 },
+          });
+    }
     return new Promise<Response>(() => undefined);
   });
 
   vi.stubGlobal("fetch", fetchMock);
-  return { fetchMock, putBodies, ingestBodies };
+  return { fetchMock, putBodies, ingestBodies, pullBodies };
 }
 
 beforeEach(() => {
@@ -616,6 +664,116 @@ describe("settings workbench search, deep links, validation and reset", () => {
     expect(putBodies[0].body).toEqual({ auto_pipeline: true });
     expect(toggle).toBeChecked();
   });
+
+  it("test_score_limit_shows_default_20_and_saves_exact_integer_on_blur", async () => {
+    const user = userEvent.setup();
+    const { putBodies } = installFetch();
+    render(<SettingsWorkbench locale="en" />);
+
+    await user.click(await screen.findByRole("tab", { name: "Automation" }));
+    const limit = await screen.findByLabelText("Jobs scored per run");
+    expect(limit).toHaveValue(20);
+    expect(limit).toHaveAttribute("min", "0");
+    expect(limit).toHaveAttribute("max", "1000");
+    expect(screen.getByText(/0 = all eligible jobs/)).toBeInTheDocument();
+    expect(screen.getByText(/never calls a paid model/i)).toBeInTheDocument();
+    expect(screen.getByText(/does not turn automatic scoring on or off/i)).toBeInTheDocument();
+    expect(putBodies).toHaveLength(0);
+
+    await user.clear(limit);
+    await user.type(limit, "50");
+    expect(putBodies).toHaveLength(0);
+    await user.tab();
+    await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
+    expect(putBodies).toHaveLength(1);
+    expect(putBodies[0].body).toEqual({ score_limit: 50 });
+    expect(putBodies[0].body).not.toHaveProperty("auto_pipeline");
+  });
+
+  it("test_score_limit_zero_means_all_eligible_and_invalid_never_writes", async () => {
+    const user = userEvent.setup();
+    const { putBodies } = installFetch();
+    render(<SettingsWorkbench locale="en" />);
+
+    await user.click(await screen.findByRole("tab", { name: "Automation" }));
+    const limit = await screen.findByLabelText("Jobs scored per run");
+
+    await user.clear(limit);
+    await user.type(limit, "1001");
+    await user.tab();
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/0 to 1000/i));
+    expect(putBodies).toHaveLength(0);
+
+    await user.clear(limit);
+    await user.type(limit, "0");
+    await user.tab();
+    await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
+    expect(putBodies).toHaveLength(1);
+    expect(putBodies[0].body).toEqual({ score_limit: 0 });
+    expect(limit).toHaveValue(0);
+  });
+
+  it("test_scoring_status_shows_live_unscored_count_and_skipped_reasons", async () => {
+    const user = userEvent.setup();
+    installFetch();
+    render(<SettingsWorkbench locale="en" />);
+
+    await user.click(await screen.findByRole("tab", { name: "Automation" }));
+    const status = await screen.findByTestId("scoring-status");
+    expect(status).toHaveTextContent("7");
+    expect(status).toHaveTextContent("Unscored jobs waiting");
+    expect(status).toHaveTextContent("no_profile: 2");
+    expect(status).toHaveTextContent("provider_unpaid: 1");
+    // No fabricated progress: nothing claims a sweep is running.
+    expect(status.textContent).not.toMatch(/scoring now|in progress|running|% complete/i);
+  });
+
+  it("test_scoring_status_error_offers_retry_and_never_fabricates", async () => {
+    const user = userEvent.setup();
+    let failing = true;
+    installFetch({
+      scoringStatus: () =>
+        failing
+          ? Promise.resolve(jsonResponse({ detail: "down" }, 500))
+          : Promise.resolve(
+              jsonResponse({
+                auto_pipeline: true,
+                score_limit: 20,
+                unscored_backlog: 3,
+                last_match: null,
+                skipped_reasons: {},
+              }),
+            ),
+    });
+    render(<SettingsWorkbench locale="en" />);
+
+    await user.click(await screen.findByRole("tab", { name: "Automation" }));
+    const error = await screen.findByTestId("scoring-status-error");
+    expect(error).toHaveTextContent("Could not load the scoring status");
+    expect(error.textContent).not.toMatch(/unscored jobs waiting/i);
+
+    failing = false;
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.getByTestId("scoring-status")).toHaveTextContent("3"));
+  });
+
+  it("test_score_limit_localizes_ru_and_he_guided_copy", async () => {
+    installFetch();
+    const { unmount } = render(<SettingsWorkbench locale="ru" />);
+    expect(await screen.findByRole("tab", { name: "Автоматизация" })).toBeInTheDocument();
+    // Clicking the Automation tab navigates within the same rendered tree.
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("tab", { name: "Автоматизация" }));
+    expect(await screen.findByLabelText("Вакансий с оценкой за запуск")).toBeInTheDocument();
+    expect(screen.getByText(/0 = все подходящие вакансии/)).toBeInTheDocument();
+    unmount();
+
+    render(<SettingsWorkbench locale="he" />);
+    const heUser = userEvent.setup();
+    await heUser.click(await screen.findByRole("tab", { name: "אוטומציה" }));
+    expect(await screen.findByLabelText("משרות עם ציון בכל הרצה")).toBeInTheDocument();
+    expect(screen.getByText(/0 = כל המשרות המתאימות/)).toBeInTheDocument();
+  });
 });
 
 describe("settings autosave (low-risk fields only)", () => {
@@ -827,5 +985,88 @@ describe("settings autosave (low-risk fields only)", () => {
     expect(putBodies[1].body).toMatchObject({
       source_boards: { greenhouse: ["acme"], lever: [], ashby: [] },
     });
+  });
+});
+
+describe("settings workbench local ollama + custom providers", () => {
+  async function selectProvider(user: ReturnType<typeof userEvent.setup>, label: string) {
+    const trigger = screen.getByLabelText("Provider");
+    await user.click(trigger);
+    await user.click(await screen.findByRole("option", { name: label }));
+  }
+
+  it("test_custom_providers_show_custom_base_url_model_and_key_only", async () => {
+    const user = userEvent.setup();
+    const { putBodies } = installFetch();
+    render(<SettingsWorkbench locale="en" />);
+    await screen.findByLabelText("API key");
+    expect(screen.queryByLabelText("Custom base URL")).not.toBeInTheDocument();
+
+    await selectProvider(user, "OpenAI compatible (custom)");
+    const customUrl = await screen.findByLabelText("Custom base URL");
+    await user.type(customUrl, "https://api.example.com/v1");
+    const model = screen.getByLabelText("Model");
+    await user.clear(model);
+    await user.type(model, "custom-model-1");
+    const key = screen.getByLabelText("API key");
+    await user.type(key, "custom-secret-value");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
+    expect(putBodies).toHaveLength(1);
+    expect(putBodies[0].body).toMatchObject({
+      provider: "openai_compatible",
+      custom_base_url: "https://api.example.com/v1",
+      model: "custom-model-1",
+      api_key: "custom-secret-value",
+    });
+    expect(document.body.textContent).not.toContain("custom-secret-value");
+
+    await selectProvider(user, "Anthropic compatible (custom)");
+    expect(await screen.findByLabelText("Custom base URL")).toBeInTheDocument();
+    expect(screen.getByLabelText("API key")).toBeInTheDocument();
+  });
+
+  it("test_own_key_and_custom_key_fields_hide_for_local_and_none_and_apple", async () => {
+    const user = userEvent.setup();
+    installFetch();
+    render(<SettingsWorkbench locale="en" />);
+    await screen.findByLabelText("API key");
+
+    await selectProvider(user, "Local (Ollama)");
+    expect(screen.queryByLabelText("API key")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Custom base URL")).not.toBeInTheDocument();
+
+    await selectProvider(user, "On-device (Apple)");
+    expect(screen.queryByLabelText("API key")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Custom base URL")).not.toBeInTheDocument();
+
+    await selectProvider(user, "No model");
+    expect(screen.queryByLabelText("API key")).not.toBeInTheDocument();
+  });
+
+  it("test_local_card_shows_ram_recommendation_and_pull_never_autosaves", async () => {
+    const user = userEvent.setup();
+    const { putBodies, pullBodies } = installFetch();
+    render(<SettingsWorkbench locale="en" />);
+    await screen.findByLabelText("API key");
+
+    await selectProvider(user, "Local (Ollama)");
+    const card = await screen.findByTestId("local-ollama-setup");
+    expect(card).toHaveTextContent("Detected memory: 16 GB");
+    expect(card).toHaveTextContent("Recommended model: qwen2.5:7b-instruct");
+    expect(card).toHaveTextContent("several gigabytes");
+    expect(card).toHaveTextContent("does not change your saved provider");
+
+    await user.click(screen.getByRole("button", { name: "Download recommended model" }));
+    expect(pullBodies).toHaveLength(0);
+    expect(putBodies).toHaveLength(0);
+    await user.click(await screen.findByRole("button", { name: "Download now" }));
+    await waitFor(() => expect(pullBodies).toHaveLength(1));
+    expect(pullBodies[0].body).toEqual({ model: "qwen2.5:7b-instruct", confirm: true });
+    await waitFor(() =>
+      expect(screen.getByText("Downloaded qwen2.5:7b-instruct. Press Save below to use it.")).toBeInTheDocument(),
+    );
+    // Pull alone never saves: no PUT /api/llm/settings happened.
+    expect(putBodies).toHaveLength(0);
   });
 });

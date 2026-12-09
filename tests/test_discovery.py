@@ -53,18 +53,13 @@ def _upgrade_to_discovery_revision(url: str) -> None:
     config = Config(str(PROJECT_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(PROJECT_ROOT / "migrations"))
     config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
-    # 0013_auth adds the users.email/role/status columns the User ORM declares;
-    # 0009_discovery alone is too old and every session query fails there.
-    command.upgrade(config, "0013_auth")
+    # The ORM uses current columns; pin the fixture to the current migration head.
+    command.upgrade(config, "head")
 
 
 @pytest.fixture
 async def discovery_database(postgres_database: str) -> AsyncIterator[str]:
-    """Fresh schema upgraded through the auth revision that matches the ORM.
-
-    Pinning to a single revision (rather than ``heads``) keeps this suite
-    independent of concurrent migration lanes without editing migrations.
-    """
+    """Fresh schema upgraded through the current migration head."""
 
     engine = create_async_engine(postgres_database, poolclass=NullPool)
     try:
@@ -210,6 +205,135 @@ def test_source_requests_never_invent_a_board() -> None:
     assert [(failure.source, failure.reason, failure.refused) for failure in failures] == [
         ("greenhouse", "no board configured", False)
     ]
+
+
+def test_source_requests_include_registered_plugin_sources() -> None:
+    from app.settings_store import UserSettings
+    from domain.sources.registry import (
+        AdapterEntry,
+        register_adapter,
+        unregister_adapter,
+    )
+
+    slug_entry = AdapterEntry(
+        name="zz_probe_board",
+        label="Probe Board",
+        description="A test-only slug board.",
+        slug_pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}",
+        factory=lambda runtime: runtime,
+    )
+    feed_entry = AdapterEntry(
+        name="zz_probe_feed",
+        label="Probe Feed",
+        description="A test-only feed board.",
+        feed_boards=True,
+        factory=lambda runtime: runtime,
+    )
+    bare_entry = AdapterEntry(
+        name="zz_probe_bare",
+        label="Probe Bare",
+        description="A test-only bare feed.",
+        factory=lambda runtime: runtime,
+    )
+    register_adapter(slug_entry)
+    register_adapter(feed_entry)
+    register_adapter(bare_entry)
+    try:
+        settings = UserSettings.model_validate(
+            {
+                "sources": {
+                    "greenhouse": True,
+                    "remoteok": True,
+                    "zz_probe_board": True,
+                    "zz_probe_feed": True,
+                    "zz_probe_bare": True,
+                },
+                "source_boards": {
+                    "greenhouse": ["acme"],
+                    "zz_probe_board": ["beta", "gamma"],
+                    "zz_probe_feed": [
+                        "https://feeds.example.test/a",
+                        "https://feeds.example.test/b",
+                    ],
+                },
+            }
+        )
+        requests, failures = source_requests(settings)
+        assert failures == []
+        assert requests == [
+            FetchRequest(source="greenhouse", slug="acme"),
+            FetchRequest(source="zz_probe_board", slug="beta"),
+            FetchRequest(source="zz_probe_board", slug="gamma"),
+            FetchRequest(source="remoteok"),
+            FetchRequest(source="zz_probe_bare"),
+            FetchRequest(source="zz_probe_feed", feed="https://feeds.example.test/a"),
+            FetchRequest(source="zz_probe_feed", feed="https://feeds.example.test/b"),
+        ]
+
+        no_boards = UserSettings.model_validate({"sources": {"zz_probe_board": True}})
+        requests, failures = source_requests(no_boards)
+        assert requests == []
+        assert [(f.source, f.reason, f.refused) for f in failures] == [
+            ("zz_probe_board", "no board configured", False)
+        ]
+
+        no_feeds = UserSettings.model_validate({"sources": {"zz_probe_feed": True}})
+        requests, failures = source_requests(no_feeds)
+        assert requests == [FetchRequest(source="zz_probe_feed")]
+        assert failures == []
+
+        disabled = UserSettings.model_validate({"sources": {"zz_probe_board": False}})
+        assert source_requests(disabled) == ([], [])
+    finally:
+        unregister_adapter("zz_probe_board")
+        unregister_adapter("zz_probe_feed")
+        unregister_adapter("zz_probe_bare")
+
+
+def test_source_requests_keep_builtin_order_and_shape() -> None:
+    from app.settings_store import UserSettings
+
+    airtable_url = "https://airtable.com/appwewqLk7iUY4azc/shrQBuWjXd0YgPqV6/tblnk93ouV3B2ce9b"
+    settings = UserSettings.model_validate(
+        {
+            "sources": {
+                "greenhouse": True,
+                "lever": True,
+                "ashby": True,
+                "remoteok": True,
+                "smartrecruiters": True,
+                "workable": True,
+                "rippling": True,
+                "airtable": True,
+            },
+            "source_boards": {
+                "greenhouse": ["gh"],
+                "lever": ["lever"],
+                "ashby": ["ashby"],
+                "smartrecruiters": ["smart"],
+                "workable": ["workable"],
+                "rippling": ["rippling"],
+                "airtable": [airtable_url],
+            },
+        }
+    )
+    requests, failures = source_requests(settings)
+    assert failures == []
+    assert requests == [
+        FetchRequest(source="greenhouse", slug="gh"),
+        FetchRequest(source="lever", slug="lever"),
+        FetchRequest(source="ashby", slug="ashby"),
+        FetchRequest(source="smartrecruiters", slug="smart"),
+        FetchRequest(source="workable", slug="workable"),
+        FetchRequest(source="rippling", slug="rippling"),
+        FetchRequest(source="remoteok"),
+        FetchRequest(source="airtable", feed=airtable_url),
+    ]
+
+    airtable_default = UserSettings.model_validate({"sources": {"airtable": True}})
+    requests, failures = source_requests(airtable_default)
+    assert requests == [FetchRequest(source="airtable")]
+    assert failures == []
 
 
 def test_limit_envelopes_match_the_documented_bounds() -> None:

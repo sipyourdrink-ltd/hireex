@@ -10,6 +10,7 @@ configured PostgreSQL connection.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from collections.abc import AsyncIterator
@@ -27,7 +28,14 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.auth import CredentialVerifier, session_verifier
 from app.config import Settings
-from app.db import close_database, configure_database, configured_database, upgrade_head
+from app.db import (
+    close_database,
+    configure_database,
+    configured_database,
+    session_scope,
+    upgrade_head,
+)
+from app.demo import blocked_reason, import_seed_postings, is_demo
 from app.middleware import HostAllowlistMiddleware
 from app.profile_store import ProfileStore
 from app.routes.account import router as account_router
@@ -57,6 +65,7 @@ from app.routes.stats import router as stats_router
 from app.services.automation import AutomationRunner
 from app.services.billing import BillingConfig
 from app.services.discovery import DiscoveryService
+from app.services.mail import create_mailer
 from app.services.scheduler import Scheduler, ScheduleStore
 from app.settings_store import SettingsStore, default_settings_data_dir
 from domain.llm import LlmSettingsStore
@@ -79,11 +88,13 @@ class Readiness:
     database: bool = False
     static_verified: bool = False
     errors: list[str] = field(default_factory=list)
+    demo_seed: bool | None = None
 
     @property
     def ready(self) -> bool:
         static_ok = self.static_verified or not self.static_required
-        return self.migrations and self.database and static_ok
+        demo_ok = self.demo_seed is not False
+        return self.migrations and self.database and static_ok and demo_ok
 
     def checks(self) -> dict[str, bool]:
         return {
@@ -91,6 +102,7 @@ class Readiness:
             "database": self.database,
             "static": self.static_verified or not self.static_required,
             "static_required": self.static_required,
+            "demo_seed": self.demo_seed is not False,
         }
 
 
@@ -151,6 +163,33 @@ async def _verify_database(readiness: Readiness, database_url: str) -> bool:
     return owns_database
 
 
+async def _seed_demo(readiness: Readiness, settings: Settings) -> None:
+    """Idempotently import the validated synthetic seed, demo mode only.
+
+    No automatic reset: this is the startup import documented for the
+    demo composition — the operator's seed directory alone reproduces
+    the demo corpus (the submitter's explicit seed import, rerun on
+    every boot so a fresh volume is populated without a manual step).
+    A failure is explicit: readiness stays false and the readiness
+    endpoint reports ``503``, so the demo is never falsely ready.
+    Only counts are logged; seed content never is.
+    """
+
+    if not is_demo(settings):
+        readiness.demo_seed = None
+        return
+    try:
+        async with session_scope() as session:
+            count = await import_seed_postings(session, settings.demo_seed)
+    except Exception:
+        readiness.demo_seed = False
+        readiness.errors.append("demo seed import failed")
+        logger.warning("demo seed import failed", exc_info=True)
+        return
+    readiness.demo_seed = True
+    logger.info("demo seed imported %s postings (synthetic)", count)
+
+
 def _lifespan(
     settings: Settings,
     readiness: Readiness,
@@ -165,6 +204,8 @@ def _lifespan(
 
         owns_database = await _verify_database(readiness, settings.database_url)
         app.state.owns_database = owns_database
+        if readiness.migrations and readiness.database:
+            await _seed_demo(readiness, settings)
         runner = getattr(app.state, "automation_runner", None)
         # Never start background collection/scoring when the database could
         # not be verified; static/web readiness is not required for backend work.
@@ -289,8 +330,8 @@ class StaticExportMiddleware:
         if not _refresh_static_readiness(self.readiness, self.web_dist):
             response = HTMLResponse(
                 (
-                    "<!doctype html><html><head><meta charset=\"utf-8\">"
-                    "<meta http-equiv=\"refresh\" content=\"2\">"
+                    '<!doctype html><html><head><meta charset="utf-8">'
+                    '<meta http-equiv="refresh" content="2">'
                     "<title>Hireex is starting</title></head>"
                     "<body><main><h1>Hireex is starting</h1>"
                     "<p>This page refreshes automatically.</p></main></body></html>"
@@ -309,6 +350,39 @@ class StaticExportMiddleware:
                     if not_found is not None
                     else JSONResponse({"detail": "Not Found"}, status_code=404)
                 )
+        await response(scope, receive, send)
+
+
+class DemoGuardMiddleware:
+    """Refuse demo-disabled surfaces before any handler runs.
+
+    The check is keyed only on the validated ``Settings.demo_mode`` flag.
+    Route-level guards (``app.demo.require_not_demo``) repeat the same
+    refusal inside handlers that perform provider, billing, or destructive
+    work, so an allowlisted read can never be turned into a write by an
+    overlooked route. When demo mode is off this middleware is a pass-
+    through and the application behaves exactly as before.
+    """
+
+    def __init__(self, app: ASGIApp, *, settings: Settings) -> None:
+        self.app = app
+        self.settings = settings
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not is_demo(self.settings):
+            await self.app(scope, receive, send)
+            return
+        method = str(scope.get("method", ""))
+        path = str(scope.get("path", ""))
+        reason = blocked_reason(method, path)
+        if reason is None:
+            await self.app(scope, receive, send)
+            return
+        response = JSONResponse(
+            {"detail": reason},
+            status_code=403,
+            headers={"Cache-Control": "no-store"},
+        )
         await response(scope, receive, send)
 
 
@@ -392,11 +466,18 @@ def create_app(
     # Authenticated mode uses the real session verifier; Lite keeps its explicit
     # local identity. No bearer string is trusted on its own.
     app.state.credential_verifier = (
-        verifier
-        if verifier is not None or settings.local_single_user
-        else session_verifier
+        verifier if verifier is not None or settings.local_single_user else session_verifier
     )
-    app.state.billing = BillingConfig.from_mapping(dict(os.environ))
+    # Demo mode never configures billing, whatever the process environment
+    # carries: the wrapper already refuses billing credentials in the demo
+    # env file, and this is the in-app backstop.
+    app.state.billing = (
+        BillingConfig() if is_demo(settings) else BillingConfig.from_mapping(dict(os.environ))
+    )
+    # Production SMTP: one mailer for auth magic links + admin invitations.
+    # Demo mode never configures mail at all (blocked surfaces + no SMTP).
+    _mailer = None if is_demo(settings) else create_mailer(settings)
+    app.state.mailer = _mailer
     # Automatic Discovery + Match. The same service instance is shared with
     # the discovery router (which falls back to a fresh service only when
     # ``discovery_service`` is unset), and the scheduler drains here.
@@ -432,6 +513,7 @@ def create_app(
         readiness=readiness,
         require_web=require_web,
     )
+    app.add_middleware(DemoGuardMiddleware, settings=settings)
     app.add_middleware(HostAllowlistMiddleware, allowed_hosts=settings.allowed_hosts)
     app.include_router(setup_router)
     app.include_router(account_router)
@@ -485,6 +567,61 @@ def create_app(
     @app.get("/healthz")
     async def liveness() -> JSONResponse:
         return JSONResponse({"status": "ok", "service": "hireex"})
+
+    if is_demo(settings):
+        from mcp.demo import DEMO_MAX_BODY_BYTES, DEMO_MCP_PATH
+
+        @app.post(DEMO_MCP_PATH)
+        async def demo_mcp(request: Request) -> JSONResponse:
+            """Remote demo MCP: synthetic postings only, demo mode only.
+
+            The route is registered exclusively under validated demo mode;
+            otherwise this endpoint does not exist and answers 404. It takes
+            no caller identity — the tools select only ``demo-seed`` postings
+            and never fall back to a user, a provider, or the network.
+            """
+
+            from mcp.demo import McpContext as DemoMcpContext
+            from mcp.demo import handle_demo_message
+
+            content_length = request.headers.get("content-length")
+            if content_length is not None:
+                try:
+                    declared = int(content_length)
+                except ValueError:
+                    return JSONResponse(
+                        {"detail": "invalid content length"},
+                        status_code=400,
+                        headers={"Cache-Control": "no-store"},
+                    )
+                if declared > DEMO_MAX_BODY_BYTES:
+                    return JSONResponse(
+                        {"detail": "request body too large"},
+                        status_code=413,
+                        headers={"Cache-Control": "no-store"},
+                    )
+            body = await request.body()
+            if len(body) > DEMO_MAX_BODY_BYTES:
+                return JSONResponse(
+                    {"detail": "request body too large"},
+                    status_code=413,
+                    headers={"Cache-Control": "no-store"},
+                )
+            try:
+                message = json.loads(body.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                return JSONResponse(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": None,
+                        "error": {"code": -32700, "message": "parse error"},
+                    },
+                    headers={"Cache-Control": "no-store"},
+                )
+            response = await handle_demo_message(DemoMcpContext(), message)
+            if response is None:
+                return JSONResponse(None, status_code=204, headers={"Cache-Control": "no-store"})
+            return JSONResponse(response, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/healthz")
     async def readiness_check() -> JSONResponse:

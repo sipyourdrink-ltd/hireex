@@ -6,6 +6,10 @@ remote transport, no TLS listener and no configurable bind address; a non-loopba
 bind or a non-loopback HTTP client is refused before any tool runs. Messages are
 JSON-RPC 2.0, and tool errors are returned as MCP ``isError`` results instead of
 leaking a traceback.
+
+The JSON-RPC protocol handling lives in :func:`handle_jsonrpc` and is shared
+with the remote demo server (:mod:`mcp.demo`): both transports speak the same
+protocol shape, only the tool definitions and the tool-call dispatch differ.
 """
 
 from __future__ import annotations
@@ -16,11 +20,12 @@ import json
 import sys
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 from mcp.tools import TOOL_DEFINITIONS, McpContext, ToolError, call_tool
 
 PROTOCOL_VERSION = "2024-11-05"
+MCP_PROTOCOL_VERSION = PROTOCOL_VERSION
 SERVER_NAME = "hireex-setup"
 SERVER_VERSION = "0.1.0"
 MCP_PATH = "/mcp"
@@ -56,6 +61,58 @@ def is_loopback_address(host: object) -> bool:
 async def handle_message(context: McpContext, message: object) -> dict[str, Any] | None:
     """Handle one JSON-RPC message; return ``None`` for notifications."""
 
+    async def _local_call(name: Any, arguments: Any) -> Any:
+        return await call_tool(context, name, arguments)
+
+    return await handle_jsonrpc(
+        message,
+        tools=TOOL_DEFINITIONS,
+        call_tool=_local_call,
+        server_name=SERVER_NAME,
+        server_version=SERVER_VERSION,
+        protocol_version=PROTOCOL_VERSION,
+    )
+
+
+def is_error_result(payload: dict[str, Any]) -> dict[str, Any]:
+    """Wrap a tool error payload as an MCP ``isError`` result."""
+
+    return {
+        "content": [
+            {
+                "type": "text",
+                "text": json.dumps(payload, ensure_ascii=False),
+            }
+        ],
+        "isError": True,
+    }
+
+
+@runtime_checkable
+class _ToolCaller(Protocol):
+    """Dispatch one validated tool call to a result payload."""
+
+    def __call__(self, name: Any, arguments: Any) -> Any: ...
+
+
+async def handle_jsonrpc(
+    message: object,
+    *,
+    tools: list[dict[str, Any]],
+    call_tool: _ToolCaller,
+    server_name: str,
+    server_version: str,
+    protocol_version: str,
+) -> dict[str, Any] | None:
+    """Serve one JSON-RPC message; return ``None`` for notifications.
+
+    Protocol validation, method dispatch, and error encoding are shared by
+    every MCP transport in this package. ``call_tool`` receives the tool name
+    and its raw arguments object and must raise :class:`ToolError` for any
+    refusal, or return a JSON-serialisable result. Tool definitions are
+    returned verbatim for ``tools/list``.
+    """
+
     if not isinstance(message, dict):
         return _error(None, -32600, "invalid request")
     identifier = message.get("id")
@@ -74,48 +131,29 @@ async def handle_message(context: McpContext, message: object) -> dict[str, Any]
         return _response(
             identifier,
             {
-                "protocolVersion": PROTOCOL_VERSION,
+                "protocolVersion": protocol_version,
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+                "serverInfo": {"name": server_name, "version": server_version},
             },
         )
     if method == "ping":
         return _response(identifier, {})
     if method == "tools/list":
-        return _response(identifier, {"tools": TOOL_DEFINITIONS})
+        return _response(identifier, {"tools": tools})
     if method == "tools/call":
         name = params.get("name")
         arguments = params.get("arguments", {})
         try:
-            result = await call_tool(context, name, arguments)
+            result = await call_tool(name, arguments)
         except ToolError as error:
             return _response(
                 identifier,
-                {
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": json.dumps(
-                                {"error": error.code, "message": error.message},
-                                ensure_ascii=False,
-                            ),
-                        }
-                    ],
-                    "isError": True,
-                },
+                is_error_result({"error": error.code, "message": error.message}),
             )
         except Exception:
             return _response(
                 identifier,
-                {
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": json.dumps({"error": "tool_failed"}),
-                        }
-                    ],
-                    "isError": True,
-                },
+                is_error_result({"error": "tool_failed"}),
             )
         return _response(
             identifier,
@@ -217,10 +255,13 @@ def run_stdio(context: McpContext) -> None:
 __all__ = [
     "LOOPBACK_BIND",
     "MCP_PATH",
+    "MCP_PROTOCOL_VERSION",
     "PROTOCOL_VERSION",
     "create_server",
+    "handle_jsonrpc",
     "handle_message",
     "handle_message_sync",
+    "is_error_result",
     "is_loopback_address",
     "run_http",
     "run_stdio",

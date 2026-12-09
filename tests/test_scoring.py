@@ -706,6 +706,70 @@ async def test_bulk_all_matching_token_is_bounded(
     assert id_payload["errors"][0]["status"] == 404
 
 
+async def test_scoring_status_endpoint(jobs_database: str, tmp_path: Path) -> None:
+    user_id = await _create_user()
+    seen_id = await _seed_posting(source_job_id="status-backlog-1")
+    await _seed_posting(source_job_id="status-unseen")
+    from app.tables.jobs import UserJobStateRow
+
+    async with _app_role_session(jobs_database, user_id) as session:
+        session.add(UserJobStateRow(user_id=user_id, posting_id=seen_id))
+    app = _multi_user_app(jobs_database, tmp_path / "users")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),  # type: ignore[arg-type]
+        base_url="http://localhost",
+        headers={"x-test-user": str(user_id)},
+    ) as client:
+        resp = await client.get("/api/jobs/scoring/status")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["auto_pipeline"] is False
+    assert body["score_limit"] == 20
+    assert body["unscored_backlog"] == 1
+    assert body["last_match"] is None
+    # skipped reasons are sanitized strings, no paths/secrets
+    assert all(isinstance(r, str) for r in body["skipped_reasons"])
+    assert str(tmp_path) not in resp.text
+
+
+async def test_scoring_status_never_exposes_another_users_match(
+    jobs_database: str, tmp_path: Path
+) -> None:
+    from app.services.automation import AutomationRunner
+    from app.services.scoring import BulkScoreResult, ScoreFailure
+    from app.settings_store import SettingsStore
+
+    first = await _create_user()
+    second = await _create_user()
+    runner = AutomationRunner(
+        discovery=None,  # type: ignore[arg-type]
+        settings_store=SettingsStore(tmp_path / "users"),
+        profile_store=ProfileStore(tmp_path / "users"),
+        llm_store=LlmSettingsStore(tmp_path / "users"),
+    )
+    runner._set_last_match(
+        first,
+        BulkScoreResult(
+            results=[],
+            errors=[ScoreFailure(posting_id=uuid4(), status=503, detail="first-private-detail")],
+        ),
+    )
+    app = _multi_user_app(jobs_database, tmp_path / "users")
+    app.state.automation_runner = runner
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),  # type: ignore[arg-type]
+        base_url="http://localhost",
+    ) as client:
+        own = await client.get(
+            "/api/jobs/scoring/status", headers={"x-test-user": str(first)}
+        )
+        other = await client.get(
+            "/api/jobs/scoring/status", headers={"x-test-user": str(second)}
+        )
+    assert own.json()["last_match"]["errors"][0]["detail"] == "first-private-detail"
+    assert other.json()["last_match"] is None
+
+
 async def test_job_scores_are_private_per_user(jobs_database: str) -> None:
     first = await _create_user()
     second = await _create_user()
@@ -752,7 +816,7 @@ async def test_migration_head_is_0008_and_downgrade_is_clean(jobs_database: str)
     try:
         async with engine.connect() as connection:
             revision = await connection.scalar(text("SELECT version_num FROM alembic_version"))
-            assert revision == "0014_billing"
+            assert revision == "0015_scoring_v2"
             flags = (
                 await connection.execute(
                     text(

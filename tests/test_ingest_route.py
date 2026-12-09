@@ -153,6 +153,43 @@ async def test_ingest_route_reports_an_unconfigured_board(
     ]
 
 
+def test_requests_for_includes_registered_plugin_sources() -> None:
+    from app.routes.ingest import _requests_for
+    from app.settings_store import UserSettings
+    from domain.sources.registry import (
+        AdapterEntry,
+        register_adapter,
+        unregister_adapter,
+    )
+
+    slug_entry = AdapterEntry(
+        name="zz_probe_board",
+        label="Probe Board",
+        description="A test-only slug board.",
+        slug_pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}",
+        factory=lambda runtime: runtime,
+    )
+    register_adapter(slug_entry)
+    try:
+        settings = UserSettings.model_validate(
+            {
+                "sources": {"greenhouse": True, "zz_probe_board": True},
+                "source_boards": {
+                    "greenhouse": ["acme"],
+                    "zz_probe_board": ["beta"],
+                },
+            }
+        )
+        requests, failures = _requests_for(settings)
+        assert failures == []
+        assert requests == [
+            FetchRequest(source="greenhouse", slug="acme"),
+            FetchRequest(source="zz_probe_board", slug="beta"),
+        ]
+    finally:
+        unregister_adapter("zz_probe_board")
+
+
 def test_source_boards_reject_malformed_and_duplicate_tokens() -> None:
     assert SourceBoards(greenhouse=["acme-labs"]).greenhouse == ["acme-labs"]
     with pytest.raises(ValueError):

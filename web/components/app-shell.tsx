@@ -50,6 +50,8 @@ import {
   type MessageKey,
 } from "@/i18n";
 import { API_BASE } from "@/lib/api-base";
+import { createDemoSession, getDemoStatus } from "@/lib/demo-client";
+import { demoCopyFor } from "@/lib/demo-copy";
 import { experienceCopy } from "@/lib/experience";
 import { SHELL_STORAGE_KEYS } from "@/lib/shell-storage";
 import { useExperience } from "@/lib/use-experience";
@@ -342,6 +344,88 @@ function HealthIndicator({ locale }: { locale: Locale }) {
         </span>
       ) : null}
       <span className="sr-only"> — {detail}</span>
+    </div>
+  );
+}
+
+export function DemoEntry({
+  locale,
+  user,
+  accountStatus,
+  pageEnded,
+  refresh,
+  go,
+}: {
+  locale: Locale;
+  user: ShellUser | null;
+  accountStatus: AccountStatus;
+  pageEnded: boolean;
+  refresh: () => void;
+  go: (href: string) => void;
+}) {
+  const [available, setAvailable] = useState(false);
+  const [entering, setEntering] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (user !== null || pageEnded || accountStatus !== "unavailable") {
+      return;
+    }
+    const controller = new AbortController();
+    getDemoStatus(controller.signal)
+      .then((isAvailable) => setAvailable(isAvailable))
+      .catch(() => setAvailable(false));
+    return () => controller.abort();
+  }, [user, accountStatus, pageEnded]);
+
+  if (user !== null || pageEnded || accountStatus !== "unavailable" || !available) {
+    return null;
+  }
+
+  const enter = async () => {
+    if (entering) {
+      return;
+    }
+    setFailed(false);
+    setEntering(true);
+    try {
+      await createDemoSession();
+      refresh();
+      go(localePath(locale, "/"));
+    } catch {
+      setFailed(true);
+      setEntering(false);
+    }
+  };
+
+  return (
+    <div
+      data-testid="demo-entry"
+      className="grid gap-2 rounded-lg border border-border bg-card p-4"
+    >
+      <p className="text-sm font-medium">{demoCopyFor(locale, "demo.entry.title")}</p>
+      <p className="text-sm text-muted-foreground">{demoCopyFor(locale, "demo.entry.lede")}</p>
+      {failed ? (
+        <p role="alert" className="text-sm text-destructive">
+          {demoCopyFor(locale, "demo.entry.error")}
+        </p>
+      ) : null}
+      <div>
+        <button
+          type="button"
+          className="control"
+          disabled={entering}
+          onClick={() => {
+            void enter();
+          }}
+        >
+          {entering
+            ? demoCopyFor(locale, "demo.entry.entering")
+            : failed
+              ? demoCopyFor(locale, "demo.entry.retry")
+              : demoCopyFor(locale, "demo.entry.cta")}
+        </button>
+      </div>
     </div>
   );
 }
@@ -916,6 +1000,14 @@ export function AppShell({
         </aside>
 
         <main id="main-content" tabIndex={-1} className="shell-main">
+          <DemoEntry
+            locale={locale}
+            user={user}
+            accountStatus={accountStatus}
+            pageEnded={experience.isError}
+            refresh={() => router.refresh()}
+            go={go}
+          />
           {children}
         </main>
       </div>

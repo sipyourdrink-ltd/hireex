@@ -12,9 +12,11 @@ the in-app record is stored with a ``deliver_after`` timestamp and appears in
 the inbox once the window ends. Email is not attempted inside the window.
 
 Email is sent only when the caller injected a sender *and* the user stored a
-recipient address. There is no SMTP fallback, no key, and no "sent" state that
-was not produced by an accepted send. An ``email_configured()`` probe lets an
-operator surface the truth ("not configured") instead of a silent failure.
+recipient address. The only production sender is the SMTP transport in
+``app.services.mail`` (installed by ``create_app``); no "sent" state exists
+that was not produced by an accepted send. An ``email_configured()`` probe
+lets an operator surface the truth ("not configured") instead of a silent
+failure.
 """
 
 from __future__ import annotations

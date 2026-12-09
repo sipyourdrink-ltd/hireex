@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from app.auth import require_admin
 from app.config import Settings
+from app.demo import require_not_demo
 from app.services import admin as service
 from app.services.admin import (
     AdminError,
@@ -32,6 +33,7 @@ from app.services.admin import (
     RunPage,
     UserPage,
 )
+from app.services.mail import MailError
 from app.tables.identity import User
 
 router = APIRouter()
@@ -96,9 +98,11 @@ async def get_user(
 async def set_user_state(
     user_id: UUID,
     body: StateRequest,
+    request: Request,
     response: Response,
     actor: User = Depends(require_admin),
 ) -> AdminUser:
+    require_not_demo(request)
     _no_store(response)
     try:
         return await service.set_user_state(actor, user_id, body.state)
@@ -108,8 +112,9 @@ async def set_user_state(
 
 @router.post("/api/admin/users/{user_id}/purge")
 async def purge_user(
-    user_id: UUID, response: Response, actor: User = Depends(require_admin)
+    user_id: UUID, request: Request, response: Response, actor: User = Depends(require_admin)
 ) -> dict[str, Any]:
+    require_not_demo(request)
     _no_store(response)
     try:
         return await service.purge_user(actor, user_id)
@@ -131,8 +136,9 @@ async def user_sessions(
 
 @router.post("/api/admin/sessions/{session_id}/revoke", response_model=AdminSession)
 async def revoke_session(
-    session_id: UUID, response: Response, actor: User = Depends(require_admin)
+    session_id: UUID, request: Request, response: Response, actor: User = Depends(require_admin)
 ) -> AdminSession:
+    require_not_demo(request)
     _no_store(response)
     try:
         return await service.revoke_session(actor, session_id)
@@ -142,8 +148,9 @@ async def revoke_session(
 
 @router.post("/api/admin/users/{user_id}/sessions/revoke")
 async def revoke_user_sessions(
-    user_id: UUID, response: Response, actor: User = Depends(require_admin)
+    user_id: UUID, request: Request, response: Response, actor: User = Depends(require_admin)
 ) -> dict[str, int]:
+    require_not_demo(request)
     _no_store(response)
     return {"revoked": await service.revoke_user_sessions(actor, user_id)}
 
@@ -151,14 +158,37 @@ async def revoke_user_sessions(
 @router.post("/api/admin/invitations", response_model=InvitationResult)
 async def create_invitation(
     body: InvitationRequest,
+    request: Request,
     response: Response,
     actor: User = Depends(require_admin),
 ) -> InvitationResult:
+    require_not_demo(request)
     _no_store(response)
     email = body.email.strip()
     if not EMAIL_PATTERN.fullmatch(email):
         raise HTTPException(status_code=422, detail="a valid email address is required")
-    return await service.create_invitation(actor, email=email, role=body.role)
+    result = await service.create_invitation(actor, email=email, role=body.role)
+    mailer = getattr(request.app.state, "mailer", None)
+    if mailer is not None:
+        accept_url = f"{str(request.base_url).rstrip('/')}{result.accept_path}"
+        try:
+            sent = await mailer(
+                to=email,
+                subject="Your Hireex invitation",
+                body=(
+                    "You were invited to Hireex. "
+                    f"Accept your invitation here: {accept_url}?token={result.token}\n"
+                    "The invitation link is single-use and expires."
+                ),
+            )
+        except MailError:
+            # Best-effort: the invitation row is authoritative. The admin
+            # already receives the token in this response and can share it
+            # by a channel they trust; a flaky relay must not orphan the
+            # row. The failure is logged by the transport, never echoed.
+            sent = False
+        _ = sent
+    return result
 
 
 @router.get("/api/admin/invitations", response_model=list[AdminInvitation])
@@ -206,9 +236,11 @@ async def list_discovery_runs(
 async def stop_discovery_run(
     run_id: UUID,
     body: StopRunRequest,
+    request: Request,
     response: Response,
     actor: User = Depends(require_admin),
 ) -> AdminRun:
+    require_not_demo(request)
     _no_store(response)
     try:
         return await service.stop_discovery_run(actor, run_id, reason=body.reason)

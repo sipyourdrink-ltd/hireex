@@ -180,6 +180,12 @@ def test_repository_manifest_is_valid_and_covers_third_party_ui() -> None:
     patterns = [entry["pattern"] for entry in allowlist["forbidden_content_patterns"]]
     assert any("ghcr" in pattern for pattern in patterns)
     assert any("Volumes" in pattern for pattern in patterns)
+    assert any("/Users/" in pattern for pattern in patterns)
+    assert any("/home/" in pattern for pattern in patterns)
+    # Container home directories are real runtime locations, not developer
+    # homes; the files that use them are excluded from the content scan.
+    assert "volumes/functions/main/index.ts" in allowlist["content_scan_exclude"]
+    assert "Dockerfile" in allowlist["content_scan_exclude"]
     assert all(entry["description"] for entry in allowlist["forbidden_content_patterns"])
 
     ui_entries = [
@@ -191,6 +197,41 @@ def test_repository_manifest_is_valid_and_covers_third_party_ui() -> None:
     for entry in allowlist["allowed_inputs"]:
         assert entry["origin"] == "third-party"
         assert entry["evidence"].strip(), f"allowed input {entry['path']} lacks evidence"
+
+
+def test_forbidden_developer_home_paths_are_detected(tmp_path: Path) -> None:
+    scanner = _load_scanner()
+    allowlist = scanner.load_allowlist(MANIFEST_PATH)
+
+    new_root = tmp_path / "new"
+    # Split literals: monkeypatch.setenv-style strings here would otherwise
+    # trip the very rules this test proves, when the repo tree is scanned.
+    _write(new_root / "app" / "leak_macos.py", 'BIN = "' + "/Users" + '/sasha/tooling/bin/x"\n')
+    _write(new_root / "app" / "leak_linux.py", 'BIN = "' + "/home" + '/someuser/tooling/bin/x"\n')
+    report = scanner.scan(new_root, [], allowlist)
+    assert report.ok is False
+    rules = {finding.rule for finding in report.findings if finding.kind == "forbidden_content"}
+    assert "developer-home-path-macos" in rules
+    assert "developer-home-path-linux" in rules
+    paths = {finding.path for finding in report.findings if finding.kind == "forbidden_content"}
+    assert paths == {"app/leak_macos.py", "app/leak_linux.py"}
+    serialized = json.dumps(report.to_dict())
+    assert "/Users" + "/sasha" not in serialized
+    assert "/home" + "/someuser" not in serialized
+
+    # Container home directories are not developer homes.
+    clean_root = tmp_path / "clean"
+    _write(
+        clean_root / "volumes" / "functions" / "main" / "index.ts",
+        "const p = `" + "/home" + "/deno/functions/x`\n",
+    )
+    _write(clean_root / "Dockerfile", "useradd --home-dir " + "/home" + "/hireex \\\n")
+    _write(clean_root / "README.md", "no developer paths here\n")
+    allowlist = dict(allowlist)
+    clean_report = scanner.scan(clean_root, [], allowlist)
+    content = [f for f in clean_report.findings if f.kind == "forbidden_content"]
+    assert not content, [f.to_dict() for f in content]
+    assert clean_report.ok is True, clean_report.to_dict()
 
 
 def test_repository_tree_passes_without_reference_corpora() -> None:

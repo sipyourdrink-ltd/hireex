@@ -31,6 +31,10 @@ DEFAULT_REDIS_URL = "redis://127.0.0.1:6379/0"
 
 MIN_JWT_SECRET_LENGTH = 32
 
+DEFAULT_SMTP_TIMEOUT_SECONDS = 10.0
+MIN_SMTP_TIMEOUT_SECONDS = 0.1
+MAX_SMTP_TIMEOUT_SECONDS = 60.0
+
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 _FALSE_VALUES = frozenset({"0", "false", "no", "off"})
 
@@ -137,6 +141,66 @@ def _validate_secret(secret: object) -> None:
         raise ValueError(f"jwt_secret must be at least {MIN_JWT_SECRET_LENGTH} characters")
 
 
+def _validate_smtp(smtp_url: object, smtp_from: object, smtp_timeout_seconds: object) -> None:
+    """Validate the optional SMTP pair; both unset is the disabled state.
+
+    Messages never echo the URL or either address: the URL may carry
+    credentials and the address is caller-supplied input.
+    """
+    if smtp_url is None and smtp_from is None:
+        return
+    if smtp_url is None:
+        raise ValueError("HIREEX_SMTP_URL is required when HIREEX_SMTP_FROM is set")
+    if smtp_from is None:
+        raise ValueError("HIREEX_SMTP_FROM is required when HIREEX_SMTP_URL is set")
+    if not isinstance(smtp_url, str):
+        raise ValueError("HIREEX_SMTP_URL must be a string")
+    url = smtp_url.strip()
+    if not url or url != smtp_url or any(character.isspace() for character in url):
+        raise ValueError("HIREEX_SMTP_URL must not be empty or contain whitespace")
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        raise ValueError("HIREEX_SMTP_URL must be an smtp:// or smtps:// URL") from None
+    if parts.scheme not in ("smtp", "smtps") or not parts.hostname:
+        raise ValueError("HIREEX_SMTP_URL must be an smtp:// or smtps:// URL with a host")
+    if parts.path not in ("", "/") or parts.query or parts.fragment:
+        raise ValueError("HIREEX_SMTP_URL must not include a path, query, or fragment")
+    try:
+        port = parts.port
+    except ValueError:
+        raise ValueError("HIREEX_SMTP_URL has an invalid port") from None
+    if port is not None and not (1 <= port <= 65535):
+        raise ValueError("HIREEX_SMTP_URL has an invalid port")
+    hostname = parts.hostname
+    if not hostname or hostname != hostname.encode("ascii", "ignore").decode("ascii"):
+        raise ValueError("HIREEX_SMTP_URL must be an smtp:// or smtps:// URL with a host")
+    if len(hostname) > 253 or not all(
+        _HOSTNAME_LABEL.fullmatch(label) for label in hostname.split(".")
+    ):
+        raise ValueError("HIREEX_SMTP_URL must be an smtp:// or smtps:// URL with a host")
+    if not isinstance(smtp_from, str):
+        raise ValueError("HIREEX_SMTP_FROM must be an email address")
+    address = smtp_from.strip()
+    if (
+        not address
+        or address != smtp_from.strip()
+        or len(address) > 320
+        or address.count("@") != 1
+        or address.startswith("@")
+        or address.endswith("@")
+        or any(character.isspace() for character in address)
+        or "." not in address.split("@", 1)[1]
+    ):
+        raise ValueError("HIREEX_SMTP_FROM must be an email address")
+    if not isinstance(smtp_timeout_seconds, (int, float)) or isinstance(
+        smtp_timeout_seconds, bool
+    ):
+        raise ValueError("smtp_timeout_seconds must be a number")
+    if not (MIN_SMTP_TIMEOUT_SECONDS <= float(smtp_timeout_seconds) <= MAX_SMTP_TIMEOUT_SECONDS):
+        raise ValueError("smtp_timeout_seconds must be between 0.1 and 60 seconds")
+
+
 def _is_loopback(host: str) -> bool:
     return host in LOOPBACK_HOSTS
 
@@ -157,6 +221,16 @@ class Settings:
     allow_remote: bool = False
     jwt_secret: str | None = field(default=None, repr=False)
     data_dir: Path | None = field(default=None, repr=False)
+    # Production SMTP (both must be set together; both unset disables mail).
+    # The URL may carry credentials, so it stays out of ``repr`` and errors.
+    smtp_url: str | None = field(default=None, repr=False)
+    smtp_from: str | None = field(default=None, repr=False)
+    smtp_timeout_seconds: float = field(
+        default=DEFAULT_SMTP_TIMEOUT_SECONDS, repr=False
+    )
+    demo_mode: bool = False
+    demo_seed: Path | None = field(default=None, repr=False)
+    demo_reset_on_start: bool = False
 
     def __post_init__(self) -> None:
         _validate_url("database_url", self.database_url)
@@ -165,7 +239,10 @@ class Settings:
         if self.allow_remote and self.local_single_user:
             raise ValueError("remote access requires authenticated mode")
         _validate_secret(self.jwt_secret)
+        _validate_smtp(self.smtp_url, self.smtp_from, self.smtp_timeout_seconds)
+        object.__setattr__(self, "smtp_timeout_seconds", float(self.smtp_timeout_seconds))
         object.__setattr__(self, "data_dir", _normalize_data_dir(self.data_dir))
+        object.__setattr__(self, "demo_seed", _normalize_data_dir(self.demo_seed))
         self.validate_for_startup()
         if self.allow_remote and self.data_dir is None:
             raise ValueError("remote access requires an explicit data_dir")
@@ -175,6 +252,22 @@ class Settings:
                     raise ValueError(
                         f"non-remote mode requires loopback allowed hosts, got {host!r}"
                     )
+        if self.demo_mode:
+            if self.local_single_user:
+                raise ValueError("demo mode requires authenticated mode")
+            if not self.allow_remote:
+                raise ValueError("demo mode requires remote access")
+            if self.data_dir is None:
+                raise ValueError("demo mode requires an explicit data_dir")
+            if self.demo_seed is None:
+                raise ValueError("demo mode requires an explicit seed directory")
+            if self.demo_reset_on_start:
+                raise ValueError("demo reset must be explicit, never automatic at startup")
+
+    @property
+    def smtp_enabled(self) -> bool:
+        """True only when a complete SMTP pair is configured."""
+        return self.smtp_url is not None and self.smtp_from is not None
 
     def validate_for_startup(self) -> None:
         """Reject modes that cannot be served safely.
@@ -194,6 +287,18 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     raw_data_dir = env.get("HIREEX_DATA_DIR")
     if raw_data_dir is not None and not raw_data_dir.strip():
         raise ValueError("data_dir must not be blank")
+    raw_seed = env.get("HIREEX_DEMO_SEED")
+    if raw_seed is not None and not raw_seed.strip():
+        raise ValueError("demo_seed must not be blank")
+    smtp_url = env.get("HIREEX_SMTP_URL") or None
+    smtp_from = env.get("HIREEX_SMTP_FROM") or None
+    smtp_timeout_seconds = DEFAULT_SMTP_TIMEOUT_SECONDS
+    raw_timeout = env.get("HIREEX_SMTP_TIMEOUT_SECONDS")
+    if raw_timeout is not None:
+        try:
+            smtp_timeout_seconds = float(raw_timeout)
+        except ValueError:
+            raise ValueError("HIREEX_SMTP_TIMEOUT_SECONDS must be a number") from None
     return Settings(
         database_url=env.get("HIREEX_DATABASE_URL", DEFAULT_DATABASE_URL),
         redis_url=env.get("HIREEX_REDIS_URL", DEFAULT_REDIS_URL),
@@ -202,4 +307,10 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         allow_remote=_parse_bool(env, "HIREEX_ALLOW_REMOTE", False),
         jwt_secret=env.get("HIREEX_JWT_SECRET"),
         data_dir=Path(raw_data_dir) if raw_data_dir is not None else None,
+        smtp_url=smtp_url,
+        smtp_from=smtp_from,
+        smtp_timeout_seconds=smtp_timeout_seconds,
+        demo_mode=_parse_bool(env, "HIREEX_DEMO_MODE", False),
+        demo_seed=Path(raw_seed) if raw_seed is not None else None,
+        demo_reset_on_start=_parse_bool(env, "HIREEX_DEMO_RESET_ON_START", False),
     )

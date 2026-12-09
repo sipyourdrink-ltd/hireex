@@ -41,8 +41,12 @@ from app.db import session_scope
 from app.tables.settings import UserSettingsRow
 from domain.job_query import DEFAULT_PAGE_SIZE, DEFAULT_SORT, JobFilter
 from domain.sources.airtable import is_shared_view_url
-from domain.sources.registry import adapter_names, get_adapter, list_adapters
+from domain.sources.base import web_url
+from domain.sources.registry import adapter_names, get_adapter, list_adapters, needs_boards
 
+# Selectable in onboarding/MCP. Dispatch and flags derive from the registry
+# (which also knows the feed-board Airtable); this list deliberately excludes
+# it, matching the onboarding and MCP contract.
 SourceName = Literal[
     "greenhouse", "lever", "ashby", "remoteok", "smartrecruiters", "workable", "rippling"
 ]
@@ -99,6 +103,9 @@ _SAVED_QUERY_FIELDS: tuple[str, ...] = (
 )
 
 logger = logging.getLogger("hireex.settings")
+
+DEFAULT_SCORE_LIMIT = 20
+MAX_SCORE_LIMIT = 1000
 
 Threshold = Annotated[
     float,
@@ -301,9 +308,20 @@ class SourceBoards(BaseModel):
     A board token is what the employer published in its careers URL, never a
     guess derived from a company name: enumerating boards would turn a personal
     workspace into a crawler.
+
+    The declared fields are the built-ins that take boards; adapters
+    registered later through ``domain.sources.registry`` are kept as validated
+    extras, so adding a source never requires editing this model. Every
+    board-taking registered source gets a list, empty when the stored document
+    does not name it. A stored document naming a source that no longer takes
+    boards is read with that key dropped, while a settings patch naming a
+    source without boards is rejected before it reaches this model (see
+    ``SettingsPatch``). Slug lists reuse ``BOARD_TOKEN``; feed lists reuse
+    ``is_shared_view_url`` for Airtable and ``web_url`` for a generic feed,
+    so each adapter validates its boards the way its fetch does.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="allow")
 
     greenhouse: list[str] = Field(default_factory=list)
     lever: list[str] = Field(default_factory=list)
@@ -339,6 +357,50 @@ class SourceBoards(BaseModel):
         if len(set(value)) != len(value):
             raise ValueError("airtable shared view URLs must be unique")
         return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def _registered_boards(cls, data: object) -> object:
+        if not isinstance(data, Mapping):
+            return data
+        values = dict(data)
+        board_names = {entry.name for entry in list_adapters() if needs_boards(entry)}
+        for entry in list_adapters():
+            if needs_boards(entry):
+                values.setdefault(entry.name, [])
+        for name in tuple(values):
+            if name not in board_names:
+                del values[name]
+        return values
+
+    @model_validator(mode="after")
+    def _valid_extra_boards(self) -> SourceBoards:
+        declared = frozenset(type(self).model_fields)
+        for name, value in self.model_dump().items():
+            if name in declared:
+                continue
+            entry = get_adapter(name)
+            if entry is None:
+                raise ValueError(f"unknown source: {name}")
+            if not isinstance(value, list):
+                raise ValueError(f"source {name} boards must be a list of strings")
+            if len(value) > MAX_BOARD_TOKENS:
+                if entry.feed_boards:
+                    raise ValueError("too many board feeds")
+                raise ValueError("too many board tokens")
+            for token in value:
+                if not isinstance(token, str):
+                    raise ValueError(f"source {name} boards must be strings")
+                if entry.feed_boards:
+                    if web_url(token) is None:
+                        raise ValueError("board feed is malformed")
+                elif not BOARD_TOKEN.fullmatch(token):
+                    raise ValueError("board token is malformed")
+            if len(set(value)) != len(value):
+                if entry.feed_boards:
+                    raise ValueError("board feeds must be unique")
+                raise ValueError("board tokens must be unique")
+        return self
 
 
 class OnboardingState(BaseModel):
@@ -390,6 +452,7 @@ class UserSettings(BaseModel):
     followed_keywords: list[str] = Field(default_factory=list)
     blocked_companies: list[str] = Field(default_factory=list)
     auto_pipeline: StrictBool = False
+    score_limit: int = Field(default=DEFAULT_SCORE_LIMIT, ge=0, le=MAX_SCORE_LIMIT)
     onboarding: OnboardingState = Field(default_factory=OnboardingState)
     saved_views: list[SavedView] = Field(default_factory=list)
     experience_mode: ExperienceMode = "standard"
@@ -416,6 +479,13 @@ class UserSettings(BaseModel):
     @classmethod
     def _valid_names(cls, value: Sequence[object]) -> list[str]:
         return _validate_names(value)
+
+    @field_validator("score_limit", mode="before")
+    @classmethod
+    def _score_limit_is_nonneg_int(cls, value: object) -> object:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError("score_limit must be an integer between 0 and 1000")
+        return value
 
 
 def _company_key(value: str) -> str:
@@ -515,6 +585,7 @@ class SettingsPatch(BaseModel):
     followed_keywords: list[str] | None = None
     blocked_companies: list[str] | None = None
     auto_pipeline: StrictBool | None = None
+    score_limit: int | None = Field(default=None, ge=0, le=MAX_SCORE_LIMIT)
     onboarding: OnboardingPatch | None = None
     saved_views: list[SavedView] | None = None
     experience_mode: ExperienceMode | None = None
@@ -538,12 +609,36 @@ class SettingsPatch(BaseModel):
             raise ValueError(f"unknown source: {sorted(unknown)[0]}")
         return value
 
+    @field_validator("source_boards", mode="before")
+    @classmethod
+    def _known_boards(cls, value: object) -> object:
+        if value is None:
+            return None
+        if isinstance(value, SourceBoards):
+            return value
+        if not isinstance(value, Mapping):
+            return value
+        board_names = {entry.name for entry in list_adapters() if needs_boards(entry)}
+        unknown = set(value) - board_names
+        if unknown:
+            raise ValueError(f"unknown source: {sorted(unknown)[0]}")
+        return value
+
     @field_validator("dedup_threshold", mode="before")
     @classmethod
     def _threshold_is_a_number(cls, value: object) -> object:
         if value is None:
             return None
         return _validate_threshold(value)
+
+    @field_validator("score_limit", mode="before")
+    @classmethod
+    def _score_limit_is_int(cls, value: object) -> object:
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError("score_limit must be an integer between 0 and 1000")
+        return value
 
     @field_validator("followed_companies", "followed_keywords", "blocked_companies")
     @classmethod
@@ -602,6 +697,12 @@ def apply_patch(current: UserSettings, patch: SettingsPatch) -> UserSettings:
     if "auto_pipeline" in changes:
         document["auto_pipeline"] = (
             changes["auto_pipeline"] if changes["auto_pipeline"] is not None else False
+        )
+    if "score_limit" in changes:
+        document["score_limit"] = (
+            changes["score_limit"]
+            if changes["score_limit"] is not None
+            else DEFAULT_SCORE_LIMIT
         )
     if changes.get("onboarding") is not None:
         merged_onboarding = dict(document["onboarding"])

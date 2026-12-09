@@ -28,6 +28,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
 from app.auth import identity
+from app.demo import require_not_demo
 from app.services.notifications import (
     MAX_PAGE_SIZE,
     InvalidUnsubscribeToken,
@@ -120,6 +121,7 @@ async def write_notification_settings(
     response: Response,
     user: User = Depends(identity),
 ) -> NotificationPreferences:
+    require_not_demo(request)
     response.headers.update(_NO_STORE)
     try:
         return await _service(request).update_preferences(user.id, patch)

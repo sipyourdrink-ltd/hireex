@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.auth import identity
 from app.db import session_scope
+from app.demo import require_not_demo
 from app.services.scoring import build_client
 from app.tables.identity import User
 from app.tables.jobs import JobPostingRow
@@ -230,6 +231,7 @@ async def structure_posting(
     force: bool = False,
     user: User = Depends(identity),
 ) -> PostingFieldsView:
+    require_not_demo(request)
     response.headers.update(_NO_STORE)
     posting = await _load_posting(user, job_id)
     text = posting_fields_text(posting)
@@ -315,6 +317,7 @@ async def set_posting_overrides(
     response: Response,
     user: User = Depends(identity),
 ) -> PostingFieldsView:
+    require_not_demo(request)
     response.headers.update(_NO_STORE)
     store = _store(request)
     stored = await store.get(user.id, job_id)
@@ -356,6 +359,7 @@ async def clear_posting_overrides(
     response: Response,
     user: User = Depends(identity),
 ) -> PostingFieldsView:
+    require_not_demo(request)
     response.headers.update(_NO_STORE)
     updated = await _store(request).replace_overrides(user.id, job_id, {})
     if updated is None:

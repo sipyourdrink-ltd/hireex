@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from domain.jobs import MAX_SALARY, SalaryPeriod, WorkType
+from domain.sources.registry import builtin_adapter_names
 
 Clock = Callable[[], datetime]
 Sleep = Callable[[float], Awaitable[None]]
@@ -41,16 +42,9 @@ MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 MAX_ROBOTS_BYTES = 256_000
 MAX_CONTACT_LENGTH = 320
 REFUSAL_STATUSES = frozenset({401, 403, 429})
-SOURCE_NAMES: tuple[str, ...] = (
-    "greenhouse",
-    "lever",
-    "ashby",
-    "remoteok",
-    "smartrecruiters",
-    "workable",
-    "rippling",
-    "airtable",
-)
+# The shipped set, owned by the registry; adapter_names() reports every
+# registered name including plugins. Plugins never extend this tuple.
+SOURCE_NAMES: tuple[str, ...] = builtin_adapter_names()
 
 logger = logging.getLogger("hireex.sources.base")
 

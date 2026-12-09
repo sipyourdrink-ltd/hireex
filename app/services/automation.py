@@ -14,13 +14,17 @@ One runner owns the background lifecycle that the lifespan starts and stops:
   caller (``outcome.executed``), Match scores only ``outcome.posting_ids``
   — the exact canonical ids this execution ingested — that still have no
   score row for this user, capped at ``MAX_SCORE_BATCH``. This is run
-  provenance, not a global corpus diff: a posting that existed before the
-  run (backlog, even if unscored) is never scored by this run. A posting
-  re-collected by this run *is* eligible when still unscored (the canonical
-  corpus is shared; each run contributes its own ingest IDs). Only when the
-  caller's provider+model is explicitly free (``local``/``apple_local`` or
-  an ``own_key`` model ending ``:free``): paid models and non-``:free``
+  provenance, not a global corpus diff: a posting re-collected by this run
+  *is* eligible when still unscored (the canonical corpus is shared; each
+  run contributes its own ingest IDs). Only when the caller's
+  provider+model is explicitly free (``local``/``apple_local`` or an
+  ``own_key`` model ending ``:free``): paid models and non-``:free``
   own_key models are never auto-called. Per-item failures stay failures.
+* independently of any discovery result, the same tick then sweeps the
+  newest unscored backlog for the eligible user, bounded by the persisted
+  per-user ``score_limit`` (0 = all eligible in bounded batches, never
+  unbounded memory). Backoff prevents hot-looping on failures or empty
+  backlogs.
 
 ``executed=False`` outcomes (activation loss, terminal no-ops, unowned
 active runs) never auto-match, which prevents duplicate Match after
@@ -40,7 +44,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 
 from app.db import session_scope
 from app.profile_store import ProfileStore
@@ -54,9 +58,15 @@ from app.services.scoring import (
     score_ids,
 )
 from app.settings_store import SettingsStore
+from app.tables.identity import User
+from app.tables.jobs import JobPostingRow
 from app.tables.scoring import JobScoreRow
 from domain.llm import LlmSettingsStore, LlmStoredSettings
-from domain.scoring import MissingScoreModel, MissingScoreProfile
+from domain.scoring import FORMULA_VERSION_V2, MissingScoreModel, MissingScoreProfile
+
+EMPTY_BACKLOG_BACKOFF_SECONDS = 300.0
+FAILURE_BACKOFF_SECONDS = 60.0
+NO_PROGRESS_BACKOFF_SECONDS = 60.0
 
 logger = logging.getLogger("hireex.automation")
 
@@ -104,11 +114,53 @@ class AutomationRunner:
 
     _task: asyncio.Task[None] | None = field(default=None, init=False, repr=False)
     _stop: asyncio.Event | None = field(default=None, init=False, repr=False)
-    last_match: BulkScoreResult | None = field(default=None, init=False, repr=False)
+    _last_match_by_user: dict[UUID, BulkScoreResult] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    backlog_backoff_until: dict[UUID, datetime] = field(
+        default_factory=dict, init=False, repr=False
+    )
 
     @property
     def task(self) -> asyncio.Task[None] | None:
         return self._task
+
+    def last_match_for(self, user_id: UUID) -> BulkScoreResult | None:
+        """The last auto-match result recorded for exactly this user."""
+        return self._last_match_by_user.get(user_id)
+
+    def _set_last_match(self, user_id: UUID, result: BulkScoreResult | None) -> None:
+        if result is None:
+            self._last_match_by_user.pop(user_id, None)
+        else:
+            self._last_match_by_user[user_id] = result
+
+    @property
+    def last_match(self) -> BulkScoreResult | None:
+        """Last result overall; retained only when unambiguous.
+
+        With zero or one recorded user this is that user's result. With
+        multiple recorded users it is ``None``, which prevents any caller
+        from receiving another user's results. Prefer ``last_match_for``.
+        """
+        values = list(self._last_match_by_user.values())
+        if len(values) == 1:
+            return values[0]
+        return None
+
+    @last_match.setter
+    def last_match(self, result: BulkScoreResult | None) -> None:
+        values = list(self._last_match_by_user)
+        if result is None:
+            self._last_match_by_user.clear()
+        elif values:
+            self._last_match_by_user[values[0]] = result
+        else:
+            # No user recorded yet; retain for single-user tests by keying
+            # under a sentinel that only returns through the ambiguous
+            # property above. Status endpoints never read this path for
+            # other users because they use last_match_for explicitly.
+            self._last_match_by_user[UUID(int=0)] = result
 
     # -------------------------------------------------------------- lifecycle
 
@@ -155,11 +207,12 @@ class AutomationRunner:
         return bool(settings.auto_pipeline)
 
     async def tick(self, *, user_id: UUID | None = None) -> None:
-        """One supervised pass: schedules, then one queued run + its Match.
+        """One supervised pass: schedules, one run + Match, then backlog sweep.
 
         When ``user_id`` is given only that user's work is considered;
-        otherwise the scheduler's due set and the global queue are drained.
-        Users with ``auto_pipeline=false`` are never executed or auto-matched
+        otherwise the scheduler's due set, the global queue, and any
+        eligible backlog owners are drained. Users with
+        ``auto_pipeline=false`` are never executed, auto-matched, or swept
         here; manual /execute remains available to them.
         """
         now = self.clock()
@@ -181,6 +234,117 @@ class AutomationRunner:
             except Exception:
                 logger.warning("automatic match failed", exc_info=True)
 
+        await self._sweep_backlog(user_id=user_id, now=None)
+
+    async def _sweep_backlog(self, *, user_id: UUID | None, now: datetime | None = None) -> None:
+        """Score unscored backlog for one (or each eligible) user, bounded.
+
+        Independent of any discovery result: when ``user_id`` is None the
+        distinct set of enabled users with either a due schedule or an
+        unscored posting is swept. Failures are backoff-gated per user and
+        never mark the sweep successful.
+        """
+        users = await self._backlog_users(user_id=user_id)
+        for uid in users:
+            try:
+                await self._sweep_user_backlog(uid)
+            except Exception:
+                logger.warning("backlog sweep failed for user %s", uid, exc_info=True)
+
+    async def _backlog_users(self, *, user_id: UUID | None) -> list[UUID]:
+        if user_id is not None:
+            return [user_id]
+        found: set[UUID] = set()
+        async with session_scope() as session:
+            owners = (
+                (await session.execute(select(User.id).order_by(User.id).limit(100)))
+                .scalars()
+                .all()
+            )
+        found.update(list(owners))
+        if self.scheduler is not None:
+            found.update(await self.scheduler.store.users())
+        # Schedule files are the file-backed enumeration that stays visible
+        # under the app role even when the users table is RLS-limited.
+        return sorted(found)
+
+    async def _sweep_user_backlog(self, user_id: UUID) -> None:
+        now = self.clock()
+        settings = await self.settings_store.get(user_id)
+        if not settings.auto_pipeline:
+            return
+        limit = settings.score_limit
+        if self._backoff_active(user_id, now):
+            return
+        attempted = 0
+        # score_limit==0 means "all eligible" — still paged MAX_SCORE_BATCH
+        # at a time so memory stays bounded. There is no batch-count cap:
+        # progress is the termination condition. A batch that surfaces the
+        # identical candidate set as the previous one made no progress
+        # (scores did not persist), so the sweep stops with backoff instead
+        # of looping forever. A fully-failed batch does the same.
+        total_target = limit if limit > 0 else None
+        previous_ids: tuple[UUID, ...] | None = None
+        while True:
+            batch_size = min(MAX_SCORE_BATCH, self.max_score_batch)
+            batch_size = max(1, batch_size)
+            remaining_target: int | None = None
+            if total_target is not None:
+                remaining_target = total_target - attempted
+                if remaining_target <= 0:
+                    break
+                batch_size = min(batch_size, remaining_target)
+            candidates = await self._unscored_backlog(user_id, limit=batch_size)
+            if not candidates:
+                self._set_backoff(user_id, EMPTY_BACKLOG_BACKOFF_SECONDS)
+                break
+            if previous_ids is not None and tuple(candidates) == previous_ids:
+                self._set_backoff(user_id, NO_PROGRESS_BACKOFF_SECONDS)
+                break
+            previous_ids = tuple(candidates)
+            result = await self._score_batch(user_id, candidates)
+            attempted += len(result.results) + len(result.errors)
+            if len(result.results) == 0:
+                self._set_backoff(user_id, FAILURE_BACKOFF_SECONDS)
+                break
+            if len(candidates) < batch_size:
+                break
+            if total_target is not None and attempted >= total_target:
+                break
+
+    def _backoff_active(self, user_id: UUID, now: datetime) -> bool:
+        until = self.backlog_backoff_until.get(user_id)
+        return until is not None and until > now
+
+    def _set_backoff(self, user_id: UUID, seconds: float) -> None:
+        from datetime import timedelta
+
+        self.backlog_backoff_until[user_id] = self.clock() + timedelta(seconds=seconds)
+
+    async def _unscored_backlog(self, user_id: UUID, *, limit: int) -> list[UUID]:
+        """Newest postings with no score row for this user.
+
+        Only postings the user has already seen (a ``user_job_states`` row)
+        are eligible, so the shared corpus is never scored on behalf of a
+        user who has not ingested it. ``job_scores`` row existence is the
+        unscored marker.
+        """
+        from app.tables.jobs import UserJobStateRow
+
+        scored_subq = select(JobScoreRow.posting_id).where(JobScoreRow.user_id == user_id)
+        seen_subq = select(UserJobStateRow.posting_id).where(UserJobStateRow.user_id == user_id)
+        async with session_scope(user_id=user_id) as session:
+            rows = (
+                await session.execute(
+                    select(JobPostingRow.id)
+                    .where(~exists(scored_subq.where(JobScoreRow.posting_id == JobPostingRow.id)))
+                    .where(JobPostingRow.id.in_(seen_subq))
+                    .order_by(JobPostingRow.collected_at.desc(), JobPostingRow.id.desc())
+                    .limit(limit)
+                )
+            ).all()
+            return [row[0] for row in rows]
+
     async def _execute_one(self, *, user_id: UUID | None) -> ExecutionOutcome | None:
         if user_id is not None and not await self._is_eligible(user_id):
             return None
@@ -194,9 +358,7 @@ class AutomationRunner:
             return None
         return await self.discovery.execute(run.user_id, run.id)
 
-    async def execute_with_auto_match(
-        self, user_id: UUID, run_id: UUID
-    ) -> ExecutionOutcome:
+    async def execute_with_auto_match(self, user_id: UUID, run_id: UUID) -> ExecutionOutcome:
         """Manual-route shared path: execute once, auto-match on provenance.
 
         Used by the UI ``execute`` route so a manual collection matches
@@ -220,7 +382,7 @@ class AutomationRunner:
         user_id = outcome.run.user_id
         candidates = await self._unscored_among(outcome.posting_ids, user_id)
         if not candidates:
-            self.last_match = None
+            self._set_last_match(user_id, None)
             return
 
         stored = self.llm_store.read(user_id)
@@ -229,13 +391,13 @@ class AutomationRunner:
                 "auto-match skipped for user %s: provider/model is not free",
                 user_id,
             )
-            self.last_match = None
+            self._set_last_match(user_id, None)
             return
 
         try:
             profile, version = await resolve_profile(self.profile_store, user_id)
         except MissingScoreProfile:
-            self.last_match = None
+            self._set_last_match(user_id, None)
             return
 
         client: object
@@ -243,34 +405,111 @@ class AutomationRunner:
             client = self.client_factory(stored)
         else:
             try:
-                client = build_client(
-                    stored, local_single_user=self.local_single_user
-                )
+                client = build_client(stored, local_single_user=self.local_single_user)
             except MissingScoreModel:
-                self.last_match = None
+                self._set_last_match(user_id, None)
                 return
 
         try:
-            self.last_match = await score_ids(
-                user_id=user_id,
-                ids=candidates[: max(1, self.max_score_batch)],
-                profile=profile,
-                profile_version=version,
-                settings=stored,
-                client=client,  # type: ignore[arg-type]
+            self._set_last_match(
+                user_id,
+                await score_ids(
+                    user_id=user_id,
+                    ids=candidates[: max(1, self.max_score_batch)],
+                    profile=profile,
+                    profile_version=version,
+                    settings=stored,
+                    client=client,  # type: ignore[arg-type]
+                    formula_version=FORMULA_VERSION_V2,
+                ),
             )
         except Exception:
             logger.warning("automatic match scoring failed", exc_info=True)
-            self.last_match = None
+            self._set_last_match(user_id, None)
         finally:
             aclose = getattr(client, "aclose", None)
             if aclose is not None:
                 with contextlib.suppress(Exception):
                     await aclose()
 
-    async def _unscored_among(
-        self, posting_ids: tuple[UUID, ...], user_id: UUID
-    ) -> list[UUID]:
+    async def _score_batch(self, user_id: UUID, candidates: list[UUID]) -> BulkScoreResult:
+        """Score one batch under the free-model gate; failures stay failures."""
+        from app.services.scoring import ScoreFailure
+
+        empty = BulkScoreResult(results=[], errors=[])
+        if not candidates:
+            return empty
+        stored = self.llm_store.read(user_id)
+        if not is_free_model(stored.provider, stored.model):
+            logger.info(
+                "backlog sweep skipped for user %s: provider/model is not free",
+                user_id,
+            )
+            return BulkScoreResult(
+                results=[],
+                errors=[
+                    ScoreFailure(
+                        posting_id=pid,
+                        status=422,
+                        detail="auto-match skipped: paid model not auto-called",
+                    )
+                    for pid in candidates
+                ],
+            )
+        try:
+            profile, version = await resolve_profile(self.profile_store, user_id)
+        except MissingScoreProfile:
+            return BulkScoreResult(
+                results=[],
+                errors=[
+                    ScoreFailure(posting_id=pid, status=422, detail="profile required")
+                    for pid in candidates
+                ],
+            )
+        client: object
+        if self.client_factory is not None:
+            client = self.client_factory(stored)
+        else:
+            try:
+                client = build_client(stored, local_single_user=self.local_single_user)
+            except MissingScoreModel:
+                return BulkScoreResult(
+                    results=[],
+                    errors=[
+                        ScoreFailure(posting_id=pid, status=422, detail="no model configured")
+                        for pid in candidates
+                    ],
+                )
+        try:
+            result = await score_ids(
+                user_id=user_id,
+                ids=candidates[: max(1, self.max_score_batch)],
+                profile=profile,
+                profile_version=version,
+                settings=stored,
+                client=client,  # type: ignore[arg-type]
+                formula_version=FORMULA_VERSION_V2,
+            )
+            self._set_last_match(user_id, result)
+            return result
+        except Exception:
+            logger.warning("backlog sweep scoring failed", exc_info=True)
+            result = BulkScoreResult(
+                results=[],
+                errors=[
+                    ScoreFailure(posting_id=pid, status=500, detail="scoring failed")
+                    for pid in candidates
+                ],
+            )
+            self._set_last_match(user_id, result)
+            return result
+        finally:
+            aclose = getattr(client, "aclose", None)
+            if aclose is not None:
+                with contextlib.suppress(Exception):
+                    await aclose()
+
+    async def _unscored_among(self, posting_ids: tuple[UUID, ...], user_id: UUID) -> list[UUID]:
         """Filter provenance IDs to those with no score row for this user.
 
         Empty provenance yields no query and no scoring.
@@ -299,6 +538,9 @@ def runner_for(request: object) -> AutomationRunner | None:  # pragma: no cover 
 
 
 __all__ = [
+    "EMPTY_BACKLOG_BACKOFF_SECONDS",
+    "FAILURE_BACKOFF_SECONDS",
+    "NO_PROGRESS_BACKOFF_SECONDS",
     "AutomationRunner",
     "is_free_local_provider",
     "is_free_model",

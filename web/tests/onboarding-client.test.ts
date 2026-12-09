@@ -131,3 +131,32 @@ describe("bounded onboarding requests", () => {
     ]);
   });
 });
+
+describe("remote CV consent error", () => {
+  it("test_remote_cv_consent_required_422_surfaces_code_without_retry", async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        calls += 1;
+        return new Response(
+          JSON.stringify({
+            detail: {
+              error: "remote_cv_consent_required",
+              detail: "consent required",
+            },
+          }),
+          { status: 422, headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+
+    const error = (await extractOnboarding({ text: "x" }).catch(
+      (caught: unknown) => caught,
+    )) as OnboardingRequestError;
+    expect(error).toBeInstanceOf(OnboardingRequestError);
+    expect(error.status).toBe(422);
+    expect(error.code).toBe("remote_cv_consent_required");
+    expect(calls).toBe(1);
+  });
+});

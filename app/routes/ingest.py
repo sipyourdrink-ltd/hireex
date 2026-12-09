@@ -19,6 +19,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app.auth import identity
+from app.demo import require_not_demo
+from app.services.discovery import source_requests
 from app.services.ingest import IngestRun, IngestService
 from app.settings_store import SettingsStore
 from app.tables.identity import User
@@ -64,35 +66,9 @@ def _store(request: Request) -> SettingsStore:
 
 
 def _requests_for(settings: Any) -> tuple[list[FetchRequest], list[SourceFailureInfo]]:
-    requests: list[FetchRequest] = []
-    failures: list[SourceFailureInfo] = []
-    flags = settings.sources
-    boards = settings.source_boards
-    for source in (
-        "greenhouse",
-        "lever",
-        "ashby",
-        "smartrecruiters",
-        "workable",
-        "rippling",
-    ):
-        if not getattr(flags, source):
-            continue
-        tokens = getattr(boards, source)
-        if not tokens:
-            failures.append(
-                SourceFailureInfo(source, "no board configured", False)
-            )
-        requests.extend(FetchRequest(source=source, slug=token) for token in tokens)
-    if flags.remoteok:
-        requests.append(FetchRequest(source="remoteok"))
-    if getattr(flags, "airtable", False):
-        urls = getattr(boards, "airtable", [])
-        if urls:
-            requests.extend(FetchRequest(source="airtable", feed=url) for url in urls)
-        else:
-            requests.append(FetchRequest(source="airtable"))
-    return requests, failures
+    # One builder for the UI route, MCP and the scheduler: the discovery
+    # engine owns the registry-driven rule so the two cannot drift apart.
+    return source_requests(settings)
 
 
 @router.post("/api/ingest/run", response_model=IngestRunView)
@@ -101,6 +77,7 @@ async def run_ingest(
     response: Response,
     user: User = Depends(identity),
 ) -> IngestRunView:
+    require_not_demo(request)
     response.headers["Cache-Control"] = "no-store"
     store = _store(request)
     settings = await store.get(user.id)
@@ -161,6 +138,7 @@ async def ingest_airtable_csv(
     through the same ingest service as ``/api/ingest/run``.
     """
 
+    require_not_demo(request)
     response.headers["Cache-Control"] = "no-store"
     text = payload.csv.strip()
     if not text:

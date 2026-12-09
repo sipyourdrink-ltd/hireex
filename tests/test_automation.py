@@ -128,7 +128,10 @@ async def test_worker_executes_queued_run_without_ui_execute(
     run = await service.start(user)
     assert run.status == "queued"
 
-    worker = DiscoveryWorker(discovery=service, clock=clock)
+    async def allowed(_user_id: UUID | None) -> bool:
+        return True
+
+    worker = DiscoveryWorker(discovery=service, clock=clock, eligible=allowed)
     outcome = await worker.tick(user_id=user)
     assert outcome is not None
     assert outcome.run.status == "completed"

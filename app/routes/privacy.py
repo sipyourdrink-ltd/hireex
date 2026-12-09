@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app.auth import identity
+from app.demo import require_not_demo
 from app.profile_store import ProfileStore
 from app.services.privacy import (
     DELETE_CONFIRMATION,
@@ -64,6 +65,7 @@ async def delete_account(
     response: Response,
     user: User = Depends(identity),
 ) -> DeletionResult:
+    require_not_demo(request)
     response.headers["Cache-Control"] = "no-store"
     if body.confirm != DELETE_CONFIRMATION:
         raise HTTPException(

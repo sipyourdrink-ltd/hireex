@@ -33,6 +33,15 @@ OnboardingStep = Literal["profile", "sources", "ai"]
 ONBOARDING_STEPS: tuple[OnboardingStep, ...] = ("profile", "sources", "ai")
 OnboardingProvider = Literal["none", "ollama", "openai", "anthropic", "google"]
 ExtractionStatus = Literal["none", "ok", "recovery"]
+
+# Stored Task 30 provider names (``domain.llm.ProviderName``) whose CV
+# extraction sends the document text to a remote endpoint. ``local`` and
+# ``apple_local`` stay on the device and never need remote consent.
+REMOTE_CV_PROVIDERS: frozenset[str] = frozenset(
+    {"own_key", "openai_compatible", "anthropic_compatible"}
+)
+LOCAL_CV_PROVIDERS: frozenset[str] = frozenset({"local", "apple_local"})
+REMOTE_CV_CONSENT_ERROR = "remote_cv_consent_required"
 RecoveryOption = Literal["paste", "manual"]
 
 MAX_FILES = 6
@@ -185,6 +194,18 @@ class ExtractionUnavailable(ExtractionError):
 
 class ExtractionEmpty(ExtractionError):
     code = "empty"
+
+
+def remote_cv_consent_required(provider: str | None, *, confirm_remote_cv: bool) -> bool:
+    """Whether a remote model call must be refused for lack of explicit consent.
+
+    Only the resolved stored provider counts: remote providers
+    (``REMOTE_CV_PROVIDERS``) need ``confirm_remote_cv is True``;
+    local providers, ``none``, onboarding-style names, and unknown values
+    never block here (they keep their existing unavailable/recovery paths).
+    """
+
+    return provider in REMOTE_CV_PROVIDERS and confirm_remote_cv is not True
 
 
 def ordered_steps(steps: set[OnboardingStep]) -> list[OnboardingStep]:

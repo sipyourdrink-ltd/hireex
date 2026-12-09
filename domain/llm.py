@@ -1,6 +1,6 @@
 """Model clients, routing, and the write-only per-user secret store.
 
-Four providers exist and each has a deliberately different trust boundary:
+Six providers exist and each has a deliberately different trust boundary:
 
 * ``none`` performs no call at all and reports that no model is configured.
 * ``local`` talks to an Ollama-compatible ``/api/chat`` endpoint. Only an
@@ -15,10 +15,18 @@ Four providers exist and each has a deliberately different trust boundary:
 * ``own_key`` always calls the fixed OpenRouter HTTPS endpoint. The user's key
   travels only in the request's ``Authorization`` header; it is never stored in
   a response DTO, log record, or settings document.
+* ``openai_compatible`` and ``anthropic_compatible`` call a user-supplied
+  base URL with the exact model they named. Both share one URL policy:
+  the base is scheme + host + optional port + optional ``/v1`` path only,
+  no userinfo, query or fragment; HTTPS is required unless the host resolves
+  only to loopback/private addresses (HTTP to a public host is refused);
+  redirects are never followed and ambient proxy environment variables are
+  never read. Neither client ever substitutes a default endpoint or model.
 * ``apple_local`` shells out to the on-device ``auto-extract-swift`` executable,
   which uses Apple Foundation Models and makes no network calls. The binary path
-  is fixed at construction (``HIREEX_APPLE_LOCAL_BIN`` or the tooling default),
-  never caller-supplied per request. Message text travels on stdin only; stdout
+  is fixed at construction (``HIREEX_APPLE_LOCAL_BIN`` override, else the
+  ``auto-extract-swift`` name found on ``PATH``), never caller-supplied per
+  request. Message text travels on stdin only; stdout
   must be one compact JSON object, and a ``model_unavailable`` line is reported
   as unavailable rather than as content.
 
@@ -45,6 +53,7 @@ import json
 import math
 import os
 import re
+import shutil
 import socket
 import tempfile
 import time
@@ -59,7 +68,10 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-ProviderName = Literal["none", "local", "own_key", "apple_local"]
+ProviderName = Literal[
+    "none", "local", "own_key", "apple_local", "openai_compatible", "anthropic_compatible"
+]
+CUSTOM_PROVIDER_NAMES = frozenset({"openai_compatible", "anthropic_compatible"})
 ReasoningEffort = Literal["off", "low", "medium", "high"]
 MessageRole = Literal["system", "user", "assistant"]
 
@@ -69,7 +81,7 @@ OWN_KEY_MODEL_ALIAS = "deepseek/deepseek-v4.1-flash-20261017"
 
 DEFAULT_APPLE_LOCAL_MODEL = "apple-foundation-model"
 APPLE_LOCAL_BIN_ENV = "HIREEX_APPLE_LOCAL_BIN"
-APPLE_LOCAL_BIN_ROOT = Path("/Users/sasha/code/tooling/auto-extract-swift/.build")
+APPLE_LOCAL_BIN_NAME = "auto-extract-swift"
 APPLE_LOCAL_PROFILE_KEYS = frozenset(
     {"full_name", "headline", "role_titles", "locations", "work_modes", "skills", "summary"}
 )
@@ -186,10 +198,10 @@ class ModelResult(BaseModel):
 
 
 class ModelClient(Protocol):
-    """Completion surface; only OpenRouter (own_key) honours ``json_object_mode``.
-
-    The local (Ollama) and Apple on-device clients ignore the flag and return
-    verbatim content; callers must not rely on JSON mode for those providers.
+    """Completion surface; only OpenRouter (own_key) and OpenAI-compatible
+    honour ``json_object_mode``. The local (Ollama), Anthropic-compatible and
+    Apple on-device clients ignore the flag and return verbatim content;
+    callers must not rely on JSON mode for those providers.
     """
 
     provider: ProviderName
@@ -309,6 +321,93 @@ def validate_local_base_url(value: object, *, resolver: Resolver | None = None) 
     return f"{scheme}://{_format_host(host)}{suffix}"
 
 
+_CUSTOM_PATH_PREFIXES = ("", "/v1")
+
+
+def _split_custom_base(value: object) -> tuple[str, str, int, str]:
+    if not isinstance(value, str) or not value:
+        raise ModelConfigurationError("custom base URL must be a non-empty string")
+    if any(character.isspace() or character in _CONTROL_CHARS for character in value):
+        raise ModelConfigurationError(
+            "custom base URL must not contain whitespace or control characters"
+        )
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError:
+        raise ModelConfigurationError("custom base URL is malformed") from None
+    if parts.scheme not in ("http", "https"):
+        raise ModelConfigurationError("custom base URL must use http or https")
+    if not parts.netloc or not parts.hostname:
+        raise ModelConfigurationError("custom base URL must name a host")
+    if parts.username is not None or parts.password is not None:
+        raise ModelConfigurationError("custom base URL must not embed credentials")
+    if parts.query or parts.fragment:
+        raise ModelConfigurationError("custom base URL must not contain a query or fragment")
+    path = parts.path.rstrip("/") or ""
+    if path not in _CUSTOM_PATH_PREFIXES:
+        raise ModelConfigurationError("custom base URL must not contain a path beyond /v1")
+    host = parts.hostname
+    if port is None:
+        port = 443 if parts.scheme == "https" else 80
+    if not 1 <= port <= 65535:
+        raise ModelConfigurationError("custom base URL port is out of range")
+    return parts.scheme, host, port, path
+
+
+def _resolve_destination(host: str, port: int, resolver: Resolver | None) -> list[str]:
+    try:
+        parsed_literal = ipaddress.ip_address(host.split("%")[0])
+    except ValueError:
+        parsed_literal = None
+    if parsed_literal is not None:
+        return [str(parsed_literal)]
+    try:
+        addresses = [str(item) for item in (resolver or _system_resolver)(host, port)]
+    except ModelError:
+        raise
+    except OSError:
+        raise ModelConfigurationError("custom model host could not be resolved") from None
+    if not addresses:
+        raise ModelConfigurationError("custom model host could not be resolved")
+    for raw in addresses:
+        try:
+            ipaddress.ip_address(raw.split("%")[0])
+        except ValueError:
+            raise ModelConfigurationError(
+                "custom model host resolved to an invalid address"
+            ) from None
+    return addresses
+
+
+def _is_private_destination(addresses: list[str]) -> bool:
+    if len(addresses) != 1:
+        return False
+    try:
+        address = ipaddress.ip_address(addresses[0].split("%")[0])
+    except ValueError:
+        return False
+    return _allowed_local_address(address)
+
+
+def validate_custom_base_url(value: object, *, resolver: Resolver | None = None) -> str:
+    """Validate shape and destination, returning one canonical base URL.
+
+    HTTPS is required unless the host resolves only to loopback/private; the
+    canonical form keeps the ``/v1`` prefix only when the caller supplied it.
+    """
+
+    scheme, host, port, path = _split_custom_base(value)
+    addresses = _resolve_destination(host, port, resolver)
+    if scheme == "http" and not _is_private_destination(addresses):
+        raise ModelConfigurationError(
+            "custom base URL must use https unless the host is loopback or private"
+        )
+    default_port = 443 if scheme == "https" else 80
+    suffix = "" if port == default_port else f":{port}"
+    return f"{scheme}://{_format_host(host)}{suffix}{path}"
+
+
 def _message_payload(request: ModelRequest) -> list[dict[str, str]]:
     return [{"role": message.role, "content": message.content} for message in request.messages]
 
@@ -331,6 +430,8 @@ _SECRET_PATTERNS = (
     re.compile(r"sk-or-v1-[A-Za-z0-9_-]+"),
     re.compile(r"(?i)bearer\s+\S+"),
     re.compile(r"(?i)authorization\s*:\s*\S+"),
+    re.compile(r"(?i)x-api-key\s*[:=]\s*\S+"),
+    re.compile(r"(?i)api[_-]?key\s*[:=]\s*\S+"),
 )
 
 
@@ -679,6 +780,248 @@ class OwnKeyClient:
         return None
 
 
+def _require_api_key(api_key: object, label: str) -> str:
+    if not isinstance(api_key, str) or not api_key.strip():
+        raise ModelConfigurationError(f"a {label} API key is required")
+    if api_key != api_key.strip() or any(character in _CONTROL_CHARS for character in api_key):
+        raise ModelConfigurationError(f"the {label} API key is malformed")
+    return api_key
+
+
+def _custom_request_url(base_url: str, suffix: str) -> tuple[str, str, int]:
+    scheme, host, port, path = _split_custom_base(base_url)
+    url = f"{scheme}://{_format_host(host)}:{port}{path}{suffix}"
+    return url, host, port
+
+
+def _validate_custom_request(
+    base_url: str, resolver: Resolver | None, *, scheme: str, host: str, port: int
+) -> None:
+    addresses = _resolve_destination(host, port, resolver)
+    if scheme == "http" and not _is_private_destination(addresses):
+        raise ModelConfigurationError(
+            "custom base URL must use https unless the host is loopback or private"
+        )
+
+
+async def _custom_post(
+    url: str,
+    payload: dict[str, Any],
+    headers: dict[str, str],
+    transport: httpx.AsyncBaseTransport | None,
+    timeout: float,
+) -> httpx.Response:
+    client = httpx.AsyncClient(
+        transport=transport,
+        timeout=httpx.Timeout(timeout, connect=min(5.0, timeout)),
+        trust_env=False,
+        follow_redirects=False,
+    )
+    try:
+        return await client.post(url, json=payload, headers=headers)
+    except httpx.TimeoutException:
+        raise ModelUnavailable("model request timed out") from None
+    except httpx.HTTPError:
+        raise ModelUnavailable("model endpoint is unreachable") from None
+    finally:
+        await client.aclose()
+
+
+class OpenAiCompatibleClient:
+    provider: ProviderName = "openai_compatible"
+
+    def __init__(
+        self,
+        api_key: str,
+        base_url: str,
+        *,
+        model: str | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+        resolver: Resolver | None = None,
+        timeout: float = 60.0,
+    ) -> None:
+        self._api_key = _require_api_key(api_key, "OpenAI-compatible")
+        self._base_url = validate_custom_base_url(base_url, resolver=resolver)
+        self._model = _validate_model_name(model)
+        self._transport = transport
+        self._resolver = resolver
+        self._timeout = _bounded_timeout(timeout)
+
+    async def complete(self, request: ModelRequest) -> ModelResult:
+        scheme, host, port, path = _split_custom_base(self._base_url)
+        _validate_custom_request(
+            self._base_url, self._resolver, scheme=scheme, host=host, port=port
+        )
+        url = f"{scheme}://{_format_host(host)}:{port}{path}/chat/completions"
+        model = request.model or self._model
+        if not model:
+            raise ModelConfigurationError("a model name is required")
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": _message_payload(request),
+            "stream": False,
+            "temperature": request.temperature,
+            "max_tokens": request.max_output_tokens,
+        }
+        if request.json_object_mode:
+            payload["response_format"] = {"type": "json_object"}
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+        }
+        started = time.monotonic()
+        response = await _custom_post(url, payload, headers, self._transport, self._timeout)
+        latency_ms = (time.monotonic() - started) * 1000
+        _require_ok_response(response)
+        data = _response_json(response)
+        if data.get("error") is not None:
+            raise ModelResponseError(_provider_error_details(data))
+        choices = data.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], Mapping):
+            raise ModelResponseError("model endpoint returned no choices")
+        choice = choices[0]
+        if choice.get("finish_reason") == "length":
+            raise ModelResponseError("model endpoint truncated the answer")
+        message = choice.get("message")
+        if not isinstance(message, Mapping):
+            raise ModelResponseError("model endpoint returned no assistant message")
+        content = _join_content(message.get("content"))
+        if not content.strip():
+            raise ModelResponseError("model endpoint returned an empty answer")
+        usage_payload = data.get("usage")
+        if usage_payload is None:
+            usage = Usage()
+        elif isinstance(usage_payload, Mapping):
+            usage = _tokens_usage(
+                usage_payload.get("prompt_tokens"),
+                usage_payload.get("completion_tokens"),
+                usage_payload.get("total_tokens"),
+                usage_payload.get("cost"),
+            )
+        else:
+            raise ModelResponseError("model endpoint returned invalid usage")
+        finish_reason = choice.get("finish_reason")
+        reported_model = data.get("model")
+        return ModelResult(
+            provider="openai_compatible",
+            model=(reported_model if isinstance(reported_model, str) and reported_model else model),
+            content=content,
+            reasoning=_reasoning_text(message),
+            finish_reason=finish_reason if isinstance(finish_reason, str) else None,
+            usage=usage,
+            latency_ms=latency_ms,
+            endpoint=url,
+        )
+
+    async def aclose(self) -> None:
+        return None
+
+
+def _anthropic_text_content(content: object) -> str:
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ""
+    parts: list[str] = []
+    for block in content:
+        if not isinstance(block, Mapping):
+            continue
+        block_type = block.get("type")
+        if block_type == "text":
+            text = block.get("text")
+            if isinstance(text, str):
+                parts.append(text)
+    return "".join(parts)
+
+
+class AnthropicCompatibleClient:
+    provider: ProviderName = "anthropic_compatible"
+
+    def __init__(
+        self,
+        api_key: str,
+        base_url: str,
+        *,
+        model: str | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+        resolver: Resolver | None = None,
+        timeout: float = 60.0,
+    ) -> None:
+        self._api_key = _require_api_key(api_key, "Anthropic-compatible")
+        self._base_url = validate_custom_base_url(base_url, resolver=resolver)
+        self._model = _validate_model_name(model)
+        self._transport = transport
+        self._resolver = resolver
+        self._timeout = _bounded_timeout(timeout)
+
+    async def complete(self, request: ModelRequest) -> ModelResult:
+        scheme, host, port, path = _split_custom_base(self._base_url)
+        _validate_custom_request(
+            self._base_url, self._resolver, scheme=scheme, host=host, port=port
+        )
+        url = f"{scheme}://{_format_host(host)}:{port}{path}/v1/messages"
+        model = request.model or self._model
+        if not model:
+            raise ModelConfigurationError("a model name is required")
+        system_text: list[str] = []
+        messages: list[dict[str, str]] = []
+        for message in request.messages:
+            if message.role == "system":
+                system_text.append(message.content)
+            elif message.role in ("user", "assistant"):
+                messages.append({"role": message.role, "content": message.content})
+        payload: dict[str, Any] = {
+            "model": model,
+            "max_tokens": request.max_output_tokens,
+            "messages": messages,
+        }
+        if system_text:
+            payload["system"] = "\n\n".join(system_text)
+        headers = {
+            "x-api-key": self._api_key,
+            "anthropic-version": "2023-06-01",
+            "Content-Type": "application/json",
+        }
+        started = time.monotonic()
+        response = await _custom_post(url, payload, headers, self._transport, self._timeout)
+        latency_ms = (time.monotonic() - started) * 1000
+        _require_ok_response(response)
+        data = _response_json(response)
+        if data.get("type") == "error" or data.get("error") is not None:
+            raise ModelResponseError(_provider_error_details(data))
+        stop_reason = data.get("stop_reason")
+        if stop_reason == "max_tokens":
+            raise ModelResponseError("model endpoint truncated the answer")
+        content = _anthropic_text_content(data.get("content"))
+        if not content.strip():
+            raise ModelResponseError("model endpoint returned an empty answer")
+        usage_payload = data.get("usage")
+        if usage_payload is None:
+            usage = Usage()
+        elif isinstance(usage_payload, Mapping):
+            usage = _tokens_usage(
+                usage_payload.get("input_tokens"),
+                usage_payload.get("output_tokens"),
+                None,
+                usage_payload.get("cost"),
+            )
+        else:
+            raise ModelResponseError("model endpoint returned invalid usage")
+        reported_model = data.get("model")
+        return ModelResult(
+            provider="anthropic_compatible",
+            model=(reported_model if isinstance(reported_model, str) and reported_model else model),
+            content=content,
+            finish_reason=stop_reason if isinstance(stop_reason, str) else None,
+            usage=usage,
+            latency_ms=latency_ms,
+            endpoint=url,
+        )
+
+    async def aclose(self) -> None:
+        return None
+
+
 class AppleLocalModelClient:
     """On-device Foundation Models client backed by ``auto-extract-swift``."""
 
@@ -690,7 +1033,7 @@ class AppleLocalModelClient:
         *,
         timeout: float = 60.0,
     ) -> None:
-        resolved = Path(binary) if binary is not None else _default_apple_local_binary()
+        resolved = _discovered_apple_local_binary() if binary is None else Path(binary)
         value = str(resolved)
         if not resolved.is_absolute():
             raise ModelConfigurationError("the Apple local model binary path must be absolute")
@@ -747,15 +1090,27 @@ class AppleLocalModelClient:
         return None
 
 
-def _default_apple_local_binary() -> Path:
+def _discovered_apple_local_binary() -> Path:
+    """Fixed trusted binary: absolute env override, else ``PATH`` lookup.
+
+    No request input can select the executable. A ``PATH`` hit is accepted
+    only when it is already absolute, so a relative ``PATH`` entry (which
+    could resolve inside the working directory) is ignored rather than
+    silently downgraded. When nothing usable is installed the returned path
+    does not exist, so the caller's missing-binary check reports the safe
+    configuration error instead of guessing a developer-machine location.
+    """
+
     override = os.environ.get(APPLE_LOCAL_BIN_ENV)
     if override:
         return Path(override)
-    for configuration in ("release", "debug"):
-        candidate = APPLE_LOCAL_BIN_ROOT / configuration / "auto-extract-swift"
-        if candidate.is_file():
-            return candidate
-    return APPLE_LOCAL_BIN_ROOT / "debug" / "auto-extract-swift"
+    found = shutil.which(APPLE_LOCAL_BIN_NAME)
+    if found is None:
+        return Path(APPLE_LOCAL_BIN_NAME)
+    candidate = Path(found)
+    if not candidate.is_absolute():
+        return Path(APPLE_LOCAL_BIN_NAME)
+    return candidate
 
 
 def _apple_local_prompt(messages: Sequence[ModelMessage]) -> str:
@@ -800,6 +1155,7 @@ class LlmSettingsPatch(BaseModel):
     provider: ProviderName | None = None
     model: str | None = None
     local_base_url: str | None = None
+    custom_base_url: str | None = None
     num_ctx: int | None = Field(default=None, ge=MIN_NUM_CTX, le=MAX_NUM_CTX)
     reasoning: ReasoningEffort | None = None
     api_key: str | None = None
@@ -829,6 +1185,7 @@ class LlmStoredSettings(BaseModel):
     provider: ProviderName = "none"
     model: str | None = None
     local_base_url: str | None = None
+    custom_base_url: str | None = None
     num_ctx: int = Field(default=4096, ge=MIN_NUM_CTX, le=MAX_NUM_CTX)
     reasoning: ReasoningEffort = "off"
     api_key: str | None = Field(default=None, repr=False)
@@ -848,6 +1205,7 @@ class LlmSettingsView(BaseModel):
     provider: ProviderName
     model: str | None
     local_base_url: str | None
+    custom_base_url: str | None
     num_ctx: int
     reasoning: ReasoningEffort
     api_key_configured: bool
@@ -891,6 +1249,7 @@ class LlmSettingsStore:
             provider=stored.provider,
             model=stored.model,
             local_base_url=stored.local_base_url,
+            custom_base_url=stored.custom_base_url,
             num_ctx=stored.num_ctx,
             reasoning=stored.reasoning,
             api_key_configured=stored.api_key is not None,
@@ -909,6 +1268,8 @@ class LlmSettingsStore:
             document["model"] = changes["model"]
         if "local_base_url" in changes:
             document["local_base_url"] = changes["local_base_url"]
+        if "custom_base_url" in changes:
+            document["custom_base_url"] = changes["custom_base_url"]
         if "num_ctx" in changes and changes["num_ctx"] is not None:
             document["num_ctx"] = changes["num_ctx"]
         if "reasoning" in changes and changes["reasoning"] is not None:
@@ -920,20 +1281,33 @@ class LlmSettingsStore:
         if provider == "none":
             document["model"] = None
             document["local_base_url"] = None
+            document["custom_base_url"] = None
             document["api_key"] = None
         elif provider == "local":
+            document["custom_base_url"] = None
             if not document["local_base_url"]:
                 raise ModelConfigurationError("a local base URL is required")
             if not document["model"]:
                 raise ModelConfigurationError("a local model name is required")
         elif provider == "own_key":
+            document["custom_base_url"] = None
             explicit_clear = "api_key" in changes and not changes["api_key"]
             if not document["api_key"] and not explicit_clear:
                 raise ModelConfigurationError("an OpenRouter API key is required")
             if not document["model"]:
                 document["model"] = DEFAULT_OWN_KEY_MODEL
+        elif provider in CUSTOM_PROVIDER_NAMES:
+            document["local_base_url"] = None
+            explicit_clear = "api_key" in changes and not changes["api_key"]
+            if not document["custom_base_url"]:
+                raise ModelConfigurationError("a custom base URL is required")
+            if not document["model"]:
+                raise ModelConfigurationError("a model name is required")
+            if not document["api_key"] and not explicit_clear:
+                raise ModelConfigurationError("an API key is required")
         elif provider == "apple_local":
             document["local_base_url"] = None
+            document["custom_base_url"] = None
             document["api_key"] = None
             if "model" not in changes or not document["model"]:
                 document["model"] = DEFAULT_APPLE_LOCAL_MODEL
@@ -1000,6 +1374,7 @@ class LlmSettingsStore:
 
 __all__ = [
     "APPLE_LOCAL_BIN_ENV",
+    "CUSTOM_PROVIDER_NAMES",
     "DEFAULT_APPLE_LOCAL_MODEL",
     "DEFAULT_OWN_KEY_MODEL",
     "MAX_NUM_CTX",
@@ -1007,6 +1382,7 @@ __all__ = [
     "MIN_NUM_CTX",
     "OPENROUTER_ENDPOINT",
     "OWN_KEY_MODEL_ALIAS",
+    "AnthropicCompatibleClient",
     "AppleLocalModelClient",
     "LlmSettingsPatch",
     "LlmSettingsStore",
@@ -1022,10 +1398,12 @@ __all__ = [
     "ModelResult",
     "ModelUnavailable",
     "NoneModelClient",
+    "OpenAiCompatibleClient",
     "OwnKeyClient",
     "ProviderName",
     "ReasoningEffort",
     "UnsafeLlmPath",
     "Usage",
+    "validate_custom_base_url",
     "validate_local_base_url",
 ]

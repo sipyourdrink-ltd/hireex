@@ -44,6 +44,7 @@ from pydantic import (
 )
 
 from app.auth import identity
+from app.demo import require_not_demo
 from app.persistence import (
     UnsafeDataPath,
     atomic_write_bytes,
@@ -83,6 +84,7 @@ from domain.onboarding import (
     MAX_TEXT_BYTES,
     MAX_TOTAL_BYTES,
     ONBOARDING_STEPS,
+    REMOTE_CV_CONSENT_ERROR,
     SUPPORTED_MEDIA_TYPES,
     TEXT_EXTENSIONS,
     DocumentExtractor,
@@ -97,6 +99,7 @@ from domain.onboarding import (
     OnboardingStep,
     ordered_steps,
     profile_is_empty,
+    remote_cv_consent_required,
     resolved_steps,
     sample_profile,
 )
@@ -205,6 +208,9 @@ class OnboardingExtractRequest(BaseModel):
     text: str | None = None
     provider: OnboardingProvider | None = None
     model: str | None = None
+    # Per-request consent for sending CV text to the resolved remote
+    # provider. Never persisted and never inferred from stored settings.
+    confirm_remote_cv: bool = False
 
     @field_validator("model")
     @classmethod
@@ -308,6 +314,21 @@ def _extraction_binding(
     if selection is not None:
         return selection.extractor, selection
     return UnavailableExtractor(), None
+
+
+def _remote_consent_required() -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={
+            "error": REMOTE_CV_CONSENT_ERROR,
+            "detail": (
+                "The selected model sends the CV to an outside provider. "
+                "Retry this extraction with confirm_remote_cv set to true to "
+                "agree, or choose a local model."
+            ),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 def _extraction_timeout(request: Request) -> float:
@@ -637,6 +658,7 @@ async def reset_onboarding(
     user: User = Depends(identity),
     _lock: None = Depends(_locked_onboarding),
 ) -> OnboardingStatus:
+    require_not_demo(request)
     response.headers["Cache-Control"] = "no-store"
     _draft_store(request).clear(user.id)
     settings = await _settings_store(request).get(user.id)
@@ -651,6 +673,7 @@ async def extract_onboarding(
     user: User = Depends(identity),
     _lock: None = Depends(_locked_onboarding),
 ) -> OnboardingStatus:
+    require_not_demo(request)
     response.headers["Cache-Control"] = "no-store"
     if body.text is not None and len(body.text.encode("utf-8")) > MAX_TEXT_BYTES:
         raise _limit_error([_error("text_too_large", "Pasted text must be 10 MiB or smaller.")])
@@ -738,6 +761,12 @@ async def extract_onboarding(
         call_model = selection.model
     else:
         call_provider, call_model = provider, model
+    # The resolved stored provider governs consent. The body provider field
+    # is a draft choice and never selects a remote endpoint on its own.
+    if remote_cv_consent_required(
+        call_provider, confirm_remote_cv=body.confirm_remote_cv
+    ):
+        raise _remote_consent_required()
     if body.provider == "none" or (selection is None and provider == "none"):
         failure = "model_disabled"
         errors.append(
@@ -800,6 +829,7 @@ async def commit_onboarding(
     user: User = Depends(identity),
     _lock: None = Depends(_locked_onboarding),
 ) -> OnboardingStatus:
+    require_not_demo(request)
     response.headers["Cache-Control"] = "no-store"
     settings = await _settings_store(request).get(user.id)
     draft_store = _draft_store(request)
@@ -1022,6 +1052,7 @@ async def skip_onboarding_step(
     user: User = Depends(identity),
     _lock: None = Depends(_locked_onboarding),
 ) -> OnboardingStatus:
+    require_not_demo(request)
     response.headers["Cache-Control"] = "no-store"
     settings = await _settings_store(request).get(user.id)
     draft_store = _draft_store(request)

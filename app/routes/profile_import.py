@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
 from app.auth import identity
+from app.demo import require_not_demo
 from app.profile_store import (
     ProfileLimitError,
     ProfileSnapshot,
@@ -45,7 +46,12 @@ from domain.extract import (
     build_selected_extractor,
     decode_uploads,
 )
-from domain.onboarding import OnboardingError, OnboardingProvider
+from domain.onboarding import (
+    REMOTE_CV_CONSENT_ERROR,
+    OnboardingError,
+    OnboardingProvider,
+    remote_cv_consent_required,
+)
 from domain.profile import CandidateProfile, sanitize_profile
 
 logger = logging.getLogger("hireex.profile_import")
@@ -74,6 +80,9 @@ class ProfileExtractRequest(BaseModel):
     text: str | None = None
     provider: OnboardingProvider = "none"
     model: str | None = None
+    # Per-request consent for sending CV text to the resolved remote
+    # provider. Never persisted and never inferred from stored settings.
+    confirm_remote_cv: bool = False
 
 
 class ProfileCommitRequest(BaseModel):
@@ -198,6 +207,7 @@ async def extract_profile(
     response: Response,
     user: User = Depends(identity),
 ) -> ExtractionOutcome:
+    require_not_demo(request)
     response.headers["Cache-Control"] = "no-store"
     override = getattr(request.app.state, "profile_import_chain", None)
     selection = None if override is not None else selected_for_request(request, user.id)
@@ -215,6 +225,21 @@ async def extract_profile(
         model = body.model
     if "provider" in body.model_fields_set and body.provider == "none":
         provider, model = "none", None
+    # The resolved stored provider governs consent — the body provider field
+    # is a draft choice and never selects a remote endpoint on its own.
+    if remote_cv_consent_required(provider, confirm_remote_cv=body.confirm_remote_cv):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": REMOTE_CV_CONSENT_ERROR,
+                "detail": (
+                    "The selected model sends the CV to an outside provider. "
+                    "Retry this extraction with confirm_remote_cv set to true to "
+                    "agree, or choose a local model."
+                ),
+            },
+            headers=CACHE_HEADERS,
+        )
     pasted = body.text or ""
     if len(pasted.encode("utf-8")) > chain.limits.max_text_bytes:
         raise _limit_response(
@@ -253,6 +278,7 @@ async def commit_profile(
     response: Response,
     user: User = Depends(identity),
 ) -> ProfileCommitResult:
+    require_not_demo(request)
     response.headers["Cache-Control"] = "no-store"
     try:
         candidate = sanitize_profile(body.profile)

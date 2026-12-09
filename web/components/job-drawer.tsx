@@ -48,7 +48,34 @@ export interface JobDrawerDetails {
   freshness?: number | null;
   missing_requirements?: string[];
   reasoning?: string | null;
+  /** v2 breakdown data, when the backend delivered a formula-version-2 row. */
+  v2?: ScoreV2Details | null;
 }
+
+export type ScoreAssessment = {
+  match_score: number;
+  penalty: number;
+  risk: number;
+  friction: number;
+  role_fit: number;
+  stack_match: number;
+  ai_depth: number;
+  salary_potential: number;
+  growth: number;
+};
+
+export interface ScoreV2Details {
+  formula_version?: number;
+  score?: number;
+  assessment?: ScoreAssessment | null;
+  haircut_multiplier?: number | null;
+  age_multiplier?: number | null;
+  tier?: string | null;
+  recommendation?: string | null;
+ determination?: never;
+}
+
+export type ScoreEvidence = JobEvidence;
 
 export interface JobCriterion {
   key: string;
@@ -364,6 +391,18 @@ export function evaluationToDrawerDetails(
     freshness: evaluation.freshness,
     missing_requirements: evaluation.missing_requirements,
     reasoning: evaluation.reasoning || null,
+    v2:
+      evaluation.formula_version === 2 && evaluation.assessment
+        ? {
+            formula_version: evaluation.formula_version,
+            score: evaluation.score,
+            assessment: evaluation.assessment as ScoreAssessment,
+            haircut_multiplier: evaluation.haircut_multiplier,
+            age_multiplier: evaluation.age_multiplier,
+            tier: evaluation.tier,
+            recommendation: evaluation.recommendation,
+          }
+        : null,
   };
 }
 
@@ -742,7 +781,12 @@ export function JobDrawer({
                 <section aria-label={jobText(locale, JOB_MESSAGE_KEYS.drawerCriteria)}>
                   <SectionLabel>{jobText(locale, JOB_MESSAGE_KEYS.drawerCriteria)}</SectionLabel>
                   {details && details.criteria.length > 0 ? (
-                    <ScoreBreakdown criteria={details.criteria} locale={locale} />
+                    <ScoreBreakdown
+                      criteria={details.criteria}
+                      v2={details.v2 ?? null}
+                      evidence={details.evidence}
+                      locale={locale}
+                    />
                   ) : details !== null && details.score === undefined ? (
                     <p className="mt-2 text-sm">{jobText(locale, JOB_MESSAGE_KEYS.drawerUnscored)}</p>
                   ) : null}
