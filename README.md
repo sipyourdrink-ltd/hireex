@@ -165,11 +165,11 @@ Migrations run at startup; ready is reported only after they apply. To roll back
 
 Admin (`/admin`): monitoring, users, sessions, invitations, jobs and discovery runs, audit. Operator (`/operator`): component status and maintenance runs. `GET /api/healthz` reports readiness (`migrations`, `database`, `static`); until ready, UI routes answer `503` “starting”. Startup verifies schema and static export; logs never print secrets.
 
-## What is not there yet
+## External services and rollout
 
-- **No e-mail.** There is no SMTP transport in this build. Passwordless e-mail login and e-mailed digests answer “not configured” (login: `503`), and the app reports that honestly. In-app notifications work.
-- **Demo masking is not implemented.** `HIREEX_DEMO_MODE`, `HIREEX_DEMO_SEED`, and `HIREEX_DEMO_RESET_ON_START` exist in the demo composition, but the app does not read them, so the promised runtime masking and seed reset are not available. Do not treat the demo flags as a safety control.
-- **No published image yet.** CI builds and smoke-tests both architectures without pushing; the release publish to the registry is in progress and unconfirmed, so install success is not claimed until then.
+- **E-mail needs SMTP.** `app/services/mail.py` implements bounded SMTP/STARTTLS delivery for explicitly configured remote use. Local/default installs leave it off and report that honestly; no live delivery is claimed.
+- **Demo is synthetic and guarded.** Only explicitly synthetic seed postings are imported; provider configuration, billing and destructive writes are blocked. Browser sessions are isolated and revocable. Public deployment is not yet verified; bounded session creation remains a completion task.
+- **No published image yet.** CI builds and smoke-tests both architectures without pushing. Install success is not claimed until the final image is published and pulled successfully.
 
 ## Configuration
 
@@ -198,8 +198,8 @@ uv run pytest -q
 # Frontend
 cd web
 pnpm install --frozen-lockfile
-pnpm lint && pnpm typecheck && pnpm test
-pnpm build:static
+pnpm lint && pnpm typecheck
+pnpm build:static && pnpm test
 
 # Image smoke (CI does this for both architectures, without pushing)
 docker build -t hireex:candidate .
@@ -227,8 +227,11 @@ docs/           Acceptance checklist, release plan, legal drafts
 - [Acceptance checklist](docs/acceptance.md) — implemented surface, with not-configured integrations called out.
 - [Release plan](docs/release-plan.md) — staged rollout with rollback and the publication gate.
 - [Lite mode](docs/lite-mode.md) — one-container local use in detail.
+- [Assisted setup](docs/agent-setup.md) — Claude plugin, local MCP and the four-question setup prompt.
+- [Sources and extensions](docs/sources.md) — supported sources and the reviewed plugin interface.
+- [Review prompt](docs/review-prompt.md) — the GPT 6 Pro browser review and completion brief.
 - [Privacy policy](docs/legal/privacy.md) and [Terms of use](docs/legal/terms.md) — also served at `/legal/privacy` and `/legal/terms` when built.
 
 ## Status
 
-A release is tagged and the image publish is in progress; until the published image is confirmed, the verified path is the source build. Backend, frontend, and migration suites and the Lite installer pass in CI. E-mail, a configured payment provider, and demo runtime masking remain unconfigured; see [docs/acceptance.md](docs/acceptance.md#confirmed-gaps).
+A source release is tagged; the image is not assumed published until its registry digest is verified. The source build is the verified path. SMTP and demo safety controls are implemented, but real mail delivery and public deployment are separate gates; payment providers remain unconfigured. See [docs/acceptance.md](docs/acceptance.md#confirmed-gaps).
