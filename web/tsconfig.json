@@ -39,6 +39,12 @@
   ],
   "exclude": [
     "node_modules",
-    "out"
+    "out",
+    "src",
+    "tests/unit",
+    "tests/e2e",
+    "vitest.config.ts",
+    "vitest.setup.ts",
+    "Dockerfile"
   ]
 }
