@@ -1,0 +1,88 @@
+name: Semgrep
+
+# MT-806 — replace paid CodeQL/GHAS with free Semgrep OSS.
+# Same SAST surface (Python + TS/JS + GHA + secrets); rule packs are
+# pulled from the Semgrep Registry every run, no auth needed.
+
+# MT-938: push + weekly cron commented out — minutes-budget protection.
+# Operator can run on demand via workflow_dispatch.
+on:
+  workflow_dispatch:
+  # push:
+  #   branches: [main]
+  # schedule:
+  #   - cron: '11 4 * * 0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: semgrep-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  semgrep:
+    name: Semgrep scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container:
+      image: semgrep/semgrep:1.99.0
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Semgrep
+        run: |
+          set -euo pipefail
+          # MT-806 fix: ``--config`` takes ONE Registry URL per flag; the
+          # previous shape passed a single space-joined string, which the
+          # CLI URL-encoded into one bogus path and fetched as a 404. Each
+          # rule pack now ships as its own ``--config`` entry.
+          #
+          # Baseline rule exclusions (each justified — see comments inline)
+          # for known false-positive patterns on this codebase. Path-level
+          # exclusions live in ``.semgrepignore``.
+          #
+          # 1. ``avoid-sqlalchemy-text`` — codebase deliberately uses
+          #    ``text(:param)`` with bound params + ``CAST(:p AS uuid)``;
+          #    every hot SQL site is parametrised. Rule is name-based and
+          #    can't see the bind layer. Audit-class rule.
+          # 2. ``python-logger-credential-disclosure`` — pure name-pattern
+          #    heuristic; matches strings like ``api_key_missing actor=%s``
+          #    where no secret is logged.
+          # 3. ``var-in-href`` — only fires on GoTrue email templates where
+          #    ``{{ .ConfirmationURL }}`` is a GoTrue-signed URL; user input
+          #    cannot reach the variable. CSP also blocks javascript: URIs.
+          # 4. ``insecure-hash-algorithm-sha1`` — used for dedup IDs in
+          #    ``core/sources/remote_rss/parsers.py``; not crypto.
+          #
+          # ``--severity=ERROR --severity=WARNING`` keeps both surfaces
+          # blocking once the baseline is empty. ``--error`` makes the
+          # job fail when any non-ignored finding lands.
+          semgrep scan \
+            --config p/security-audit \
+            --config p/owasp-top-ten \
+            --config p/python \
+            --config p/typescript \
+            --config p/javascript \
+            --config p/react \
+            --config p/nextjs \
+            --config p/secrets \
+            --config p/github-actions \
+            --exclude-rule python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text \
+            --exclude-rule python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure \
+            --exclude-rule generic.html-templates.security.var-in-href.var-in-href \
+            --exclude-rule python.lang.security.insecure-hash-algorithms.insecure-hash-algorithm-sha1 \
+            --exclude tests \
+            --exclude '**/migrations/versions/**' \
+            --exclude .claude \
+            --exclude dev \
+            --exclude deploy \
+            --exclude scripts \
+            --exclude '**/node_modules/**' \
+            --exclude '**/.next/**' \
+            --exclude '**/dist/**' \
+            --exclude '**/build/**' \
+            --metrics=off \
+            --error \
+            --severity=ERROR \
+            --severity=WARNING

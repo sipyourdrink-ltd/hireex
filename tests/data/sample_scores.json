@@ -1,0 +1,38 @@
+[
+  {
+    "job_id": 1,
+    "match_score": 85.5,
+    "penalty_score": 10.0,
+    "risk_score": 15.0,
+    "friction_score": 5.0,
+    "unified_score": 78.25,
+    "tier": "B",
+    "recommendation": "Apply",
+    "reasoning": "The job aligns well with the candidate's Python and FastAPI experience. The remote work option is a plus. No significant red flags detected.",
+    "areas_for_development": "1. More experience with AWS services\n2. Deeper knowledge of microservices architecture"
+  },
+  {
+    "job_id": 2,
+    "match_score": 65.0,
+    "penalty_score": 25.0,
+    "risk_score": 30.0,
+    "friction_score": 35.0,
+    "unified_score": 45.0,
+    "tier": "D",
+    "recommendation": "Consider",
+    "reasoning": "The job requires Spark experience which the candidate lacks. The hybrid work arrangement adds friction. The company is in a different industry than the candidate's preference.",
+    "areas_for_development": "1. Gain experience with Spark and data pipeline technologies\n2. Develop skills in data warehousing\n3. Learn more about ETL processes"
+  },
+  {
+    "job_id": 3,
+    "match_score": 40.0,
+    "penalty_score": 60.0,
+    "risk_score": 70.0,
+    "friction_score": 80.0,
+    "unified_score": 15.0,
+    "tier": "F",
+    "recommendation": "Skip",
+    "reasoning": "The job is onsite only, which conflicts with the candidate's remote preference. The role is heavily focused on DevOps rather than Python development. The required skills don't align well with the candidate's experience.",
+    "areas_for_development": "1. DevOps experience with Kubernetes\n2. Infrastructure as Code with Terraform\n3. CI/CD pipeline implementation\n4. Cloud infrastructure management"
+  }
+] 

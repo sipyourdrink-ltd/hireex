@@ -1,0 +1,504 @@
+# HireEx production stack — OVH VPS, behind the shared Caddy edge.
+#
+# Source of truth lives in this repo. The deploy GHA action `rsync`s this
+# file to /srv/hireex/deploy/compose.yaml and then runs
+# `docker compose pull && docker compose up -d --remove-orphans`.
+# NEVER edit the live copy on the host — it is overwritten on every deploy.
+#
+# Topology
+#   Network: deploy_hireex (external; Caddy is also attached to it). The
+#   shared homepage Caddy reverse-proxies api.example.com → api:8000; the
+#   app.example.com → web:3000 route has no upstream since the web app is
+#   removed (not-available-in-this-version). No service in this stack publishes a public
+#   port; Caddy is the only edge.
+#
+# Image tag strategy (MT-645)
+#   IMAGE_TAG is REQUIRED — every reference uses ``${IMAGE_TAG:?...}``
+#   so a missing or empty value fails the deploy fast instead of
+#   silently pulling a moving ``:latest``. ``deploy.yml`` writes
+#   ``IMAGE_TAG=sha-<short>`` to /srv/hireex/deploy/.env on every run;
+#   ``restart-api.yml`` and ``resume-from-halt.yml`` assert the value
+#   is sha-prefixed before they pull. ``docker.yml`` no longer emits
+#   ``latest`` on green main builds — only on explicit ``v*`` release
+#   tags (gh release create), so any ``:latest`` that lands on the
+#   host is intentionally release-pinned, not a moving target.
+#
+# Memory budget (MT-644)
+#
+# This stack declares (sum ≈ 2.5 GiB):
+#   db 1g | redis 256m | auth 128m | api 1g
+#   db-backup 128m  (pre-MT-643 was 64m; raised to fit
+#                    gpg + gzip working set, MT-644)
+# The removed api-worker and web services (512m each) are commented out
+# below (not-available-in-this-version).
+#
+# But the VPS also runs the SHARED HOMEPAGE STACK off the homepage
+# repo's compose, plus the OS / kernel overhead. Real-world ceiling:
+#
+#   homepage stack (caddy + caddy-ratelimit + access logs, plus any
+#     other static sites on the host): ≈ 400-700 MB
+#   Ubuntu 24.04 kernel + journald + ssh + ufw + Docker daemon: ≈ 600-900 MB
+#   transient pg_dump + gzip + gpg peak (every 600 s): adds ≈ 100 MB
+#   redis BGREWRITEAOF fork (transient 2x of resident): adds up to 192 MB
+#
+# 8 GiB total - 2.5 GiB declared - 1.0 GiB cross-repo - 0.8 GiB OS =
+#   ≈ 3.7 GiB headroom, NOT 5.5 GiB. The OOM-killer picks the largest
+# cgroup (api) when transients align. vps-bootstrap.md adds 2 GiB of
+# swap on VPS-1 as the soft brake.
+#
+# Post-deploy migration step
+#   `docker compose run --rm api uv run alembic upgrade head` — see runbook.
+
+name: hireex
+
+x-restart: &restart_policy
+  restart: always
+
+x-logging: &logging_policy
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  db:
+    image: supabase/postgres:15.1.1.70
+    container_name: hireex-db
+    <<: *restart_policy
+    mem_limit: 1g
+    environment:
+      POSTGRES_HOST: /var/run/postgresql
+      PGPORT: 5432
+      POSTGRES_PORT: 5432
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      PGDATABASE: ${POSTGRES_DB}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [deploy_hireex]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -h localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  redis:
+    image: redis:7-alpine
+    container_name: hireex-redis
+    <<: *restart_policy
+    mem_limit: 256m
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "192mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - redisdata:/data
+    networks: [deploy_hireex]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # MT-02 — Supabase GoTrue magic-link auth sidecar. SMTP via Resend.
+  # MT-41 — Branded HTML templates mounted at /templates (read-only).
+  #          English-only for v1; MT-33 will add /he/ and /ru/ siblings by
+  #          pointing GOTRUE_MAILER_TEMPLATES_* at locale-specific paths.
+  # MT-271 — bumped from v2.151.0 → v2.188.1 (latest stable, 2026-03-19).
+  #          Source-audit caveat: ``internal/mailer/templatemailer/template.go``
+  #          @ v2.188.1 line 455 still rewrites any non-``http``-prefixed
+  #          URL to ``<SITE_URL>+url`` and DNS-fails on ``file://``. So
+  #          re-enabling the ``GOTRUE_MAILER_TEMPLATES_*`` env vars below
+  #          with ``file:///templates/...`` will recreate the original
+  #          MT-271 symptom. The path that actually works on v2.155+ is
+  #          to host the HTML over HTTPS via the web container (Option B
+  #          in the MT-271 doc) and flip each var to
+  #          ``https://app.example.com/email-templates/<name>.html`` once
+  #          the static surface lands. See ``dev/runbooks/email-deliverability.md``
+  #          for the audit + the rollout checklist.
+  auth:
+    image: supabase/gotrue:v2.188.1
+    container_name: hireex-auth
+    <<: *restart_policy
+    mem_limit: 128m
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      GOTRUE_API_HOST: "0.0.0.0"
+      GOTRUE_API_PORT: "9999"
+      # GoTrue v2.151.0 requires the BARE `API_EXTERNAL_URL` env (without
+      # the GOTRUE_ prefix) to start — verified live 2026-04-25 against
+      # supabase/gotrue:v2.151.0. The prefixed variant is also accepted
+      # so we set both for forward-compat. Caddy on api.example.com
+      # reverse-proxies /auth/* to this container at :9999, so the
+      # public-facing endpoint is `https://api.example.com/auth`.
+      API_EXTERNAL_URL: ${HIREEX_API_BASE_URL}/auth
+      GOTRUE_API_EXTERNAL_URL: ${HIREEX_API_BASE_URL}/auth
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://${GOTRUE_DB_USER}:${GOTRUE_DB_PASSWORD}@db:5432/${POSTGRES_DB}?search_path=auth&sslmode=disable
+      GOTRUE_SITE_URL: ${HIREEX_PUBLIC_ORIGIN}
+      GOTRUE_URI_ALLOW_LIST: ${HIREEX_PUBLIC_ORIGIN}
+      GOTRUE_DISABLE_SIGNUP: "false"
+      GOTRUE_JWT_SECRET: ${GOTRUE_JWT_SECRET}
+      # MT-933: bump the GoTrue access-token TTL from 1h → 24h. The HttpOnly
+      # session cookie set by ``api/routes/auth.py::callback_post`` derives
+      # its ``Max-Age`` from the JWT's ``exp`` claim (MT-60), so the access-
+      # token TTL is the de-facto session lifetime. 24h survives a browser
+      # close + lunch break without churning users through the magic-link
+      # dance — the explicit acceptance bar in MT-933. Stays under GoTrue's
+      # 7d refresh-token default so a future supabase-js refresh path stays
+      # viable without further config changes.
+      GOTRUE_JWT_EXP: "86400"
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "false"
+      # sec/2026-05-13: reduce OTP window from 24h → 10min (600s). Single-use
+      # magic-link tokens are valid only briefly; SafeLinks/scanner consumption
+      # is already blocked by the MT-385 anti-prefetch gate. 86400s was wider
+      # than necessary and a CVE-class risk if a link is forwarded or cached.
+      GOTRUE_MAILER_OTP_EXP: "600"
+      # MT-41: sender identity via Resend domain mail.example.com.
+      GOTRUE_SMTP_HOST: ${RESEND_SMTP_HOST_HIREEX}
+      GOTRUE_SMTP_PORT: ${RESEND_SMTP_PORT_HIREEX}
+      GOTRUE_SMTP_USER: ${RESEND_SMTP_USER_HIREEX}
+      GOTRUE_SMTP_PASS: ${RESEND_SMTP_PASS_HIREEX}
+      # MT-161: canonical sender = HireEx <no-reply@example.com>. Pinned
+      # to match ResendSettings.from_address so DMARC alignment never
+      # collapses across the GoTrue / Resend-REST split. The inbound
+      # reply target is hello@ (Cloudflare -> admin@); operators add a
+      # Reply-To header server-side once GoTrue exposes the env (v2.151
+      # does not - see dev/runbooks/email-deliverability.md).
+      GOTRUE_SMTP_ADMIN_EMAIL: ${GOTRUE_SMTP_ADMIN_EMAIL:?GOTRUE_SMTP_ADMIN_EMAIL is unset}
+      GOTRUE_SMTP_SENDER_NAME: "HireEx"
+      GOTRUE_MAILER_URLPATHS_CONFIRMATION: /auth/callback
+      GOTRUE_MAILER_URLPATHS_RECOVERY: /auth/callback
+      GOTRUE_MAILER_URLPATHS_EMAIL_CHANGE: /auth/callback
+      GOTRUE_MAILER_URLPATHS_INVITE: /auth/callback
+      # MT-371: ``GOTRUE_MAILER_URLPATHS_MAGIC_LINK`` is INTENTIONALLY
+      # absent. GoTrue v2.188.1 declares the field on
+      # ``EmailContentConfiguration`` (``internal/conf/configuration.go:445``)
+      # but the actual mailer at
+      # ``internal/mailer/templatemailer/templatemailer.go:354`` reads
+      # ``URLPaths.Recovery`` (NOT ``URLPaths.MagicLink``) when building
+      # the magic-link email URL — so setting the env var is a silent
+      # no-op. The branded HTML template at
+      # ``web/public/email-templates/magic_link.html`` therefore
+      # bypasses ``{{ .ConfirmationURL }}`` entirely and constructs its
+      # own URL from ``{{ .SiteURL }}/auth/callback?token={{ .TokenHash }}
+      # &type=magiclink&redirect_to={{ .RedirectTo }}``. ``{{ .SiteURL }}``
+      # = ``GOTRUE_SITE_URL`` = ``https://app.example.com`` so the link
+      # lands on the Next.js proxy + middleware allowlist + Continue gate
+      # at one origin. The .example.com session cookie set by FastAPI on
+      # POST /auth/callback is then visible on /onboarding without a
+      # cross-subdomain hop. The four ``URLPATHS_*`` above remain
+      # because ``recovery``, ``email_change`` and ``invite`` mailers all
+      # *do* read their respective fields, and ``confirmation`` is the
+      # signup-only path — none of which we override at the template
+      # level today. See the closed MT-371 ticket for the source audit
+      # and the curl smoke that proves the URL flow.
+      # MT-271 Option B: branded templates served over HTTP from the web
+      # container on the internal docker network. GoTrue's
+      # ``loadEntryBody`` (template.go::455 in v2.151..v2.188) prepends
+      # ``GOTRUE_SITE_URL`` to any URL not starting with ``http``, so
+      # ``file://`` never resolves — see Wave P10 finding. The web
+      # container serves Next.js static assets out of ``web/public/``,
+      # so dropping the templates under ``web/public/email-templates/``
+      # makes them reachable at ``http://web:3000/email-templates/*``
+      # from inside the deploy network.
+      # MT-369 will add locale-aware paths (en/he/ru); for v1 we ship
+      # English only — GoTrue has no native ``Accept-Language`` plumb.
+      # not-available-in-this-version: the templates are served by a web container that
+      # this stack does not run; GoTrue uses its built-in templates.
+      # GOTRUE_MAILER_TEMPLATES_MAGIC_LINK: http://web:3000/email-templates/magic_link.html
+      # GOTRUE_MAILER_TEMPLATES_CONFIRMATION: http://web:3000/email-templates/confirmation.html
+      # GOTRUE_MAILER_TEMPLATES_RECOVERY: http://web:3000/email-templates/recovery.html
+      # GOTRUE_MAILER_TEMPLATES_INVITE: http://web:3000/email-templates/invite.html
+      # GOTRUE_MAILER_TEMPLATES_EMAIL_CHANGE: http://web:3000/email-templates/email_change.html
+      # MT-41: subject lines — first-person plural, no first-name, no exclamation.
+      GOTRUE_MAILER_SUBJECTS_MAGIC_LINK: "We're holding the door for you"
+      GOTRUE_MAILER_SUBJECTS_CONFIRMATION: "One click and we're ready"
+      GOTRUE_MAILER_SUBJECTS_RECOVERY: "Right this way — back in"
+      GOTRUE_MAILER_SUBJECTS_INVITE: "We saved you a seat at hireex"
+      GOTRUE_MAILER_SUBJECTS_EMAIL_CHANGE: "Confirm the switch"
+      # MT-636: GoTrue's email-rate cap is per-IP. The api container
+      # forwards the visitor's real IP via ``X-Forwarded-For`` (set by
+      # ``api.routes.auth._send_gotrue_otp``) and ``GOTRUE_RATE_LIMIT_HEADER``
+      # below tells GoTrue's middleware to honour that header instead
+      # of the api container's docker-network IP. Result: each real
+      # visitor gets their own bucket — a single user can no longer
+      # exhaust the global cap and 429 every other paying customer
+      # behind the same NAT.
+      #
+      # MT-219: per-IP cap dropped from 5000/h → 30/h. With MT-636 the
+      # bucket is per-real-IP, so 30/h is generous for a single human
+      # (5/h Gmail-ToS aligned + 6× headroom for legitimate retries on
+      # email-deliverability hiccups). The earlier 5000/h was a hold-
+      # over from the pre-MT-636 shared-bucket era and made the public
+      # surface a Resend-cost amplifier (3.6k×24=86k emails/day from a
+      # single bad actor). Defence-in-depth still rests on Caddy 10r/s,
+      # FastAPI RateLimiter 60RPM, and the per-email window in
+      # ``api/middleware/rate_limiter.py``.
+      GOTRUE_RATE_LIMIT_EMAIL_SENT: "30"
+      GOTRUE_RATE_LIMIT_HEADER: "X-Forwarded-For"
+    volumes:
+      # MT-41: branded email templates; read-only. MT-33 will refactor to
+      # locale-specific mounts (/templates/en, /templates/he, /templates/ru).
+      - ./gotrue/templates/en:/templates:ro
+    networks: [deploy_hireex]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9999/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  api:
+    # Pushed by .github/workflows/docker.yml as
+    # ghcr.io/${{ github.repository_owner }}/hireex-api:<tag>.
+    # IMAGE_REGISTRY defaults to "sipyourdrink-ltd" and is overridable via
+    # /srv/hireex/deploy/.env if the repo is forked.
+    image: ghcr.io/${IMAGE_REGISTRY:-sipyourdrink-ltd}/hireex-api:${IMAGE_TAG:?MT-645 IMAGE_TAG is unset; refusing to fall back to the moving latest tag - set sha-<short> via deploy.yml or .env}
+    container_name: hireex-api
+    <<: *restart_policy
+    mem_limit: 1g
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      auth:
+        condition: service_healthy
+    env_file:
+      - path: ./.env
+        required: true
+    environment:
+      # MT-26: runtime DSN now connects as app_user_login (non-superuser,
+      # IN ROLE app_user) so RLS policies are evaluated on every query.
+      # Operator MUST run: ALTER ROLE app_user_login PASSWORD '...'
+      # on the live DB and update HIREEX_DATABASE__URL in the GH secret /
+      # /srv/hireex/deploy/.env before deploying this compose revision.
+      HIREEX_DATABASE__URL: postgresql+asyncpg://app_user_login:${APP_USER_LOGIN_PASSWORD}@db:5432/${POSTGRES_DB}
+      # MT-24: alembic uses the privileged DSN (the maintenance scheduler
+      # that also used it is removed: not-available-in-this-version).
+      # supabase/postgres ships postgres as a *non-superuser* — `CREATE
+      # ROLE` etc lives on supabase_admin (superuser, same password as
+      # POSTGRES_PASSWORD per the supabase image's init script).
+      HIREEX_DATABASE__MAINTENANCE_URL: postgresql+asyncpg://supabase_admin:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      REDIS_URL: redis://redis:6379/0
+      HIREEX_REDIS__URL: redis://redis:6379/0
+      HIREEX_AUTH__GOTRUE_URL: http://auth:9999
+      HIREEX_AUTH__JWT_SECRET: ${GOTRUE_JWT_SECRET}
+      HIREEX_AUTH__COOKIE_NAME: ${HIREEX_AUTH__COOKIE_NAME:-hireex-session}
+      HIREEX_AUTH__COOKIE_DOMAIN: ${HIREEX_AUTH__COOKIE_DOMAIN:?HIREEX_AUTH__COOKIE_DOMAIN is unset}
+      HIREEX_AUTH__COOKIE_SECURE: "true"
+      HIREEX_PUBLIC_ORIGIN: ${HIREEX_PUBLIC_ORIGIN}
+      HIREEX_WEB__PUBLIC_ORIGIN: ${HIREEX_PUBLIC_ORIGIN}
+      HIREEX_API_BASE_URL: ${HIREEX_API_BASE_URL}
+    volumes:
+      - /srv/hireex/agent_state:/app/.hireex
+    networks:
+      deploy_hireex:
+        aliases: [api]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Discovery-agent background worker and maintenance scheduler.
+  api-worker:
+    image: ghcr.io/${IMAGE_REGISTRY:-sipyourdrink-ltd}/hireex-api:${IMAGE_TAG:?MT-645 IMAGE_TAG is unset; refusing to fall back to the moving latest tag - set sha-<short> via deploy.yml or .env}
+    container_name: hireex-api-worker
+    <<: *restart_policy
+    mem_limit: 512m
+    depends_on:
+      api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - path: ./.env
+        required: true
+    environment:
+      HIREEX_DATABASE__URL: postgresql+asyncpg://app_user_login:${APP_USER_LOGIN_PASSWORD}@db:5432/${POSTGRES_DB}
+      HIREEX_DATABASE__MAINTENANCE_URL: postgresql+asyncpg://supabase_admin:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      REDIS_URL: redis://redis:6379/0
+      HIREEX_REDIS__URL: redis://redis:6379/0
+      HIREEX_AUTH__JWT_SECRET: ${GOTRUE_JWT_SECRET}
+      MALLOC_ARENA_MAX: "2"
+    command: ["uv", "run", "python", "-m", "core.discovery.worker"]
+    networks: [deploy_hireex]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  web:
+    image: ghcr.io/${IMAGE_REGISTRY:-sipyourdrink-ltd}/hireex-web:${IMAGE_TAG:?MT-645 IMAGE_TAG is unset; refusing to fall back to the moving latest tag - set sha-<short> via deploy.yml or .env}
+    container_name: hireex-web
+    <<: *restart_policy
+    mem_limit: 512m
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: "3000"
+    networks:
+      deploy_hireex:
+        aliases: [web]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/status >/dev/null 2>&1 || exit 1"]
+  #     # Faster checks so docker compose up --wait sees "Healthy" within
+  #     # the deploy.yml --wait-timeout 180 budget. Next.js standalone
+  #     # cold-starts in ~5–10 s, so 5 s start_period + 5 s interval +
+  #     # 5 retries gives 30 s headroom — well under the 180 s ceiling.
+  #     interval: 5s
+  #     timeout: 5s
+  #     retries: 5
+  #     start_period: 5s
+  #   logging:
+  #     driver: json-file
+  #     options:
+  #       max-size: "10m"
+  #       max-file: "3"
+
+  # MT-643: rolling encrypted pg_dump every 10 min, retained for ~2 days
+  # (288 dumps). The dump pipes through ``gpg --symmetric`` with a
+  # passphrase from ``HIREEX_BACKUP_PASSPHRASE`` (sourced from .env);
+  # plaintext SQL never lands on the host bind-mount. The image was
+  # bumped from ``postgres:16-alpine`` to ``debian-bookworm-slim`` ::
+  # ``apk add gnupg`` is missing the ``--symmetric`` cipher list we
+  # need; bookworm ships gnupg 2.2 with AES-256 + PBKDF2 by default.
+  # mem_limit raised to 128 m: gzip -9 + gpg AES-256 holds ~80 MB
+  # resident on a 1 GB DB; 64 m OOM-killed pg_dump mid-stream
+  # (MT-644 cross-link).
+  db-backup:
+    image: postgres:16-bookworm
+    container_name: hireex-db-backup
+    <<: *restart_policy
+    mem_limit: 128m
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGDATABASE: ${POSTGRES_DB}
+      # Passphrase MUST be present — the entrypoint refuses to write
+      # if unset rather than silently regressing to plaintext.
+      HIREEX_BACKUP_PASSPHRASE: ${HIREEX_BACKUP_PASSPHRASE}
+      BACKUP_INTERVAL_SECONDS: "600"
+      BACKUP_RETENTION: "288"
+    volumes:
+      - /srv/hireex/backups:/backups
+    networks: [deploy_hireex]
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        # gpg ships in postgres:16-bookworm; verify so a future image
+        # bump to a slim variant fails loud at boot.
+        command -v gpg >/dev/null 2>&1 || {
+          echo '[db-backup] FATAL: gpg not present in image — aborting' >&2
+          exit 1
+        }
+        if [ -z "$${HIREEX_BACKUP_PASSPHRASE:-}" ]; then
+          # MT-661: previously this was ``exit 1`` so a missing
+          # passphrase would loud-fail the container. The crash loop
+          # then deadlocked ``compose up --wait`` on every redeploy
+          # (db-backup never reaches "running" within the 180 s
+          # timeout, blocking the api/web rollout — even though api
+          # and web are independently healthy). Same security
+          # contract holds: refuse to write dumps, but stay running
+          # so the rest of the stack ships. The operator monitors
+          # the on-host /backups dir for a stale-mtime alarm.
+          echo '[db-backup] FATAL: HIREEX_BACKUP_PASSPHRASE unset — refusing to write plaintext dumps; halting backup loop, leaving container running so compose up --wait does not block on us.' >&2
+          # tail -f is the canonical idle-container trick (no fork,
+          # no busy-wait); ``trap`` keeps the process responsive to
+          # docker stop SIGTERM so a fresh deploy can replace us.
+          trap 'exit 0' TERM INT
+          tail -f /dev/null &
+          wait $$!
+          exit 0
+        fi
+        mkdir -p /backups
+        echo "[db-backup] retention=$${BACKUP_RETENTION} interval=$${BACKUP_INTERVAL_SECONDS}s encryption=gpg/AES-256"
+        # Stage the passphrase in a tmpfile so it never appears on the
+        # ``ps`` command line (gpg --passphrase-file vs --passphrase).
+        passfile="$$(mktemp)"
+        chmod 600 "$${passfile}"
+        printf '%s' "$${HIREEX_BACKUP_PASSPHRASE}" > "$${passfile}"
+        trap 'rm -f "$${passfile}"' EXIT
+        while :; do
+          ts="$$(date -u +%Y%m%d_%H%M%S)"
+          out="/backups/hireex_$${ts}.sql.gz.gpg"
+          echo "[db-backup] $${ts} writing $${out}"
+          # MT-643: stream pg_dump | gzip | gpg directly — no temp
+          # plaintext on disk. gpg --batch + --pinentry-mode loopback
+          # avoids the agent prompt; --s2k-mode 3 + --s2k-count 65011712
+          # are the modern PBKDF2 defaults; cipher AES-256 is the
+          # standard enterprise pick for at-rest encryption.
+          if pg_dump --no-owner --no-privileges \
+              --exclude-schema='pg_%' --exclude-schema='information_schema' \
+              | gzip -9 \
+              | gpg --batch --yes --pinentry-mode loopback \
+                    --passphrase-file "$${passfile}" \
+                    --cipher-algo AES256 --s2k-mode 3 \
+                    --s2k-digest-algo SHA512 --s2k-count 65011712 \
+                    --symmetric -o "$${out}.tmp" \
+              && mv "$${out}.tmp" "$${out}"; then
+            echo "[db-backup] $${ts} ok ($$(stat -c%s "$${out}") bytes)"
+          else
+            rc=$$?
+            echo "[db-backup] $${ts} failed rc=$${rc}" >&2
+            rm -f "$${out}.tmp"
+          fi
+          # Retention covers both new (.gpg) and any legacy plaintext
+          # dumps (.sql.gz) so a half-migrated host still self-heals.
+          ls -1t /backups/hireex_*.sql.gz.gpg /backups/hireex_*.sql.gz 2>/dev/null \
+            | awk "NR>$${BACKUP_RETENTION}" \
+            | xargs -r rm -f || true
+          sleep "$${BACKUP_INTERVAL_SECONDS}"
+        done
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  deploy_hireex:
+    external: true
+    name: deploy_hireex
+
+volumes:
+  pgdata:
+    name: hireex_pgdata
+  redisdata:
+    name: hireex_redisdata

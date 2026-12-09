@@ -1,0 +1,26 @@
+{
+  "jobs": [
+    {
+      "id": "ashby-3001",
+      "title": "Staff Software Engineer, AI Infra",
+      "departmentName": "Engineering",
+      "locationName": "Remote, US",
+      "employmentType": "FullTime",
+      "descriptionPlain": "Build the AI inference fleet at scale.",
+      "descriptionHtml": "<p>Build the AI inference fleet at scale.</p>",
+      "jobUrl": "https://jobs.ashbyhq.com/gamma/ashby-3001",
+      "publishedAt": "2026-04-19T12:00:00Z"
+    },
+    {
+      "id": "ashby-3002",
+      "title": "Senior Backend Engineer",
+      "departmentName": "Engineering",
+      "locationName": "Hybrid, Berlin",
+      "employmentType": "FullTime",
+      "descriptionPlain": "Backend engineer for the agent orchestration platform.",
+      "descriptionHtml": "<p>Backend engineer for the agent orchestration platform.</p>",
+      "jobUrl": "https://jobs.ashbyhq.com/gamma/ashby-3002",
+      "publishedAt": "2026-04-21T15:00:00Z"
+    }
+  ]
+}

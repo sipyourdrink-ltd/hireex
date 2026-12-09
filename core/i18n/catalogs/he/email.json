@@ -1,0 +1,14 @@
+{
+  "magic_link_subject": "ה-Briefing של מחר שלך מוכן לקראת שליחה",
+  "magic_link_body_intro": "התחבר בלחיצה אחת:",
+  "shortlist_ready_subject": "ה-Briefing של הבוקר מוכן. לחיצה אחת ואתה רואה אותו.",
+  "welcome_subject": "ה-Briefing הראשון שלך נטען. נעיר אותך כשיהיה מוכן.",
+  "invite_pending_subject": "קיבלנו את הבקשה שלך — מנהל המערכת יבדוק אותה",
+  "invite_pending_body": "תודה שנרשמת ל-HireEx. במערכת הזו חשבונות חדשים נפתחים אחרי שמנהל המערכת בודק את הבקשה. נשלח לך מייל נוסף ברגע שהיא תאושר. — HireEx",
+  "invite_pending_eyebrow": "בקשה התקבלה · בבדיקה",
+  "invite_approved_subject": "את/ה בפנים. HireEx מוכן.",
+  "invite_approved_body": "ברוך הבא. לחץ/י על הקישור הקסום במייל הבא כדי להיכנס. צוות הסוכנים מתחיל את הקריאה הראשונה ברגע שתיכנס/י. — HireEx",
+  "decline_polite_subject": "עדכון על בקשת הגישה שלך ל-HireEx",
+  "decline_polite_body": "תודה על ההתעניינות ב-HireEx. מנהל המערכת לא יכול לפתוח לך גישה כרגע. — HireEx",
+  "decline_polite_eyebrow": "בקשת גישה · עדכון"
+}

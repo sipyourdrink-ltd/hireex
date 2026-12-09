@@ -1,0 +1,19 @@
+{
+  "id": "or-test-001",
+  "model": "openrouter/elephant-alpha",
+  "choices": [
+    {
+      "index": 0,
+      "finish_reason": "stop",
+      "message": {
+        "role": "assistant",
+        "content": "{\"seed_companies\":[{\"domain\":\"acme.example.com\",\"reason\":\"frontier ai lab\"},{\"domain\":\"beta.example.com\",\"reason\":\"agent platform\"},{\"domain\":\"gamma.example.com\",\"reason\":\"ai infra\"},{\"domain\":\"delta.example.com\",\"reason\":\"applied ai\"},{\"domain\":\"example-epsilon.com\",\"reason\":\"schema.org careers\"},{\"domain\":\"example-zeta.com\",\"reason\":\"html heuristic careers\"},{\"domain\":\"example-eta.com\",\"reason\":\"llm fallback careers\"}],\"seed_queries\":[{\"text\":\"Applied AI Engineer\",\"channel\":\"web\",\"intent\":\"primary target\"},{\"text\":\"Forward Deployed Engineer\",\"channel\":\"web\",\"intent\":\"primary target\"}],\"signal_channels\":[],\"expansion_rules\":[],\"negative_filters\":[]}"
+      }
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 100,
+    "completion_tokens": 80,
+    "total_tokens": 180
+  }
+}

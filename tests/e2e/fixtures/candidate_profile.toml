@@ -1,0 +1,41 @@
+# Trimmed candidate profile for the A-18 e2e suite.
+# Mirrors the public schema in core/config.py + the BootDecompositionProbe
+# helpers (target_roles, dealbreakers, avoid_stack). Real config remains
+# untouched in /config.
+
+[candidateProfile]
+identity = "Applied AI Systems Engineer (test fixture)"
+total_years = 6
+target_roles = [
+  "Forward Deployed Engineer",
+  "Agent Engineer",
+  "Applied AI Engineer",
+  "AI Platform Engineer",
+]
+target_sectors = [
+  "ai-infra",
+  "legal-ai",
+  "agent-platforms",
+]
+
+[core]
+languages = ["python", "typescript"]
+runtimes = ["asyncio", "node"]
+databases = ["postgres", "redis"]
+
+[filters]
+exclude_roles = [
+  "Recruiter",
+  "Talent Acquisition",
+]
+
+[preferences]
+positive_modifiers = ["AI", "platform", "agent", "forward deployed"]
+favourite_domains = ["anthropic.com", "openai.com", "lever.co"]
+
+[avoid_stack]
+ColdFusion = "primary-language no-go"
+Cobol = "primary-language no-go"
+
+[hard_no]
+visa_required_us = true

@@ -1,0 +1,67 @@
+# Dependabot config — two ecosystems live in this repo.
+#
+# 2026-08-15: version updates are OFF. `open-pull-requests-limit: 0` is
+# the documented way to stop them per ecosystem, and it keeps the rest
+# of the config (grouping, ignores, labels) intact for a revival.
+#
+# HireEx stopped operating on 1 August 2026. Leaving the weekly cadence
+# on would have kept opening PRs against a dead product — and
+# .github/workflows/dependabot-auto-merge.yml would have approved and
+# squashed the patch/minor ones into `main` with nobody reading them.
+# Unreviewed commits landing on the default branch of an archived
+# service is worse than a stale lockfile. Security advisories are
+# unaffected: Dependabot alerts are a repo setting, not this file.
+#
+# To restore: set the two limits back to 5.
+#
+# Auto-merge for patch + minor flows through .github/workflows/dependabot-auto-merge.yml.
+version: 2
+updates:
+  # Python — uv.lock + pyproject.toml drive the API/core/flows/scripts trees.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 0
+    labels:
+      - dependencies
+      - python
+    commit-message:
+      prefix: "deps"
+      include: scope
+    groups:
+      python-minor-and-patch:
+        update-types:
+          - minor
+          - patch
+    ignore:
+      # Major bumps are gated behind a manual review — they regress the
+      # FastAPI / Pydantic / SQLModel surface too aggressively to auto-PR.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # not-available-in-this-version: no npm entry for web/ in this version.
+
+  # GitHub Actions — pin updates flow through here too.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 0
+    labels:
+      - dependencies
+      - ci
+    commit-message:
+      prefix: "ci(deps)"
+      include: scope
+    groups:
+      actions-minor-and-patch:
+        update-types:
+          - minor
+          - patch

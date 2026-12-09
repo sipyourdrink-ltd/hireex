@@ -1,0 +1,35 @@
+[
+  {
+    "entityUrn": "urn:li:jobPosting:3123456789",
+    "title": "Senior Python Developer",
+    "companyName": "Tech Solutions Inc.",
+    "location": "Remote",
+    "description": "We are looking for an experienced Python developer to join our team. The ideal candidate will have strong experience with FastAPI, PostgreSQL, and cloud technologies.\n\nResponsibilities:\n- Develop and maintain backend services using Python\n- Design and implement database schemas\n- Collaborate with frontend developers\n\nRequirements:\n- 5+ years of Python experience\n- Experience with FastAPI or similar frameworks\n- Strong SQL knowledge\n- Experience with AWS or similar cloud providers",
+    "listedAt": 1678901234567,
+    "applies": "42",
+    "workRemoteAllowed": true,
+    "applyMethod": "SIMPLE_APPLY"
+  },
+  {
+    "entityUrn": "urn:li:jobPosting:3123456790",
+    "title": "Data Engineer",
+    "companyName": "Data Insights Co.",
+    "location": "New York, NY (Hybrid)",
+    "description": "Data Insights Co. is seeking a Data Engineer to help build our data pipeline infrastructure. You will work with cutting-edge technologies to process large datasets.\n\nResponsibilities:\n- Design and implement data pipelines\n- Optimize data flow and collection for cross-functional teams\n- Build analytics tools that utilize the data pipeline\n\nRequirements:\n- Experience with Python, Spark, and Airflow\n- Knowledge of SQL and NoSQL databases\n- Understanding of data warehousing solutions",
+    "listedAt": 1678902345678,
+    "applies": "18",
+    "workRemoteAllowed": false,
+    "applyMethod": "OFFSITE_APPLY"
+  },
+  {
+    "entityUrn": "urn:li:jobPosting:3123456791",
+    "title": "DevOps Engineer",
+    "companyName": "Cloud Systems LLC",
+    "location": "San Francisco, CA (Onsite)",
+    "description": "Join our DevOps team to build and maintain our cloud infrastructure. You'll be responsible for automating deployment processes and ensuring system reliability.\n\nResponsibilities:\n- Implement CI/CD pipelines\n- Manage cloud infrastructure using Terraform\n- Monitor system performance and respond to incidents\n\nRequirements:\n- Experience with AWS, Docker, and Kubernetes\n- Knowledge of Infrastructure as Code tools\n- Strong scripting skills in Python or Bash",
+    "listedAt": 1678903456789,
+    "applies": "27",
+    "workRemoteAllowed": false,
+    "applyMethod": "SIMPLE_APPLY"
+  }
+] 

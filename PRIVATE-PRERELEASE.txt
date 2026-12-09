@@ -1,0 +1,11 @@
+PRIVATE PRE-RELEASE
+
+1. This copy is for private use only.
+
+2. It must not be passed on to anyone else or published in any form.
+
+3. This is pre-release software. It is provided "as is", without warranty of
+   any kind, express or implied.
+
+4. The public version, when it exists, will be released under the Apache
+   License 2.0.
