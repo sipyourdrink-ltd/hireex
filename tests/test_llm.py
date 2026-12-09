@@ -355,6 +355,11 @@ def test_model_request_is_bounded() -> None:
         ModelRequest(messages=[ModelMessage(role="user", content="hi")], num_ctx=1)
     with pytest.raises(ValidationError):
         ModelRequest(messages=[ModelMessage(role="user", content="hi")], reasoning="always")
+    with pytest.raises(ValidationError, match="batch"):
+        ModelRequest(
+            messages=[ModelMessage(role="user", content="hi")],
+            model=f"{DEFAULT_OWN_KEY_MODEL}:batch",
+        )
 
 
 # ---------------------------------------------------------------------------

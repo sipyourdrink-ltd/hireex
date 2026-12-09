@@ -136,6 +136,8 @@ def _validate_model_name(value: object) -> str | None:
         return None
     if not isinstance(value, str) or not _MODEL_PATTERN.fullmatch(value):
         raise ValueError("model is malformed")
+    if value.lower().endswith(":batch"):
+        raise ValueError("batch model cannot be used with the chat/completions endpoint")
     return value
 
 
