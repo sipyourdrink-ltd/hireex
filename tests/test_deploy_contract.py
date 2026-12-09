@@ -1,0 +1,407 @@
+"""Deployment contract for the production and isolated demo compositions.
+
+These tests never talk to Docker or a host. They pin the properties a real
+deployment must have before it is allowed to run: authenticated/SMTP production
+settings, an isolated synthetic demo with its own data and seed path, loopback
+internal ports, digest-pinned images, a retained previous release for rollback,
+and a wrapper that does nothing without an explicit ``--apply``.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import stat
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+DEPLOY = ROOT / "deploy"
+SCRIPT = ROOT / "scripts" / "deploy_hireex.py"
+DIGEST = "sha256:" + "a" * 64
+CADDY_DIGEST = "sha256:" + "b" * 64
+NEXT_DIGEST = "sha256:" + "c" * 64
+JWT_SECRET = "contract-jwt-secret-" + "x" * 32
+
+
+def _module() -> Any:
+    assert SCRIPT.is_file(), "scripts/deploy_hireex.py must exist"
+    spec = importlib.util.spec_from_file_location("deploy_hireex_contract", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _production_env() -> dict[str, str]:
+    return {
+        "HIREEX_IMAGE": f"ghcr.io/example/hireex@{DIGEST}",
+        "HIREEX_CADDY_IMAGE": f"caddy@{CADDY_DIGEST}",
+        "HIREEX_DOMAIN": "app.example.test",
+        "HIREEX_ALLOWED_HOSTS": "app.example.test",
+        "HIREEX_TLS_EMAIL": "ops@example.test",
+        "HIREEX_JWT_SECRET": JWT_SECRET,
+        "HIREEX_ALLOW_REMOTE": "true",
+        "HIREEX_LOCAL_SINGLE_USER": "false",
+        "HIREEX_SMTP_URL": "smtps://mail.example.test:465",
+        "HIREEX_SMTP_FROM": "hireex@example.test",
+    }
+
+
+def _demo_env(tmp_path: Path) -> dict[str, str]:
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    (seed / "jobs.json").write_text("[]", encoding="utf-8")
+    return {
+        "HIREEX_IMAGE": f"ghcr.io/example/hireex@{DIGEST}",
+        "HIREEX_CADDY_IMAGE": f"caddy@{CADDY_DIGEST}",
+        "HIREEX_DOMAIN": "demo.example.test",
+        "HIREEX_ALLOWED_HOSTS": "demo.example.test",
+        "HIREEX_TLS_EMAIL": "ops@example.test",
+        "HIREEX_JWT_SECRET": JWT_SECRET,
+        "HIREEX_ALLOW_REMOTE": "true",
+        "HIREEX_LOCAL_SINGLE_USER": "false",
+        "HIREEX_DEMO_MODE": "true",
+        "HIREEX_DEMO_SEED_DIR": str(seed),
+    }
+
+
+def _write_env(path: Path, env: dict[str, str]) -> Path:
+    path.write_text(
+        "".join(f"{key}={value}\n" for key, value in env.items()), encoding="utf-8"
+    )
+    path.chmod(0o600)
+    return path
+
+
+def _compose(path: Path) -> dict[str, Any]:
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert isinstance(document, dict)
+    return document
+
+
+class _Recorder:
+    def __init__(self) -> None:
+        self.calls: list[tuple[list[str], str | None]] = []
+
+    def run(self, command: list[str], *, env: dict[str, str], cwd: Path | None = None,
+            timeout: int = 600) -> str:
+        self.calls.append((list(command), env.get("HIREEX_IMAGE")))
+        return ""
+
+    def subcommands(self) -> list[str]:
+        verbs = []
+        for command, _ in self.calls:
+            verbs.append(next((token for token in command if token in {"pull", "up"}), ""))
+        return verbs
+
+    def images(self) -> list[str | None]:
+        return [call[1] for call in self.calls]
+
+
+def test_production_requires_auth_smtp_and_secrets() -> None:
+    module = _module()
+    env = _production_env()
+    module.validate("production", env)
+
+    for key in (
+        "HIREEX_ALLOW_REMOTE",
+        "HIREEX_LOCAL_SINGLE_USER",
+        "HIREEX_JWT_SECRET",
+        "HIREEX_SMTP_URL",
+        "HIREEX_SMTP_FROM",
+        "HIREEX_DOMAIN",
+    ):
+        broken = dict(env)
+        broken.pop(key)
+        with pytest.raises(module.DeployError, match=key):
+            module.validate("production", broken)
+
+    with pytest.raises(module.DeployError, match="HIREEX_JWT_SECRET"):
+        module.validate("production", {**env, "HIREEX_JWT_SECRET": "short"})
+    with pytest.raises(module.DeployError, match="HIREEX_SMTP_URL"):
+        module.validate("production", {**env, "HIREEX_SMTP_URL": "https://mail.example.test"})
+    with pytest.raises(module.DeployError, match="HIREEX_ALLOW_REMOTE"):
+        module.validate("production", {**env, "HIREEX_ALLOW_REMOTE": "false"})
+    with pytest.raises(module.DeployError, match="HIREEX_LOCAL_SINGLE_USER"):
+        module.validate("production", {**env, "HIREEX_LOCAL_SINGLE_USER": "true"})
+    with pytest.raises(module.DeployError, match="digest"):
+        module.validate("production", {**env, "HIREEX_IMAGE": "ghcr.io/example/hireex:latest"})
+    with pytest.raises(module.DeployError, match="HIREEX_ALLOWED_HOSTS"):
+        module.validate("production", {**env, "HIREEX_ALLOWED_HOSTS": "other.example.test"})
+    with pytest.raises(module.DeployError, match="demo"):
+        module.validate(
+            "production",
+            {
+                **env,
+                "HIREEX_DOMAIN": "demo.example.test",
+                "HIREEX_ALLOWED_HOSTS": "demo.example.test",
+            },
+        )
+
+
+def test_demo_refuses_provider_billing_and_uses_its_own_seed(tmp_path: Path) -> None:
+    module = _module()
+    env = _demo_env(tmp_path)
+    release = module.validate("demo", env)
+    assert release.seed_dir == Path(env["HIREEX_DEMO_SEED_DIR"])
+    assert release.compose_file == DEPLOY / "demo.yml"
+
+    for key in (
+        "HIREEX_SMTP_URL",
+        "LEMONSQUEEZY_API_KEY",
+        "STRIPE_SECRET_KEY",
+        "OPENAI_API_KEY",
+        "HIREEX_BILLING_ENABLED",
+    ):
+        with pytest.raises(module.DeployError, match="demo"):
+            module.validate("demo", {**env, key: "value"})
+
+    with pytest.raises(module.DeployError, match="HIREEX_DEMO_MODE"):
+        module.validate("demo", {**env, "HIREEX_DEMO_MODE": "false"})
+    with pytest.raises(module.DeployError, match="seed"):
+        module.validate("demo", {**env, "HIREEX_DEMO_SEED_DIR": str(tmp_path / "missing")})
+    with pytest.raises(module.DeployError, match="demo"):
+        module.validate(
+            "demo",
+            {
+                **env,
+                "HIREEX_DOMAIN": "app.example.test",
+                "HIREEX_ALLOWED_HOSTS": "app.example.test",
+            },
+        )
+
+
+def test_dry_run_plans_without_executing_and_apply_requires_the_flag(tmp_path: Path) -> None:
+    module = _module()
+    env = _production_env()
+    recorder = _Recorder()
+
+    result = module.deploy(
+        "production",
+        env,
+        state_dir=tmp_path / "state",
+        apply=False,
+        run=recorder.run,
+        verify=lambda url: True,
+        ops_preflight=lambda: {"path": "unused"},
+    )
+    assert recorder.calls == []
+    assert result.dry_run is True
+    assert result.applied is False
+    assert any("pull" in command for command in result.commands)
+    assert any("up" in command and "--wait" in command for command in result.commands)
+    assert str(tmp_path / "state") not in " ".join(map(str, result.commands))
+
+    env_file = _write_env(tmp_path / "production.env", env)
+    rc = module.main(
+        [
+            "--mode",
+            "production",
+            "--env-file",
+            str(env_file),
+            "--state-dir",
+            str(tmp_path / "state"),
+        ]
+    )
+    assert rc == 0
+
+
+def test_previous_digest_is_retained_and_health_gates_traffic(tmp_path: Path) -> None:
+    module = _module()
+    state_dir = tmp_path / "state"
+    recorder = _Recorder()
+    first = _production_env()
+
+    module.deploy(
+        "production",
+        first,
+        state_dir=state_dir,
+        apply=True,
+        run=recorder.run,
+        verify=lambda url: True,
+        ops_preflight=lambda: {"path": "preflight"},
+    )
+    state = json.loads((state_dir / "production.json").read_text(encoding="utf-8"))
+    assert state["current_image"] == first["HIREEX_IMAGE"]
+    assert state["previous_image"] is None
+
+    subcommands = recorder.subcommands()
+    assert subcommands.index("pull") < subcommands.index("up")
+    up_command = recorder.calls[subcommands.index("up")][0]
+    assert "--wait" in up_command
+
+    second = {**first, "HIREEX_IMAGE": f"ghcr.io/example/hireex@{NEXT_DIGEST}"}
+    module.deploy(
+        "production",
+        second,
+        state_dir=state_dir,
+        apply=True,
+        run=recorder.run,
+        verify=lambda url: True,
+        ops_preflight=lambda: {"path": "preflight"},
+    )
+    state = json.loads((state_dir / "production.json").read_text(encoding="utf-8"))
+    assert state["current_image"] == second["HIREEX_IMAGE"]
+    assert state["previous_image"] == first["HIREEX_IMAGE"]
+
+    failing = _Recorder()
+    third = {**first, "HIREEX_IMAGE": f"ghcr.io/example/hireex@sha256:{'d' * 64}"}
+
+    def only_previous_is_healthy(url: str) -> bool:
+        return bool(failing.images()) and failing.images()[-1] == second["HIREEX_IMAGE"]
+
+    with pytest.raises(module.DeployError, match="rolled back"):
+        module.deploy(
+            "production",
+            third,
+            state_dir=state_dir,
+            apply=True,
+            run=failing.run,
+            verify=only_previous_is_healthy,
+            ops_preflight=lambda: {"path": "preflight"},
+        )
+    assert second["HIREEX_IMAGE"] in failing.images()
+    state = json.loads((state_dir / "production.json").read_text(encoding="utf-8"))
+    assert state["current_image"] == second["HIREEX_IMAGE"]
+    assert state["last_failed_image"] == third["HIREEX_IMAGE"]
+
+
+def test_explicit_rollback_uses_the_previous_digest(tmp_path: Path) -> None:
+    module = _module()
+    state_dir = tmp_path / "state"
+    recorder = _Recorder()
+    first = _production_env()
+    second = {**first, "HIREEX_IMAGE": f"ghcr.io/example/hireex@{NEXT_DIGEST}"}
+
+    for env in (first, second):
+        module.deploy(
+            "production",
+            env,
+            state_dir=state_dir,
+            apply=True,
+            run=recorder.run,
+            verify=lambda url: True,
+            ops_preflight=lambda: {"path": "preflight"},
+        )
+
+    rollback = _Recorder()
+    result = module.deploy(
+        "production",
+        second,
+        state_dir=state_dir,
+        apply=True,
+        rollback=True,
+        run=rollback.run,
+        verify=lambda url: True,
+        ops_preflight=lambda: {"path": "preflight"},
+    )
+    assert result.applied is True
+    assert rollback.images() and all(image == first["HIREEX_IMAGE"] for image in rollback.images())
+    state = json.loads((state_dir / "production.json").read_text(encoding="utf-8"))
+    assert state["current_image"] == first["HIREEX_IMAGE"]
+
+    with pytest.raises(module.DeployError, match="previous"):
+        module.deploy(
+            "production",
+            second,
+            state_dir=state_dir,
+            apply=True,
+            rollback=True,
+            run=rollback.run,
+            verify=lambda url: True,
+            ops_preflight=lambda: {"path": "preflight"},
+        )
+
+
+def test_env_files_must_not_be_group_or_world_readable(tmp_path: Path) -> None:
+    module = _module()
+    env_file = _write_env(tmp_path / "production.env", _production_env())
+    assert module.load_env_file(env_file)["HIREEX_IMAGE"].endswith(DIGEST)
+
+    env_file.chmod(0o644)
+    assert stat.S_IMODE(env_file.stat().st_mode) == 0o644
+    with pytest.raises(module.DeployError, match="0600"):
+        module.load_env_file(env_file)
+
+
+def test_compositions_pin_digests_isolate_state_and_bind_loopback() -> None:
+    production = _compose(DEPLOY / "production.yml")
+    demo = _compose(DEPLOY / "demo.yml")
+
+    assert production["name"] != demo["name"]
+    assert production["name"].startswith("hireex-production")
+    assert demo["name"].startswith("hireex-demo")
+
+    for document in (production, demo):
+        hireex = document["services"]["hireex"]
+        assert str(hireex["image"]).startswith("${HIREEX_IMAGE")
+        assert hireex["healthcheck"]["test"]
+        assert hireex["healthcheck"]["retries"] >= 3
+        for port in hireex["ports"]:
+            assert str(port).startswith("127.0.0.1:")
+        caddy = document["services"]["caddy"]
+        assert caddy["depends_on"]["hireex"]["condition"] == "service_healthy"
+        assert any("/Caddyfile" in volume for volume in caddy["volumes"])
+
+    caddy_ports = [str(port) for port in production["services"]["caddy"]["ports"]]
+    assert "80:80" in caddy_ports
+    assert "443:443" in caddy_ports
+    for port in demo["services"]["caddy"]["ports"]:
+        assert str(port).startswith("127.0.0.1:")
+
+    production_volumes = {volume["name"] for volume in production["volumes"].values()}
+    demo_volumes = {volume["name"] for volume in demo["volumes"].values()}
+    assert all(name.startswith("hireex-production-") for name in production_volumes)
+    assert all(name.startswith("hireex-demo-") for name in demo_volumes)
+    assert production_volumes.isdisjoint(demo_volumes)
+    assert production["networks"]["internal"]["name"] != demo["networks"]["internal"]["name"]
+
+    production_env = production["services"]["hireex"]["environment"]
+    assert production_env["HIREEX_SMTP_URL"].startswith("${HIREEX_SMTP_URL")
+    assert production_env["HIREEX_LOCAL_SINGLE_USER"] == "false"
+
+    demo_env = demo["services"]["hireex"]["environment"]
+    assert demo_env["HIREEX_DEMO_MODE"] == "true"
+    assert demo_env["HIREEX_DEMO_RESET_ON_START"] == "false"
+    assert not any("SMTP" in key or "LEMON" in key or "STRIPE" in key for key in demo_env)
+
+    demo_mounts = demo["services"]["hireex"]["volumes"]
+    seed_mounts = [
+        mount
+        for mount in demo_mounts
+        if isinstance(mount, dict) and mount.get("target") == "/demo-seed"
+    ]
+    assert len(seed_mounts) == 1
+    assert seed_mounts[0]["read_only"] is True
+    assert "HIREEX_DEMO_SEED_DIR" in seed_mounts[0]["source"]
+    assert "hireex-demo-data:/data" in demo_mounts
+
+
+def test_caddyfile_uses_placeholders_and_health_upstream() -> None:
+    text = (DEPLOY / "Caddyfile").read_text(encoding="utf-8")
+    assert "{$HIREEX_SITE_ADDRESS}" in text
+    assert "{$HIREEX_TLS_EMAIL}" in text
+    assert "reverse_proxy {$HIREEX_UPSTREAM}" in text
+    assert "health_uri /api/healthz" in text
+    assert "hireex.ai" not in text
+    assert "example.test" not in text
+    assert "auto_https off" not in text
+
+
+def test_committed_deploy_files_hold_no_secret_or_real_domain() -> None:
+    for path in (
+        SCRIPT,
+        DEPLOY / "production.yml",
+        DEPLOY / "demo.yml",
+        DEPLOY / "Caddyfile",
+    ):
+        text = path.read_text(encoding="utf-8")
+        assert "hireex.ai" not in text, path
+        assert "PRIVATE KEY" not in text, path
+        assert "password=" not in text.lower(), path

@@ -1,22 +1,34 @@
-# HireEx lite mode — one service, no external services.
+# Single-container Hireex Lite.
 #
-#   docker compose -f compose.lite.yml up -d
+#   docker compose -f compose.lite.yml up --build
+#   Open http://localhost:8080
 #
-# Equivalent to the single `docker run` in docs/lite-mode.md. PostgreSQL and
-# Redis run inside the container; all state lives in the named volume. No
-# key or secret is set here: keys are entered in settings, the database
-# password is generated on first start.
+# One named volume holds PostgreSQL, Redis, secrets and per-user settings, so a
+# restart or an image upgrade on the same volume preserves data. The published
+# port is bound to host loopback only; no credential is declared in this file.
 services:
   hireex:
-    build: .
-    image: hireex:lite
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: hireex:candidate
+    container_name: hireex
     restart: unless-stopped
-    # Loopback only: lite mode has a single local user and no login.
-    ports: ["127.0.0.1:8080:8080"]
-    volumes: [hireex-data:/data]
-    # Reach Ollama on the host (HIREEX_LOCAL_LLM_BASE_URL defaults to
-    # http://host.docker.internal:11434 in the image).
-    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      HIREEX_PORT: "8080"
+    volumes:
+      - hireex-lite-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/healthz"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 6
+    security_opt:
+      - no-new-privileges:true
 
 volumes:
-  hireex-data:
+  hireex-lite-data:
+    name: hireex-lite-data

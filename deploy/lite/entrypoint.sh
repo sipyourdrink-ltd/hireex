@@ -1,169 +1,202 @@
-#!/usr/bin/env bash
-# HireEx container entrypoint.
+#!/bin/sh
+# Hireex Lite entrypoint: embedded PostgreSQL 17 + pgvector, Redis, and the
+# application with its static export.
 #
-# Lite mode (HIREEX_DATABASE__URL unset): start PostgreSQL (+ pgvector) and,
-# unless REDIS_URL is set, Redis inside the container, both on 127.0.0.1
-# only; keep all state under $HIREEX_DATA_DIR (a named volume); run the
-# migrations; serve the API under /api and the bundled web export at / for
-# one local user with no login. With HIREEX_DATABASE__URL set, no embedded
-# service starts and the API keeps its routes at the root.
-#
-# Secrets are generated on first start and stored in the data volume
-# ($HIREEX_DATA_DIR/secrets, mode 600); none ships with the image.
-#
-# When the API answers /healthz this script prints exactly one line:
-#   Open http://localhost:<port>
-# <port> is HIREEX_PORT (default 8080); publish it on the same host port.
-set -euo pipefail
+# The entrypoint never prints a secret. Secrets are generated once per data
+# volume under /data/secrets (mode 0600) and read back on later starts. Startup
+# binds every service to loopback, performs no outbound request, and prints the
+# ready line only after migrations, the static export and the API are verified.
+set -eu
+umask 077
 
-PORT="${HIREEX_PORT:-8080}"
-DATA="${HIREEX_DATA_DIR:-/data}"
-PG_BIN=/usr/lib/postgresql/17/bin
-PG_DATA="$DATA/postgres"
-PG_SOCK="$DATA/run"
-APP_USER=hireex
+DATA_ROOT=${HIREEX_DATA_ROOT:-/data}
+PGDATA="$DATA_ROOT/pg"
+REDIS_DIR="$DATA_ROOT/redis"
+APP_DATA="$DATA_ROOT/hireex"
+SECRETS="$DATA_ROOT/secrets"
+PORT=${HIREEX_PORT:-8080}
+PGBIN=/usr/lib/postgresql/17/bin
 
-as_app() { HOME=/home/hireex setpriv --reuid="$APP_USER" --regid="$APP_USER" --init-groups -- "$@"; }
-as_pg() { HOME=/var/lib/postgresql setpriv --reuid=postgres --regid=postgres --init-groups -- "$@"; }
+export PATH="$PGBIN:$PATH"
 
-secret() {
-    # Print the secret named $1, generating it on first use.
-    local file="$DATA/secrets/$1"
-    if [ ! -s "$file" ]; then
-        install -d -m 700 "$DATA/secrets"
-        python -c 'import secrets; print(secrets.token_urlsafe(32))' >"$file"
-        chmod 600 "$file"
-    fi
-    cat "$file"
+log() {
+    printf 'hireex-lite: %s\n' "$*"
 }
 
-start_postgres() {
-    install -d -m 700 -o postgres -g postgres "$PG_DATA" "$PG_SOCK"
-    if [ ! -s "$PG_DATA/PG_VERSION" ]; then
-        local pwfile
-        pwfile="$(mktemp)"
-        secret db_password >"$pwfile"
-        chown postgres "$pwfile"
-        # Unix socket: trust, but the socket directory is postgres-only (700).
-        # TCP: 127.0.0.1 only, password required.
-        as_pg "$PG_BIN/initdb" -D "$PG_DATA" -U hireex --pwfile="$pwfile" \
-            --auth-local=trust --auth-host=scram-sha-256 -E UTF8 >/dev/null
-        rm -f "$pwfile"
-    fi
-    as_pg "$PG_BIN/pg_ctl" -D "$PG_DATA" -w -t 60 -l "$PG_DATA/server.log" \
-        -o "-c listen_addresses=127.0.0.1 -c port=5432 -k $PG_SOCK" start >/dev/null
-    if ! as_pg psql -h "$PG_SOCK" -U hireex -d postgres -tAc \
-        "SELECT 1 FROM pg_database WHERE datname = 'hireex'" | grep -q 1; then
-        as_pg psql -h "$PG_SOCK" -U hireex -d postgres -qc "CREATE DATABASE hireex" >/dev/null
-    fi
-    export HIREEX_DATABASE__URL="postgresql+asyncpg://hireex:$(secret db_password)@127.0.0.1:5432/hireex"
-}
-
-stop_postgres() {
-    if [ -s "$PG_DATA/postmaster.pid" ]; then
-        as_pg "$PG_BIN/pg_ctl" -D "$PG_DATA" -m fast -w stop >/dev/null || true
-    fi
-}
-
-start_redis() {
-    # Cache, rate-limit counters and locks only; nothing durable lives here.
-    as_app redis-server --bind 127.0.0.1 --port 6379 --protected-mode yes \
-        --save "" --appendonly no --daemonize yes --dir /tmp \
-        --logfile "$DATA/state/redis.log"
-    export REDIS_URL="redis://127.0.0.1:6379/0"
-}
-
-stop_redis() {
-    if [ "${EMBEDDED_REDIS:-0}" = 1 ]; then
-        redis-cli -h 127.0.0.1 -p 6379 shutdown nosave >/dev/null 2>&1 || true
-    fi
-}
-
-install -d -m 755 "$DATA"
-install -d -m 755 -o "$APP_USER" -g "$APP_USER" "$DATA/users" "$DATA/state"
-# Per-user files and run state live in the volume.
-ln -sfn "$DATA/users" /app/users
-ln -sfn "$DATA/state" /app/.hireex
-
-# A command given to the container (e.g. the discovery worker service in
-# docker-compose.yml) runs instead of the API, as the app user, against the
-# external database it is configured with. Lite mode needs no command.
-if [ "$#" -gt 0 ]; then
-    if [ -z "${HIREEX_DATABASE__URL:-}" ]; then
-        echo "A container command needs HIREEX_DATABASE__URL (an external database)." >&2
-        exit 1
-    fi
-    exec env HOME=/home/hireex setpriv --reuid="$APP_USER" --regid="$APP_USER" --init-groups -- "$@"
-fi
-
-if [ -z "${HIREEX_DATABASE__URL:-}" ]; then
-    export HIREEX_LITE=1
-    export HIREEX_AUTH__LOCAL_SINGLE_USER="${HIREEX_AUTH__LOCAL_SINGLE_USER:-true}"
-    export HIREEX_AUTH__DEFAULT_USER="${HIREEX_AUTH__DEFAULT_USER:-owner@localhost}"
-    export HIREEX_AUTH__COOKIE_SECURE="${HIREEX_AUTH__COOKIE_SECURE:-false}"
-    export HIREEX_WEB__PUBLIC_ORIGIN="${HIREEX_WEB__PUBLIC_ORIGIN:-http://localhost:$PORT}"
-    # Remote or LAN access is an explicit opt-in and needs login: the
-    # no-login single-user mode never leaves this machine.
-    case "${HIREEX_AUTH__ALLOW_REMOTE:-false}" in
-        1 | true | TRUE | True | yes)
-            if [ "$HIREEX_AUTH__LOCAL_SINGLE_USER" = "true" ]; then
-                echo "HIREEX_AUTH__ALLOW_REMOTE needs login. Set HIREEX_AUTH__LOCAL_SINGLE_USER=false and configure the auth service, or keep the loopback-only default." >&2
-                exit 1
-            fi
-            ;;
-    esac
-    start_postgres
-    trap stop_postgres EXIT
-fi
-EMBEDDED_REDIS=0
-if [ -z "${REDIS_URL:-}" ]; then
-    EMBEDDED_REDIS=1
-    start_redis
-fi
-trap 'stop_redis; stop_postgres' EXIT
-
-(cd /app && as_app alembic upgrade head) >"$DATA/migrations.log" 2>&1 || {
-    echo "Database migration failed; see $DATA/migrations.log" >&2
-    tail -n 40 "$DATA/migrations.log" >&2
+fail() {
+    log "$*"
     exit 1
 }
 
-# Lite mode serves one process on one port: the API under /api and the web
-# export (if the image carries one) at / (api/single.py). With external
-# services the API keeps its routes at the root (api/main.py).
-if [ "${HIREEX_LITE:-0}" = 1 ]; then
-    APP_MODULE=api.single:app
-    READY_PATH=/api/healthz
-else
-    APP_MODULE=api.main:app
-    READY_PATH=/healthz
+if [ "$(id -u)" -ne 0 ]; then
+    fail "refusing to start: the entrypoint must run as root to start embedded services"
 fi
-as_app uvicorn "$APP_MODULE" --host 0.0.0.0 --port "$PORT" &
-APP_PID=$!
-STOPPING=0
-trap 'STOPPING=1; kill -TERM "$APP_PID" 2>/dev/null || true' TERM INT
 
-for _ in $(seq 1 120); do
-    if python -c "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:$PORT$READY_PATH', timeout=2).status == 200 else 1)" 2>/dev/null; then
-        echo "Open http://localhost:$PORT"
-        break
+ALLOW_REMOTE=${HIREEX_ALLOW_REMOTE:-false}
+LOCAL_SINGLE_USER=${HIREEX_LOCAL_SINGLE_USER:-true}
+if [ "$ALLOW_REMOTE" = "true" ] && [ "$LOCAL_SINGLE_USER" = "true" ]; then
+    fail "refusing to start: remote access requires authenticated mode"
+fi
+
+mkdir -p "$PGDATA" "$REDIS_DIR" "$APP_DATA" "$SECRETS"
+chmod 700 "$SECRETS"
+
+# 32 random bytes rendered as hex: safe in a URL and in SQL string literals.
+random_secret() {
+    od -An -N32 -tx1 /dev/urandom | tr -d ' \n'
+}
+
+read_or_create_secret() {
+    secret_file=$1
+    if [ ! -s "$secret_file" ]; then
+        random_secret > "$secret_file"
+        chmod 600 "$secret_file"
     fi
-    if ! kill -0 "$APP_PID" 2>/dev/null; then
-        break
+    cat "$secret_file"
+}
+
+DB_PASSWORD=$(read_or_create_secret "$SECRETS/db_password")
+REDIS_PASSWORD=$(read_or_create_secret "$SECRETS/redis_password")
+JWT_SECRET=$(read_or_create_secret "$SECRETS/jwt_secret")
+
+APP_PID=
+REDIS_PID=
+PG_STARTED=false
+
+# shellcheck disable=SC2329  # invoked through the TERM/INT/EXIT traps
+stop_all() {
+    trap - TERM INT EXIT
+    if [ -n "$APP_PID" ] && kill -0 "$APP_PID" 2>/dev/null; then
+        kill "$APP_PID" 2>/dev/null || true
+        wait "$APP_PID" 2>/dev/null || true
     fi
+    if [ -n "$REDIS_PID" ] && kill -0 "$REDIS_PID" 2>/dev/null; then
+        kill "$REDIS_PID" 2>/dev/null || true
+        wait "$REDIS_PID" 2>/dev/null || true
+    fi
+    if [ "$PG_STARTED" = "true" ]; then
+        runuser -u postgres -- pg_ctl -D "$PGDATA" -m fast -w stop >/dev/null 2>&1 || true
+    fi
+}
+
+trap 'stop_all; exit 0' TERM INT
+trap 'stop_all' EXIT
+
+# --- PostgreSQL -----------------------------------------------------------
+chown -R postgres:postgres "$PGDATA"
+if [ ! -s "$PGDATA/PG_VERSION" ]; then
+    log "initialising PostgreSQL data directory"
+    runuser -u postgres -- initdb -D "$PGDATA" \
+        --auth-local=trust --auth-host=scram-sha-256 -U postgres >/dev/null
+fi
+
+log "starting PostgreSQL"
+runuser -u postgres -- pg_ctl -D "$PGDATA" -w -t 60 \
+    -l "$PGDATA/postgres.log" \
+    -o "-c listen_addresses=127.0.0.1 -c port=5432 -c unix_socket_directories=/tmp" \
+    start >/dev/null
+PG_STARTED=true
+
+waited=0
+until runuser -u postgres -- pg_isready -h 127.0.0.1 -p 5432 -q; do
+    waited=$((waited + 1))
+    [ "$waited" -ge 60 ] && fail "PostgreSQL did not become ready"
     sleep 1
 done
 
+# Provision the migration owner. The password travels through stdin, never argv.
+runuser -u postgres -- psql -h /tmp -U postgres -d postgres -v ON_ERROR_STOP=1 -q <<SQL
+DO \$\$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'hireex') THEN
+        CREATE ROLE hireex LOGIN CREATEDB CREATEROLE;
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'hireex_app') THEN
+        CREATE ROLE hireex_app NOLOGIN;
+    END IF;
+END
+\$\$;
+ALTER ROLE hireex WITH LOGIN PASSWORD '$DB_PASSWORD' CREATEDB CREATEROLE;
+GRANT hireex_app TO hireex WITH ADMIN OPTION, INHERIT TRUE, SET TRUE;
+SQL
+
+if [ "$(runuser -u postgres -- psql -h /tmp -U postgres -d postgres -tAc \
+    "SELECT 1 FROM pg_database WHERE datname = 'hireex'")" != "1" ]; then
+    runuser -u postgres -- createdb -h /tmp -U postgres -O hireex hireex
+fi
+runuser -u postgres -- psql -h /tmp -U postgres -d hireex -v ON_ERROR_STOP=1 -q \
+    -c "CREATE EXTENSION IF NOT EXISTS vector" >/dev/null
+
+# --- Redis ----------------------------------------------------------------
+chown -R redis:redis "$REDIS_DIR"
+log "starting Redis"
+runuser -u redis -- redis-server \
+    --bind 127.0.0.1 --port 6379 --dir "$REDIS_DIR" \
+    --requirepass "$REDIS_PASSWORD" --save "" --appendonly no --daemonize no \
+    >"$DATA_ROOT/redis.log" 2>&1 &
+REDIS_PID=$!
+
+waited=0
+until REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli -h 127.0.0.1 -p 6379 ping 2>/dev/null \
+    | grep -q PONG; do
+    waited=$((waited + 1))
+    [ "$waited" -ge 60 ] && fail "Redis did not become ready"
+    sleep 1
+done
+
+# --- Application ----------------------------------------------------------
+chown -R hireex:hireex "$APP_DATA"
+
+export HIREEX_DATABASE_URL="postgresql+asyncpg://hireex:${DB_PASSWORD}@127.0.0.1:5432/hireex"
+export HIREEX_REDIS_URL="redis://:${REDIS_PASSWORD}@127.0.0.1:6379/0"
+export HIREEX_DATA_DIR="$APP_DATA"
+export HIREEX_PORT="$PORT"
+export HIREEX_ALLOWED_HOSTS="${HIREEX_ALLOWED_HOSTS:-localhost,127.0.0.1}"
+export HIREEX_LOCAL_SINGLE_USER="$LOCAL_SINGLE_USER"
+export HIREEX_ALLOW_REMOTE="$ALLOW_REMOTE"
+export HIREEX_JWT_SECRET="$JWT_SECRET"
+
+log "starting the application on loopback port $PORT"
+gosu hireex /app/.venv/bin/python - "$PORT" <<'PY' &
+import os
+import sys
+
+import uvicorn
+
+from app.config import load_settings
+from app.main import create_app
+
+application = create_app(load_settings(os.environ))
+uvicorn.run(
+    application,
+    host="0.0.0.0",
+    port=int(sys.argv[1]),
+    access_log=False,
+    log_level=os.environ.get("HIREEX_LOG_LEVEL", "info"),
+)
+PY
+APP_PID=$!
+
+waited=0
+until curl -fsS "http://127.0.0.1:$PORT/api/healthz" 2>/dev/null | grep -q '"ready": *true'; do
+    if ! kill -0 "$APP_PID" 2>/dev/null; then
+        fail "the application exited before becoming ready"
+    fi
+    waited=$((waited + 1))
+    [ "$waited" -ge "${HIREEX_READY_TIMEOUT:-180}" ] && \
+        fail "the application did not become ready"
+    sleep 1
+done
+
+if ! curl -fsS "http://127.0.0.1:$PORT/" 2>/dev/null | grep -q "Hireex"; then
+    fail "the static export is not served"
+fi
+
+log "ready: migrations applied, static export and API verified"
+log "Open http://localhost:$PORT"
+
 set +e
 wait "$APP_PID"
-status=$?
-# A TERM/INT trap interrupts the first wait; wait again for a clean exit.
-if kill -0 "$APP_PID" 2>/dev/null; then
-    wait "$APP_PID"
-    status=$?
-fi
-# `docker stop` is a requested, clean shutdown: report 0, not 143.
-if [ "$STOPPING" = 1 ] && { [ "$status" = 0 ] || [ "$status" = 143 ]; }; then
-    status=0
-fi
-exit "$status"
+STATUS=$?
+set -e
+exit "$STATUS"

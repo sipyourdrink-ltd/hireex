@@ -1,0 +1,138 @@
+.pipeline-player {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+}
+
+.pipeline-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.pipeline-control,
+.pipeline-auto {
+  min-height: 36px;
+  color: var(--foreground);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.pipeline-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding-inline: 10px;
+  border-radius: calc(var(--radius) - 3px);
+  white-space: nowrap;
+  transition: background-color 160ms ease-out, color 160ms ease-out;
+}
+
+.pipeline-control:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.pipeline-control:active:not(:disabled) {
+  background: var(--secondary);
+}
+
+.pipeline-control:focus-visible,
+.pipeline-auto:has(input:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.pipeline-control:disabled,
+.pipeline-auto:has(input:disabled) {
+  cursor: not-allowed;
+  color: var(--state-disabled-foreground);
+}
+
+.pipeline-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.pipeline-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 8px;
+  border-inline-start: 1px solid var(--divider);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pipeline-auto input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+.pipeline-spin {
+  animation: pipeline-spin 900ms linear infinite;
+}
+
+@keyframes pipeline-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (min-width: 768px) {
+  .pipeline-control,
+  .pipeline-auto {
+    min-height: 32px;
+  }
+}
+
+@media (max-width: 1100px) {
+  .pipeline-control {
+    padding-inline: 8px;
+  }
+
+  .pipeline-auto > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@media (max-width: 640px) {
+  .pipeline-control {
+    min-width: 40px;
+    padding-inline: 8px;
+  }
+
+  .pipeline-control > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .pipeline-auto {
+    min-width: 36px;
+    justify-content: center;
+    padding-inline: 9px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pipeline-control {
+    transition: none;
+  }
+
+  .pipeline-spin {
+    animation: none;
+  }
+}

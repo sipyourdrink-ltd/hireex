@@ -1,115 +1,13 @@
-# Keep docker build context small & deterministic.
-# Hardened for public image builds — nothing private is allowed to leak in.
-
-# ─── VCS ──────────────────────────────────────────────────────────────────
 .git
-.gitignore
-.github
-
-# ─── Python ──────────────────────────────────────────────────────────────
 .venv
-venv
-env
-ENV
-__pycache__
-*.py[cod]
-*.egg-info
-.pytest_cache
-.mypy_cache
-.ruff_cache
-.deepeval
-htmlcov
-coverage.xml
-.coverage
-.coverage.*
-
-# ─── Node / Next ─────────────────────────────────────────────────────────
 node_modules
 web/node_modules
-web/.next
 web/out
-web/.turbo
-web/Jobs.zip
-
-# ─── Editor / OS ─────────────────────────────────────────────────────────
-.idea
-.vscode
-.claude
-.cursor
-.cursorrules
-.windsurf
-.DS_Store
-Thumbs.db
-
-# ─── Env / secrets — never bake into image ───────────────────────────────
+web/.next
+.superpowers
+**/__pycache__
+**/.pytest_cache
+data
+*.log
 .env
 .env.*
-!.env.example
-*.env.backup
-docker.env.backup
-web/.env.local
-web/.env.*.local
-!web/.env.local.example
-
-# Generic secret artifacts (belt-and-suspenders)
-*.pem
-*.key
-credentials*
-*_token.json
-*.crt
-
-# ─── Private runtime config ──────────────────────────────────────────────
-# The image ships only the *.example variants. Real configs get seeded from
-# the examples at build time (see Dockerfile) and/or mounted at runtime.
-config/candidate_profile.toml
-config/search_queries.toml
-config/ats_companies.toml
-config/user_settings.json
-config/rejected.json
-config/keys.json
-prompts/score_job.md
-prompts/filter_job.md
-
-# ─── Personal / local workspace ──────────────────────────────────────────
-dev
-CLAUDE.md
-plan.md
-BRANCH_GUIDE.md
-AGENTS.md
-web/AGENTS.md
-docs/dev-notes
-.backups
-backups
-
-# ─── Local dev state ─────────────────────────────────────────────────────
-.hireex
-.prefect
-prefect/terraform
-.terraform
-*.tfstate
-*.tfstate.*
-terraform.tfvars
-logs
-*.log
-data
-.data
-volumes
-archive
-cloned
-retool-onpremise
-retool-onpremise-master
-jobfuq
-supabase/docker
-session_store
-session_store*
-dist
-build
-out
-target
-
-# ─── Docker itself ───────────────────────────────────────────────────────
-Dockerfile
-web/Dockerfile
-docker-compose.yml
-compose.public.yml
-.dockerignore

@@ -1,273 +1,51 @@
-# Project-Specific Files and Directories
-*.db*
-*config*.toml
-.cursorignore
-.hireex/
-.prefectignore
-.terraform/
-nomorejobfuckery.code-workspace
-session_name.session
-.states
-assets/external/
-.web
-.data/
-.data/
-temp/
-database/backups/
-config/candidate_profile.toml
-data/session_store/*
-session_store/*.json
-session_store/
-data/test_job_listings.db
-data/devops_jobs.db
-/data/
-debug/
-.debug/
-*.log.*
-/market/
-.docs/
-
-# Sensitive Data and Credentials
-jobfuq/config.json
-conf/config.toml
-transform/llm/prompts/private_deepsek_r1_career_advisor_devops.txt
-transform/llm/prompts/private_*
-/debug/gmail_credentials.json
-/debug/gmail_token.json
-
-# Private candidate profile + tuned prompts + search queries +
-# per-ATS company lists (committed as *.example)
-config/candidate_profile.toml
-config/search_queries.toml
-config/ats_companies.toml
-# MT-01: per-user profile TOMLs are personal — only the .gitkeep is tracked.
-config/profiles/*.toml
-# MT-03: per-user search queries + settings TOMLs (personal). The
-# directories are tracked via .gitkeep so the loaders' mkdir() is a
-# no-op on a fresh checkout.
-config/queries/*.toml
-config/user_settings/*.toml
-prompts/score_job.md
-prompts/filter_job.md
-
-# IDE and Editor Configurations
-.idea/
-.vscode/
-*.swp
-*.swo
-
-# Local dev workspace (tickets, specs, architect notes, local compose overrides)
-/dev/
-/shelf/
-/workspace.xml
-gui/.web/
-/httpRequests/
-/dataSources/
-/dataSources.local.xml
-
-# Logs and Runtime Data
-logs/
-*.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pids/
-*.pid
-*.seed
-*.pid.lock
-
-# Dependency and Build Directories
-node_modules/
-bower_components/
-/vendor/
-dist/
-build/
-out/
-target/
-coverage/
-*.tsbuildinfo
-.eslintcache
-
-# OS-Specific Files
-.DS_Store
-Thumbs.db
-.AppleDouble
-.Trashes
-
-# Python-Specific Ignores
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-env/
-venv/
-.venv
-ENV/
-.conda/
-env.bak/
-venv.bak/
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-/lib/
-/lib64/
-parts/
-sdist/
-var/
-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
-MANIFEST
-*.manifest
-*.spec
-pip-log.txt
-pip-delete-this-directory.txt
-htmlcov/
-.tox/
-.nox/
-.coverage
-.coverage.*
-.cache
-nosetests.xml
-coverage.xml
-*.cover
-.hypothesis/
-.pytest_cache/
-.ipynb_checkpoints
-profile_default/
-ipython_config.py
-.python-version
-celerybeat-schedule
-*.sage.py
-.spyderproject
-.spyproject
-.ropeproject
-/site
-.mypy_cache/
-.dmypy.json
-dmypy.json
-.pyre/
-local_settings.py
-db.sqlite3
-instance/
-.webassets-cache
-.scrapy
-docs/_build/
-target/
-
-# Environment Files — broad pattern with explicit allowlist for templates
+# Environment and secrets
 .env
 .env.*
 !.env.example
-!.env.*.example
-!**/.env.example
-!**/*.env.local.example
-# MT-641 — manifest of keys to preserve from the host .env across
-# deploys; safe to commit (no secrets, just key names).
-!deploy/vps/.env.preserve
-# Common env/secret backups
-*.env.backup
-docker.env.backup
 *.pem
 *.key
-*_token.json
-credentials*.json
 
-# Framework and Tool-Specific Ignores
-.prefect/
-.prefectignore
-prefect/terraform/
-.git/
-.terraform/
-**/.terraform/
-*.tfstate
-*.tfstate.*
-*.tfstate.backup
-.terraform.lock.hcl
-terraform.tfvars
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+site/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
 
-# Editor agent artifacts (Cursor, Windsurf, Claude Code local, etc.)
-.cursor/
-.cursorrules
-.windsurf/
-AGENTS.md
-web/AGENTS.md
-**/AGENTS.md
+# Tool caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pyright/
 
-# Third-party vendor drops — never commit to public
-retool-onpremise*/
-jobfuq/
-supabase/docker/
+# Node and frontend
+node_modules/
+.pnpm-store/
+.next/
+out/
+web/out
+web/.next/
+web/coverage/
+web/test-results/
+web/playwright-report/
 
-# Language-Specific Ignores
-# Java
-*.class
-*.jar
-*.war
-*.ear
+# Local runtime and data
+/data/
+*.sqlite3
+*.db
+*.log
 
-# Ruby
-*.gem
-.bundle/
+# Agent/workflow state
+.superpowers/
 
-# Go
-/bin/
-/pkg/
-
-# Rust / Cargo
-/target/
-
-# C & C++
-*.o
-*.obj
-*.dll
-*.dylib
-
-# Miscellaneous Binaries and Archives
-*.exe
-*.out
-*.app
-*.dmg
-*.iso
-*.tar.gz
-*.zip
-*~
-*.swp
-*.swo
-
-# Translations
-*.mo
-*.pot
-session_store*
-session_store*
-config/keys.json
-config/user_settings.json
-config/rejected.json
-CLAUDE.md
-backups/*
-supabase/*
-retool-onpremise-master/*
-# Cloned reference projects — read-only for idea mining; not tracked
-cloned/
-
-# T-322: per-workdir resumable ingest checkpoint
-.hireex/
-tests/scripts/__pycache__/
-
-# Superpowers planning artifacts (local-only)
-docs/superpowers/
-
-# Local agent-orchestrator state — ephemeral, never committed
-.sdd/
-
-# Local agent-orchestrator config (per-host; ticket workflow lives in dev/tickets/)
-bernstein.yaml
-
-# Claude Code session-local state
-scripts/.claude/scheduled_tasks.lock
-.claude/scheduled_tasks.lock
+# Editor and OS
+.DS_Store
+.idea/
+.vscode/
