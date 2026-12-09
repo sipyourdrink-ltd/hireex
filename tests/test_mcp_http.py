@@ -395,3 +395,36 @@ async def test_extract_sends_confirm_remote_cv_false_by_default() -> None:
     extract_body = next(body for body in bodies if "text" in body or "files" in body)
     assert extract_body["confirm_remote_cv"] is False
     await context.client.close()
+
+
+async def test_health_uses_the_real_readiness_route(http_app: Any) -> None:
+    client = HireexApiClient(
+        "http://127.0.0.1:8080/api",
+        transport=httpx.ASGITransport(app=http_app),  # type: ignore[arg-type]
+    )
+    result = await client.health()
+    assert result["ready"] is True
+    assert result["checks"]["database"] is True
+    await client.close()
+
+
+async def test_missing_health_checks_are_not_reported_as_database_ok() -> None:
+    async def responder(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/setup/status":
+            return httpx.Response(
+                200,
+                json={"ready": False, "llm": {}, "sources": []},
+                request=request,
+            )
+        return httpx.Response(200, json={"status": "not_ready"}, request=request)
+
+    context = McpContext(
+        client=HireexApiClient(
+            "http://127.0.0.1:8080/api",
+            transport=httpx.MockTransport(responder),
+        )
+    )
+    result = await tools.call_tool(context, "status", {})
+    assert result["database"] == "unavailable"
+    assert result["ready"] is False
+    await context.client.close()

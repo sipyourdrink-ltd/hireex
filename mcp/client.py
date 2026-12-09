@@ -188,7 +188,7 @@ class HireexApiClient:
         return await self._document("GET", "/setup/status")
 
     async def health(self) -> dict[str, Any]:
-        return await self._document("GET", "/api/healthz")
+        return await self._document("GET", "/healthz")
 
     # -- discovery ------------------------------------------------------- #
 

@@ -373,7 +373,7 @@ async def _status_via_app(context: McpContext) -> dict[str, Any]:
         if isinstance(first, dict) and first.get("id") and first.get("status"):
             latest_run = {"run_id": str(first["id"]), "status": str(first["status"])}
     return {
-        "database": "ok" if database_ok is not False else "unavailable",
+        "database": "ok" if database_ok is True else "unavailable",
         "mode": "local",
         "ready": bool(setup.get("ready")),
         "model_configured": bool(llm.get("configured")),
