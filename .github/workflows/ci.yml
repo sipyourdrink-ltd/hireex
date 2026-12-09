@@ -17,6 +17,34 @@ jobs:
   backend:
     name: Backend lint, types and tests
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: hireex
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hireex"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      # CI services are throwaway containers on the default ports; opt in to
+      # the host-service guard so it accepts them (tests/_service_guard.py).
+      HIREEX_TEST_ALLOW_HOST_REDIS: "1"
+      HIREEX_TEST_ALLOW_HOST_POSTGRES: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -128,10 +156,10 @@ jobs:
         run: pnpm lint
       - name: Typecheck
         run: pnpm typecheck
-      - name: Unit tests
-        run: pnpm test
       - name: Static export
         run: pnpm build:static
+      - name: Unit tests
+        run: pnpm test
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -142,6 +170,32 @@ jobs:
   provenance:
     name: Clean-room provenance scanner and shell syntax
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: hireex
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hireex"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      HIREEX_TEST_ALLOW_HOST_REDIS: "1"
+      HIREEX_TEST_ALLOW_HOST_POSTGRES: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

@@ -17,8 +17,9 @@ FROM ${NODE_IMAGE} AS web
 WORKDIR /web
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN corepack enable && corepack prepare pnpm@12.23.0 --activate
+# next-env.d.ts is gitignored; Next.js regenerates it during the build.
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml \
-     web/tsconfig.json web/next-env.d.ts web/next.config.ts \
+     web/tsconfig.json web/next.config.ts \
      web/postcss.config.mjs web/eslint.config.mjs web/components.json web/i18n.ts ./
 RUN pnpm install --frozen-lockfile
 COPY web/app ./app
