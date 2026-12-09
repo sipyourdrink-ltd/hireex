@@ -843,6 +843,7 @@ def test_release_workflow_publishes_multi_arch_image_to_project_ghcr() -> None:
     assert "types: [published]" in workflow
     assert "packages: write" in workflow
     assert "contents: read" in workflow
+    assert "checks: read" in workflow
     assert "file: ./Dockerfile" in workflow
     assert "steps.image.outputs.digest" in workflow
     assert "GITHUB_STEP_SUMMARY" in workflow
