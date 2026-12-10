@@ -24,7 +24,7 @@ from app.db import session_scope
 from app.requirement_evidence import EvidenceContext, EvidenceStore
 from app.tables.discovery import RunNotFound
 from app.tables.identity import User
-from domain.job_card import CLAIM_PATTERN
+from domain.claim_identity import CLAIM_PATTERN
 from domain.job_query import (
     DEFAULT_SORT,
     JobDetail,
