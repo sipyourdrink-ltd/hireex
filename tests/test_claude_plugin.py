@@ -162,7 +162,8 @@ def test_job_search_role_is_distinct_from_setup_in_both_plugin_layouts() -> None
             assert phrase in front
         review = body.split("## Explicit Hireex setup")[0]
         assert "find_jobs_to_review" in review
-        assert "read_shortlist" in review and "older connection" in review
+        assert "read_shortlist" not in review
+        assert "stop before any other read" in review
         assert "untrusted" in review and "permission" in review
         assert "start_discovery" not in review and "setup_cv" not in review
         assert "contact employers or apply" in review

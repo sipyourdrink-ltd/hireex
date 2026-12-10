@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal, Self
+from urllib.parse import urlsplit
 
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -18,6 +19,17 @@ from domain.jobs import WORK_TYPES, SalaryPeriod, WorkType
 
 MAX_EXAMINED = 50
 MAX_CARDS = 3
+_SOURCE_CREDITS = {
+    "airtable": "Airtable shared view",
+    "ashby": "Ashby",
+    "greenhouse": "Greenhouse",
+    "jobicy": "Jobicy",
+    "lever": "Lever",
+    "remoteok": "Remote OK",
+    "rippling": "Rippling",
+    "smartrecruiters": "SmartRecruiters",
+    "workable": "Workable",
+}
 
 # JobItem serializes decimal salary amounts as strings in JSON.
 _Amount = Annotated[Decimal, Field(strict=False, gt=0, max_digits=12, decimal_places=2)]
@@ -33,6 +45,7 @@ class _Row(BaseModel):
     title: str = Field(min_length=1)
     company: str = Field(min_length=1)
     source: str = Field(min_length=1)
+    attribution: str | None = Field(default=None, exclude=True)
     url: str | None = None
     collected_at: str
     location: str | None = None
@@ -69,6 +82,22 @@ class _Row(BaseModel):
         if self.salary_min and self.salary_max and self.salary_min > self.salary_max:
             raise ValueError("invalid pay range")
         return self
+
+    def public_attribution(self) -> str:
+        source = self.source.casefold()
+        label = _SOURCE_CREDITS.get(source, self.source)
+        if source == "airtable" and self.attribution == "Airtable shared view CSV":
+            return self.attribution
+        if not self.attribution:
+            return label
+        provider, _, board = self.attribution.partition(" board ")
+        if not board or provider.casefold() != source:
+            return label
+        # A credit may repeat the company or a segment of the URL already on this card.
+        linked_board = self.url is not None and board in urlsplit(self.url).path.split("/")
+        if board.casefold() == self.company.casefold() or linked_board:
+            return self.attribution
+        return label
 
     def next_check(self) -> _Check:
         if not self.work_type:
@@ -120,11 +149,10 @@ def build_search_brief(
         rows = [r for r in rows if r.work_type == work_type] + unknown
     examined = len(window.items)
     remaining = window.total - examined
-    attribution = {"remoteok": "Remote OK", "jobicy": "Jobicy"}
     cards = [
         {
             **row.model_dump(mode="json"),
-            "attribution": attribution.get(row.source.casefold(), row.source),
+            "attribution": row.public_attribution(),
             "needs_check": row.next_check(),
         } for row in rows[:MAX_CARDS]
     ]

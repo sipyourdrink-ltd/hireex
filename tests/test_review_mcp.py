@@ -80,8 +80,9 @@ async def test_only_one_bounded_get_and_no_private_fields() -> None:
         requests.append(req)
         row = {
             "title": "Platform",
-            "source": "fixture",
+            "source": "greenhouse",
             "company": "Example",
+            "attribution": "Greenhouse board Example",
             "archived": False,
             "action": "open",
             "profile": "never-expose",
@@ -95,6 +96,7 @@ async def test_only_one_bounded_get_and_no_private_fields() -> None:
             {**row, "id": str(i), "work_type": mode}
             for i, mode in enumerate(["onsite", None, "remote"])
         ]
+        rows[1].update(source="airtable", attribution="Airtable shared view never-expose")
         return httpx.Response(
             200,
             json={
@@ -132,6 +134,9 @@ async def test_only_one_bounded_get_and_no_private_fields() -> None:
     assert data["scope"] == "stored_open_jobs"
     assert data["excluded"] == data["uncertain"] == 1
     assert [x["id"] for x in data["items"]] == ["2", "1"]
+    assert [x["attribution"] for x in data["items"]] == [
+        "Greenhouse board Example", "Airtable shared view"
+    ]
     assert data["next_action"] == {"kind": "verify_location", "job_id": "2"}
     assert data["items"][0]["score"] is None and data["items"][0]["url"] is None
 
