@@ -8,15 +8,27 @@
   />
   <title>Hireex · Где запустить</title>
   <style>
+    :root {
+      color-scheme: light dark;
+      --paper: light-dark(#fff, #17191c);
+      --surface: light-dark(#f5f7f8, #22262a);
+      --ink: light-dark(#212529, #f2f4f5);
+      --quiet: light-dark(#53585d, #bdc3ca);
+      --rule: light-dark(#dfe3e7, #41464a);
+      --edge: light-dark(#83898e, #92989e);
+      --accent: light-dark(#995019, #edbc76);
+      --hover: light-dark(#783d11, #ffd28f);
+      --on-accent: light-dark(white, #17191c);
+    }
     * {
       box-sizing: border-box;
     }
     body {
       margin: 0;
-      background: #f5f5ef;
-      color: #182c29;
+      background: var(--paper);
+      color: var(--ink);
       font:
-        16px/1.52 system-ui,
+        15px/1.55 system-ui,
         sans-serif;
       overflow-wrap: anywhere;
     }
@@ -32,7 +44,7 @@
       justify-content: space-between;
       align-items: center;
       gap: 10px;
-      border-bottom: 1px solid #d3dbd4;
+      border-bottom: 1px solid var(--rule);
     }
     header strong {
       white-space: nowrap;
@@ -42,11 +54,11 @@
     }
     header small {
       font-size: 13px;
-      color: #485d56;
+      color: var(--quiet);
     }
     h1 {
       font:
-        normal clamp(36px, 5.3vw, 62px) / 1.05 Georgia,
+        600 clamp(28px, 4vw, 44px) / 1.15 system-ui,
         serif;
       letter-spacing: -0.035em;
       max-width: 800px;
@@ -66,14 +78,14 @@
     }
     .lead {
       max-width: 740px;
-      color: #465f57;
+      color: var(--quiet);
       font-size: 17px;
       margin-bottom: 30px;
     }
     section {
-      background: white;
-      border: 1px solid #d5dfd7;
-      border-radius: 18px;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 12px;
       padding: clamp(16px, 3vw, 28px);
       min-width: 0;
     }
@@ -96,12 +108,12 @@
     input,
     button {
       font: inherit;
-      min-height: 46px;
+      min-height: 44px;
       max-width: 100%;
-      border-radius: 9px;
-      border: 1px solid #93a9a1;
+      border-radius: 6px;
+      border: 1px solid var(--edge);
       padding: 9px 12px;
-      background: white;
+      background: var(--paper);
       color: inherit;
     }
     select,
@@ -110,25 +122,25 @@
     }
     button {
       cursor: pointer;
-      background: #005d48;
-      color: white;
-      border-color: #005d48;
+      background: var(--accent);
+      color: var(--on-accent);
+      border-color: var(--accent);
       font-weight: 600;
     }
     button:hover {
-      background: #003e32;
+      background: var(--hover);
     }
     button:focus-visible,
     input:focus-visible,
     select:focus-visible,
     summary:focus-visible {
-      outline: 3px solid #da8c1b;
+      outline: 3px solid var(--accent);
       outline-offset: 3px;
     }
     small,
     .muted,
     footer {
-      color: #4c615b;
+      color: var(--quiet);
       font-size: 14px;
     }
     small {
@@ -144,15 +156,15 @@
       white-space: pre-wrap;
     }
     pre {
-      background: #132c29;
-      color: #f4f8ee;
+      background: #1a1d20;
+      color: #f5f7f8;
       border-radius: 11px;
       padding: 14px;
       margin: 9px 0 14px;
     }
     .badge {
       display: inline-block;
-      border-radius: 20px;
+      border-radius: 6px;
       background: #d7f2e3;
       color: #005a42;
       padding: 5px 12px;
@@ -164,7 +176,7 @@
       color: #634606;
     }
     .note {
-      background: #f3f5ef;
+      background: var(--surface);
       border-radius: 12px;
       padding: 14px;
       font-size: 14px;
@@ -187,7 +199,7 @@
     }
     details {
       margin-top: 10px;
-      border-top: 1px solid #d5dfd7;
+      border-top: 1px solid var(--rule);
     }
     ul,
     ol {
@@ -200,10 +212,46 @@
       padding-top: 0;
     }
     a {
-      color: #005d48;
+      color: var(--accent);
     }
     [hidden] {
       display: none !important;
+    }
+    .picker {
+      position: relative;
+      display: block;
+    }
+    .picker select {
+      appearance: none;
+      padding-inline-end: 36px;
+      cursor: pointer;
+    }
+    .picker::after {
+      content: "";
+      position: absolute;
+      top: calc(50% - 6px);
+      right: 16px;
+      width: 8px;
+      height: 8px;
+      border: solid currentColor;
+      border-width: 0 1.5px 1.5px 0;
+      transform: rotate(45deg);
+      pointer-events: none;
+    }
+    #download {
+      background: var(--surface);
+      color: var(--ink);
+      border-color: var(--rule);
+    }
+    #download:hover, select:hover, input:hover {
+      border-color: var(--accent);
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      button, select, input { transition: background-color .14s, border-color .14s; }
+    }
+    @media (forced-colors: active) {
+      .picker select { appearance: auto; }
+      .picker::after { display: none; }
     }
     @media (max-width: 760px) {
       article {
@@ -214,6 +262,7 @@
       footer {
         padding: 16px;
       }
+      input, select { font-size: 16px; }
       header small {
         text-align: right;
         font-size: 12px;
@@ -259,17 +308,21 @@
       <section>
         <h2>Моя конфигурация</h2>
         <label for="host">Где хранятся вакансии и CV</label>
-        <select id="host">
-          <option value="local">Мой компьютер</option>
-          <option value="vps" selected>Личный VPS</option>
-          <option value="nas">Домашний NAS</option>
-        </select>
+        <span class="picker">
+          <select id="host">
+            <option value="local">Мой компьютер</option>
+            <option value="vps" selected>Личный VPS</option>
+            <option value="nas">Домашний NAS</option>
+          </select>
+        </span>
         <label for="view">Откуда открывать</label>
-        <select id="view">
-          <option value="desk">Мой компьютер</option>
-          <option value="mobile">Телефон или планшет</option>
-          <option value="tv">Android TV</option>
-        </select>
+        <span class="picker">
+          <select id="view">
+            <option value="desk">Мой компьютер</option>
+            <option value="mobile">Телефон или планшет</option>
+            <option value="tv">Android TV</option>
+          </select>
+        </span>
         <label for="port">Порт на сервере</label>
         <input
           id="port"
@@ -290,10 +343,12 @@
           </small>
         </div>
         <label for="install">Состояние установки</label>
-        <select id="install">
-          <option value="new">Новая, без прежних данных</option>
-          <option value="old">Уже есть compose.lite.yml</option>
-        </select>
+        <span class="picker">
+          <select id="install">
+            <option value="new">Новая, без прежних данных</option>
+            <option value="old">Уже есть compose.lite.yml</option>
+          </select>
+        </span>
         <div class="note" id="machine"></div>
       </section>
       <section aria-live="polite" id="answer"></section>
@@ -477,14 +532,24 @@ services:
 
     function offerCopy(id, value) {
       const button = $(id);
-      button.onclick = async () => {
+      const idleLabel = button.dataset.label || button.textContent;
+      button.dataset.label = idleLabel;
+      button.textContent = idleLabel;
+      button.setAttribute("aria-live", "polite");
+      let reset;
+      const copy = async () => {
+        clearTimeout(reset);
         try {
           await navigator.clipboard.writeText(value);
-          button.textContent = "Скопировано";
+          if (button.onclick === copy) button.textContent = "Скопировано";
         } catch {
-          button.textContent = "Выделите текст команды вручную";
+          if (button.onclick === copy) button.textContent = "Выделите текст команды вручную";
         }
+        reset = setTimeout(() => {
+          if (button.onclick === copy) button.textContent = idleLabel;
+        }, 3000);
       };
+      button.onclick = copy;
     }
     function download(name, yaml) {
       const link = document.createElement("a");
