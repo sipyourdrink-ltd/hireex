@@ -49,6 +49,33 @@ describe("selected reply, without inbox metadata", () => {
     const result = reviewReply(message, current);
     expect(result.kind === "suggest" ? result.action : result.kind).toBe(expected);
   });
+
+  it.each([
+    ["Спасибо, ответим завтра.\n---------- Пересылаемое сообщение ---------\nРешили продолжить с другими кандидатами.", "unknown"],
+    ["We'll get back to you.\nFrom: Recruiting\nSent: Monday\nSubject: Earlier round\nWe decided to move forward with other candidates.", "unknown"],
+    ["Our automated template is “We are pleased to offer you the position.”", "unknown"],
+    ['For example: "We decided to move forward with other candidates."', "unknown"],
+    ["You have not been selected yet. The review continues.", "unknown"],
+    ["You have not been selected for an interview so far.", "unknown"],
+    ["Before we schedule an interview, could you confirm your availability?", "unknown"],
+    ["We decided to move forward with other candidates for Backend Engineer. Your Security Engineer application is still under review.", "mixed"],
+  ] as const)("withholds ambiguous outcomes in %s", (message, kind) => {
+    expect(reviewReply(message, "applied")).toEqual({ kind });
+  });
+
+  it.each([
+    ["Приглашаем вас на собеседование в четверг.\n--- Пересылаемое сообщение ---\nРешили продолжить с другими кандидатами.", "interview", "Приглашаем вас на собеседование"],
+    ["Мы решили продолжить с другими кандидатами.\n--- Пересылаемое сообщение ---\nПриглашаем вас на интервью.", "rejected", "решили продолжить с другими кандидатами"],
+    ["We would like to invite you to an interview.\r\nFrom: Recruiting\r\nSent: Monday\r\nWe decided to move forward with other candidates.", "interview", "invite you to an interview"],
+    ["We decided to move forward with other candidates.\nFrom: Recruiting\n\nSubject: Earlier round\nWe invite you to an interview.", "rejected", "decided to move forward with other candidates"],
+    ["From: Recruiting\nLet us schedule an interview for Friday.", "interview", "schedule an interview"],
+    ["You have not been selected for this role.", "rejected", "not been selected"],
+    ["We are pleased to offer you the position.", "offer", "pleased to offer you the position"],
+    ["Before Friday, let us schedule an interview.", "interview", "schedule an interview"],
+    ["At Example we're pleased to offer you the position.", "offer", "pleased to offer you the position"],
+  ] as const)("uses evidence only from the latest reply in %s", (message, action, evidence) => {
+    expect(reviewReply(message, "applied")).toEqual({ kind: "suggest", action, evidence });
+  });
 });
 
 function start() {
