@@ -57,7 +57,7 @@ import {
   type MessageKey,
 } from "@/i18n";
 import { API_BASE } from "@/lib/api-base";
-import { createDemoSession, getDemoStatus } from "@/lib/demo-client";
+import { createDemoSession, getDemoStatus, openDemoPage } from "@/lib/demo-client";
 import { demoCopyFor } from "@/lib/demo-copy";
 import { experienceCopy } from "@/lib/experience";
 import { SHELL_STORAGE_KEYS } from "@/lib/shell-storage";
@@ -90,6 +90,7 @@ export type AppShellProps = {
   locale: Locale;
   user: ShellUser | null;
   accountStatus?: AccountStatus;
+  demoLanding?: boolean;
   currentPath?: string;
   navigate?: (href: string) => void;
   children: ReactNode;
@@ -361,39 +362,23 @@ function HealthIndicator({ locale }: { locale: Locale }) {
   );
 }
 
-export function DemoEntry({
-  locale,
-  user,
-  accountStatus,
-  pageEnded,
-  refresh,
-  go,
-}: {
-  locale: Locale;
-  user: ShellUser | null;
-  accountStatus: AccountStatus;
-  pageEnded: boolean;
-  refresh: () => void;
-  go: (href: string) => void;
-}) {
+function useDemoAvailable(eligible: boolean) {
   const [available, setAvailable] = useState(false);
-  const [entering, setEntering] = useState(false);
-  const [failed, setFailed] = useState(false);
-
   useEffect(() => {
-    if (user !== null || pageEnded || accountStatus !== "unavailable") {
-      return;
-    }
+    if (!eligible) return;
     const controller = new AbortController();
     getDemoStatus(controller.signal)
-      .then((isAvailable) => setAvailable(isAvailable))
-      .catch(() => setAvailable(false));
+      .then((value) => { if (!controller.signal.aborted) setAvailable(value); })
+      .catch(() => { if (!controller.signal.aborted) setAvailable(false); });
     return () => controller.abort();
-  }, [user, accountStatus, pageEnded]);
+  }, [eligible]);
+  return eligible && available;
+}
 
-  if (user !== null || pageEnded || accountStatus !== "unavailable" || !available) {
-    return null;
-  }
+function DemoEntry({ locale, standalone = false }: { locale: Locale; standalone?: boolean }) {
+  const [entering, setEntering] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const Heading = standalone ? "h1" : "h2";
 
   const enter = async () => {
     if (entering) {
@@ -403,8 +388,7 @@ export function DemoEntry({
     setEntering(true);
     try {
       await createDemoSession();
-      refresh();
-      go(localePath(locale, "/"));
+      openDemoPage(localePath(locale, "/jobs"));
     } catch {
       setFailed(true);
       setEntering(false);
@@ -413,10 +397,10 @@ export function DemoEntry({
 
   return (
     <div
-      data-testid="demo-entry"
+      data-testid={standalone ? "home-demo-entry" : "demo-entry"}
       className="grid gap-2 rounded-lg border border-border bg-card p-4"
     >
-      <p className="text-sm font-medium">{demoCopyFor(locale, "demo.entry.title")}</p>
+      <Heading className="text-lg font-semibold">{demoCopyFor(locale, "demo.entry.title")}</Heading>
       <p className="text-sm text-muted-foreground">{demoCopyFor(locale, "demo.entry.lede")}</p>
       {failed ? (
         <p role="alert" className="text-sm text-destructive">
@@ -628,6 +612,7 @@ function Navigation({
 export function AppShell({
   user,
   accountStatus = "ready",
+  demoLanding = false,
   currentPath,
   navigate,
   children,
@@ -656,6 +641,9 @@ export function AppShell({
   const locale: Locale = localeFromPath(activePath);
 
   const experience = useExperience();
+  const demoAvailable = useDemoAvailable(
+    user === null && accountStatus === "unavailable" && (demoLanding || !experience.isError),
+  );
   const items = useMemo(() => navigationFor(user), [user]);
   const shortcuts = useMemo(() => navigationShortcuts(user), [user]);
   const go = useCallback(
@@ -827,6 +815,16 @@ export function AppShell({
     setDrawerOpen(false);
     go(href);
   };
+
+  // Only replace a signed-out Home after the host confirms demo mode.
+  if (demoLanding && demoAvailable) {
+    return (
+      <main id="main-content" className="mx-auto grid min-h-dvh max-w-lg content-center gap-4 p-5">
+        <div className="shell-brand-name">{t(locale, "app.name")}</div>
+        <DemoEntry locale={locale} standalone />
+      </main>
+    );
+  }
 
   return (
     <TooltipProvider delayDuration={400}>
@@ -1030,14 +1028,7 @@ export function AppShell({
         </aside>
 
         <main id="main-content" tabIndex={-1} className="shell-main">
-          <DemoEntry
-            locale={locale}
-            user={user}
-            accountStatus={accountStatus}
-            pageEnded={experience.isError}
-            refresh={() => router.refresh()}
-            go={go}
-          />
+          {demoAvailable ? <DemoEntry locale={locale} /> : null}
           {children}
         </main>
       </div>

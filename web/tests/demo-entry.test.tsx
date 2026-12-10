@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -17,6 +17,8 @@ vi.mock("next/link", () => ({
 }));
 
 import { AppShell } from "@/components/app-shell";
+import Home from "@/components/home";
+import * as demoClient from "@/lib/demo-client";
 import type { ShellUser } from "@/components/navigation";
 
 const owner: ShellUser = { role: "owner" };
@@ -63,6 +65,7 @@ beforeEach(() => {
   routerPush.mockReset();
   routerRefresh.mockReset();
   fetchMock = installFetch();
+  vi.spyOn(demoClient, "openDemoPage").mockImplementation(() => {});
 });
 
 afterEach(() => {
@@ -99,7 +102,11 @@ describe("synthetic demo entry", () => {
     expect(posts(fetchMock)).toBe(0);
   });
 
-  it("test_demo_requires_click_and_refetches_account_on_success", async () => {
+  it.each([
+    ["en", "/jobs"],
+    ["ru", "/ru/jobs"],
+    ["he", "/he/jobs"],
+  ] as const)("opens the %s sample jobs after an explicit click", async (locale, path) => {
     const user = userEvent.setup();
     fetchMock.mockImplementation((url, init) => {
       if (String(url) === "/api/demo/status") {
@@ -110,21 +117,21 @@ describe("synthetic demo entry", () => {
       }
       return new Promise<Response>(() => undefined);
     });
-    renderShell();
-
+    renderShell({ locale, currentPath: path });
     const entry = await screen.findByTestId("demo-entry");
-    expect(entry).toHaveTextContent("Try the synthetic demo");
-    expect(entry).toHaveTextContent("synthetic data");
+    expect(entry).toBeVisible();
     expect(posts(fetchMock)).toBe(0);
 
-    await user.click(screen.getByRole("button", { name: "Enter the synthetic demo" }));
+    await user.click(within(entry).getByRole("button"));
 
     await waitFor(() => expect(posts(fetchMock)).toBe(1));
     const [postCall] = fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
     expect(String(postCall?.[0])).toBe("/api/demo/session");
     expect(postCall?.[1]?.body).toBeUndefined();
-    expect(routerRefresh).toHaveBeenCalledTimes(1);
-    expect(routerPush).toHaveBeenCalledWith("/");
+    await waitFor(() => expect(demoClient.openDemoPage).toHaveBeenCalledWith(path));
+    expect(demoClient.openDemoPage).toHaveBeenCalledTimes(1);
+    expect(routerRefresh).not.toHaveBeenCalled();
+    expect(routerPush).not.toHaveBeenCalled();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -145,6 +152,7 @@ describe("synthetic demo entry", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("The demo is unavailable right now");
+    expect(demoClient.openDemoPage).not.toHaveBeenCalled();
     expect(routerRefresh).not.toHaveBeenCalled();
     expect(routerPush).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
@@ -190,4 +198,51 @@ describe("synthetic demo entry", () => {
     expect(entry).toHaveTextContent("Попробовать синтетическое демо");
     expect(screen.getByRole("button", { name: "Войти в синтетическое демо" })).toBeInTheDocument();
   });
+});
+
+function mockHome(onboardingStatus: number, enabled = true) {
+  fetchMock.mockImplementation(async (url, init) => {
+    if (String(url) === "/api/account") return jsonResponse({}, 401);
+    if (String(url) === "/api/onboarding/draft") return jsonResponse({}, onboardingStatus);
+    if (String(url) === "/api/demo/status") {
+      return enabled ? jsonResponse({ available: true }) : jsonResponse({}, 404);
+    }
+    if (String(url) === "/api/demo/session" && init?.method === "POST") {
+      return jsonResponse({ role: "member" });
+    }
+    return new Promise<Response>(() => undefined);
+  });
+}
+
+describe("signed-out Today", () => {
+  it.each([
+    ["en", "/jobs"],
+    ["ru", "/ru/jobs"],
+    ["he", "/he/jobs"],
+  ] as const)("renders one %s entry instead of stale errors and opens Jobs", async (locale, path) => {
+    mockHome(401);
+    const user = userEvent.setup();
+    render(<Home locale={locale} />);
+    const entry = await screen.findByTestId("home-demo-entry");
+    expect(screen.queryByTestId("landing-error")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("demo-entry")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(posts(fetchMock)).toBe(0);
+    await user.click(within(entry).getByRole("button"));
+    await waitFor(() => expect(demoClient.openDemoPage).toHaveBeenCalledWith(path));
+    expect(posts(fetchMock)).toBe(1);
+  });
+
+  it.each([[500, true], [401, false]] as const)(
+    "keeps the retry on onboarding response %s when demo availability is %s",
+    async (status, enabled) => {
+      mockHome(status, enabled);
+      render(<Home locale="en" />);
+      await screen.findByTestId("landing-error");
+      await waitFor(() => expect(urls(fetchMock)).toContain("/api/demo/status"));
+      expect(screen.getByTestId("landing-error")).toBeVisible();
+      expect(screen.queryByTestId("home-demo-entry")).not.toBeInTheDocument();
+      expect(posts(fetchMock)).toBe(0);
+    },
+  );
 });

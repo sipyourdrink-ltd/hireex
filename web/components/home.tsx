@@ -28,8 +28,6 @@ import { useAccount } from "@/lib/account";
 import { useExperience } from "@/lib/use-experience";
 import { API_BASE } from "@/lib/api-base";
 import { readProfileReadiness, type ProfileReadiness } from "@/lib/profile-readiness";
-import { createDemoSession, getDemoStatus } from "@/lib/demo-client";
-import { demoCopyFor } from "@/lib/demo-copy";
 import {
   getJobDetail,
   listJobs,
@@ -41,9 +39,9 @@ import {
   type ScoreCriterionDTO,
 } from "@/lib/jobs-api";
 import { TodayActionCard, useTodayAction } from "@/components/today-action";
-import { getOnboardingStatus, type OnboardingStatus } from "@/lib/onboarding";
+import { getOnboardingStatus, OnboardingRequestError, type OnboardingStatus } from "@/lib/onboarding";
 
-type Landing = "loading" | "redirecting" | "error" | "today";
+type Landing = "loading" | "redirecting" | "error" | "signed-out" | "today";
 
 type BriefingState =
   | { kind: "loading" }
@@ -348,67 +346,6 @@ function failureDetail(error: unknown): string | null {
     : null;
 }
 
-function HomeDemoEntry({ locale, account }: { locale: Locale; account: { user: unknown; status: string } }) {
-  const [available, setAvailable] = useState(false);
-  const [entering, setEntering] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const router = useRouter();
-
-  useEffect(() => {
-    if (account.user !== null || account.status !== "unavailable") {
-      return;
-    }
-    const controller = new AbortController();
-    getDemoStatus(controller.signal)
-      .then((isAvailable) => setAvailable(isAvailable))
-      .catch(() => setAvailable(false));
-    return () => controller.abort();
-  }, [account.user, account.status]);
-
-  if (account.user !== null || account.status !== "unavailable" || !available) {
-    return null;
-  }
-
-  return (
-    <section data-testid="home-demo-entry" className="grid gap-2">
-      <h2 className="text-base font-semibold">{demoCopyFor(locale, "demo.entry.title")}</h2>
-      <p className="max-w-prose text-sm text-muted-foreground">{demoCopyFor(locale, "demo.entry.lede")}</p>
-      {failed ? (
-        <p role="alert" className="text-sm text-destructive">
-          {demoCopyFor(locale, "demo.entry.error")}
-        </p>
-      ) : null}
-      <div>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={entering}
-          onClick={() => {
-            if (entering) return;
-            setFailed(false);
-            setEntering(true);
-            createDemoSession()
-              .then(() => {
-                router.refresh();
-                router.push(localePath(locale, "/"));
-              })
-              .catch(() => {
-                setFailed(true);
-                setEntering(false);
-              });
-          }}
-        >
-          {entering
-            ? demoCopyFor(locale, "demo.entry.entering")
-            : failed
-              ? demoCopyFor(locale, "demo.entry.retry")
-              : demoCopyFor(locale, "demo.entry.cta")}
-        </Button>
-      </div>
-    </section>
-  );
-}
-
 export default function Home({ locale }: { locale: Locale }) {
   const router = useRouter();
   const account = useAccount();
@@ -450,7 +387,7 @@ export default function Home({ locale }: { locale: Locale }) {
         if (cancelled || isAbort(error)) {
           return;
         }
-        setLanding("error");
+        setLanding(error instanceof OnboardingRequestError && error.status === 401 ? "signed-out" : "error");
       });
     return () => {
       cancelled = true;
@@ -820,6 +757,7 @@ export default function Home({ locale }: { locale: Locale }) {
       locale={locale}
       user={account.user}
       accountStatus={account.status}
+      demoLanding={landing === "signed-out"}
       currentPath={localePath(locale, "/")}
     >
       <div className="today-workspace" data-experience-mode={experience.mode}>
@@ -827,7 +765,6 @@ export default function Home({ locale }: { locale: Locale }) {
           <h1 className="text-2xl font-semibold tracking-tight" id="today-heading">
             {t(locale, "home.title")}
           </h1>
-          <HomeDemoEntry locale={locale} account={account} />
           {experience.isError ? (
             <p role="alert" className="shell-sync-notice">
               {experienceCopy(locale, "experience.sync.error")}
@@ -848,7 +785,7 @@ export default function Home({ locale }: { locale: Locale }) {
           </Card>
         ) : null}
 
-        {landing === "error" ? (
+        {landing === "error" || landing === "signed-out" ? (
           <Card className="border-destructive/40" data-testid="landing-error" role="alert">
             <CardHeader>
               <CardTitle>{t(locale, "home.landingErrorHeading")}</CardTitle>
