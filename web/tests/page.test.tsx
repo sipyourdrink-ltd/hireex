@@ -200,6 +200,9 @@ function installFetch(options: FetchOptions = {}) {
         ? options.bulkScore(init.body ? JSON.parse(String(init.body)) : null, init.signal)
         : Promise.resolve(jsonResponse({ results: [], errors: [] }));
     }
+    if (url.includes("/api/discovery/runs?")) {
+      return Promise.resolve(jsonResponse({ items: [], total: 0, page: 1, page_size: 1 }));
+    }
     if (url.includes("/api/jobs?")) {
       const call = fetchMock.mock.calls.filter(
         ([candidate]) => String(candidate).includes("/api/jobs?"),

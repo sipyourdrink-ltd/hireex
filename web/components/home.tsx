@@ -40,6 +40,7 @@ import {
   type JobPostingDTO,
   type ScoreCriterionDTO,
 } from "@/lib/jobs-api";
+import { TodayActionCard, useTodayAction } from "@/components/today-action";
 import { getOnboardingStatus, type OnboardingStatus } from "@/lib/onboarding";
 
 type Landing = "loading" | "redirecting" | "error" | "today";
@@ -459,6 +460,9 @@ export default function Home({ locale }: { locale: Locale }) {
 
   const sample = status?.sample_data === true;
   const profileReady = profileGate === "ready";
+  const daily = useTodayAction(landing === "today" && !sample && profileReady, account.user?.id, locale, briefingRetry);
+  const todayPlan = daily.snapshot?.plan;
+  const loadingPlan = profileReady && !sample && !daily.snapshot;
 
   useEffect(() => {
     if (landing !== "today" || sample) return;
@@ -472,7 +476,7 @@ export default function Home({ locale }: { locale: Locale }) {
   // User-initiated recovery owns focus until it settles or the user moves away.
   // Initial/background profile reads never move focus.
   useEffect(() => {
-    if (!profileRecoveryPending.current || profileGate === "loading") return;
+    if (!profileRecoveryPending.current || profileGate === "loading" || loadingPlan) return;
     const region = profileRecoveryTarget.current;
     if (!region) return;
     const active = document.activeElement;
@@ -490,7 +494,7 @@ export default function Home({ locale }: { locale: Locale }) {
       // Briefing can still be loading after a successful profile retry.
       region.focus();
     }
-  }, [profileGate, briefing]);
+  }, [profileGate, briefing, loadingPlan]);
 
   // The header and Today each validate their own response. Only the caller owns focus.
   useEffect(() => {
@@ -861,7 +865,11 @@ export default function Home({ locale }: { locale: Locale }) {
 
         {landing === "today" ? (
           <div className="today-queue" data-testid="today-queue">
-            <Card
+            {loadingPlan ? <Card className="today-card today-next" role="status" aria-busy="true">
+              <CardContent>{t(locale, "home.briefingLoading")}</CardContent>
+            </Card> : todayPlan && daily.snapshot ? (
+              <div ref={profileRecoveryTarget} tabIndex={-1}><TodayActionCard locale={locale} snapshot={{ ...daily.snapshot, plan: todayPlan }} onOpen={daily.opened} onDone={daily.done} /></div>
+            ) : <Card
               aria-labelledby="next-step-heading"
               data-testid="next-step"
               className="today-card today-next"
@@ -1084,7 +1092,7 @@ export default function Home({ locale }: { locale: Locale }) {
                   </div>
                 ) : null}
               </CardContent>
-            </Card>
+            </Card>}
 
             {sample ? (
               <Card data-testid="sample-job" className="today-card today-card--sample">
@@ -1109,7 +1117,7 @@ export default function Home({ locale }: { locale: Locale }) {
               />
             ) : null}
 
-            {profileReady && !sample && ready && remainingMatches.length > 0 ? (
+            {profileReady && !sample && ready && !loadingPlan && !todayPlan && remainingMatches.length > 0 ? (
               <section aria-labelledby="matches-heading" className="grid gap-4">
                 <div className="grid gap-1">
                   <h2 id="matches-heading" className="text-lg font-semibold">

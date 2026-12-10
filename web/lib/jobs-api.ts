@@ -46,6 +46,7 @@ export type JobPostingDTO = {
   archived: boolean;
   score: number | null;
   raw_score?: number | null;
+  score_origin?: "unscored" | "saved" | "reused";
   duplicate: DuplicateInfo | null;
 };
 
@@ -140,6 +141,17 @@ export type JobSelectionTokenDTO = {
   expires_at: string;
 };
 
+const runResultStates = [
+  "automation_disabled", "queued", "active", "stalled", "partial", "paused",
+  "failed", "stopped_by_user", "limit_reached", "empty", "ok", "untracked",
+] as const;
+type RunResultState = (typeof runResultStates)[number];
+
+export type RunJobPage = JobPageDTO & {
+  scope: "run";
+  run: { id: string; state: RunResultState; status: string; observed_count: number };
+};
+
 export type JobPageDTO = {
   items: JobPostingDTO[];
   total: number;
@@ -152,8 +164,10 @@ export type JobPageDTO = {
  * A selection to act on. `ids` covers visible rows; `all_matching` carries a
  * server-issued selection token so the action affects every matching row.
  */
+export type ReviewedJobState = { updated_at: string | null; expires_at: string };
+
 export type JobSelection =
-  | { kind: "ids"; ids: readonly string[] }
+  | { kind: "ids"; ids: readonly string[]; expected?: ReviewedJobState }
   | { kind: "all_matching"; token: string };
 
 export type JobActionState = {
@@ -610,7 +624,31 @@ export async function listJobs(
   filter: JobFilter,
   options: RequestOptions = {},
 ): Promise<JobPageDTO> {
-  const query = jobFilterToSearchParams(filter).toString();
+  return fetchJobPage(jobFilterToSearchParams(filter), options);
+}
+
+/** Fetch only confirmed members. An older API may silently ignore an unknown query parameter. */
+export async function listRunJobs(
+  runId: string, page: number, options: RequestOptions = {},
+): Promise<RunJobPage> {
+  const params = jobFilterToSearchParams({
+    sort: "adjusted", action: "open", archived: false, page, page_size: 5,
+  });
+  params.set("run_id", runId);
+  const result = await fetchJobPage(params, options);
+  const run = "run" in result && isRecord(result.run) ? result.run : null;
+  if (
+    !("scope" in result) || result.scope !== "run" || run?.id !== runId ||
+    typeof run.status !== "string" || !isNonNegativeInteger(run.observed_count) ||
+    !runResultStates.some((state) => state === run.state)
+  ) {
+    throw new JobsRequestError(502, "invalid_run_results", null);
+  }
+  return result as RunJobPage;
+}
+
+async function fetchJobPage(params: URLSearchParams, options: RequestOptions): Promise<JobPageDTO> {
+  const query = params.toString();
   const url = `${API_BASE}${JOBS_PATH}${query ? `?${query}` : ""}`;
   const body = await send(
     url,

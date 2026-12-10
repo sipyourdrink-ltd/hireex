@@ -1,0 +1,49 @@
+{
+  "candidate_constraints": [
+    {
+      "name": "Location",
+      "value": "Remote within the EU"
+    }
+  ],
+  "consent": {
+    "expires_at": "2099-01-01T00:00:00Z",
+    "purpose": "Pre-interview role review",
+    "recipient": "reviewer@example.invalid"
+  },
+  "evidence": [
+    {
+      "as_of": "2020-02-10",
+      "basis": "self_reported",
+      "freshness": "dated",
+      "requirement": "Mentorat",
+      "source_kind": "user_attestation",
+      "summary": "J’ai accompagné deux collègues.",
+      "valid_through": null
+    },
+    {
+      "as_of": "2020-02-11",
+      "basis": "verified",
+      "freshness": "stale",
+      "requirement": "Operate a production service",
+      "source_kind": "work_sample",
+      "summary": "Runbook and incident drill reviewed in a synthetic exercise.",
+      "valid_through": "2021-02-11"
+    }
+  ],
+  "request": {
+    "id": "0d67a2d5-b8e2-4c22-ba8b-9d94eb4a84de",
+    "question": "Does the approved band overlap €75–85k?",
+    "topic": "compensation_overlap"
+  },
+  "role": {
+    "id": "sre-17",
+    "title": "Site Reliability Engineer / מהנדסת אמינות"
+  },
+  "schema_version": "0.1-draft",
+  "unknowns": [
+    {
+      "question": "Does the approved band overlap €75–85k?",
+      "topic": "compensation_overlap"
+    }
+  ]
+}

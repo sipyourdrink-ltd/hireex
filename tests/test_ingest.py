@@ -325,7 +325,7 @@ async def test_ingest_migration_restores_nullable_work_type_and_links(
         return revision, nullable, tables, link_is_definer
 
     revision, nullable, tables, definer = await state()
-    assert revision == "0020_drop_billing"
+    assert revision == "0022_public_observations"
     assert nullable == "YES"
     assert "job_duplicate_links" in tables
     assert definer is True
@@ -339,7 +339,7 @@ async def test_ingest_migration_restores_nullable_work_type_and_links(
 
     await asyncio.to_thread(_upgrade, url)
     revision, nullable, tables, definer = await state()
-    assert revision == "0020_drop_billing"
+    assert revision == "0022_public_observations"
     assert nullable == "YES"
     assert "job_duplicate_links" in tables
     assert definer is True
@@ -558,7 +558,7 @@ async def test_null_work_type_downgrade_fails_honestly_then_recovers(
     async with session_scope() as session:
         revision = await session.scalar(text("SELECT version_num FROM alembic_version"))
         links = await session.scalar(text("SELECT count(*) FROM job_duplicate_links"))
-    assert revision == "0020_drop_billing"
+    assert revision == "0022_public_observations"
     assert links == 1
 
     async with session_scope() as session:
@@ -576,7 +576,7 @@ async def test_null_work_type_downgrade_fails_honestly_then_recovers(
     async with session_scope() as session:
         assert (
             await session.scalar(text("SELECT version_num FROM alembic_version"))
-        ) == "0020_drop_billing"
+        ) == "0022_public_observations"
     async with _app_role_session(jobs_database, user_id) as session:
         assert await session.scalar(
             text("SELECT public.link_job_duplicate(:a, :b, 0.995)"),
@@ -911,3 +911,63 @@ def test_overflow_norms_are_rejected_before_similarity() -> None:
         validate_embedding((1e200, 1e200))
     with pytest.raises(ValueError):
         cosine_similarity((1e200, 1e200), (1.0, 0.0))
+
+
+async def test_run_membership_upgrade_preserves_unknown_history(identity_database: str) -> None:
+    from app.tables.discovery import RunPostingRow
+    from domain.job_query import JobFilter, query_jobs
+
+    owner = await _create_user()
+    completed_run = text(
+        "INSERT INTO discovery_runs(user_id, status) VALUES (:owner, 'completed') RETURNING id"
+    )
+    await asyncio.to_thread(_downgrade, identity_database, "0020_drop_billing")
+    async with session_scope(user_id=owner) as session:
+        legacy = await session.scalar(completed_run, {"owner": owner})
+    await asyncio.to_thread(_upgrade, identity_database)
+    async with session_scope(user_id=owner) as session:
+        current = await session.scalar(completed_run, {"owner": owner})
+        old = await query_jobs(session, user_id=owner, filter=JobFilter(), run_id=legacy)
+        new = await query_jobs(session, user_id=owner, filter=JobFilter(), run_id=current)
+        assert not await session.scalar(select(RunPostingRow.posting_id))
+        assert old.state == "untracked" and not old.run.membership_tracked
+        assert new.state == "empty" and new.run.membership_tracked
+
+
+@pytest.mark.parametrize('separate', [True, False])
+async def test_public_observations_keep_conflicts_by_owner(
+    jobs_database: str, tmp_path: Path, separate: bool
+) -> None:
+    from domain.job_card import resolve
+    from domain.job_query import JobFilter, query_job_detail
+
+    owner, other = await _create_user(), await _create_user()
+    async with session_scope(user_id=owner) as session:
+        rid = await session.scalar(text(
+            "INSERT INTO discovery_runs(user_id, status) VALUES (:owner, 'completed') RETURNING id"
+        ), {"owner": owner})
+    store = SettingsStore(tmp_path / "roles")
+    first = _raw(location="US")
+    second = _raw(location="worldwide")
+    batch = IngestRun(NOW, discovery_run_id=rid)
+    ingest = IngestService(store)
+    items = [first] if separate else [first, second, first]
+    outcome = await ingest.ingest(owner, items, batch)
+    if separate:
+        await ingest.ingest(owner, [second], batch)
+        await ingest.ingest(owner, [second], batch)
+    job = outcome.postings[0].posting_id
+    await ingest.ingest(owner, [first], batch)
+    async with session_scope(user_id=owner) as session:
+        detail = await query_job_detail(session, user_id=owner, job_id=job, filter=JobFilter())
+        assert detail is not None
+        claims = [r for r in detail.observations if r.field == "hiring_region"]
+        assert {r.value for r in claims} == {"US", "worldwide"} and len(claims) == 2
+        card = resolve(first.url, claims, at=NOW)
+        assert card["conflicts"]["hiring_region"] == ["US", "worldwide"]
+        assert not card["fields"] and card["status"] == "unknown"
+    async with session_scope(user_id=other) as session:
+        other_detail = await query_job_detail(
+            session, user_id=other, job_id=job, filter=JobFilter()
+        )
+        assert other_detail is not None and not other_detail.observations

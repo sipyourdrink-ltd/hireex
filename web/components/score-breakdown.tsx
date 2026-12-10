@@ -82,7 +82,7 @@ function CriterionRow({
         <span aria-hidden="true" className={cn("inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold text-white dark:text-black", barClassName(met))}>
           {glyph(met)}
         </span>
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground">{criterion.label}</span>
+        <span className="min-w-0 flex-1 font-medium text-foreground [overflow-wrap:anywhere]"><bdi>{criterion.label}</bdi></span>
         <span
           className={cn(
             "shrink-0 text-xs",
@@ -230,7 +230,13 @@ export function ScoreBreakdown({
   locale?: Locale;
 }) {
   const [open, setOpen] = React.useState(false);
-  if (criteria.length === 0) return null;
+  if (criteria.length === 0) {
+    if (!v2) return null;
+    return <div data-testid="score-breakdown" className={className} dir={locale === "he" ? "rtl" : "ltr"}>
+      <V2Section v2={v2} locale={locale} />
+      {evidence && <EvidenceSection evidence={evidence} locale={locale} />}
+    </div>;
+  }
 
   const metCount = criteria.filter((c) => c.met === true).length;
   const notMetCount = criteria.filter((c) => c.met === false).length;

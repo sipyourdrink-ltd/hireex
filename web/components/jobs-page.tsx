@@ -73,6 +73,7 @@ import {
 } from "@/lib/jobs-api";
 import { localePath, type Locale } from "@/i18n";
 import laneCopy from "@/messages/lanes/jobs-workbench.json";
+import replyCopy from "@/messages/lanes/reply-suggestion.json";
 
 type ListError = { key: string; kind: "error" | "offline"; message: string };
 
@@ -881,6 +882,12 @@ export function JobsWorkbench({
       setRefreshing(true);
       setReloadToken((value) => value + 1);
     } catch (error) {
+      if (error instanceof JobsRequestError && error.status === 409 &&
+          target.kind === "ids" && target.expected) {
+        setActionError(error.code === "review_expired" ? replyCopy[locale].expired : replyCopy[locale].changed);
+        setReloadToken(value => value + 1);
+        return;
+      }
       setActionError(
         error instanceof JobsRequestError && error.status === 0
           ? jobText(locale, JOB_MESSAGE_KEYS.offline)
@@ -1217,6 +1224,7 @@ export function JobsWorkbench({
         {ready && pageData && pageData.items.length > 0 ? (
           <>
             <JobsTable
+              ownerId={account.user?.id}
               locale={locale}
               workbench={{
                 reasons: showReasons,
@@ -1239,7 +1247,8 @@ export function JobsWorkbench({
               allMatchingToken={selection.token}
               onRequestAllMatching={requestAllMatching}
               onClearAllMatching={() => setSelection(selection.ids)}
-              onRowAction={(action, job) => runAction(action, { kind: "ids", ids: [job.id] })}
+              onRowAction={(action, job, expected) => runAction(action, { kind: "ids", ids: [job.id],
+                ...(expected && { expected }) })}
               onBulkAction={(action, target) => runAction(action, target)}
               preferences={preferences}
               onPreferencesChange={setPreferences}

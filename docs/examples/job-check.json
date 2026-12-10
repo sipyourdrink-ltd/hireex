@@ -1,0 +1,95 @@
+{
+  "canonical_url": "https://careers.example.com/jobs/platform-42",
+  "observations": [
+    {
+      "source": "https://board-a.example.com/jobs/42",
+      "lineage": "https://feed.example.com/jobs/42",
+      "kind": "syndicated",
+      "observed_at": "2026-12-09T08:00:00Z",
+      "ttl_seconds": 259200,
+      "field": "status",
+      "value": "open",
+      "quote": "open"
+    },
+    {
+      "source": "https://board-a.example.com/jobs/42",
+      "lineage": "https://feed.example.com/jobs/42",
+      "kind": "syndicated",
+      "observed_at": "2026-12-09T08:00:00Z",
+      "ttl_seconds": 259200,
+      "field": "work_mode",
+      "value": "remote",
+      "quote": "remote"
+    },
+    {
+      "source": "https://board-a.example.com/jobs/42",
+      "lineage": "https://feed.example.com/jobs/42",
+      "kind": "syndicated",
+      "observed_at": "2026-12-09T08:00:00Z",
+      "ttl_seconds": 259200,
+      "field": "hiring_region",
+      "value": "worldwide",
+      "quote": "Remote worldwide"
+    },
+    {
+      "source": "https://board-b.example.com/roles/42",
+      "lineage": "https://feed.example.com/jobs/42",
+      "kind": "syndicated",
+      "observed_at": "2026-12-09T09:00:00Z",
+      "ttl_seconds": 259200,
+      "field": "status",
+      "value": "open",
+      "quote": "open"
+    },
+    {
+      "source": "https://board-b.example.com/roles/42",
+      "lineage": "https://feed.example.com/jobs/42",
+      "kind": "syndicated",
+      "observed_at": "2026-12-09T09:00:00Z",
+      "ttl_seconds": 259200,
+      "field": "work_mode",
+      "value": "remote",
+      "quote": "remote"
+    },
+    {
+      "source": "https://board-b.example.com/roles/42",
+      "lineage": "https://feed.example.com/jobs/42",
+      "kind": "syndicated",
+      "observed_at": "2026-12-09T09:00:00Z",
+      "ttl_seconds": 259200,
+      "field": "hiring_region",
+      "value": "worldwide",
+      "quote": "Remote worldwide"
+    },
+    {
+      "source": "https://careers.example.com/jobs/platform-42",
+      "lineage": "https://careers.example.com/jobs/platform-42",
+      "kind": "employer",
+      "observed_at": "2026-12-10T09:00:00Z",
+      "ttl_seconds": 172800,
+      "field": "status",
+      "value": "open",
+      "quote": "open"
+    },
+    {
+      "source": "https://careers.example.com/jobs/platform-42",
+      "lineage": "https://careers.example.com/jobs/platform-42",
+      "kind": "employer",
+      "observed_at": "2026-12-10T09:00:00Z",
+      "ttl_seconds": 172800,
+      "field": "work_mode",
+      "value": "remote",
+      "quote": "remote"
+    },
+    {
+      "source": "https://careers.example.com/jobs/platform-42",
+      "lineage": "https://careers.example.com/jobs/platform-42",
+      "kind": "employer",
+      "observed_at": "2026-12-10T09:00:00Z",
+      "ttl_seconds": 172800,
+      "field": "hiring_region",
+      "value": "US",
+      "quote": "US only"
+    }
+  ]
+}

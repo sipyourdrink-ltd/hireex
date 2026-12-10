@@ -20,11 +20,14 @@ from html.parser import HTMLParser
 from uuid import UUID
 
 from sqlalchemy import text
+from sqlalchemy.dialects.postgresql import insert
 
 from app.db import session_scope
 from app.settings_store import SettingsStore, WorkspacePreferences
+from app.tables.discovery import RunPostingRow
 from app.tables.jobs import link_duplicate, upsert_posting
 from domain.dedup import SemanticMatcher, SemanticOutcome, cosine_similarity
+from domain.job_card import Observation, listing_observations
 from domain.jobs import JobPosting, dedup_key, normalize_posting
 from domain.sources.base import RawPosting, SourceFailureInfo
 
@@ -94,6 +97,7 @@ class IngestRun:
 
     observed_at: datetime
     failures: tuple[SourceFailureInfo, ...] = ()
+    discovery_run_id: UUID | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.observed_at, datetime):
@@ -229,6 +233,7 @@ class IngestService:
                         )
                     )
 
+        source_observations: dict[UUID, list[Observation]] = {}
         accepted: dict[str, IngestedPosting] = {}
         prior: list[tuple[str, UUID, tuple[float, ...]]] = []
         exact_duplicates = 0
@@ -237,7 +242,19 @@ class IngestService:
         async with session_scope(user_id=user_id) as session:
             for posting, vector in zip(normalized, vectors, strict=True):
                 key = dedup_key(posting)
+                snapshots: list[Observation] = []
+                if run.discovery_run_id is not None:
+                    try:
+                        snapshots = listing_observations(posting)
+                    except (ValueError, OverflowError):
+                        # A non-shareable reference must not drop the vacancy itself.
+                        snapshots = []
                 row = await upsert_posting(session, posting)
+                if snapshots:
+                    collected = source_observations.setdefault(row.id, [])
+                    for observation in snapshots:
+                        if len(collected) < 32 and observation not in collected:
+                            collected.append(observation)
                 if key in accepted:
                     exact_duplicates += 1
 
@@ -286,6 +303,42 @@ class IngestService:
                 )
                 if vector is not None and outcome.outcome != "unavailable":
                     prior.append((key, row.id, vector))
+
+            if run.discovery_run_id is not None and accepted:
+                # The membership and the canonical upserts commit or roll back together.
+                # Keep the first membership timestamp and merge evidence across flushes.
+                # The row lock serializes writers. Exact retries are no-ops.
+                await session.execute(
+                    insert(RunPostingRow).on_conflict_do_update(
+                        index_elements=["user_id", "run_id", "posting_id"],
+                        set_={"observations": text("""
+                            (SELECT coalesce(jsonb_agg(obs ORDER BY rank), '[]'::jsonb)
+                             FROM (
+                               SELECT item AS obs, min(ord) AS rank
+                               FROM jsonb_array_elements(
+                                   discovery_run_postings.observations || excluded.observations
+                               ) WITH ORDINALITY AS combined(item, ord)
+                               GROUP BY item ORDER BY min(ord) LIMIT 32
+                             ) AS distinct_obs)
+                        """)},
+                        where=text(
+                            "NOT (discovery_run_postings.observations @> excluded.observations)"
+                        ),
+                    ),
+                    [
+                        dict(
+                            user_id=user_id,
+                            run_id=run.discovery_run_id,
+                            observations=[
+                                entry.model_dump(mode="json")
+                                for entry in source_observations.get(item.posting_id, [])
+                            ],
+                            posting_id=item.posting_id,
+                            observed_at=run.observed_at,
+                        )
+                        for item in accepted.values()
+                    ],
+                )
 
         return IngestResult(
             postings=tuple(accepted.values()),

@@ -1,0 +1,44 @@
+# Check one vacancy before sharing it
+
+Two boards advertise a worldwide remote role. They use one feed. The employer says US only.
+The board count does not determine the hiring region.
+
+## Reproduce the example without a model
+
+From an installed source checkout, run
+
+    python -m domain.job_card docs/examples/job-check.json --at 2026-12-10T12:00:00Z
+    python -m domain.job_card docs/examples/job-check.json --at 2026-12-10T12:00:00Z --text
+
+The first command prints JSON. The second prints a short version with sources.
+At this historical date the region is US, the two worldwide entries share one
+origin, and the disagreement remains visible. Replay at 2026-12-13T00:00:00Z
+to see the expired state. Neither example contacts an employer.
+
+## Use the installed Hireex plugin in Claude Code
+
+> Pass the contents of docs/examples/job-check.json as the arguments to
+> check_job. Keep the check offline. Show the last observation, the underlying
+> sources and any disagreement. Ask one question. Leave missing facts unknown.
+
+The tool evaluates at the current time, so this fictional vacancy will go stale.
+The plugin must be installed and running. For a saved job, pass its posting_id
+instead of canonical_url. That path uses the owner's open jobs and excludes
+blocked and archived entries. A listing is an observation, not confirmation of
+hiring eligibility. No ranking, change of application state or message follows.
+
+## Supply a different role
+
+Use public vacancy excerpts only. Review every source, date and attribution.
+The tool compares supplied facts. It cannot authenticate a quote. It accepts
+up to 32 observations with a field, literal value, excerpt, HTTPS source, kind,
+timestamp and optional lifetime. A syndicated copy needs its originating link.
+Use employer only for the canonical posting. Submit an explicit open or closed
+status label. A failed request is not evidence of closure. Expired, future and
+superseded observations remain in the audit output for inspection.
+
+Public facts and private preferences belong in separate files. Never paste a
+CV, a candidate identifier, an access link or personal notes. Check the result
+before sharing. It includes excerpts exactly as supplied. Only recognized job
+identity parameters survive in a URL. This local evidence report includes quotes
+and is distinct from the public catalog snapshot accepted by the web viewer.

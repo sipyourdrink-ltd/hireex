@@ -1,0 +1,11 @@
+{
+  "profile_id": "sample-a",
+  "role": {"id": "sre-17", "title": "Site Reliability Engineer / מהנדסת אמינות"},
+  "fields": {
+    "work-location": {"kind": "constraint", "disclosure": "share_now", "name": "Location", "value": "Remote within the EU"},
+    "work-sample": {"kind": "evidence", "disclosure": "share_now", "requirement": "Operate a production service", "summary": "Runbook and incident drill reviewed in a synthetic exercise.", "source_kind": "work_sample", "basis": "verified", "as_of": "2020-02-11", "valid_through": "2021-02-11", "source_url": "https://private.invalid/raw"},
+    "attestation": {"kind": "evidence", "disclosure": "share_now", "requirement": "Mentorat", "summary": "J’ai accompagné deux collègues.", "source_kind": "user_attestation", "basis": "self_reported", "as_of": "2020-02-10"},
+    "budget": {"kind": "question", "disclosure": "share_now", "topic": "compensation_overlap", "question": "Does the approved band overlap €75–85k?"},
+    "notes": {"kind": "constraint", "disclosure": "private", "name": "Local note", "value": "Synthetic private example"}
+  }
+}

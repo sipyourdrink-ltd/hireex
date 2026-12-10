@@ -21,6 +21,7 @@ from pydantic import ValidationError
 
 from app.auth import identity
 from app.db import session_scope
+from app.tables.discovery import RunNotFound
 from app.tables.identity import User
 from domain.job_query import (
     DEFAULT_SORT,
@@ -144,13 +145,24 @@ async def jobs_digest(
 async def jobs_list(
     request: Request,
     response: Response,
+    run_id: UUID | None = None,
     user: User = Depends(identity),
     filter: JobFilter = Depends(job_filter),
 ) -> JobPage:
     response.headers["Cache-Control"] = "no-store"
-    effective = await _effective_filter(request, user, filter)
+    settings = await request.app.state.settings_store.get(user.id)
+    effective = filter.with_blocked(settings.blocked_companies)
     async with session_scope(user_id=user.id) as session:
-        return await query_jobs(session, user_id=user.id, filter=effective)
+        try:
+            return await query_jobs(
+                session,
+                user_id=user.id,
+                filter=effective,
+                run_id=run_id,
+                automation_enabled=settings.auto_pipeline,
+            )
+        except RunNotFound:
+            raise HTTPException(status_code=404, detail="run_not_found") from None
 
 
 @router.get("/api/jobs/{job_id}", response_model=JobDetail)
