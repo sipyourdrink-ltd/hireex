@@ -48,6 +48,27 @@ it("links real requirements without a score, explicitly records external attribu
   expect(requests.every(([path])=>path===url || path===url+"/proof")).toBe(true);
 });
 
+it("keeps a stale link editable until its changed profile has been reviewed", async () => {
+  const writes: RequestInit[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === "PUT") writes.push(init);
+    return Response.json({ profile_version: 3, requirements: [requirement],
+      links: [{ ...evidence, profile_version: 2, review_reasons: ["profile_changed"] }] });
+  }));
+  render(<RequirementEvidence job={posting.id} locale="en" />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: c.edit }));
+  const check = screen.getByRole("checkbox", { name: c.reviewed });
+  expect(check).toBeRequired();
+  await user.click(screen.getByRole("button", { name: c.save }));
+  expect(writes).toHaveLength(0);
+  expect(screen.getByLabelText(c.excerpt)).toHaveValue(evidence.excerpt);
+  await user.click(check);
+  await user.click(screen.getByRole("button", { name: c.save }));
+  expect(writes).toHaveLength(1);
+  expect(JSON.parse(String(writes[0].body))).toMatchObject({ profile_version: 3, reviewed: true });
+});
+
 it("preserves the draft on revision conflict and displays detached old evidence as needing review", async () => {
   const requests: RequestInit[] = [];
   let removed = false;

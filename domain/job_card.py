@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
@@ -20,6 +21,7 @@ from pydantic import (
 )
 
 FieldName = Literal["hiring_region", "work_mode", "salary", "work_authorization", "status"]
+CLAIM_PATTERN = r"^claim_[0-9a-f]{64}$"
 QUESTIONS: dict[str, str] = {
     "hiring_region": "Which countries can you hire from for this role?",
     "work_mode": "How many days on site does this role require?",
@@ -109,6 +111,7 @@ class JobCheck(BaseModel):
     canonical_url: str | None = Field(default=None, max_length=1024)
     posting_id: UUID | None = None
     observations: list[Observation] = Field(default_factory=list, max_length=32)
+    claim_fingerprint: str | None = Field(default=None, pattern=CLAIM_PATTERN)
 
     @model_validator(mode="after")
     def one_role(self) -> Self:
@@ -124,9 +127,13 @@ def resolve(
     observations: list[Observation],
     *,
     at: datetime,
+    claim_fingerprint: str | None = None,
 ) -> dict[str, Any]:
     """Evaluate at a fixed time. A copied statement is not a second primary."""
     url = public_link(canonical)
+    job_id = "job_" + sha256(url.encode()).hexdigest()
+    if claim_fingerprint is not None and not re.fullmatch(CLAIM_PATTERN, claim_fingerprint):
+        raise ValueError("expected a public claim fingerprint")
     if at.tzinfo is None:
         raise ValueError("supply a timezone")
     now = at.astimezone(UTC)
@@ -150,12 +157,28 @@ def resolve(
     for entry in sorted(distinct):
         row = distinct[entry]
         until = row.observed_at + timedelta(seconds=row.ttl_seconds)
-        fresh = latest.get((row.field, row.source)) == row.observed_at and now < until
-        if fresh:
+        if row.observed_at > now:
+            freshness = "future"
+        elif now >= until:
+            freshness = "expired"
+        elif latest[(row.field, row.source)] != row.observed_at:
+            freshness = "superseded"
+        else:
+            freshness = "current"
             seen[row.field].append(row)
-        audit.append(
-            {**row.model_dump(mode="json"), "fresh": fresh, "expires_at": until.isoformat()}
+        # A repeated observation updates the dates of the same public claim.
+        identity = (
+            job_id, row.field, row.source, row.kind, row.lineage or row.source,
+            row.value, row.quote,
         )
+        encoded = json.dumps(identity, ensure_ascii=False, separators=(",", ":")).encode()
+        audit.append({
+            **row.model_dump(mode="json"),
+            "claim_fingerprint": "claim_" + sha256(encoded).hexdigest(),
+            "fresh": freshness == "current",
+            "freshness": freshness,
+            "expires_at": until.isoformat(),
+        })
     for field in QUESTIONS:
         rows = seen[field]
         primary = {r.value for r in rows if r.kind == "employer" and r.source == url}
@@ -166,6 +189,29 @@ def resolve(
             fields[field] = next(iter(primary))
             provenance[field] = [url]
     status = fields.pop("status", "unknown").lower()
+    if claim_fingerprint is not None:
+        matches = [row for row in audit if row["claim_fingerprint"] == claim_fingerprint]
+        last_seen = max(
+            (datetime.fromisoformat(row["observed_at"]) for row in matches
+             if row["freshness"] != "future"),
+            default=None,
+        )
+        name = matches[0]["field"] if matches else ""
+        resolved = fields.get(name)
+        if name == "status" and status != "unknown":
+            resolved = status
+        return {
+            "schema_version": 1,
+            "fingerprint": job_id,
+            "canonical_url": url,
+            "claim_fingerprint": claim_fingerprint,
+            "recognized": bool(matches),
+            "evaluated_at": now.isoformat(),
+            "last_checked": last_seen.isoformat() if last_seen is not None else None,
+            "resolved_value": resolved,
+            "conflicts": {name: conflicts[name]} if name in conflicts else {},
+            "sources": matches,
+        }
     ask = next((f for f in QUESTIONS if f in conflicts), None)
     if not ask:
         ask = next((f for f in QUESTIONS if f != "status" and f not in fields), "status")
@@ -175,7 +221,7 @@ def resolve(
     return {
         "schema_version": 1,
         "canonical_url": url,
-        "fingerprint": "job_" + sha256(url.encode()).hexdigest(),
+        "fingerprint": job_id,
         "evaluated_at": now.isoformat(),
         "status": status,
         "fields": fields,
@@ -280,13 +326,13 @@ def listing_observations(
 def main() -> int:
     """Offline equivalent of the pasted-input MCP path."""
     import argparse
-    import json
     import sys
     from pathlib import Path
 
     parser = argparse.ArgumentParser(description="Compare supplied job observations locally")
     parser.add_argument("document", type=Path)
     parser.add_argument("--at", help="Replay a dated example at this ISO-8601 instant")
+    parser.add_argument("--claim", help="Look up one claim fingerprint within this job")
     parser.add_argument("--text", action="store_true", help="Print a compact shareable summary")
     args = parser.parse_args()
     try:
@@ -298,21 +344,37 @@ def main() -> int:
         if doc.canonical_url is None:
             raise ValueError("offline input requires a public link")
         now = datetime.fromisoformat(args.at) if args.at else datetime.now(UTC)
-        result = resolve(doc.canonical_url, doc.observations, at=now)
+        if args.claim is not None and doc.claim_fingerprint not in (None, args.claim):
+            raise ValueError("choose one claim fingerprint")
+        result = resolve(
+            doc.canonical_url, doc.observations, at=now,
+            claim_fingerprint=args.claim if args.claim is not None else doc.claim_fingerprint,
+        )
     except (OSError, ValueError, OverflowError):
         print("Check the public observation file and replay time.", file=sys.stderr)
         return 2
     if args.text:
-        print(result["canonical_url"], result["status"], result["evaluated_at"])
-        for key, value in result["fields"].items():
+        print(result["canonical_url"])
+        if "claim_fingerprint" in result:
+            print("Claim:", result["claim_fingerprint"])
+            print("Recognized:", "yes" if result["recognized"] else "no")
+            print("Resolved value:", result["resolved_value"] or "unknown")
+        else:
+            print("Status:", result["status"])
+        print("Last checked:", result["last_checked"] or "unknown")
+        print("Evaluated at:", result["evaluated_at"])
+        for key, value in result.get("fields", {}).items():
             print(key, value)
         for key, values in result["conflicts"].items():
             print("Conflict", key, " / ".join(values))
         for claim in result["sources"]:
-            if claim["fresh"]:
-                print(claim["kind"], claim["source"], claim["observed_at"], claim["quote"])
-        print(result["question"])
-        print(result["basis"])
+            print(
+                f"{claim['field']} [{claim['freshness']}] {claim['kind']} {claim['source']} "
+                f"({claim['observed_at']}): {claim['quote']}"
+            )
+        if "question" in result:
+            print(result["question"])
+            print(result["basis"])
     else:
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     return 0

@@ -4,8 +4,10 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import grade
+import plan as plan_v0
 
 HERE = Path(__file__).resolve().parent
 SPECIMEN = json.loads((HERE / "specimen.json").read_bytes())
@@ -156,6 +158,40 @@ class GradingTests(unittest.TestCase):
 
 
 class FrozenIntegrationTests(unittest.TestCase):
+    def test_bundled_pairs_and_origin_are_frozen(self):
+        tasks, labels = grade.frozen(HERE / "v0")
+        self.assertEqual(len(tasks), 24)
+        self.assertEqual(tasks.keys(), labels.keys())
+        pairs = {}
+        for key, task in tasks.items():
+            label = labels[key]
+            first, second = task["observations"]
+            self.assertEqual(first["origin"] != second["origin"], label["independent"])
+            normalized = copy.deepcopy(task)
+            del normalized["id"], normalized["observations"][1]["origin"]
+            pairs.setdefault(label["pair"], {})[label["independent"]] = normalized
+        self.assertEqual(len(pairs), 12)
+        for pair in pairs.values():
+            self.assertEqual(pair[False], pair[True])
+
+    def test_plan_uses_only_inputs_and_keeps_task_order(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(plan_v0, "V0", Path(tmp)):
+            inputs = (HERE / "v0" / "inputs.json").read_bytes()
+            (Path(tmp) / "inputs.json").write_bytes(inputs)
+            plan = plan_v0.trial_plan()
+            self.assertEqual(plan, plan_v0.trial_plan())
+            self.assertEqual(plan["seed"], 161210)
+            expected = [row["id"] for row in json.loads(inputs)["tasks"]]
+            self.assertEqual([row["id"] for row in plan["schedule"]], expected)
+            for row in plan["schedule"]:
+                self.assertEqual(set(row), {"id", "order"})
+                self.assertEqual(sorted(row["order"]), ["A", "B", "R"])
+            self.assertGreater(len({tuple(x["order"]) for x in plan["schedule"]}), 1)
+
+            (Path(tmp) / "inputs.json").write_bytes(inputs + b" ")
+            with self.assertRaisesRegex(ValueError, "frozen inputs"):
+                plan_v0.trial_plan()
+
     def test_frozen_specimen_and_no_runs(self):
         bundle = Path(os.environ.get("GP07_BUNDLE", HERE / "v0"))
         report = grade.report(bundle, [HERE / "specimen.json"])
@@ -198,6 +234,16 @@ class FrozenIntegrationTests(unittest.TestCase):
         self.assertFalse(report["comparison_complete"])
         self.assertEqual(report["modes"]["A"], {"status": "NOT_MEASURED"})
         self.assertEqual(report["modes"]["B"], {"status": "NOT_MEASURED"})
+
+    def test_adjudication_applies_only_to_the_recorded_rules(self):
+        bundle = HERE / "v0"
+        report = grade.report(bundle, [bundle / "rules.json"], [bundle / "rules-review.json"])
+        rules = report["modes"]["R"]
+        self.assertTrue(rules["review_complete"])
+        self.assertEqual(rules["components"]["action"], 10)
+        self.assertEqual(rules["components"]["disclosure"], 0)
+        self.assertEqual(rules["components"]["no_mutation"], 24)
+        self.assertFalse(report["comparison_complete"])
 
     def test_portable_inputs_and_labels_reject_byte_changes(self):
         source = HERE / "v0"

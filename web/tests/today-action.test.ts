@@ -46,3 +46,18 @@ it("remembers completion without a run, reopens for a newer reply and expires on
   expect(alreadyDone(readToday("owner"),next,now+1)).toBe(false);
   vi.restoreAllMocks();
 });
+
+it("reopens a completed search check when the same run produces a blocking job", () => {
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    const queued = chooseToday(readToday("owner"), now, { ...run, state: "queued" }, [])!;
+    finishToday("owner", queued);
+    const memory = readToday("owner");
+    expect(alreadyDone(memory, queued, now)).toBe(true);
+    const actionable = chooseToday(memory, now + 1000, run, [candidate])!;
+    expect(actionable.kind).toBe("question");
+    expect(alreadyDone(memory, actionable, now + 1000)).toBe(false);
+  } finally {
+    vi.restoreAllMocks();
+  }
+});

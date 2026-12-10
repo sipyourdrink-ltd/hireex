@@ -59,7 +59,7 @@ export function useTodayAction(enabled: boolean, owner: string | undefined, loca
               readEvidence(job.id, controller.signal).catch(() => null),
             ]);
             const evaluation = detail?.evaluation ? evaluationToDrawerDetails(locale, detail.evaluation) : null;
-            return { job, ...jobDecision(job, evaluation, new Set(), evidence) };
+            return { job, ...jobDecision(job, evaluation, new Set(), evidence, detail?.public_check) };
           }));
         }
       } catch { /* Keep the last verified scope when history or scoped results cannot be read. */ }

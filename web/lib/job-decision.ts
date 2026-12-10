@@ -1,13 +1,52 @@
 import type { JobDrawerDetails } from "@/components/job-drawer";
 import type { EvidenceSnapshot } from "@/lib/job-evidence";
-import type { JobPostingDTO } from "@/lib/jobs-api";
+import type { JobPostingDTO, PublicJobCard } from "@/lib/jobs-api";
 
-export type DecisionQuestion = "requirement" | "pay" | "location" | "evidence" | "preference" | "review";
-export type Decision = { question: DecisionQuestion; subject: string | null };
+const sourceQuestions = [
+  ["status", "availability"],
+  ["work_authorization", "authorization"],
+  ["hiring_region", "location"],
+  ["work_mode", "workMode"],
+  ["salary", "currentPay"],
+] as const;
+
+export type DecisionQuestion = "requirement" | "pay" | "evidence" | "preference" | "review" | "regionEligibility" | (typeof sourceQuestions)[number][1];
+export type Decision = {
+  question: DecisionQuestion;
+  subject: string | null;
+  sourceField?: (typeof sourceQuestions)[number][0];
+};
+
+function changedHiringRegion(job: JobPostingDTO, details: JobDrawerDetails | null, card: PublicJobCard): string | null {
+  const region = card.fields.hiring_region?.trim();
+  if (!region || /^(?:remote[ ,:–—-]+worldwide|worldwide(?: remote)?)$/i.test(region)) return null;
+  const employer = card.sources.find((row) => row.field === "hiring_region" && row.fresh && row.kind === "employer");
+  if (!employer) return null;
+
+  const literal = region.toLowerCase();
+  const sourceQuote = employer.quote.trim().toLowerCase();
+  const cited = details?.evidence.some(({ source, quote }) => {
+    const saved = quote.trim().toLowerCase();
+    return source === "posting" && (saved === literal || saved === sourceQuote);
+  });
+  const newerThanScore = details?.evaluated_at && Date.parse(employer.observed_at) > Date.parse(details.evaluated_at);
+  return !cited && (job.location?.trim().toLowerCase() !== literal || newerThanScore) ? region : null;
+}
 
 export function jobDecision(
-  job: JobPostingDTO, details: JobDrawerDetails | null, waived: ReadonlySet<string> = new Set(), linked?: EvidenceSnapshot | null,
+  job: JobPostingDTO, details: JobDrawerDetails | null, waived: ReadonlySet<string> = new Set(),
+  linked?: EvidenceSnapshot | null, publicCheck?: PublicJobCard | null,
 ): Decision {
+  if (publicCheck) {
+    for (const [field, question] of sourceQuestions) {
+      const claims = publicCheck.conflicts[field] ?? [];
+      if (claims.length > 1 || (field === "status" && publicCheck.status === "closed")) {
+        return { question, subject: claims.join(" / ") || null, sourceField: field };
+      }
+    }
+    const region = changedHiringRegion(job, details, publicCheck);
+    if (region) return { question: "regionEligibility", subject: region, sourceField: "hiring_region" };
+  }
   const criteria = details?.criteria ?? [];
   const eligibility = /location|residen|work authori|visa|местополож|разрешени.*работ|мקום|מיקום|אישור עבודה/iu;
   const requires = criteria.find((c) => c.kind === "requirement" && c.met === false && eligibility.test(c.label))

@@ -144,7 +144,11 @@ export function RequirementEvidence({ job, locale, onChanged, focusRequirement }
         <input className={selection + " block w-full"} dir="auto" value={edit.input[key]} onChange={(e) => change(key,e.target.value)} />
       </label>)}
       {edit.existing && <label className="flex min-h-11 items-center gap-2">
-        <input type="checkbox" checked={edit.reviewed} onChange={(e) => setEdit({ ...edit, reviewed: e.target.checked })} />
+        <input type="checkbox" required={
+          edit.existing.profile_version !== edit.input.profile_version ||
+          edit.existing.requirement_id !== edit.input.requirement_id ||
+          edit.existing.requirement_version !== edit.input.requirement_version
+        } checked={edit.reviewed} onChange={(e) => setEdit({ ...edit, reviewed: e.target.checked })} />
         {c.reviewed}
       </label>}
       <div className="flex flex-wrap gap-2">

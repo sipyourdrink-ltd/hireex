@@ -497,6 +497,17 @@ async def test_public_job_observations(tmp_path: Path) -> None:
     assert card["fingerprint"] == (
         "job_5ffdfe9f822c07fadfbf9581a2a9f1cf500ae2fdb630ba0f939c369571c63e48"
     )
+    key = next(row["claim_fingerprint"] for row in card["sources"] if row["kind"] == "employer")
+    one, failed = await _call(McpContext(), "check_job", {
+        **args, "observations": [feed, employer, mirror], "claim_fingerprint": key,
+    })
+    assert not failed and one["recognized"] and one["resolved_value"] == "US"
+    assert [row["source"] for row in one["sources"]] == [url]
+    assert one["conflicts"] == card["conflicts"]
+    missing, failed = await _call(McpContext(), "check_job", {
+        "canonical_url": url + "2", "observations": [employer], "claim_fingerprint": key,
+    })
+    assert not failed and not missing["recognized"] and missing["sources"] == []
     for observed in [now - timedelta(days=2), now + timedelta(days=2)]:
         stale, failed = await _call(context, "check_job", {
             **args, "observations": [

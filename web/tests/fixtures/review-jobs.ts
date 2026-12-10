@@ -1,4 +1,4 @@
-import type { JobPostingDTO } from "../../lib/jobs-api";
+import type { JobPostingDTO, PublicJobCard } from "../../lib/jobs-api";
 import type { EvidenceLink, Requirement } from "../../lib/job-evidence";
 
 export const ownerId = "00000000-0000-4000-8000-000000000001";
@@ -20,4 +20,19 @@ export const evidence: EvidenceLink = {
   source_label: "Portfolio / תיק עבודות", excerpt: "Проверка Python — תיעוד — audit@example.test",
   source_date: "2026-12-01", verification_status: "unverified", gap: "External evaluation pending", next_action: "Review sample",
   review_reasons: ["source_edited"],
+};
+
+export const conflictingRegion: PublicJobCard = {
+  status: "open", last_checked: date, fields: { hiring_region: "US only" },
+  conflicts: { hiring_region: ["Remote worldwide", "US only"] },
+  sources: [
+    { field: "hiring_region", quote: "US only", source: posting.url, observed_at: date, kind: "employer", fresh: true },
+    { field: "hiring_region", quote: "Remote worldwide", source: "https://mirror.example.test/jobs/platform", observed_at: date, kind: "syndicated", fresh: true },
+  ],
+};
+
+export const employerRegion: PublicJobCard = {
+  ...conflictingRegion,
+  conflicts: {},
+  sources: conflictingRegion.sources.filter((source) => source.kind === "employer"),
 };

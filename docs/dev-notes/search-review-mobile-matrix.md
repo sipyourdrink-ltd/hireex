@@ -9,6 +9,8 @@ On 10 December 2026 the static web export passed all 12 combinations below in he
 | 640 × 900 output at 200% zoom-equivalent reflow, 320 × 450 CSS px | Keyboard | Pass | Pass | Pass |
 | 1280 × 900 CSS px | Keyboard | Pass | Pass | Pass |
 
+In all six desktop and reflow cases the keyboard test starts with Tab. Enter on the skip link moves focus to the main content. Tab reaches the primary action, Mark done and the optional longer review in that order. Two Shift+Tab presses return to the primary action. Enter opens the selected search. Later drawer checks focus controls individually before testing activation and focus recovery.
+
 Each case exercised these five surfaces.
 
 - **Today.** A person returning after 15 days saw the latest run state, the five-minute action and an optional 15-minute review. A reviewed reply took priority after the user explicitly kept it. Marking the action done survived reloading. The device stored elapsed time and the posting ID. It did not store the pasted message.

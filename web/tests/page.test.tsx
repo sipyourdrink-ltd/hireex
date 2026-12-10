@@ -17,6 +17,7 @@ vi.mock("next/link", () => ({
 }));
 
 import Home from "@/components/home";
+import { conflictingRegion, employerRegion } from "./fixtures/review-jobs";
 
 type AccountFixture = "owner" | "member" | "missing-role" | "unknown-role" | "error" | "timeout" | "pending";
 
@@ -209,6 +210,9 @@ function installFetch(options: FetchOptions = {}) {
         ([candidate]) => String(candidate).includes("/api/jobs?"),
       ).length;
       return options.jobs ? options.jobs(call, input) : Promise.resolve(jsonResponse(emptyPage));
+    }
+    if (/\/api\/jobs\/[^/]+\/evidence$/.test(url)) {
+      return Promise.resolve(jsonResponse({ profile_version: 1, requirements: [], links: [] }));
     }
     const scoreMatch = url.match(/\/api\/jobs\/([^/?]+)\/score$/);
     if (scoreMatch && init?.method === "POST") {
@@ -425,6 +429,29 @@ describe("today dashboard", () => {
     expect(screen.getByRole("link", { name: "Check the search" })).toHaveAttribute("href", "/discovery");
     expect(screen.queryByText(oldJob.title)).not.toBeInTheDocument();
     expect(screen.queryByRole("img", { name: /^Score 97 / })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["two sources disagree", conflictingRegion, "Where must the employee be based?"],
+    ["one employer limits the region", employerRegion, "Does the employer’s hiring region include where you will work?"],
+  ] as const)("shows the current location question on Today when %s", async (_, card, question) => {
+    const item = job({ score: 97, location: "Remote worldwide" });
+    installFetch({
+      history: () => jsonResponse({ items: [{ id: "latest" }], total: 1, page: 1, page_size: 1 }),
+      jobs: (_, input) => jsonResponse({
+        ...emptyPage, items: [item], total: 1,
+        ...(String(input).includes("run_id=latest")
+          ? { scope: "run", run: { id: "latest", status: "completed", state: "ok", observed_count: 1 } }
+          : {}),
+      }),
+      details: () => jsonResponse({
+        item, evaluation: evaluation({ score: 97 }), public_check: card, previous_id: null, next_id: null,
+      }),
+    });
+    render(<Home locale="en" />);
+    const action = await screen.findByTestId("today-action");
+    expect(action).toHaveTextContent(question);
+    expect(action).toHaveTextContent("US only");
   });
 
   it("keeps a known run selected when the jobs endpoint returns unscoped saved scores", async () => {

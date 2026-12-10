@@ -102,6 +102,27 @@ describe.each(locales)("ambiguous reply in %s", locale => {
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   });
 
+  it("allows a single outcome about another role to be assigned explicitly", async () => {
+    const ambiguous = {
+      en: "For the other role, we decided to move forward with other candidates.",
+      ru: "По другой вакансии мы решили продолжить с другими кандидатами.",
+      he: "בעניין משרה אחרת, החלטנו להתקדם עם מועמדים אחרים.",
+    };
+    const confirm = vi.fn();
+    render(<ReplySuggestion locale={locale} job={a} onConfirm={confirm} />);
+    fireEvent.click(screen.getByRole("button", { name: text.open }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: ambiguous[locale] } });
+    fireEvent.click(screen.getByRole("button", { name: text.check }));
+    await screen.findByRole("option", { name: /Platform Engineer/ });
+    expect(screen.getByRole("combobox")).toHaveValue("");
+    expect(screen.getByRole("radio")).not.toBeChecked();
+    choose(locale);
+    const apply = await screen.findByRole("button", { name: text.apply });
+    expect(confirm).not.toHaveBeenCalled();
+    fireEvent.click(apply);
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledWith("rejected", b, expect.anything()));
+  });
+
   it("ignores forwarded signals and provisional wording", () => {
     for (const input of [forward[locale] + mixed[locale], tentative[locale] + mixed[locale]]) {
       expect(reviewReply(input, "applied").kind).toBe("unknown");

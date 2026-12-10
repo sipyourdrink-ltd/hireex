@@ -71,7 +71,7 @@ packages = ["app", "domain", "mcp"]
 "migrations" = "app/migrations"
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "tools/job_eval"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "-ra --strict-markers"
@@ -108,6 +108,7 @@ python_files = [
     "test_identity_db.py",
     "test_ingest.py",
     "test_ingest_route.py",
+    "test_grade.py",
     "test_job_persistence.py",
     "test_job_query.py",
     "test_vacancy_catalog.py",
