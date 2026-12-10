@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>Hireex · One question</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f5f0;color:#142f2a;font:1rem/1.52 system-ui,sans-serif;overflow-wrap:anywhere}
+main{max-width:46rem;margin:auto;padding:clamp(1rem,4vw,2.5rem)}
+header,.row{display:flex;align-items:center;flex-wrap:wrap;gap:.8rem;justify-content:space-between}
+header{border-block-end:1px solid #a6b6ac;padding-bottom:1rem}
+strong{font-weight:750;letter-spacing:.02em}
+h1{font-size:clamp(1.8rem,5vw,2.9rem);line-height:1.13;margin-bottom:.5rem;letter-spacing:-.035em}
+h2,legend{font-weight:700;font-size:1.12rem;margin:0}
+p{margin:.7rem 0}
+button,select,textarea,input{font:inherit;max-width:100%;min-height:2.8rem;border-radius:.6rem;color:inherit}
+button,select,textarea{padding:.6rem .85rem;border:1px solid #647d72;background:#fff}
+button{cursor:pointer;font-weight:600}
+button:enabled:hover{background:#e1eee6}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid #97521c;outline-offset:4px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:.6rem;margin-block:1rem}
+.grid button{text-align:start}
+.grid [aria-pressed=true],#copy{background:#145741;color:white}
+.grid [aria-pressed=true]:hover,#copy:enabled:hover{background:#103e30}
+#copy:disabled{opacity:.55;cursor:default}
+summary{cursor:pointer;text-decoration:underline;text-underline-offset:.2rem}
+input{display:block;margin-block:1rem}
+.card{margin-block:1.5rem;padding:1.15rem;background:white;border:1px solid #d2dbd2;border-radius:1rem}
+#question{font-size:1.38rem;font-weight:570;line-height:1.35;padding-block:.5rem}
+textarea{font-size:1rem;display:block;width:100%;min-height:10rem;resize:vertical;margin-block:.75rem}
+#error{color:#942d19;font-weight:600}
+#status{min-height:1.5rem}
+.note{font-size:.94rem;color:#41584f}
+[hidden]{display:none!important}
+</style>
+</head>
+<body dir="ltr">
+<main>
+<header><strong dir="ltr">Hireex</strong><select id="lang" aria-label="Language / Язык / שפה">
+<option value="en">English</option><option value="ru">Русский</option><option value="he">עברית</option>
+</select></header>
+<h1 id="title">What would change your decision?</h1>
+<p id="intro"></p>
+<div class="grid" id="choices"></div>
+<details id="advanced"><summary id="load"></summary>
+<p id="instructions" class="note"></p><label for="input" id="fileLabel"></label>
+<input type="file" id="input" accept=".json,application/json">
+</details>
+<p id="error" role="alert" hidden></p>
+<section class="card" id="ready" hidden>
+<div id="picker"><label id="which" for="pick"></label> <select id="pick"></select></div>
+<h2 id="local"></h2>
+<p id="question" aria-live="polite"></p>
+<label for="preview" id="optional"></label>
+<textarea id="preview" readonly rows="3" spellcheck="false"></textarea>
+<p id="privacy" class="note"></p>
+<div class="row"><button id="copy" type="button" disabled></button>
+<button id="clear" type="button"></button></div>
+<p role="status" id="status"></p>
+</section>
+<footer class="note" id="foot"></footer>
+<noscript>This local page needs JavaScript. You can always ask which countries a remote employer hires in.</noscript>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const kinds = ['verify_location','verify_pay','verify_work_type','review_posting'];
+const words = {
+en:{
+ title:'What would change your decision?',intro:'Choose one detail. You can use the question right here, without an account.',
+ choices:['Where can I work?','What does it pay?','How often is the office required?','Is the role still open?'],
+ load:'Or read a local Hireex review file',fileLabel:'Choose a JSON file',instructions:'Optional. Use the result object from find_jobs_to_review, version 1, up to 64 KiB. The order matches your cards. This page reads the file on this device.',
+ which:'Card number',local:'One question for the employer',
+ q:['Which countries can you hire someone in for this role?','What is the base pay range, in which currency and for what period?','How often would I need to be on site for this role?','Are you still accepting applications for this position?'],
+ remote:'The role is listed as remote. Which countries can you hire someone in?',
+ optional:'Optional message for Claude Duet or another assistant',
+ lead:'Rewrite the following as one polite question in English. Use only this text. Do not use tools, look anything up, contact anyone or send a message. Return only the draft.',
+ privacy:'Review the text first. Copying puts only this draft on your clipboard. Pasting into another app shares it with that app.',
+ copy:'Copy draft',clear:'Clear',copied:'Draft copied. Nothing was sent.',fallback:'Text selected. Use your device’s Copy command.',
+ foot:'Works offline. Nothing is uploaded. Clearing this page does not erase your clipboard or files. Claude Duet is optional and requires a supported plan. This page has no direct connection to Claude.',
+ error:'Cannot use that review. Choose a question above or use a version 1 review with one to three cards.'
+},
+ru:{
+ title:'Что повлияет на ваше решение?',intro:'Выберите одно условие. Готовый вопрос можно использовать сразу, без регистрации.',
+ choices:['Из каких стран можно работать?','Какая зарплата?','Как часто приезжать в офис?','Вакансия ещё открыта?'],
+ load:'Или открыть локальный файл Hireex',fileLabel:'Выбрать файл JSON',instructions:'По желанию. Нужен объект результата find_jobs_to_review версии 1 до 64 КиБ. Порядок совпадает с порядком карточек. Страница читает файл только на этом устройстве.',
+ which:'Номер карточки',local:'Один вопрос работодателю',
+ q:['В каких странах вы можете оформлять сотрудников на эту позицию?','Какой диапазон базовой зарплаты вы предлагаете, в какой валюте и за какой период?','Как часто для этой работы нужно приезжать в офис?','Вы ещё принимаете отклики на эту вакансию?'],
+ remote:'В вакансии указана удалённая работа. Из каких стран можно работать на этой позиции?',
+ optional:'По желанию можно передать текст в Claude Duet или другой помощник',
+ lead:'Сформулируй один вежливый вопрос на русском. Используй только текст ниже. Не используй инструменты, не ищи сведения и никому ничего не отправляй. Верни только черновик.',
+ privacy:'Сначала проверьте текст. В буфер обмена попадёт только этот черновик. Когда вы вставите его в другое приложение, текст станет доступен этому приложению.',
+ copy:'Скопировать черновик',clear:'Очистить',copied:'Черновик скопирован. Ничего не отправлено.',fallback:'Текст выделен. Используйте команду «Копировать».',
+ foot:'Страница работает без сети и ничего не загружает на сервер. Очистка страницы сохраняет буфер обмена и файлы. Для Claude Duet нужен подходящий тариф. Прямого подключения к Claude здесь нет.',
+ error:'Не удалось прочитать результат. Выберите вопрос выше или откройте результат версии 1 с одной, двумя или тремя карточками.'
+},
+he:{
+ title:'איזה פרט ישפיע על ההחלטה שלך?',intro:'אפשר לבחור פרט אחד ולהשתמש בשאלה מיד, בלי חשבון.',
+ choices:['מאילו מדינות אפשר לעבוד?','מה השכר?','כמה פעמים צריך להגיע למשרד?','המשרה עדיין פתוחה?'],
+ load:'או לפתוח קובץ מקומי של Hireex',fileLabel:'בחירת קובץ JSON',instructions:'אפשר לבחור את אובייקט התוצאה של find_jobs_to_review בגרסה 1 עד 64 KiB. הסדר זהה לסדר הכרטיסים. הקובץ נקרא במכשיר בלבד.',
+ which:'מספר כרטיס',local:'שאלה אחת למעסיק',
+ q:['באילו מדינות ניתן להעסיק עובדים בתפקיד הזה?','מה טווח שכר הבסיס, באיזה מטבע ולאיזו תקופה?','באיזו תדירות נדרשת נוכחות במשרד בתפקיד הזה?','האם עדיין ניתן להגיש מועמדות למשרה הזו?'],
+ remote:'המשרה מוגדרת כעבודה מרחוק. מאילו מדינות ניתן לעבוד בתפקיד הזה?',
+ optional:'טיוטה אופציונלית עבור Claude Duet או עוזר אחר',
+ lead:'נסח את הטקסט הבא כשאלה מנומסת אחת בעברית. השתמש רק בטקסט הזה. אין להשתמש בכלים, לחפש מידע, ליצור קשר או לשלוח הודעה. החזר רק את הטיוטה.',
+ privacy:'כדאי לקרוא לפני ההעתקה. רק הטיוטה תועתק ללוח. הדבקה באפליקציה אחרת תשתף איתה את הטקסט.',
+ copy:'העתקת הטיוטה',clear:'ניקוי',copied:'הטיוטה הועתקה. דבר לא נשלח.',fallback:'הטקסט נבחר. יש להשתמש בפקודת ההעתקה במכשיר.',
+ foot:'הדף פועל ללא רשת. שום מידע לא מועלה לשרת. ניקוי הדף משאיר את הקבצים ואת הלוח ללא שינוי. השימוש ב־Claude Duet דורש תוכנית מתאימה והוא אופציונלי. אין חיבור ישיר ל־Claude.',
+ error:'לא ניתן להשתמש בקובץ. אפשר לבחור שאלה למעלה או תוצאה בגרסה 1 עם כרטיס אחד עד שלושה.'
+}};
+let cards = [], generation = 0;
+const t = () => words[$('lang').value];
+function fitPreview() {
+ const p = $('preview');
+ if (!$('ready').hidden) {
+   p.style.height = 'auto';
+   p.style.height = (p.scrollHeight + 4) + 'px';
+ }
+}
+window.addEventListener('resize',fitPreview);
+function paint() {
+ const w = t();
+ document.documentElement.lang = $('lang').value;
+ document.documentElement.dir = document.body.dir = $('lang').value === 'he' ? 'rtl' : 'ltr';
+ for (const id of ['title','intro','load','fileLabel','instructions','which','local','optional','privacy','copy','clear','foot','error']) $(id).textContent=w[id];
+ document.title = 'Hireex · ' + w.local;
+ $('status').textContent = '';
+ const card = cards[$('pick').selectedIndex];
+ [...$('choices').children].forEach((btn,i)=>{
+   btn.textContent = w.choices[i];
+   btn.setAttribute('aria-pressed',String(card?.manual === true && card.kind === i));
+ });
+ $('picker').hidden = cards.length < 2;
+ $('ready').hidden = !card;
+ $('copy').disabled = !card;
+ const q = card ? (card.kind === 0 && card.remote ? w.remote : w.q[card.kind]) : '';
+ $('question').textContent = q;
+ $('preview').value = card ? w.lead + '\n\n' + q : '';
+ fitPreview();
+}
+function reset() {
+ generation++;
+ cards = [];
+ $('input').value = '';
+ $('pick').replaceChildren();
+ $('error').hidden = true;
+ paint();
+}
+function show(rows) {
+ cards = rows;
+ $('pick').replaceChildren(...rows.map((_,i)=>new Option(String(i+1),String(i))));
+ $('pick').selectedIndex = 0;
+ paint();
+}
+kinds.forEach((_,i)=>{
+ const b = document.createElement('button');
+ b.type = 'button';
+ b.addEventListener('click',()=>{reset();show([{kind:i,manual:true}]);});
+ $('choices').append(b);
+});
+$('input').addEventListener('change', async () => {
+ const file = $('input').files[0];
+ reset();
+ if (!file) return;
+ const ticket = generation;
+ try {
+   if (file.size > 65536) throw Error();
+   const data = JSON.parse(await file.text());
+   if (ticket !== generation) return;
+   if (data?.scope !== 'stored_open_jobs' || data.schema_version !== 1 ||
+       !Array.isArray(data.items) || data.items.length < 1 || data.items.length > 3) throw Error();
+   const rows = data.items.map(row=>{
+     const kind = kinds.indexOf(row?.needs_check);
+     if (kind < 0 || ![null,'remote','hybrid','onsite'].includes(row.work_type)) throw Error();
+     return {kind,remote:row.work_type === 'remote'};
+   });
+   show(rows);
+ } catch {
+   if (ticket === generation) $('error').hidden = false;
+ }
+});
+$('pick').addEventListener('change',paint);
+$('lang').addEventListener('change',paint);
+$('clear').addEventListener('click',()=>{reset();$('choices').firstElementChild.focus();});
+$('copy').addEventListener('click',async () => {
+ const text = $('preview').value, ticket = generation;
+ if (!text) return;
+ try {
+   await navigator.clipboard.writeText(text);
+   if (ticket === generation && $('preview').value === text) $('status').textContent = t().copied;
+ } catch {
+   if (ticket !== generation || $('preview').value !== text) return;
+   $('preview').focus(); $('preview').select();
+   $('status').textContent = t().fallback;
+ }
+});
+window.addEventListener('pageshow',reset);
+reset();
+</script>
+</body>
+</html>

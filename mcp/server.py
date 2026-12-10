@@ -29,7 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-from mcp.tools import TOOL_DEFINITIONS, McpContext, ToolError, call_tool
+from mcp.tools import REVIEW_TOOL, TOOL_DEFINITIONS, McpContext, ToolError, call_tool
 
 from app.config import Settings, load_settings
 from app.db import close_database, configure_database
@@ -77,9 +77,18 @@ async def handle_message(context: McpContext, message: object) -> dict[str, Any]
     async def _local_call(name: Any, arguments: Any) -> Any:
         return await call_tool(context, name, arguments)
 
+    visible = (
+        [t for t in TOOL_DEFINITIONS if t["name"] == REVIEW_TOOL]
+        if context.review_only else TOOL_DEFINITIONS
+    )
     return await handle_jsonrpc(
         message,
-        tools=TOOL_DEFINITIONS,
+        tools=visible,
+        instructions=(
+            "For a request to review jobs in this connected local workspace, "
+            "find_jobs_to_review summarizes collected roles. Report scope and unknowns. "
+            "It does not run a fresh search or establish employer interest."
+        ),
         call_tool=_local_call,
         server_name=SERVER_NAME,
         server_version=SERVER_VERSION,
@@ -116,6 +125,7 @@ async def handle_jsonrpc(
     server_name: str,
     server_version: str,
     protocol_version: str,
+    instructions: str | None = None,
 ) -> dict[str, Any] | None:
     """Serve one JSON-RPC message; return ``None`` for notifications.
 
@@ -145,6 +155,7 @@ async def handle_jsonrpc(
             identifier,
             {
                 "protocolVersion": protocol_version,
+                **({"instructions": instructions} if instructions else {}),
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": server_name, "version": server_version},
             },
@@ -322,11 +333,17 @@ def run_http(context: McpContext, *, port: int = 8765) -> None:
         server.server_close()
 
 
-async def _stdio_message(context: McpContext, raw: bytes) -> dict[str, Any] | None:
+async def _stdio_message(
+    context: McpContext, raw: bytes, *, stdio: bool = False
+) -> dict[str, Any] | None:
     try:
         message = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         return _error(None, -32700, "parse error")
+    if stdio and context.review_only:
+        from mcp.review_protocol import handle_review_stdio
+
+        return await handle_review_stdio(context, message)
     return await handle_message(context, message)
 
 
@@ -334,7 +351,7 @@ def _serve_stdio(context: McpContext, runner: asyncio.Runner) -> None:
     for raw in sys.stdin.buffer:
         if not raw.strip():
             continue
-        response = runner.run(_stdio_message(context, raw))
+        response = runner.run(_stdio_message(context, raw, stdio=True))
         if response is not None:
             sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
             sys.stdout.flush()

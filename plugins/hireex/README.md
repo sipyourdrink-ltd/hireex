@@ -1,7 +1,11 @@
-# Hireex local Claude plugin · 0.1.0
+# Hireex local Claude plugin · 0.1.1
 
 For an existing local Hireex source installation. This is not an
 Anthropic directory listing or an "official Claude Jobs" product.
+
+For a returning user, [review previously collected jobs](../../docs/job-review.md)
+with `find_jobs_to_review`. Use `tools/list` for the exact catalog in a running
+installation. The inventory below describes the 0.1.1 baseline.
 
 ## What it does
 

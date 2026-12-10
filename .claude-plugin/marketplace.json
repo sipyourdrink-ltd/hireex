@@ -1,6 +1,6 @@
 {
   "name": "hireex",
-  "description": "Local Hireex setup plugin: the hireex-setup skill plus the loopback-only hireex MCP server.",
+  "description": "Local job review and assisted setup for Hireex.",
   "owner": {
     "name": "Hireex contributors"
   },
@@ -8,7 +8,7 @@
     {
       "name": "hireex",
       "source": "./",
-      "description": "Set up a local Hireex install through the local hireex MCP server. The web cannot install the local app."
+      "description": "Review collected roles and choose one next check, or explicitly set up a local Hireex workspace."
     }
   ]
 }
