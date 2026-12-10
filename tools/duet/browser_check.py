@@ -98,7 +98,13 @@ def observe(page, mode):
     )
 
 
-def positive(page):
+def luminance(color):
+    channels = [int(n) / 255 for n in re.findall(r"\d+", color)[:3]]
+    linear = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in channels]
+    return sum(v * weight for v, weight in zip(linear, (0.2126, 0.7152, 0.0722), strict=True))
+
+
+def positive(page, touch):
     hidden(page)
     buttons = page.locator("#choices button")
     expect(buttons).to_have_count(4)
@@ -106,8 +112,17 @@ def positive(page):
         page.select_option("#lang", lang)
         questions = set()
         for button in buttons.all():
-            button.click()
+            if touch:
+                button.tap()
+            else:
+                button.click()
             expect(button).to_have_attribute("aria-pressed", "true")
+            colors = button.evaluate("""el => {
+              const style = getComputedStyle(el);
+              return [style.color, style.backgroundColor];
+            }""")
+            dark, light = sorted(luminance(color) for color in colors)
+            assert (light + 0.05) / (dark + 0.05) >= 4.5, "selected question label contrast"
             expect(page.locator("#picker")).to_be_hidden()
             expect(page.locator("#input")).to_have_value("")
             draft, question = review(page, lang)
@@ -192,7 +207,13 @@ def main():
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
         for width, mode in ((320, "ok"), (1440, "ok"), (390, "missing"), (390, "denied")):
-            context = browser.new_context(viewport={"width": width, "height": 844}, offline=True)
+            touch = width == 320
+            context = browser.new_context(
+                viewport={"width": width, "height": 844},
+                offline=True,
+                has_touch=touch,
+                is_mobile=touch,
+            )
             page = context.new_page()
             page.set_default_timeout(2500)
             page.on("pageerror", lambda error: errors.append(str(error)))
@@ -201,7 +222,7 @@ def main():
             observe(page, mode)
             page.goto(url)
             if mode == "ok":
-                positive(page)
+                positive(page, touch)
                 if width == 320:
                     page.reload()
                     bad = negative(page)
