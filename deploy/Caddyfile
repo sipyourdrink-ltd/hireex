@@ -1,0 +1,43 @@
+# Caddy configuration shared by the production and demo compositions.
+#
+# No hostname, certificate address, or credential is committed here. Every
+# value comes from the environment file the composition is started with:
+#
+#   HIREEX_SITE_ADDRESS  Caddy site address. Production uses
+#                        "https://<public host>" (automatic ACME TLS). The
+#                        isolated demo uses "http://<public host>" and is
+#                        published on loopback only behind the existing edge,
+#                        which terminates TLS for the demo hostname.
+#   HIREEX_TLS_EMAIL     ACME account contact for the production issuer.
+#   HIREEX_UPSTREAM      Upstream address of the Hireex Lite container.
+#
+# Upstream health is checked against the same readiness probe the container
+# healthcheck uses, so a degraded release keeps receiving no traffic.
+
+{
+	email {$HIREEX_TLS_EMAIL}
+	admin off
+}
+
+{$HIREEX_SITE_ADDRESS} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	reverse_proxy {$HIREEX_UPSTREAM} {
+		health_uri /api/healthz
+		health_interval 10s
+		health_timeout 5s
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

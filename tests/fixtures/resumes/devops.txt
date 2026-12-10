@@ -1,0 +1,29 @@
+John Smith — Senior Platform / SRE Engineer
+
+Profile
+-------
+Platform engineer with 9 years owning Kubernetes-first infra at two
+mid-sized startups. Shipped an internal developer platform used by
+80+ engineers; on-call rotation for a 99.99% SLA service.
+
+Stack
+-----
+- Kubernetes (EKS, GKE), Helm, Kustomize, ArgoCD, Flux, KEDA
+- Terraform, OpenTofu, Crossplane, Pulumi, Ansible
+- GitHub Actions, ArgoWorkflows, Tekton, progressive delivery
+- Prometheus, Grafana, Thanos, Loki, Tempo, OpenTelemetry
+- AWS (VPC, EKS, Lambda, Route53), GCP (GKE, Cloud Run)
+- Istio service mesh, cert-manager, external-dns
+
+Highlights
+----------
+- Led zero-downtime k8s upgrades across 40 clusters; authored the
+  cluster-lifecycle runbook now used by the SRE team.
+- Built GitOps delivery on ArgoCD + Helm — rollback in under 90s,
+  100% of production deploys go through the pipeline.
+- Incident commander for 12 SEV-2s; wrote the postmortem template
+  and the blameless review playbook.
+
+Certifications
+--------------
+CKA, CKS, AWS Solutions Architect Professional.

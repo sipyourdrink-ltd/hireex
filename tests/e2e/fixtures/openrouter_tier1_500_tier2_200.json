@@ -1,0 +1,19 @@
+{
+  "id": "or-test-tier2-001",
+  "model": "minimax/minimax-m2.5",
+  "choices": [
+    {
+      "index": 0,
+      "finish_reason": "stop",
+      "message": {
+        "role": "assistant",
+        "content": "{\"seed_companies\":[{\"domain\":\"acme.example.com\",\"reason\":\"tier-2 fallback ok\"}],\"seed_queries\":[],\"signal_channels\":[],\"expansion_rules\":[],\"negative_filters\":[]}"
+      }
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 100,
+    "completion_tokens": 50,
+    "total_tokens": 150
+  }
+}

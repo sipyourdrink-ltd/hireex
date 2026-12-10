@@ -1,0 +1,8 @@
+# Path-level exclusions for semgrep scans (.github/workflows/semgrep.yml).
+# Rule-level exclusions live in the workflow itself; this file only carries
+# path globs that no project rule should ever flag.
+
+# Public email templates rendered by GoTrue (server-side, signed URLs); the
+# rule-level exclusion of ``var-in-href`` already covers them, but also pin
+# the path so future rule packs don't re-flag.
+web/public/email-templates/

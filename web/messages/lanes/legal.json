@@ -1,0 +1,20 @@
+{
+  "en": {
+    "doc.privacy": "Privacy Policy",
+    "doc.terms": "Terms of Use",
+    "updated": "Draft policy",
+    "authoritative": ""
+  },
+  "ru": {
+    "doc.privacy": "Политика конфиденциальности",
+    "doc.terms": "Условия использования",
+    "updated": "Черновик документа",
+    "authoritative": "Юридически значимый текст приведён на английском языке ниже."
+  },
+  "he": {
+    "doc.privacy": "מדיניות פרטיות",
+    "doc.terms": "תנאי שימוש",
+    "updated": "טיוטת מסמך",
+    "authoritative": "הנוסח המחייב מופיע באנגלית למטה."
+  }
+}

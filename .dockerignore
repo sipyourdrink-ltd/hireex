@@ -1,0 +1,13 @@
+.git
+.venv
+node_modules
+web/node_modules
+web/out
+web/.next
+.superpowers
+**/__pycache__
+**/.pytest_cache
+data
+*.log
+.env
+.env.*

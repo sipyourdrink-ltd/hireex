@@ -1,0 +1,9 @@
+{
+  "name": "hireex",
+  "version": "0.1.0",
+  "description": "Use an existing local Hireex installation to set up a profile, queue discovery, and read saved jobs and run history.",
+  "author": {
+    "name": "Hireex contributors"
+  },
+  "repository": "https://github.com/sipyourdrink-ltd/hireex"
+}

@@ -1,0 +1,257 @@
+{
+  "schema_version": 1,
+  "description": "Machine-readable allowlist for scripts/check_clean_room.py. Source files are compared byte-exactly and whitespace-normalized against external reference corpora; every allowed input needs pinned-upstream evidence.",
+  "source_extensions": [
+    ".py",
+    ".pyi",
+    ".swift",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    ".css",
+    ".scss",
+    ".html",
+    ".htm",
+    ".json",
+    ".toml",
+    ".ini",
+    ".yml",
+    ".yaml",
+    ".sh",
+    ".sql",
+    ".md",
+    "Dockerfile"
+  ],
+  "content_scan_extensions": [
+    ".py",
+    ".pyi",
+    ".swift",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    ".css",
+    ".html",
+    ".json",
+    ".toml",
+    ".ini",
+    ".yml",
+    ".yaml",
+    ".sh",
+    ".sql",
+    ".md",
+    ".txt",
+    "Dockerfile"
+  ],
+  "excluded_directories": [
+    ".git",
+    ".venv",
+    "venv",
+    "node_modules",
+    ".pnpm-store",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".next",
+    "out",
+    "dist",
+    "build",
+    "web/out",
+    "test-results",
+    "playwright-report",
+    "coverage",
+    ".superpowers",
+    ".sdd",
+    "data",
+    "_worktrees",
+    "_archive"
+  ],
+  "excluded_files": [
+    "uv.lock",
+    "pnpm-lock.yaml",
+    "*.lock",
+    "*.tsbuildinfo",
+    "next-env.d.ts",
+    "*.map",
+    "*.pyc",
+    "*.log",
+    "*.sqlite3",
+    "*.db"
+  ],
+  "content_scan_exclude": [
+    "docs/clean-room-manifest.json",
+    "docs/superpowers/*"
+  ],
+  "forbidden_paths": [
+    ".env",
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "*.pfx",
+    "*.kdbx",
+    "id_rsa*",
+    "id_ed25519*",
+    "id_ecdsa*",
+    ".netrc",
+    "credentials.json"
+  ],
+  "forbidden_path_exceptions": [
+    ".env.example"
+  ],
+  "forbidden_content_patterns": [
+    {
+      "id": "legacy-registry-namespace",
+      "pattern": "chernistry",
+      "description": "Private registry namespace from the earlier repository must not appear."
+    },
+    {
+      "id": "legacy-image-namespace",
+      "pattern": "ghcr\\.io/hireex",
+      "description": "Historical image names do not authorize publication or overwrite."
+    },
+    {
+      "id": "reference-corpus-path",
+      "pattern": "/Volumes/Stuff",
+      "description": "Reference corpora live outside the repository and must not be referenced."
+    },
+    {
+      "id": "archived-candidate-path",
+      "pattern": "pre-cleanroom",
+      "description": "The archived candidate path must not be embedded in new source."
+    },
+    {
+      "id": "private-history-bundle",
+      "pattern": "hireex-oss-pre-cleanroom",
+      "description": "Historical repository metadata must not ship."
+    },
+    {
+      "id": "developer-home-path-macos",
+      "pattern": "/Users/sasha/",
+      "description": "Absolute developer-home path from macOS must not ship."
+    },
+    {
+      "id": "developer-home-path-linux",
+      "pattern": "/home/(?!deno/functions/)[a-z_][a-z0-9_-]*/",
+      "description": "Absolute developer-home paths must not ship; /home/deno/functions/ is the fixed container function root."
+    }
+  ],
+  "allowed_inputs": [
+    {
+      "path": "web/components/ui/alert.tsx",
+      "origin": "third-party",
+      "evidence": "shadcn 4.23.1 registry component; web/package.json pins shadcn 4.23.1 and web/components.json records the installed style"
+    },
+    {
+      "path": "web/components/ui/badge.tsx",
+      "origin": "third-party",
+      "evidence": "shadcn 4.23.1 registry component; web/package.json pins shadcn 4.23.1 and web/components.json records the installed style"
+    },
+    {
+      "path": "web/components/ui/button.tsx",
+      "origin": "third-party",
+      "evidence": "shadcn 4.23.1 registry component; web/package.json pins shadcn 4.23.1 and web/components.json records the installed style"
+    },
+    {
+      "path": "web/components/ui/card.tsx",
+      "origin": "third-party",
+      "evidence": "shadcn 4.23.1 registry component; web/package.json pins shadcn 4.23.1 and web/components.json records the installed style"
+    },
+    {
+      "path": "web/components/ui/checkbox.tsx",
+      "origin": "third-party",
+      "evidence": "shadcn 4.23.1 registry component; web/package.json pins shadcn 4.23.1 and web/components.json records the installed style"
+    },
+    {
+      "path": "web/components/ui/dialog.tsx",
+      "origin": "third-party",
+      "evidence": "shadcn 4.23.1 registry component; web/package.json pins shadcn 4.23.1 and web/components.json records the installed style"
+    },
+    {
+      "path": "web/components/ui/dropdown-menu.tsx",
+      "origin": "third-party",
+      "evidence": "shadcn 4.23.1 registry component; web/package.json pins shadcn 4.23.1 and web/components.json records the installed style"
+    },
+    {
+      "path": "web/components/ui/input.tsx",
+      "origin": "third-party",
+      "evidence": "shadcn 4.23.1 registry component; web/package.json pins shadcn 4.23.1 and web/components.json records the installed style"
+    },
+    {
+      "path": "web/components/ui/label.tsx",
+      "origin": "third-party",
+      "evidence": "shadcn 4.23.1 registry component; web/package.json pins shadcn 4.23.1 and web/components.json records the installed style"
+    },
+    {
+      "path": "web/components/ui/progress.tsx",
+      "origin": "third-party",
+      "evidence": "shadcn 4.23.1 registry component; web/package.json pins shadcn 4.23.1 and web/components.json records the installed style"
+    },
+    {
+      "path": "web/components/ui/scroll-area.tsx",
+      "origin": "third-party",
+      "evidence": "shadcn 4.23.1 registry component; web/package.json pins shadcn 4.23.1 and web/components.json records the installed style"
+    },
+    {
+      "path": "web/components/ui/select.tsx",
+      "origin": "third-party",
+      "evidence": "shadcn 4.23.1 registry component; web/package.json pins shadcn 4.23.1 and web/components.json records the installed style"
+    },
+    {
+      "path": "web/components/ui/separator.tsx",
+      "origin": "third-party",
+      "evidence": "shadcn 4.23.1 registry component; web/package.json pins shadcn 4.23.1 and web/components.json records the installed style"
+    },
+    {
+      "path": "web/components/ui/sheet.tsx",
+      "origin": "third-party",
+      "evidence": "shadcn 4.23.1 registry component; web/package.json pins shadcn 4.23.1 and web/components.json records the installed style"
+    },
+    {
+      "path": "web/components/ui/skeleton.tsx",
+      "origin": "third-party",
+      "evidence": "shadcn 4.23.1 registry component; web/package.json pins shadcn 4.23.1 and web/components.json records the installed style"
+    },
+    {
+      "path": "web/components/ui/sonner.tsx",
+      "origin": "third-party",
+      "evidence": "shadcn 4.23.1 registry component; web/package.json pins shadcn 4.23.1 and web/components.json records the installed style"
+    },
+    {
+      "path": "web/components/ui/switch.tsx",
+      "origin": "third-party",
+      "evidence": "shadcn 4.23.1 registry component; web/package.json pins shadcn 4.23.1 and web/components.json records the installed style"
+    },
+    {
+      "path": "web/components/ui/table.tsx",
+      "origin": "third-party",
+      "evidence": "shadcn 4.23.1 registry component; web/package.json pins shadcn 4.23.1 and web/components.json records the installed style"
+    },
+    {
+      "path": "web/components/ui/tabs.tsx",
+      "origin": "third-party",
+      "evidence": "shadcn 4.23.1 registry component; web/package.json pins shadcn 4.23.1 and web/components.json records the installed style"
+    },
+    {
+      "path": "web/components/ui/textarea.tsx",
+      "origin": "third-party",
+      "evidence": "shadcn 4.23.1 registry component; web/package.json pins shadcn 4.23.1 and web/components.json records the installed style"
+    },
+    {
+      "path": "web/components/ui/tooltip.tsx",
+      "origin": "third-party",
+      "evidence": "shadcn 4.23.1 registry component; web/package.json pins shadcn 4.23.1 and web/components.json records the installed style"
+    },
+    {
+      "path": "web/lib/utils.ts",
+      "origin": "third-party",
+      "evidence": "shadcn 4.23.1 generated utility re-export; web/components.json aliases utils to @/lib/utils"
+    }
+  ]
+}

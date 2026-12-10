@@ -1,0 +1,287 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apple-foundation:
+    name: Apple Foundation Models native adapter
+    runs-on: macos-26-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile both architectures and probe Intel readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun swift --version
+          export HIREEX_APPLE_SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+          HIREEX_APPLE_SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
+          python3 - <<'PY'
+          import os
+
+          version = os.environ["HIREEX_APPLE_SDK_VERSION"]
+          assert int(version.split(".", 1)[0]) >= 26, version
+          print(f"Selected macOS SDK: {version}")
+          PY
+
+          for HIREEX_APPLE_ARCH in arm64 x86_64; do
+            HIREEX_APPLE_BUILD_ARGS=(
+              --package-path native/apple-foundation
+              --scratch-path "$RUNNER_TEMP/apple-$HIREEX_APPLE_ARCH"
+              --sdk "$HIREEX_APPLE_SDK_PATH"
+              --arch "$HIREEX_APPLE_ARCH"
+              -c release
+              -Xswiftc -DREQUIRE_APPLE_FOUNDATION
+            )
+            xcrun swift build "${HIREEX_APPLE_BUILD_ARGS[@]}"
+            HIREEX_APPLE_BIN_DIR="$(xcrun swift build "${HIREEX_APPLE_BUILD_ARGS[@]}" --show-bin-path)"
+            HIREEX_APPLE_BIN="$HIREEX_APPLE_BIN_DIR/hireex-apple-foundation"
+            test "$(xcrun lipo -archs "$HIREEX_APPLE_BIN")" = "$HIREEX_APPLE_ARCH"
+            if [ "$HIREEX_APPLE_ARCH" = x86_64 ]; then
+              "$HIREEX_APPLE_BIN" --check > "$RUNNER_TEMP/apple-readiness.json"
+            fi
+          done
+      - name: Validate the real-framework availability protocol without generating
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          payload = json.loads((Path(os.environ["RUNNER_TEMP"]) / "apple-readiness.json").read_text())
+          assert payload.get("version") == 1, payload
+          assert isinstance(payload.get("available"), bool), payload
+          assert payload.get("reason") != "unsupported_platform", payload
+          if not payload["available"]:
+              assert payload.get("reason") in {
+                  "device_not_eligible",
+                  "intelligence_disabled",
+                  "model_not_ready",
+                  "model_unavailable",
+              }, payload
+          print(payload)
+          PY
+
+  backend:
+    name: Backend lint, types and tests
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: hireex
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hireex"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      # CI services are throwaway containers on the default ports; opt in to
+      # the host-service guard so it accepts them (tests/_service_guard.py).
+      HIREEX_TEST_ALLOW_HOST_REDIS: "1"
+      HIREEX_TEST_ALLOW_HOST_POSTGRES: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.3"
+          enable-cache: true
+      - run: uv sync --frozen --extra dev
+      - name: Ruff
+        run: uv run ruff check app domain tests scripts
+      - name: Mypy
+        run: uv run mypy app domain
+      - name: Pytest
+        run: uv run --frozen pytest -q
+      - name: Local Claude plugin contract (no model calls)
+        run: .venv/bin/python plugins/hireex/scripts/check.py --receipt "$RUNNER_TEMP/hireex-plugin-check.json"
+      - name: Save the local plugin check receipt
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: local-plugin-check
+          path: ${{ runner.temp }}/hireex-plugin-check.json
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: backend-test-results
+          path: |
+            .pytest_cache/v/cache/lastfailed
+          if-no-files-found: ignore
+
+  migrations:
+    name: Migrations on fresh PostgreSQL 17
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: hireex
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hireex"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.3"
+          enable-cache: true
+      - run: uv sync --frozen --extra dev
+      - name: Upgrade to head and verify the revision
+        env:
+          HIREEX_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/hireex
+        run: |
+          uv run python - <<'PY'
+          import asyncio
+          import os
+
+          from alembic.config import Config
+          from alembic.script import ScriptDirectory
+          from sqlalchemy import text
+          from sqlalchemy.ext.asyncio import create_async_engine
+
+          from app.db import upgrade_head
+
+          url = os.environ["HIREEX_TEST_DATABASE_URL"]
+
+          def expected_head() -> str:
+              config = Config("alembic.ini")
+              config.set_main_option("script_location", "migrations")
+              heads = ScriptDirectory.from_config(config).get_heads()
+              assert len(heads) == 1, heads
+              return heads[0]
+
+          async def current_revision() -> str:
+              engine = create_async_engine(url)
+              try:
+                  async with engine.connect() as connection:
+                      value = await connection.scalar(
+                          text("SELECT version_num FROM alembic_version")
+                      )
+              finally:
+                  await engine.dispose()
+              return str(value)
+
+          async def main() -> str:
+              await upgrade_head(url)
+              return await current_revision()
+
+          value = asyncio.run(main())
+          head = expected_head()
+          assert value == head, (value, head)
+          print(f"migration head: {value}")
+          PY
+
+  frontend:
+    name: Frontend lint, types, tests and static export
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: "12.23.0"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm lint
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Static export
+        run: pnpm build:static
+      - name: Unit tests
+        run: pnpm test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: frontend-test-results
+          path: web/test-results
+          if-no-files-found: ignore
+
+  provenance:
+    name: Clean-room provenance scanner and shell syntax
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: hireex
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hireex"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      HIREEX_TEST_ALLOW_HOST_REDIS: "1"
+      HIREEX_TEST_ALLOW_HOST_POSTGRES: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.3"
+          enable-cache: true
+      - run: uv sync --frozen --extra dev
+      - name: Scanner tests
+        run: uv run --frozen pytest -q tests/test_clean_room_scanner.py
+      - name: Repository self-scan
+        run: uv run python scripts/check_clean_room.py --root . --manifest docs/clean-room-manifest.json
+      - name: Secret scan of the complete reachable history
+        run: docker run --rm -v "$PWD:/src" -w /src zricethezav/gitleaks:v8.30.1 git --redact=100 --log-opts="--all" .
+      - name: Shell syntax
+        run: |
+          sh -n install.sh
+          sh -n scripts/lite_smoke.sh
+          sh -n deploy/lite/entrypoint.sh

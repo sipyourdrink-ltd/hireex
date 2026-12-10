@@ -1,0 +1,109 @@
+{
+  "job": {
+    "title": "Senior Backend Engineer (Python / Postgres)",
+    "company": "Glenross Trading Co.",
+    "location": "Remote (EMEA, UTC-1 to UTC+3)",
+    "work_type": "remote",
+    "salary_band": {
+      "currency": "EUR",
+      "annual_min": 95000,
+      "annual_max": 130000
+    },
+    "description": "We're a 60-person fintech serving SMB merchants in the EU. Our payments + ledger pipeline runs on Python (FastAPI), Postgres 16, Kafka, and Kubernetes (EKS). Looking for a senior engineer to own the merchant-facing API surface, take it from p95 200ms to p95 80ms, and lead the next round of multi-tenant partitioning. You'll mentor two mid-level engineers, contribute to architecture review, and pair with our SRE team on the rollout strategy. Strong opinions on observability and operational hygiene welcome.",
+    "must_have": [
+      "5+ years Python in production",
+      "Postgres at scale (partitioning, replication)",
+      "Kafka or similar event-streaming exposure",
+      "Comfortable owning a service in production"
+    ],
+    "nice_to_have": [
+      "Go for systems components",
+      "Stripe Connect or similar payments",
+      "Kubernetes operational experience",
+      "Mentorship of mid-level engineers"
+    ],
+    "tech_stack": [
+      "python",
+      "fastapi",
+      "postgresql",
+      "kafka",
+      "kubernetes",
+      "terraform",
+      "datadog"
+    ]
+  },
+  "profile": {
+    "headline": "Senior Backend / Platform Engineer, 9 years",
+    "summary": "Distributed APIs, payments systems, developer-facing tooling. Strong on Python, Go, Postgres, Kafka, Kubernetes.",
+    "core": {
+      "languages": ["python", "go"],
+      "frameworks": ["fastapi", "pydantic", "sqlalchemy", "chi"],
+      "tools": ["postgresql", "kafka", "redis", "kubernetes", "terraform"]
+    },
+    "secondary": {
+      "languages": ["typescript"],
+      "frameworks": ["nextjs"],
+      "tools": ["datadog", "opentelemetry", "stripe"]
+    },
+    "exploratory": {
+      "tools": ["pgvector", "openrouter", "promptfoo"]
+    },
+    "experience_history": {
+      "roles": [
+        {
+          "company": "ContraGrid Labs",
+          "title": "Senior Staff Engineer",
+          "start_year": 2023,
+          "end_year": null,
+          "highlights": [
+            "Reduced p95 latency 480ms to 150ms on Payments API",
+            "Designed multi-tenant double-entry ledger, ~12B rows/month",
+            "Led zero-downtime migration off Heroku Postgres onto Aurora"
+          ]
+        },
+        {
+          "company": "ProvinceShip",
+          "title": "Backend Engineer / Tech Lead",
+          "start_year": 2020,
+          "end_year": 2023,
+          "highlights": [
+            "Owned merchant onboarding pipeline (KYB, payout wallets)",
+            "Migrated Celery+RabbitMQ to Temporal",
+            "Wrote chargeback adjudication state machine (14 states)"
+          ]
+        },
+        {
+          "company": "Mossbank Software",
+          "title": "Senior Software Engineer",
+          "start_year": 2018,
+          "end_year": 2020,
+          "highlights": [
+            "Built developer experience platform serving 16k external devs",
+            "Authored first company ADR template (~40 ADRs)",
+            "Reduced test suite runtime 22min to 4min"
+          ]
+        }
+      ]
+    },
+    "skill_levels": {
+      "python": {"level": "Senior", "years": 9},
+      "go": {"level": "Senior", "years": 7},
+      "postgresql": {"level": "Senior", "years": 9},
+      "kafka": {"level": "Senior", "years": 5},
+      "kubernetes": {"level": "Mid-to-Senior", "years": 4},
+      "terraform": {"level": "Mid-to-Senior", "years": 4}
+    },
+    "constraints": {
+      "remote_only": false,
+      "hybrid_ok": true,
+      "min_salary_eur": 90000,
+      "timezone": "UTC+1"
+    },
+    "target_roles": [
+      "senior backend engineer",
+      "staff backend engineer",
+      "platform engineer",
+      "tech lead"
+    ]
+  }
+}

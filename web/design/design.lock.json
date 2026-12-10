@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 2,
+  "source": "sipyourdrink-ltd/design",
+  "ref": "6fc2824ee2a0f10e662e13043b34c9e994757d0c",
+  "files": {
+    "web/app/syd-tokens.css": {
+      "upstream": "v1/tokens/syd-tokens.css",
+      "sha256": "f4ea1567e5baa5a0e14f8114d18de16bbb07ec040ee0f39d14e77abbd6f96c1a",
+      "upstreamSha256": "f4ea1567e5baa5a0e14f8114d18de16bbb07ec040ee0f39d14e77abbd6f96c1a",
+      "kind": "upstream-copy"
+    },
+    "web/design/INDEX.json": {
+      "upstream": "v1/banners/INDEX.json",
+      "sha256": "f8f0e5a860bfa0d2551da4907501c6a9bd299dcf7c397298e0ec12a62e0bc292",
+      "upstreamSha256": "bd71b19f6770f228d28c151103dee038e4fa5bcca7f77e9dd0ef8af7d8be7057",
+      "kind": "derived-index",
+      "derivation": {
+        "method": "exact-path-allowlist",
+        "paths": [
+          "hireex/favicon.svg",
+          "hireex/header-dark.svg",
+          "hireex/header-light.svg"
+        ]
+      }
+    },
+    "web/design/hireex/favicon.svg": {
+      "upstream": "v1/banners/hireex/favicon.svg",
+      "sha256": "f41ddad4c6ddfb47d1be7acaa43273308bfc43cc22b2ae58d10b7dd67380e31a",
+      "upstreamSha256": "f41ddad4c6ddfb47d1be7acaa43273308bfc43cc22b2ae58d10b7dd67380e31a",
+      "kind": "upstream-copy"
+    },
+    "web/design/hireex/header-light.svg": {
+      "upstream": "v1/banners/hireex/header-light.svg",
+      "sha256": "c23a459f71cd7b901017b45c8e4bd393a465be67fca279ae48ef5271a2ecaf45",
+      "upstreamSha256": "c23a459f71cd7b901017b45c8e4bd393a465be67fca279ae48ef5271a2ecaf45",
+      "kind": "upstream-copy"
+    },
+    "web/design/hireex/header-dark.svg": {
+      "upstream": "v1/banners/hireex/header-dark.svg",
+      "sha256": "54bf3679d178556dbd9e57c48b421d609270f8988eb27225ef14b34386de5492",
+      "upstreamSha256": "54bf3679d178556dbd9e57c48b421d609270f8988eb27225ef14b34386de5492",
+      "kind": "upstream-copy"
+    }
+  },
+  "consumer": "web/app/globals.css",
+  "palettes": {
+    "light": "https://coolors.co/ffffff-f5f7f9-1f242b-5e646b-a85b1e",
+    "dark": "https://coolors.co/0d1117-151a20-e4e8ed-a5abb4-d9a441"
+  },
+  "notes": [
+    "Canonical token CSS and three SVG bytes are unmodified; INDEX is an exact-path projection with distinct upstream and local hashes.",
+    "App-specific state/chart colours and selected-surface tints remain semantic roles.",
+    "SVG assets are pinned locally for shell integration; not yet displayed.",
+    "Existing packaged fonts and static export preserved; no runtime external design assets.",
+    "Source pin is not approval for publication."
+  ]
+}

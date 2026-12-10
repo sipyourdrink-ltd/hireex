@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 2,
+  "consumer": "hireex-web",
+  "system": "Sip Your Drink visual system — Direction A (Spines)",
+  "upstream": {
+    "repository": "sipyourdrink-ltd/design",
+    "ref": "6fc2824ee2a0f10e662e13043b34c9e994757d0c",
+    "path": "v1/banners/INDEX.json",
+    "sha256": "bd71b19f6770f228d28c151103dee038e4fa5bcca7f77e9dd0ef8af7d8be7057",
+    "count": 141,
+    "generatedBy": "scripts/build_banners.py"
+  },
+  "derivation": {
+    "method": "exact-path-allowlist",
+    "paths": [
+      "hireex/favicon.svg",
+      "hireex/header-dark.svg",
+      "hireex/header-light.svg"
+    ]
+  },
+  "count": 3,
+  "files": [
+    {
+      "path": "hireex/favicon.svg",
+      "bytes": 648,
+      "size": "32x32",
+      "sha256": "f41ddad4c6ddfb47d1be7acaa43273308bfc43cc22b2ae58d10b7dd67380e31a",
+      "alt": "Hireex icon"
+    },
+    {
+      "path": "hireex/header-dark.svg",
+      "bytes": 22562,
+      "size": "1280x320",
+      "sha256": "54bf3679d178556dbd9e57c48b421d609270f8988eb27225ef14b34386de5492",
+      "alt": "Hireex: A local workspace for your job search."
+    },
+    {
+      "path": "hireex/header-light.svg",
+      "bytes": 22571,
+      "size": "1280x320",
+      "sha256": "c23a459f71cd7b901017b45c8e4bd393a465be67fca279ae48ef5271a2ecaf45",
+      "alt": "Hireex: A local workspace for your job search."
+    }
+  ]
+}

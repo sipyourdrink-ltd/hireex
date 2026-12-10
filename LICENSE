@@ -1,0 +1,207 @@
+# Hireex Job Seeker License
+
+Version 1.0
+
+<https://hireex.ai/license/1.0>
+
+Required Notice: Copyright (c) 2025-2026 Alex Chernysh (https://hireex.ai)
+
+## 1. Purpose
+
+This software is meant to stay free of charge for people who are looking for work. These terms let you use it, change it, extend it, and run it for others on that basis. Read every section in that light.
+
+## 2. Acceptance
+
+To get any license under these terms, you must agree to them. They are both obligations you take on and conditions of every license you get. Using, copying, changing or distributing the software, or running it for others, means you agree. If you do not agree, you have no license.
+
+## 3. Copyright License
+
+The licensor grants you a copyright license to do everything with the software that would otherwise infringe the licensor's copyright in it, for any permitted purpose. Distribution is covered by section 4. Changes and new works are covered by section 5.
+
+## 4. Distribution License
+
+The licensor grants you an additional copyright license to distribute copies of the software, with or without your changes, if:
+
+(a) you distribute under these terms only and add no further terms or restrictions;
+
+(b) you charge nothing for the copies; and
+
+(c) you make the source code of what you distribute available to everyone who receives it.
+
+## 5. Changes and New Works License
+
+The licensor grants you an additional copyright license to make changes to the software, and new works based on it, for any permitted purpose. Any work that contains or modifies part of the software stays under these terms. Plugins are covered by section 10.
+
+## 6. Patent License
+
+The licensor grants you a patent license for the software that covers the patent claims the licensor can license, or becomes able to license, that you would infringe by using the software for a permitted purpose.
+
+## 7. Permitted Purposes
+
+You may use the software for the following purposes and for no others.
+
+(a) **Your own job search.** Looking for work for yourself, and helping another person look for work without being paid for that help. What you earn from work you find is yours. These terms do not restrict it.
+
+(b) **Study and development.** Studying, testing and researching the software, changing and extending it, writing plugins, and contributing to it.
+
+(c) **Free service.** Running the software for other people, or using it on their behalf, so that they can look for work, if you meet every condition in section 9.
+
+Nothing that involves monetization, as section 8 defines it, is a permitted purpose.
+
+## 8. No Monetization
+
+**Monetization** means receiving, charging or arranging for money, or anything else of monetary value, from anyone, in connection with the software, a changed version of it, a plugin, or a service that includes any of them. It includes:
+
+(a) fees, subscriptions, paid plans, credits, deposits and paid trials, whoever pays them;
+
+(b) payment for priority, visibility, ranking, higher limits or faster results;
+
+(c) advertising, sponsored content, and affiliate or referral payments;
+
+(d) payments from employers, recruiters or agencies for postings, candidates, introductions or placements;
+
+(e) selling, renting, licensing or trading personal data, or anything derived from it, including combined or de-identified data; and
+
+(f) including the software or its output in a product or service that is paid for.
+
+The following are not monetization:
+
+(g) wages or other income a person earns from work found with the software;
+
+(h) voluntary donations, if nothing is given or withheld in return: no access, function, limit, priority or visibility depends on donating, and nobody is asked to donate as a step toward using the service;
+
+(i) grants and public or charitable funding that set no condition contrary to these terms;
+
+(j) payment to a person for their own work on the software, meaning contributing to it, or installing, running, maintaining or adapting it for a service that meets section 9, if nothing is charged for the software, for a plugin, or for access; and
+
+(k) payments a person makes directly to a third party of their own choice, such as their own AI model provider, if you receive no share of them.
+
+## 9. Free Service Conditions
+
+These conditions apply whenever you run the software so that other people can use it, or use it on their behalf. "Your service" means that arrangement.
+
+**9.1 Free and equal.** Everyone you admit gets every function your service offers to its users, at no charge. You may set limits only for capacity, security or abuse prevention. You must apply them to everyone alike and never lift them in exchange for money. You may limit who can join, for example to the members of a community, but you may not sell admission.
+
+**9.2 No payment details.** You must not ask for, collect or store a card, bank details or any other means of payment as part of signing up, signing in or using your service.
+
+**9.3 Sign-in.** The most you may require to create an account or to sign in is an email address. You may use it only to send a one-time sign-in link or code, and messages that are necessary to run your service. You may offer other sign-in methods if using them is the person's own choice. You must not require a phone number, an identity document, a real-name check, a social media account, or consent to marketing. If a law that applies to you requires more, you may ask for the minimum it requires.
+
+**9.4 Personal data.** You may use the personal data of the people who use your service only to provide the service to the person the data belongs to, as that person directs. You may also process what is strictly necessary for security, abuse prevention, error diagnosis, keeping your service running, and complying with law. You must delete those records when they are no longer needed for that purpose, and in any case within 30 days, unless a law requires longer or you need them for an open security incident or legal claim.
+
+You must not:
+
+(a) collect or use data for marketing, advertising or the analysis of behavior;
+
+(b) use tracking technologies, fingerprinting, or third-party analytics or advertising code;
+
+(c) build profiles of people beyond what the job search functions they use require;
+
+(d) use personal data to train or tune any model, other than one that serves only the person the data belongs to; or
+
+(e) disclose personal data to anyone, except (i) a provider that processes it only on your behalf, only for a purpose this section allows, and within these same limits; (ii) a recipient the person chose, such as an employer they apply to or an AI model provider they selected; or (iii) where a law compels you.
+
+Counts and measurements that cannot be linked to a person, such as the number of accounts or an error rate, are allowed if you use them only to run your service or to report how much it is used.
+
+**9.5 Leaving.** Every person can export their data, and delete their account and their data, at any time and at no charge, apart from records section 9.4 allows you to keep. You must keep the software's export and deletion functions working, or provide equivalents.
+
+**9.6 Messages.** You may send only messages that are needed to run your service, and messages the person separately asked to receive.
+
+**9.7 No promotion.** You must not show advertising, or promote paid products or services, yours or anyone else's, inside your service. A plain link to a donation page that meets section 8(h) is allowed.
+
+**9.8 Openness.** You must tell the people who use your service, in a place that is easy to find:
+
+(a) who operates it and how to reach them;
+
+(b) that it runs this software under these terms, with a copy of these terms or a link to them;
+
+(c) where to get, at no charge, the complete source code of the version you run, including your changes; and
+
+(d) which plugins are installed, and which providers receive personal data under section 9.4(e)(i).
+
+## 10. Plugins
+
+A **plugin** is a separate work that connects to the software only through the extension points described in its documentation, and that does not contain or modify any part of the software.
+
+**10.1** You may write plugins, and you may choose the license for your own plugin code. You may keep its source code closed.
+
+**10.2** Developing, distributing or offering a plugin is a permitted purpose only if the plugin is free of charge for the people who use it, and if it does nothing, and causes the software to do nothing, that these terms prohibit.
+
+**10.3** If you run a service with a plugin, the plugin is part of your service. Sections 8 and 9 apply to everything it does, and you are responsible for it.
+
+## 11. Contributions
+
+If you submit a change to the licensor for inclusion in the software, you license it to the licensor, and to everyone who receives the software, under these terms and under any later version of these terms that protects people looking for work at least as strongly as sections 7 to 10 do.
+
+## 12. Notices
+
+You must make sure that everyone who gets a copy of any part of the software from you also gets a copy of these terms, or the address above, and every plain-text line beginning with `Required Notice:` that the licensor provided with the software. If you changed the software, you must say so in a prominent place, and you must not present your version as the licensor's.
+
+## 13. Name
+
+These terms give you no right to use the licensor's names, logos or marks, except to state truthfully that your work is based on the software or runs it.
+
+## 14. Third-Party Components
+
+Parts of the software that come from others are under their own licenses, which are listed with the software. Nothing in these terms limits the rights those licenses give you.
+
+## 15. Rights the Law Gives You
+
+You may have rights under the law that these terms cannot take away, such as fair use or fair dealing, and mandatory consumer rights. These terms do not limit them.
+
+## 16. No Other Rights
+
+These terms do not allow you to sublicense or transfer any of your licenses. Everyone who gets the software gets their licenses directly from the licensor, under these terms. These terms do not prevent the licensor from granting licenses to anyone else, and they do not imply any other licenses.
+
+## 17. Patent Defense
+
+If you make any written claim that the software infringes or contributes to the infringement of any patent, your patent license under these terms ends immediately. If your company makes such a claim, your patent license ends immediately for work on behalf of your company.
+
+## 18. Violations
+
+The first time you are notified in writing that you have violated these terms, or done something with the software that your licenses do not cover, your licenses continue if, within 30 days of receiving the notice, you:
+
+(a) stop, and come into full compliance with these terms;
+
+(b) return every amount collected in violation of these terms to the people who paid it; and
+
+(c) delete the data collected or kept in violation of these terms, and tell the people affected.
+
+Otherwise, all your licenses end immediately. If you violate these terms again after such a notice, your licenses end when you are notified of that in writing.
+
+## 19. People Who Use Your Service
+
+Sections 8 and 9 are made for the benefit of the people who use your service. Each of them may require you to comply with those sections toward them, and to return any amount you collected from them in violation of these terms. This section gives them no claim against the licensor.
+
+## 20. No Liability
+
+***As far as the law allows, the software comes as is, without any warranty or condition, and the licensor will not be liable to you for any damages arising out of these terms or the use or nature of the software, under any kind of legal claim.*** If you run the software for others, you alone are responsible for your service and to the people who use it.
+
+## 21. Essential Terms
+
+The limits in sections 7 to 10 are the reason the licensor offers the software. If any of them cannot be enforced against you, the licenses that depend on it do not apply to you. If any other part of these terms cannot be enforced, the rest stays in effect.
+
+## 22. Law and Courts
+
+These terms are governed by the laws of the State of Israel, without regard to its conflict of law rules. Claims against the licensor that relate to these terms must be brought in the competent courts in Haifa, Israel. The licensor may enforce these terms in those courts or in any court that has jurisdiction over you. This section does not take away mandatory protections you have as a consumer where you live.
+
+## 23. Versions
+
+The licensor may publish new versions of these terms. Each release of the software stays under the version of these terms it was published with, and you may keep using that release under that version.
+
+## 24. Definitions
+
+The **licensor** is Alex Chernysh, the individual offering these terms.
+
+The **software** is the software the licensor makes available under these terms, including its source code, documentation and configuration.
+
+**You** refers to the individual or entity agreeing to these terms.
+
+**Your company** is any legal entity, sole proprietorship, or other kind of organization that you work for, plus all organizations that control it, are controlled by it, or are under common control with it. **Control** means ownership of substantially all the assets of an entity, or the power to direct its management and policies by vote, contract or otherwise. Control can be direct or indirect.
+
+**Your licenses** are all the licenses granted to you for the software under these terms.
+
+**Use** means anything you do with the software that requires one of your licenses.
+
+**Looking for work** includes looking for employment, freelance or contract work, an internship or an apprenticeship.
+
+**Personal data** means any information that relates to an identified or identifiable person, including a CV, a profile, application history, contact details, and device or network identifiers.

@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title description">
+  <title id="title">Hireex — evidence-led job matching</title>
+  <desc id="description">A calm job-search workspace showing collected postings, an evidence-backed match score, and the next application step.</desc>
+  <rect width="1200" height="630" fill="#f3f0e8"/>
+  <rect x="32" y="32" width="1136" height="566" rx="20" fill="#faf9f5" stroke="#d7d3c8"/>
+  <g font-family="Arial, Helvetica, sans-serif" fill="#262a24">
+    <g transform="translate(72 68)">
+      <rect width="42" height="42" rx="10" fill="#a44f35"/>
+      <path d="M12 12v18M30 12v18M12 21h18" fill="none" stroke="#fffdf8" stroke-width="3" stroke-linecap="round"/>
+      <text x="56" y="31" font-family="Georgia, 'Times New Roman', serif" font-size="32">Hireex</text>
+    </g>
+    <text x="72" y="184" font-size="50" font-weight="700" letter-spacing="-1.5">Find the roles</text>
+    <text x="72" y="242" font-size="50" font-weight="700" letter-spacing="-1.5">worth your time.</text>
+    <text x="72" y="292" font-size="20" fill="#60665c">Collect public postings. Compare them with</text>
+    <text x="72" y="321" font-size="20" fill="#60665c">your profile. See the evidence before you apply.</text>
+    <g transform="translate(72 374)">
+      <rect width="410" height="64" rx="12" fill="#eeeae0" stroke="#d7d3c8"/>
+      <circle cx="30" cy="32" r="12" fill="#67735a"/>
+      <path d="m24 32 4 4 8-9" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="54" y="27" font-size="13" font-weight="700" fill="#60665c" letter-spacing="1.2">YOUR DATA, YOUR SERVER</text>
+      <text x="54" y="47" font-size="15" fill="#60665c">One container. No central job-search service.</text>
+    </g>
+    <g transform="translate(540 92)">
+      <rect width="568" height="438" rx="16" fill="#f6f3ec" stroke="#cfcbbf"/>
+      <text x="28" y="42" font-size="14" font-weight="700" fill="#60665c" letter-spacing="1.3">TODAY</text>
+      <text x="28" y="76" font-size="25" font-weight="700">Your next best match</text>
+      <g transform="translate(28 104)">
+        <rect width="512" height="136" rx="12" fill="#fffdf8" stroke="#d7d3c8"/>
+        <circle cx="70" cy="68" r="40" fill="none" stroke="#e4e0d6" stroke-width="7"/>
+        <path d="M70 28a40 40 0 1 1-36 56" fill="none" stroke="#a44f35" stroke-width="7" stroke-linecap="round"/>
+        <text x="70" y="76" text-anchor="middle" font-size="27" font-weight="700">86</text>
+        <text x="132" y="43" font-size="20" font-weight="700">Senior Product Engineer</text>
+        <text x="132" y="69" font-size="16" fill="#60665c">Northstar · Remote</text>
+        <rect x="132" y="86" width="116" height="28" rx="6" fill="#e9ede3"/>
+        <text x="145" y="105" font-size="13" font-weight="700" fill="#4e5d42">STRONG MATCH</text>
+      </g>
+      <g transform="translate(28 264)">
+        <text y="18" font-size="13" font-weight="700" fill="#60665c" letter-spacing="1.2">WHY IT MATCHES</text>
+        <g transform="translate(0 34)">
+          <rect width="512" height="48" rx="8" fill="#fffdf8" stroke="#dedacf"/>
+          <circle cx="22" cy="24" r="9" fill="#67735a"/>
+          <path d="m18 24 3 3 6-7" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+          <text x="42" y="29" font-size="15">Product engineering · evidence in your CV</text>
+        </g>
+        <g transform="translate(0 92)">
+          <rect width="512" height="48" rx="8" fill="#fffdf8" stroke="#dedacf"/>
+          <circle cx="22" cy="24" r="9" fill="#67735a"/>
+          <path d="m18 24 3 3 6-7" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+          <text x="42" y="29" font-size="15">Remote work · matches your preference</text>
+        </g>
+      </g>
+    </g>
+    <text x="72" y="558" font-size="15" fill="#60665c">COLLECT  →  MATCH  →  REVIEW  →  APPLY</text>
+    <text x="1108" y="558" text-anchor="end" font-size="15" fill="#60665c">SELF-HOSTED · NON-PROFIT · SOURCE-AVAILABLE</text>
+  </g>
+</svg>

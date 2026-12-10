@@ -1,0 +1,195 @@
+# -----------------------------------------------------------------------------
+# HireEx candidate profile — GENERIC SAMPLE.
+#
+# Copy this file to `candidate_profile.toml` and replace every value with
+# your own. The live file is gitignored; only this .example template is
+# tracked. Every value below is an illustrative placeholder.
+#
+# The schema is defined by `CandidateProfile` in `core/config.py`. Section
+# names (candidateProfile, core, secondary, ..., domain_focus) match the
+# model's `Dict` fields; new keys ride on `extra="allow"`.
+# -----------------------------------------------------------------------------
+
+[candidateProfile]
+
+identity = "<One-line positioning: role, seniority, region>"
+
+summary = """
+<Three or four sentences used by the scoring prompt: what you build,
+which domains you know, and what kind of role you want. Prefer concrete
+tools, domains and outcomes over adjectives.>
+"""
+
+total_years = 0
+
+target_roles = [
+  "<Primary target title, e.g. Backend Engineer>",
+  "<Secondary target title, e.g. Platform Engineer>",
+]
+
+# Up to 3 portfolio projects the scoring prompt can cite by name.
+[[candidateProfile.proof_stack]]
+name = "<Project name>"
+type = "<Project type, e.g. web service>"
+tagline = "<One-line description>"
+signals = [
+  "<Measurable outcome>",
+  "<Notable feature or technology>",
+]
+
+# -----------------------------------------------------------------------------
+# SKILL TIERS — core (production), secondary (adjacent), exploratory (PoC only).
+# -----------------------------------------------------------------------------
+[core]
+tools = [
+  "<Primary language + framework, e.g. Python + FastAPI>",
+  "<Primary data store, e.g. PostgreSQL>",
+  "<Primary infrastructure, e.g. Docker>",
+]
+
+[secondary]
+tools = [
+  "<Language or tool you use occasionally>",
+]
+
+[exploratory]
+tools = [
+  "<Area you have only tried in side projects>",
+]
+
+# -----------------------------------------------------------------------------
+# TRANSFERABLE SKILLS — reduces missing-skill penalty when the JD lists
+# something adjacent to what you already use.
+# -----------------------------------------------------------------------------
+[transferable_skills]
+tools = [
+  "<Tool you could pick up quickly given existing experience>",
+]
+max_ramp_weeks = 4
+
+[transferable_skills.mappings]
+example_tool = "<Short note: why this is ramp, not blocker>"
+
+# -----------------------------------------------------------------------------
+# MANAGEMENT & LEADERSHIP
+# -----------------------------------------------------------------------------
+[management]
+people_lead = false
+max_team_size = 5
+want_architect_role = false
+technical_lead = false
+mentoring = true
+
+# -----------------------------------------------------------------------------
+# HARD-NO CONDITIONS — absolute dealbreakers.
+# -----------------------------------------------------------------------------
+[hard_no]
+example_condition = false
+
+# -----------------------------------------------------------------------------
+# PREFERENCES & WEIGHTS
+# -----------------------------------------------------------------------------
+[preferences]
+preferred_domains = [
+  "<Domain 1>",
+  "<Domain 2>",
+]
+avoid_domains = [
+  "<Domain you prefer to avoid>",
+]
+favourite_domains = [
+  "<Favourite domain>",
+]
+work_style = "<Short description of your preferred way of working>"
+preferred_work_modes = ["remote", "hybrid"]
+reject_phrases = [
+  "<Phrase in a job description that should lower the score>",
+]
+
+[weights]
+penalty_weight = 1.0
+risk_weight = 1.0
+friction_weight = 1.0
+
+# -----------------------------------------------------------------------------
+# SKILL LEVELS — calibration per skill.
+# -----------------------------------------------------------------------------
+[skill_levels]
+example_skill = { level = "Mid", years = 3, notes = "<short context>" }
+
+# -----------------------------------------------------------------------------
+# EXPERIENCE HISTORY
+# -----------------------------------------------------------------------------
+[experience_history]
+
+[[experience_history.roles]]
+title = "<Role title>"
+company = "<Company name>"
+start_year = 2020
+end_year = 2024
+highlights = [
+  "<Outcome you delivered>",
+]
+
+# -----------------------------------------------------------------------------
+# EDUCATION & CERTIFICATIONS
+# -----------------------------------------------------------------------------
+[education_certs]
+degrees = [
+  { degree = "<Degree>", institution = "<Institution>", year = 2015 }
+]
+certs = [
+  { name = "<Certification>", provider = "<Provider>", year = 2022 },
+]
+
+# -----------------------------------------------------------------------------
+# FILTERS
+# -----------------------------------------------------------------------------
+[filters]
+exclude_roles = [
+  "<Title to hard-exclude>",
+]
+notes = """
+<Free-form notes the scoring prompt may reference.>
+"""
+
+[constraints]
+preferred_work_modes = ["remote", "hybrid"]
+reject_phrases = [
+  "<Phrase that should exclude a role>",
+]
+
+# Geography gate — where you want to work and where you won't.
+[constraints.geography]
+preferred = "<Top preference, e.g. Remote>"
+primary_regions = ["Remote"]
+neutral = "<Regions you are indifferent to>"
+penalized = "<Regions you would rather avoid>"
+dealbreaker = "<Regions that disqualify a role>"
+
+# Salary floor / target / stretch — in your target currencies.
+[constraints.salary]
+floor = { EUR = 0, GBP = 0, USD = 0 }
+target_min = { EUR = 0, GBP = 0, USD = 0 }
+target_max = { EUR = 0, GBP = 0, USD = 0 }
+stretch = "above target_max"
+
+[avoid_stack]
+example_language = "<language you do not want to work in>"
+
+[domain_focus]
+primary = [
+  "<domain_slug>",
+]
+avoid = [
+  "<domain_slug_to_avoid>",
+]
+
+# Positive modifiers — free-form dict consumed by the scoring prompt.
+[preferences.positive_modifiers]
+title_exact_match = [
+  "<Titles that should trigger a score boost>",
+]
+company_whitelist = [
+  "<Companies you would especially like to work for>",
+]

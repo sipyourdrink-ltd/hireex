@@ -1,0 +1,82 @@
+# Production composition: Caddy (automatic HTTPS) -> authenticated Hireex Lite.
+#
+# No secret, domain, or image tag is committed here. Every ${...} value comes
+# from a host-side env file (mode 0600) and is applied only through
+# scripts/deploy_hireex.py, which refuses missing authentication, SMTP, or
+# secret settings and does nothing without an explicit --apply.
+#
+# Ports: Caddy owns 80/443 on the host. The application port is published on
+# loopback only for diagnostics; Caddy reaches it over the private network.
+#
+#   docker compose --project-name hireex-production \
+#     -f deploy/production.yml up -d --wait
+#
+# Use scripts/deploy_hireex.py instead of raw compose so the previous digest is
+# recorded and a failed health gate rolls back before traffic is served.
+
+name: hireex-production
+
+services:
+  hireex:
+    image: ${HIREEX_IMAGE:?HIREEX_IMAGE must be a GHCR reference pinned by digest}
+    container_name: hireex-production
+    restart: unless-stopped
+    environment:
+      HIREEX_PORT: "8080"
+      HIREEX_ALLOW_REMOTE: "true"
+      HIREEX_LOCAL_SINGLE_USER: "false"
+      HIREEX_ALLOWED_HOSTS: ${HIREEX_ALLOWED_HOSTS:?HIREEX_ALLOWED_HOSTS is required}
+      HIREEX_JWT_SECRET: ${HIREEX_JWT_SECRET:?HIREEX_JWT_SECRET is required}
+      HIREEX_SMTP_URL: ${HIREEX_SMTP_URL:?HIREEX_SMTP_URL is required}
+      HIREEX_SMTP_FROM: ${HIREEX_SMTP_FROM:?HIREEX_SMTP_FROM is required}
+      HIREEX_LOG_LEVEL: ${HIREEX_LOG_LEVEL:-info}
+    ports:
+      - "127.0.0.1:${HIREEX_APP_PORT:-18080}:8080"
+    volumes:
+      - hireex-production-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/healthz"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 6
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - internal
+
+  caddy:
+    image: ${HIREEX_CADDY_IMAGE:?HIREEX_CADDY_IMAGE must be a Caddy reference pinned by digest}
+    container_name: hireex-production-caddy
+    restart: unless-stopped
+    depends_on:
+      hireex:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      HIREEX_SITE_ADDRESS: ${HIREEX_SITE_ADDRESS:?HIREEX_SITE_ADDRESS is required}
+      HIREEX_TLS_EMAIL: ${HIREEX_TLS_EMAIL:?HIREEX_TLS_EMAIL is required}
+      HIREEX_UPSTREAM: hireex:8080
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - internal
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  internal:
+    name: hireex-production-internal
+
+volumes:
+  hireex-production-data:
+    name: hireex-production-data
+  caddy-data:
+    name: hireex-production-caddy-data
+  caddy-config:
+    name: hireex-production-caddy-config

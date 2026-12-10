@@ -1,0 +1,110 @@
+#######################################
+#         JOB SEARCH QUERIES          #
+#######################################
+#
+# GENERIC SAMPLE. Copy this file to `search_queries.toml` and
+# replace the placeholder titles with your own. The live file is
+# gitignored; only this .example template ships in the repo.
+#
+# The config is consumed by `core/config.get_search_queries_for_user()`
+# and by the ingest CLI (`__main__.py ingest`).
+#
+# `[ladders.<name>]` groups semantically-related job titles that job
+# boards index separately but are interchangeable for the candidate.
+# Each ladder has a `sampling` strategy:
+#
+#   - "all"          run every keyword each cycle (high coverage, more calls)
+#   - "round_robin"  pick one keyword per cycle (low volume, cheap refresh)
+#
+# `[search.locations]` declares the geographic fan-out: the ingest CLI
+# runs every configured query once per entry in `primary`.
+#
+# `[[search_queries]]` is a flat back-compat list derived from the
+# ladders at config-load time; callers that iterate queries directly
+# still work.
+
+#######################################
+#             LOCATIONS               #
+#######################################
+
+[search.locations]
+# One ingest pass per (query x location). The ATS-direct and remote-feed
+# sources ignore the location string; location fit is judged downstream
+# by the prefilter / scorer. Keep the list short: every extra entry
+# repeats each query once more per cycle.
+primary = [
+    "Remote",
+    # Add regions as needed, e.g. "<Country>", "<Region>".
+]
+
+#######################################
+#              LADDERS                #
+#######################################
+#
+# Every ladder defaults `location = "Remote"`. Real geographic fan-out
+# happens via `[search.locations].primary`; per-ladder
+# `location` is the fallback used only when the fan-out list is empty.
+
+# tier1 — highest-signal titles for your primary target role.
+[ladders.tier1_direct_hit]
+sampling = "all"
+location = "Remote"
+keywords = [
+    "<Primary target title, e.g. Backend Engineer>",
+    "<Secondary target title>",
+]
+
+# tier2 — proximal titles (adjacent stack or sub-domain).
+[ladders.tier2_proximal]
+sampling = "all"
+location = "Remote"
+keywords = [
+    "<Proximal title 1>",
+    "<Proximal title 2>",
+]
+
+# tier3 — domain-wedge titles (round-robin to keep refresh cheap).
+[ladders.tier3_domain_wedge]
+sampling = "round_robin"
+location = "Remote"
+keywords = [
+    "<Domain-specific title>",
+]
+
+# tier4 — generalist fallback. Round-robin to avoid flooding results.
+[ladders.tier4_adjacent]
+sampling = "round_robin"
+location = "Remote"
+keywords = [
+    "Software Engineer",
+    "Backend Engineer",
+]
+
+#######################################
+#   DERIVED FLAT LIST (back-compat)   #
+#######################################
+#
+# Post-sampling flattening of the ladders above. Every entry defaults
+# to "Remote" so the legacy single-location path stays on-strategy.
+# Callers that want the full fan-out should consume
+# `[search.locations].primary` (see `__main__.py ingest`).
+
+# ---- tier1_direct_hit (all) ----
+[[search_queries]]
+keywords = "<Primary target title>"
+location = "Remote"
+
+# ---- tier2_proximal (all) ----
+[[search_queries]]
+keywords = "<Proximal title 1>"
+location = "Remote"
+
+# ---- tier3_domain_wedge (round_robin representative) ----
+[[search_queries]]
+keywords = "<Domain-specific title>"
+location = "Remote"
+
+# ---- tier4_adjacent (round_robin representative) ----
+[[search_queries]]
+keywords = "Software Engineer"
+location = "Remote"
