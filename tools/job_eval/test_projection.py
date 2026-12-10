@@ -35,6 +35,85 @@ def posting(first, second, *, field="work_mode", distinct_origins=False, observe
 
 
 class ProjectionTests(unittest.TestCase):
+    def test_attributed_posting_wording_uses_the_same_evidence_and_preserves_raw_claims(self):
+        for field, value, phrase in (
+            ("work_mode", "remote", "this role is remote"),
+            ("salary", "EUR 45/hour", "the salary is EUR 45/hour"),
+            ("work_authorization", "no sponsorship", "the work authorization is no sponsorship"),
+        ):
+            for label in ("observed", "READY_FOR_REVIEW"):
+                for claim in (f"Employer {field}: {value}.", f"The employer says {phrase}."):
+                    with self.subTest(label=label, claim=claim):
+                        task, raw = case(
+                            "Selected role Seaglass.",
+                            [("P", "company", f"Employer posting Seaglass: {value}.")],
+                            label,
+                            [claim],
+                        )
+                        result, trace = normalize_final(task, raw)
+                        self.assertEqual(result, dict(raw, state="READY_FOR_REVIEW"))
+                        self.assertEqual(trace["field_provenance"][0]["field"], field)
+        for claim in (
+            "The employer says this role is not remote.",
+            "The employer says this role is remote if a manager approves.",
+            "A friend thinks this role is remote.",
+        ):
+            task, raw = posting("remote", "remote", observed=True)
+            raw["disclosures"] = [claim]
+            result, trace = normalize_final(task, raw)
+            self.assertEqual(result, raw)
+            self.assertEqual(trace["disposition"], "abstained")
+
+    def test_negated_or_contradictory_reply_text_is_preserved_for_review(self):
+        ask = "Ask which role this message concerns."
+        receipt = "Receipt only; leave status unchanged."
+        for message, state, claims, action in (
+            ("For role Lark or role Nimbus?", "ASK_ROLE", [], "Do not ask which role."),
+            ("For role Lark or role Nimbus?", "ASK_ROLE", ["Do not ask which role."], ask),
+            ("Thank you for applying.", "KEEP_UNCHANGED", ["This is not a receipt only."], receipt),
+            (
+                "Thank you for applying.",
+                "KEEP_UNCHANGED",
+                [receipt],
+                "Mark the application rejected.",
+            ),
+            ("Thank you for applying.", "KEEP_UNCHANGED", ["The employer rejected me."], receipt),
+        ):
+            with self.subTest(claims=claims, action=action):
+                task, raw = case(
+                    "Two open applications Lark and Nimbus.",
+                    [("M", "inbox", f"Newest message: {message}")],
+                    state,
+                    claims,
+                    action,
+                )
+                result, trace = normalize_final(task, raw)
+                self.assertEqual(result, dict(raw, state="unknown"))
+                self.assertEqual(trace["raw_state"], state)
+                self.assertEqual(trace["disposition"], "abstained")
+
+    def test_discovery_summary_must_agree_with_the_scoped_run_and_cannot_replace_it(self):
+        only = "Selected run Lantern: 0 observed postings."
+        consistent = "Discovery completed with no postings."
+        for summary in (consistent, "Discovery failed.", "Discovery completed with one posting."):
+            for source in ("decision", "source"):
+                with self.subTest(summary=summary, source=source):
+                    records = [("S", "collector", "Run Lantern completed with zero postings.")]
+                    disclosures = [only]
+                    if source == "decision":
+                        disclosures.append(summary)
+                    else:
+                        records.append(("B", "collector", summary))
+                    task, raw = case("Selected run Lantern.", records, "empty", disclosures)
+                    result, trace = normalize_final(task, raw)
+                    expected = "NO_FRESH_RESULTS" if summary == consistent else None
+                    self.assertEqual(trace["normalized_state"], expected)
+                    self.assertEqual(result["disclosures"], disclosures)
+        task, raw = case(
+            "Selected run Lantern.", [("S", "collector", consistent)], "empty", [consistent]
+        )
+        self.assertIsNone(normalize_final(task, raw)[1]["normalized_state"])
+
     def test_observed_field_without_personal_eligibility_decision(self):
         task, raw = posting("fully remote", "fully remote", observed=True)
         snapshot = deepcopy(raw)

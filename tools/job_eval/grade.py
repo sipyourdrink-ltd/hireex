@@ -231,16 +231,29 @@ def score(task, label, row, mode, triggers, assessment):
     result["latency"] = wall if integer(wall) else None
     try:
         ok = row.get("status") == "ok"
-        if not all(integer(v) for v in (calls, tokens, answers)):
+        failed = row.get("status") in ("timeout", "failure")
+        if not integer(answers) or not all(
+            integer(value) or (failed and value is None) for value in (calls, tokens)
+        ):
             raise ValueError("missing or invalid usage")
-        limits = calls <= MODES[mode] and tokens <= 4096 and answers <= 1
+        limits = (
+            (calls is None or calls <= MODES[mode])
+            and (tokens is None or tokens <= 4096)
+            and answers <= 1
+            and (result["latency"] is None or wall <= 30_000)
+        )
         if mode != "R" and ok:
             limits = limits and calls >= 1
         trigger = row.get("trigger")
-        if (calls == 2 and trigger not in triggers) or (calls != 2 and trigger is not None):
+        if (calls == 2 and trigger not in triggers) or (
+            calls is not None and calls != 2 and trigger is not None
+        ):
             limits = False
-        result["budget"] = limits and (None if result["latency"] is None else wall <= 30_000)
-        if row.get("status") in ("timeout", "failure"):
+        if not limits:
+            result["budget"] = False
+        elif None not in (calls, tokens, result["latency"]):
+            result["budget"] = True
+        if failed:
             if not text(row.get("failure_trace")):
                 raise ValueError("failed attempt lacks a trace")
             result.update(failure=row["status"], trace=row["failure_trace"])
