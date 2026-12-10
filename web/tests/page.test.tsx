@@ -332,7 +332,7 @@ describe("today dashboard", () => {
     const fetchMock = installFetch({ profile: () => jsonResponse({ version, profile: emptyProfile }), jobs: profileJobs, stats: profileStats });
     render(<Home locale="en" />);
     expect(await screen.findByRole("link", { name: "Add profile" })).toHaveAttribute("href", "/onboarding");
-    expect(screen.queryByRole("button", { name: /Match your top jobs/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Score up to 20 (more )?jobs/ })).not.toBeInTheDocument();
     expect(screen.queryByTestId("match-card")).not.toBeInTheDocument();
     expect(bulkCalls(fetchMock)).toHaveLength(0);
   });
@@ -353,13 +353,13 @@ describe("today dashboard", () => {
     render(<Home locale="en" />);
     expect(await screen.findByText("Checking your profile…")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Add profile" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Match your top jobs/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Score up to 20 (more )?jobs/ })).not.toBeInTheDocument();
     release(jsonResponse({ detail: "unavailable" }, 503));
     expect(await screen.findByText("Profile could not be checked")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Add profile" })).not.toBeInTheDocument();
     checking = false;
     await userEvent.click(screen.getByRole("button", { name: "Retry profile check" }));
-    expect(await screen.findByRole("button", { name: "Match your top jobs" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: /Score up to 20 (more )?jobs/ })).toBeEnabled();
     expect(bulkCalls(fetchMock)).toHaveLength(0);
   });
 
@@ -367,7 +367,7 @@ describe("today dashboard", () => {
     const fetchMock = installFetch({ profile: () => jsonResponse({ version: 2, profile: {} }), jobs: profileJobs, stats: profileStats });
     render(<Home locale="en" />);
     expect(await screen.findByText("Profile could not be checked")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Match your top jobs/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Score up to 20 (more )?jobs/ })).not.toBeInTheDocument();
     expect(bulkCalls(fetchMock)).toHaveLength(0);
   });
 
@@ -376,7 +376,7 @@ describe("today dashboard", () => {
     let reads = 0;
     const fetchMock = installFetch({ profile: () => { reads += 1; return present ? jsonResponse({ version: 1, profile: savedProfile }) : jsonResponse({ version: 0, profile: emptyProfile }); }, jobs: profileJobs, stats: profileStats });
     render(<Home locale="en" />);
-    const match = await screen.findByRole("button", { name: "Match your top jobs" });
+    const match = await screen.findByRole("button", { name: /Score up to 20 (more )?jobs/ });
     present = false;
     await userEvent.click(match);
     const action = await screen.findByRole("link", { name: "Add profile" });
@@ -386,7 +386,7 @@ describe("today dashboard", () => {
     expect(bulkCalls(fetchMock)).toHaveLength(0);
   });
 
-  it("test_empty_pipeline_offers_collecting_jobs_and_zeroed_progress", async () => {
+  it("test_empty_pipeline_offers_collection_and_marks_unreported_counts_unknown", async () => {
     installFetch();
     render(<Home locale="en" />);
 
@@ -396,7 +396,7 @@ describe("today dashboard", () => {
     );
     expect(screen.getByRole("link", { name: /Collect jobs/ })).toHaveAttribute("href", "/ingest");
     expect(screen.getByTestId("progress-strip")).toHaveTextContent(
-      "Collected0Matched0Applied0In progress0",
+      "Collected0Matched0Applied—In progress—",
     );
     expect(screen.queryAllByTestId("match-card")).toHaveLength(0);
     expect(screen.queryByTestId("sample-job")).not.toBeInTheDocument();
@@ -430,7 +430,7 @@ describe("today dashboard", () => {
     expect(screen.getByText("Staff Engineer")).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Score 84 out of 100, tier next" })).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Score 72 out of 100, tier next" })).toBeInTheDocument();
-    expect(screen.getByText("New")).toBeInTheDocument();
+    expect(screen.getByText("Not scored")).toBeInTheDocument();
     expect(screen.queryByText("Fourth Role")).not.toBeInTheDocument();
     expect(screen.getByRole("img", { name: /^Score 84 / }).parentElement).toHaveAttribute(
       "data-tier",
@@ -440,7 +440,9 @@ describe("today dashboard", () => {
       "data-tier",
       "next",
     );
-    expect(screen.getByText("New")).toHaveAttribute("data-variant", "secondary");
+    expect(screen.getByRole("link", { name: "See match details · 84% · Staff Engineer" }))
+      .toHaveAttribute("href", "/jobs?job=a&detail=match");
+    expect(screen.getByText("Not scored").closest("a")).toBeNull();
     expect(screen.getByRole("link", { name: "Staff Engineer" })).toHaveAttribute(
       "href",
       "/jobs?job=a",
@@ -458,7 +460,37 @@ describe("today dashboard", () => {
     expect(screen.getByTestId("progress-strip")).toHaveTextContent(
       "Collected12Matched7Applied3In progress2",
     );
-    expect(screen.getByTestId("next-step")).toHaveTextContent("5 unscored postings remain");
+    expect(screen.getByTestId("next-step")).toHaveTextContent("7 of 12 jobs scored");
+  });
+
+  it("does not celebrate low scores and distinguishes zero from a missing score", async () => {
+    const items = [0, 34, 49.4].map((score, id) => job({ id: String(id), title: `Sample ${id}`, score }));
+    installFetch({
+      jobs: () => jsonResponse({ ...emptyPage, items, total: 99 }),
+      stats: () => jsonResponse({ total: 99, scored: 6 }),
+    });
+    render(<Home locale="ru" />);
+    const next = await screen.findByText("Оценено 6 из 99 вакансий");
+    expect(next).toBeInTheDocument();
+    expect(screen.getByText("Среди показанных вакансий сильных совпадений нет.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Оценить ещё до 20 вакансий" })).toBeEnabled();
+    expect(screen.getByRole("link", { name: "Посмотреть оценки" })).toHaveAttribute("href", "/ru/triage");
+    expect(screen.getByRole("link", { name: /0% · Sample 0/ })).toHaveAttribute("href", "/ru/jobs?job=0&detail=match");
+  });
+
+  it("promotes a strong match once with its recorded criterion and a link to the score", async () => {
+    const item = job({ id: "job-1", score: 84.5, title: "Synthetic engineer" });
+    installFetch({
+      jobs: () => jsonResponse({ ...emptyPage, items: [item], total: 1 }),
+      stats: () => jsonResponse({ total: 1, scored: 1 }),
+      details: () => jsonResponse({ item, previous_id: null, next_id: null, evaluation: evaluation({ score: 84.5 }) }),
+    });
+    render(<Home locale="en" />);
+    expect(await screen.findByTestId("match-reason")).toHaveTextContent("Owns the platform.");
+    const next = screen.getByTestId("next-step");
+    expect(next).toHaveTextContent("Synthetic engineer");
+    expect(screen.getAllByTestId("match-card")).toHaveLength(1);
+    expect(screen.getByRole("link", { name: /85% · Synthetic/ })).toHaveAttribute("href", "/jobs?job=job-1&detail=match");
   });
 
   it("test_partial_scores_keep_match_available_with_remaining_count", async () => {
@@ -491,9 +523,9 @@ describe("today dashboard", () => {
     render(<Home locale="en" />);
 
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: /Match your top jobs/ })).toBeInTheDocument(),
+      expect(screen.getByRole("button", { name: /Score up to 20 (more )?jobs/ })).toBeInTheDocument(),
     );
-    expect(screen.getByTestId("next-step")).toHaveTextContent("103 unscored postings remain");
+    expect(screen.getByTestId("next-step")).toHaveTextContent("1 of 104 jobs scored");
     expect(screen.queryByRole("link", { name: /Review your best match/ })).not.toBeInTheDocument();
   });
 
@@ -533,11 +565,11 @@ describe("today dashboard", () => {
     render(<Home locale="en" />);
 
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: /Match your top jobs/ })).toBeInTheDocument(),
+      expect(screen.getByRole("button", { name: /Score up to 20 (more )?jobs/ })).toBeInTheDocument(),
     );
     const callsBeforeClick = listCalls(fetchMock);
 
-    await userEvent.click(screen.getByRole("button", { name: /Match your top jobs/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Score up to 20 (more )?jobs/ }));
 
     await waitFor(() => expect(bulkCalls(fetchMock)).toHaveLength(1));
     const bulkIndex = fetchMock.mock.calls.findIndex(
@@ -592,9 +624,9 @@ describe("today dashboard", () => {
     render(<Home locale="en" />);
 
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: /Match your top jobs/ })).toBeInTheDocument(),
+      expect(screen.getByRole("button", { name: /Score up to 20 (more )?jobs/ })).toBeInTheDocument(),
     );
-    await userEvent.click(screen.getByRole("button", { name: /Match your top jobs/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Score up to 20 (more )?jobs/ }));
 
     await waitFor(() => expect(refreshCalls).toBeGreaterThan(0));
     await waitFor(() =>
@@ -641,9 +673,9 @@ describe("today dashboard", () => {
     render(<Home locale="en" />);
 
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: /Match your top jobs/ })).toBeInTheDocument(),
+      expect(screen.getByRole("button", { name: /Score up to 20 (more )?jobs/ })).toBeInTheDocument(),
     );
-    await userEvent.click(screen.getByRole("button", { name: /Match your top jobs/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Score up to 20 (more )?jobs/ }));
 
     await waitFor(() =>
       expect(screen.getByText("Server scoring finished, but Today could not refresh.")).toBeInTheDocument(),
@@ -695,14 +727,14 @@ describe("today dashboard", () => {
     });
     render(<Home locale="en" />);
 
-    const button = await screen.findByRole("button", { name: /Match your top jobs/ });
+    const button = await screen.findByRole("button", { name: /Score up to 20 (more )?jobs/ });
     await userEvent.click(button);
 
     await waitFor(() =>
       expect(screen.getByText(/could not find the next batch in the scanned window/i)).toBeInTheDocument(),
     );
     expect(screen.getByRole("button", { name: /Retry refresh/ })).toBeInTheDocument();
-    expect(screen.getByTestId("next-step")).toHaveTextContent("500 unscored postings remain");
+    expect(screen.getByTestId("next-step")).toHaveTextContent("100 of 600 jobs scored");
   });
 
   it("test_stats_unavailable_uses_the_bulk_batch_count", async () => {
@@ -722,7 +754,7 @@ describe("today dashboard", () => {
     render(<Home locale="en" />);
 
     await waitFor(() => expect(screen.getByTestId("match-card")).toBeInTheDocument());
-    expect(screen.getByTestId("next-step")).toHaveTextContent("Score up to 20 postings at a time");
+    expect(screen.getByTestId("next-step")).toHaveTextContent("Score up to 20 jobs");
   });
 
   it("test_partial_bulk_failure_is_itemized_and_retry_re_sends_only_failed_ids", async () => {
@@ -759,9 +791,9 @@ describe("today dashboard", () => {
     render(<Home locale="en" />);
 
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: /Match your top jobs/ })).toBeInTheDocument(),
+      expect(screen.getByRole("button", { name: /Score up to 20 (more )?jobs/ })).toBeInTheDocument(),
     );
-    await userEvent.click(screen.getByRole("button", { name: /Match your top jobs/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Score up to 20 (more )?jobs/ }));
 
     await waitFor(() =>
       expect(screen.getByText("Failed Role — Provider unavailable")).toBeInTheDocument(),
@@ -808,7 +840,7 @@ describe("today dashboard", () => {
     });
     const { unmount } = render(<Home locale="en" />);
 
-    const button = await screen.findByRole("button", { name: /Match your top jobs/ });
+    const button = await screen.findByRole("button", { name: /Score up to 20 (more )?jobs/ });
     await userEvent.click(button);
     await waitFor(() => expect(bulkCalls(fetchMock)).toHaveLength(1));
     expect(button).toBeDisabled();
@@ -824,7 +856,7 @@ describe("today dashboard", () => {
     render(<Home locale="en" />);
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: /Match your top jobs/ }),
+        screen.getByRole("button", { name: /Score up to 20 (more )?jobs/ }),
       ).not.toBeDisabled(),
     );
     expect(screen.queryByText("1 of 1 postings matched")).not.toBeInTheDocument();
@@ -847,7 +879,7 @@ describe("today dashboard", () => {
     });
     render(<Home locale="en" />);
 
-    const button = await screen.findByRole("button", { name: /Match your top jobs/ });
+    const button = await screen.findByRole("button", { name: /Score up to 20 (more )?jobs/ });
     await userEvent.click(button);
 
     await waitFor(() =>
@@ -896,7 +928,7 @@ describe("today dashboard", () => {
 
     await waitFor(() => expect(screen.getByTestId("match-card")).toBeInTheDocument());
     expect(screen.getByTestId("progress-strip")).toHaveTextContent("Collected4Matched—");
-    expect(screen.getByTestId("next-step")).toHaveTextContent("Match your top jobs");
+    expect(screen.getByTestId("next-step")).toHaveTextContent("Score up to 20 jobs");
   });
 
   it("test_sample_data_is_marked_synthetic_and_never_fetches_jobs", async () => {
@@ -1013,7 +1045,7 @@ describe("Today user-initiated profile recovery focus", () => {
     retry = true;
     await user.click(check);
     const action = outcome === "ready"
-      ? await screen.findByRole("button", { name: "Match your top jobs" })
+      ? await screen.findByRole("button", { name: /Score up to 20 (more )?jobs/ })
       : outcome === "missing"
         ? await screen.findByRole("link", { name: "Add profile" })
         : await screen.findByRole("button", { name: "Retry profile check" });
@@ -1048,7 +1080,7 @@ describe("Today failed-ID recovery", () => {
     });
     const user = userEvent.setup();
     render(<Home locale="en" />);
-    await user.click(await screen.findByRole("button", { name: "Match your top jobs" }));
+    await user.click(await screen.findByRole("button", { name: /Score up to 20 (more )?jobs/ }));
     const retry = await screen.findByRole("button", { name: "Retry failed postings" });
     available = false;
     await user.click(retry);

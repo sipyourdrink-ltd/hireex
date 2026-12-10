@@ -538,6 +538,7 @@ describe("discovery runs", () => {
         ),
       ).toBe(true),
     );
+    expect(screen.getByTestId("discovery-logs")).toHaveFocus();
     expect(screen.getByRole("heading", { level: 2, name: "Log for 00000002" })).toBeInTheDocument();
   });
 

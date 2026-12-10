@@ -3,18 +3,21 @@
     "doc.privacy": "Privacy Policy",
     "doc.terms": "Terms of Use",
     "updated": "Draft policy",
-    "authoritative": ""
+    "authoritative": "",
+    "contents": "On this page"
   },
   "ru": {
     "doc.privacy": "Политика конфиденциальности",
     "doc.terms": "Условия использования",
     "updated": "Черновик документа",
-    "authoritative": "Юридически значимый текст приведён на английском языке ниже."
+    "authoritative": "Юридически значимый текст приведён на английском языке ниже.",
+    "contents": "На этой странице"
   },
   "he": {
     "doc.privacy": "מדיניות פרטיות",
     "doc.terms": "תנאי שימוש",
     "updated": "טיוטת מסמך",
-    "authoritative": "הנוסח המחייב מופיע באנגלית למטה."
+    "authoritative": "הנוסח המחייב מופיע באנגלית למטה.",
+    "contents": "בעמוד זה"
   }
 }

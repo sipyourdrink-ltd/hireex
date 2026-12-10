@@ -315,9 +315,9 @@ function applyReplace(href: string) {
 
 async function openRowInView(title: string) {
   await openRow(title);
-  const last = routerMock.replace.mock.calls.at(-1);
+  const last = vi.mocked(window.history.replaceState).mock.calls.at(-1);
   if (last) {
-    applyReplace(String(last[0]));
+    applyReplace(String(last[2]));
   }
   if (queueRerender) {
     await rerenderWithParams(routerMock.params.toString(), queueRerender);
@@ -336,6 +336,7 @@ beforeEach(() => {
   routerMock.replace.mockReset();
   routerMock.params = new URLSearchParams();
   window.history.replaceState(null, "", "/triage");
+  vi.spyOn(window.history, "replaceState");
   Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true });
 });
 
@@ -347,7 +348,7 @@ afterEach(() => {
 describe("triage shared job drawer", () => {
   it("fetches full detail and the persisted evaluation even when the row is already in the queue", async () => {
     const server = installServer();
-    const view = await renderQueue();
+    await renderQueue();
     await waitFor(() => expect(queueRows()).toHaveLength(2));
     // Sanity: the row is already in `rows` before the drawer opens — the old
     // code returned early from `rows` and never fetched detail.
@@ -384,7 +385,7 @@ describe("triage shared job drawer", () => {
 
   it("wires previous/next to the detail ids and applies actions through the triage mutation path", async () => {
     const server = installServer();
-    const view = await renderQueue();
+    await renderQueue();
     await waitFor(() => expect(queueRows()).toHaveLength(2));
 
     await openRowInView("Senior Product Designer");
@@ -428,7 +429,7 @@ describe("triage shared job drawer", () => {
 
   it("shows an honest unscored state with description/source and closes the drawer", async () => {
     const server = installServer();
-    const view = await renderQueue();
+    await renderQueue();
     await waitFor(() => expect(queueRows()).toHaveLength(2));
 
     const unscoredDetail = {
@@ -472,7 +473,7 @@ describe("triage shared job drawer", () => {
 
     // Close clears the ?job= deep link through the shared workbench.
     await userEvent.click(within(drawer).getByTestId("drawer-close"));
-    await waitFor(() => expect(routerMock.replace).toHaveBeenCalledWith("/triage", { scroll: false }));
+    await waitFor(() => expect(window.history.replaceState).toHaveBeenCalledWith(null, "", "/triage"));
     await rerenderWithParams("");
     await waitFor(() => expect(screen.queryByTestId("job-drawer")).not.toBeInTheDocument());
   });
@@ -483,7 +484,7 @@ describe("triage shared job drawer", () => {
         "job-1": "pending",
       },
     });
-    const view = await renderQueue();
+    await renderQueue();
     await waitFor(() => expect(queueRows()).toHaveLength(2));
 
     await openRowInView("Senior Product Designer");
@@ -505,7 +506,7 @@ describe("triage shared job drawer", () => {
 
   it("keeps the drawer busy and non-actionable while a neighbour detail is pending", async () => {
     const server = installServer({ pendingDetailIds: ["job-2"] });
-    const view = await renderQueue();
+    await renderQueue();
     await waitFor(() => expect(queueRows()).toHaveLength(2));
 
     await openRowInView("Senior Product Designer");
@@ -560,7 +561,7 @@ describe("triage shared job drawer", () => {
 
   it("restores focus to the opening control when the drawer closes", async () => {
     installServer();
-    const view = await renderQueue();
+    await renderQueue();
     await waitFor(() => expect(queueRows()).toHaveLength(2));
 
     const trigger = rowFor("Senior Product Designer");
@@ -570,7 +571,7 @@ describe("triage shared job drawer", () => {
     const drawer = await screen.findByTestId("job-drawer");
     await waitFor(() => expect(drawer.contains(document.activeElement)).toBe(true));
     await userEvent.click(within(drawer).getByTestId("drawer-close"));
-    await waitFor(() => expect(routerMock.replace).toHaveBeenCalledWith("/triage", { scroll: false }));
+    await waitFor(() => expect(window.history.replaceState).toHaveBeenCalledWith(null, "", "/triage"));
     await rerenderWithParams("");
     await waitFor(() => expect(screen.queryByTestId("job-drawer")).not.toBeInTheDocument());
     await waitFor(() => expect(document.activeElement).toBe(trigger));
@@ -578,7 +579,7 @@ describe("triage shared job drawer", () => {
 
   it("restores the open drawer detail when its action fails", async () => {
     const server = installServer({ failActions: true });
-    const view = await renderQueue();
+    await renderQueue();
     await waitFor(() => expect(queueRows()).toHaveLength(2));
 
     await openRowInView("Senior Product Designer");
@@ -614,7 +615,7 @@ describe("triage shared job drawer", () => {
   it("restores the shared workbench drawer from the ?job= deep link", async () => {
     setParams("job=job-1");
     const server = installServer();
-    const view = await renderQueue();
+    await renderQueue();
 
     const drawer = await screen.findByTestId("job-drawer");
     await waitFor(() => expect(server.callsFor("/api/jobs/job-1")).toHaveLength(1));

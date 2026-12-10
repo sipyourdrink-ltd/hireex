@@ -262,9 +262,9 @@ async function clickRowApplied(
   user: ReturnType<typeof userEvent.setup>,
   row: HTMLElement,
 ) {
-  await user.click(within(row).getByRole("button", { name: "Actions" }));
+  await user.click(within(row).getByRole("button", { name: /^Actions: / }));
   const menu = await screen.findByRole("menu");
-  const item = within(menu).getByRole("menuitemcheckbox", {
+  const item = within(menu).getByRole("menuitemradio", {
     name: "Mark applied",
   });
   await user.click(item);
@@ -587,12 +587,118 @@ describe("jobs page", () => {
     expect(within(shell).queryByText("Senior Frontend Engineer")).not.toBeInTheDocument();
   });
 
+  it("updates a static Jobs URL in place, keeping the original row mounted", async () => {
+    const oldLocation = window.location.href;
+    window.history.replaceState(null, "", "/jobs?sort=posted");
+    try {
+      navigation.params = new URLSearchParams(window.location.search);
+      installFetch({ items: [{ ...first, score: 90 }] });
+      const user = userEvent.setup();
+      renderPage();
+      const trigger = await screen.findByTestId("job-match-j-1");
+      await user.click(trigger);
+      expect(window.location.search).toBe("?sort=posted&job=j-1&detail=match");
+      expect(navigation.replace).not.toHaveBeenCalled();
+      expect(trigger.isConnected).toBe(true);
+    } finally {
+      window.history.replaceState(null, "", oldLocation);
+    }
+  });
+
+  it("opens a stored match on demand, never scores and returns focus to the score", async () => {
+    const item = { ...first, score: 90 };
+    const calls = installFetch({
+      items: [item, second],
+      detail: { item, previous_id: null, next_id: null, evaluation: evaluationBody },
+    });
+    const user = userEvent.setup();
+    const view = renderPage();
+    const trigger = await screen.findByTestId("job-match-j-1");
+    await user.click(screen.getByRole("button", { name: "Reasons" }));
+    expect(calls.detail).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: `Show reason: ${first.title}` }));
+    expect(await screen.findByText(evaluationBody.reasoning)).toBeVisible();
+    expect(calls.detail).toHaveLength(1);
+    await user.click(trigger);
+    expect(navigation.replace).toHaveBeenCalledOnce();
+    expect(navigation.replace).toHaveBeenLastCalledWith("/jobs?job=j-1&detail=match", { scroll: false });
+    navigation.params = new URLSearchParams("job=j-1&detail=match");
+    view.rerender(<JobsPage locale="en" />);
+    const drawer = await screen.findByRole("dialog");
+    expect(await within(drawer).findByRole("tab", { name: "Match" })).toHaveAttribute("aria-selected", "true");
+    expect(within(drawer).getByText(evaluationBody.reasoning)).toBeVisible();
+    expect(calls.score).toHaveLength(0);
+    expect(calls.list).toHaveLength(1);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(navigation.replace).toHaveBeenLastCalledWith("/jobs", { scroll: false });
+  });
+
+  it("clears the only removable filter even on an empty tab without losing the sort", async () => {
+    navigation.params = new URLSearchParams("view=saved&company=Acme&sort=posted&direction=asc&page=7");
+    installFetch({ items: [] });
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByTestId("jobs-empty");
+    await user.click(screen.getByRole("button", { name: "Clear all" }));
+    expect(navigation.replace).toHaveBeenLastCalledWith("/jobs?view=saved&sort=posted&direction=asc", { scroll: false });
+    expect(screen.getByRole("searchbox")).toHaveFocus();
+  });
+
+  it("keeps unscored, zero and applied distinct, including in the compact layout", async () => {
+    installFetch({ items: [{ ...first, score: 0, action: "applied" }, { ...second, score: null }] });
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByTestId("jobs-table");
+    for (const layout of ["table", "cards", "compact"]) {
+      if (layout !== "table") {
+        await user.click(screen.getByTestId("jobs-view"));
+        await user.click(screen.getByTestId(`presentation-${layout}`));
+        await user.keyboard("{Escape}");
+      }
+      expect(screen.getByTestId("job-match-j-1")).toHaveTextContent("0%");
+      expect(screen.getByText("Not scored")).toBeVisible();
+      expect(screen.queryByTestId("job-match-j-2")).toBeNull();
+      expect(screen.getByTestId("job-actions-j-1").querySelector("[data-quick-action]")).toBeNull();
+    }
+  });
+
+  it("applies the filter draft atomically and keeps changes local until submit", async () => {
+    navigation.params = new URLSearchParams("sort=posted&page=3&view=review");
+    installFetch();
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByTestId("jobs-table");
+    const filters = screen.getByTestId("jobs-filters");
+    await user.click(filters);
+    await user.type(await screen.findByRole("spinbutton", { name: "Minimum score" }), "85");
+    await user.keyboard("{Escape}");
+    expect(navigation.replace).not.toHaveBeenCalled();
+    await user.click(filters);
+    const min = await screen.findByRole("spinbutton", { name: "Minimum score" });
+    expect(min).toHaveValue(null);
+    await user.type(min, "0");
+    await user.type(screen.getByRole("spinbutton", { name: "Maximum score" }), "40");
+    await user.click(screen.getByRole("button", { name: "Last 7d" }));
+    await user.click(screen.getByRole("button", { name: "Apply filters" }));
+    expect(navigation.replace).toHaveBeenCalledOnce();
+    const params = new URL(navigation.replace.mock.calls[0][0], "http://localhost").searchParams;
+    expect(params.get("min_score")).toBe("0");
+    expect(params.get("max_score")).toBe("40");
+    expect(params.get("posted_from")).toBeTruthy();
+    expect(params.get("view")).toBe("review");
+    expect(params.get("sort")).toBe("posted");
+    expect(params.has("page")).toBe(false);
+  });
+
   it("switches presentation without losing the records", async () => {
     installFetch();
     const user = userEvent.setup();
     renderPage();
     await screen.findByText("Senior Frontend Engineer");
+    await user.click(screen.getByTestId("jobs-view"));
     await user.click(screen.getByTestId("presentation-cards"));
+    await user.keyboard("{Escape}");
     expect(screen.getByTestId("jobs-cards")).toBeInTheDocument();
     expect(screen.getByText("Senior Frontend Engineer")).toBeInTheDocument();
   });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  isActivePath,
   NAVIGATION,
   NAVIGATION_GROUPS,
   NAVIGATION_SHORTCUT_TARGETS,
@@ -28,7 +29,7 @@ describe("navigation groups", () => {
     ]);
     expect(
       NAVIGATION_GROUPS.filter((group) => group.defaultExpanded).map((group) => group.id),
-    ).toEqual(["today", "work"]);
+    ).toEqual(["today", "work", "discover", "insights", "account"]);
 
     expect(
       NAVIGATION_GROUPS.map((group) => [
@@ -41,6 +42,13 @@ describe("navigation groups", () => {
     for (const item of NAVIGATION) {
       expect(EXPECTED[item.group]).toContain(item.id);
     }
+  });
+
+  it.each([
+    ["/ru/triage", "jobs"], ["/he/archived?job=1", "jobs"], ["/applications", "jobs"],
+    ["/ru/score", "agent"], ["/he/discovery", "agent"], ["/ingest", "agent"],
+  ])("marks the workbench for %s as current", (pathname, id) => {
+    expect(NAVIGATION.filter((item) => isActivePath(item, pathname)).map((item) => item.id)).toEqual([id]);
   });
 
   it("test_every_group_has_a_translated_header", () => {

@@ -4,7 +4,7 @@ import * as React from "react";
 import type { ProfileReadiness } from "@/lib/profile-readiness";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
-import { ArrowDown, ArrowUp, Bookmark, Check, ChevronsUpDown, Ellipsis, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Bookmark, ChevronRight, ChevronsUpDown, Ellipsis, ExternalLink, CornerDownRight } from "lucide-react";
 
 import { useTable, type ColumnDef, type RowSelectionState, type SortingState } from "@tanstack/react-table";
 import { DataGrid, DataGridContainer, dataGridFeatures, type DataGridFeatures } from "@/components/reui/data-grid/data-grid";
@@ -19,6 +19,9 @@ import {
   jobFilterFromSearchParams,
   type JobFilter,
 } from "@/lib/job-filters";
+import { getJobDetail } from "@/lib/jobs-api";
+import { jobsLabels, displayJobScore } from "@/lib/jobs-refinement";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { JobAction, JobPostingDTO, JobSelection, JobSort, SortDirection } from "@/lib/jobs-api";
 import { ActiveFilterChips, clearAllFilterParams, type JobsFilterControls } from "@/components/active-filter-chips";
 import { DupBadge } from "@/components/dup-badge";
@@ -37,6 +40,8 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -95,6 +100,13 @@ export interface JobsTableProps {
   profileReadiness?: ProfileReadiness;
   onProfileRetry?: () => void;
   scoreError?: string | null;
+  workbench?: {
+    reasons: boolean;
+    filter: JobFilter;
+    openMatch: (id: string) => void;
+    editNote: (job: JobPostingDTO, trigger: HTMLButtonElement) => void;
+    feedback: React.ReactNode;
+  };
 }
 
 export const JOBS_PREFERENCES_STORAGE_KEY = "hireex.jobs.view.v1";
@@ -111,11 +123,11 @@ export const DEFAULT_JOB_COLUMNS: readonly JobColumn[] = [
 
 export const DEFAULT_COLUMN_WIDTHS: Readonly<Record<JobColumn, number>> = {
   role: 220,
-  company: 160,
-  source: 120,
-  location: 140,
-  posted: 120,
-  score: 80,
+  company: 132,
+  source: 102,
+  location: 122,
+  posted: 140,
+  score: 146,
   status: 110,
 };
 
@@ -138,11 +150,8 @@ const SORT_FOR_COLUMN: Partial<Record<JobColumn, JobSort>> = {
 };
 
 const BULK_ACTIONS: readonly JobAction[] = ["saved", "applied", "rejected"];
-const QUICK_ACTIONS = [
-  { action: "saved", icon: Bookmark },
-  { action: "applied", icon: Check },
-  { action: "skipped", icon: X },
-] as const;
+const ROW_ACTIONS: readonly JobAction[] = ["saved", "applied", "skipped", "rejected"];
+const ACTIONS_WIDTH = 112;
 
 type LaneKey = keyof (typeof laneCopy)["en"];
 
@@ -152,7 +161,7 @@ function tc(locale: Locale, key: LaneKey): string {
   return catalog[key] ?? laneCopy.en[key];
 }
 
-const VIRTUAL_THRESHOLD = 80;
+export const VIRTUAL_THRESHOLD = 80;
 const VIRTUAL_OVERSCAN_ROWS = 3;
 
 const COLUMN_SET: ReadonlySet<string> = new Set(DEFAULT_JOB_COLUMNS);
@@ -378,7 +387,159 @@ function measureGeometry(
 
 /** Interactive descendants own their Enter/Space; the row must not act for them. */
 const INTERACTIVE_SELECTOR =
-  "button, a, input, select, textarea, [role='button'], [role='link'], [role='checkbox'], [role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio'], [role='option'], [role='switch'], [role='tab']";
+  "button, label, a, input, select, textarea, [role='button'], [role='link'], [role='checkbox'], [role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio'], [role='option'], [role='switch'], [role='tab']";
+
+/** Shared by the workbench View panel and standalone table embeds. */
+export function JobsViewControls({ locale, preferences, onPreferencesChange }: Pick<
+  JobsTableProps, "locale" | "preferences" | "onPreferencesChange"
+>) {
+  const columns = effectiveColumns(preferences);
+  function updatePreferences(next: JobsViewPreferences) {
+    onPreferencesChange(next);
+    const storage = safeLocalStorage();
+    if (storage) saveJobsPreferences(storage, next);
+  }
+  function columnLabel(column: JobColumn) {
+    return jobText(locale, COLUMN_LABEL_KEYS[column]);
+  }
+
+  const densityControls = (
+    <div className="jobs-density-control">
+      <span className="text-xs">{jobText(locale, JOB_MESSAGE_KEYS.densityLabel)}</span>
+      {(["comfortable", "compact"] as const).map((density) => (
+        <Button
+          key={density}
+          variant={preferences.density === density ? "secondary" : "outline"}
+          type="button"
+          data-testid={`density-${density}`}
+          aria-pressed={preferences.density === density}
+          className={TOUCH_TARGET_CLASS}
+          onClick={() => updatePreferences({ ...preferences, density })}
+        >
+          {jobText(
+            locale,
+            density === "compact"
+              ? JOB_MESSAGE_KEYS.densityCompact
+              : JOB_MESSAGE_KEYS.densityComfortable,
+          )}
+        </Button>
+      ))}
+    </div>
+  );
+
+  const columnControls = (
+    <DropdownMenu dir={locale === "he" ? "rtl" : "ltr"}>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          data-testid="columns-toggle"
+          className={TOUCH_TARGET_CLASS}
+        >
+          {jobText(locale, JOB_MESSAGE_KEYS.columnsLabel)}
+          <ChevronsUpDown aria-hidden="true" className="size-4" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        aria-label={jobText(locale, JOB_MESSAGE_KEYS.columnsLabel)}
+        className="min-w-48"
+      >
+        {DEFAULT_JOB_COLUMNS.map((column) => {
+          const checked = columns.includes(column);
+          return (
+            <DropdownMenuCheckboxItem
+              key={column}
+              data-testid={`column-toggle-${column}`}
+              checked={checked}
+              disabled={checked && columns.length === 1}
+              className="min-h-11 ps-2 pe-8 [&>[data-slot=dropdown-menu-checkbox-item-indicator]]:start-auto [&>[data-slot=dropdown-menu-checkbox-item-indicator]]:end-2"
+              onSelect={(event) => event.preventDefault()}
+              onCheckedChange={(nextChecked) => {
+                if (!nextChecked && checked && columns.length === 1) return;
+                const nextColumns = nextChecked
+                  ? DEFAULT_JOB_COLUMNS.filter(
+                      (candidate) => candidate === column || columns.includes(candidate),
+                    )
+                  : columns.filter((candidate) => candidate !== column);
+                updatePreferences({ ...preferences, columns: [...nextColumns] });
+              }}
+            >
+              {columnLabel(column)}
+            </DropdownMenuCheckboxItem>
+          );
+        })}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
+  return <>{densityControls}{columnControls}</>;
+}
+
+/** Fetch a persisted evaluation only after an explicit, per-row request.
+ * Unmounting, collapsing and switching records all cancel the pending read. */
+function JobReason({ job, locale, filter, openMatch, virtual }: {
+  job: JobPostingDTO;
+  locale: Locale;
+  filter: JobFilter;
+  openMatch: (element: HTMLElement) => void;
+  virtual: boolean;
+}) {
+  const labels = jobsLabels(locale);
+  const [reason, setReason] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [failed, setFailed] = React.useState(false);
+  const request = React.useRef<AbortController | null>(null);
+  const id = React.useId();
+  React.useEffect(() => () => request.current?.abort(), []);
+
+  async function toggle() {
+    if (reason || busy) {
+      request.current?.abort();
+      setBusy(false);
+      setReason(null);
+      return;
+    }
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    setFailed(false);
+    try {
+      const { evaluation, item } = await getJobDetail(job.id, filter, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      // A refreshed evaluation may differ from the score still on the page.
+      if (item.id !== job.id || (evaluation && evaluation.score !== job.score)) {
+        setFailed(true);
+        return;
+      }
+      const note = evaluation?.criteria.find((criterion) => criterion.note?.trim());
+      setReason(evaluation?.reasoning?.trim() || (note ? `${note.name} · ${note.note}` : labels.noReason));
+    } catch {
+      if (!controller.signal.aborted) setFailed(true);
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
+  if (displayJobScore(job.score) === null) return null;
+  // Variable-height inline content would corrupt the measured virtual window.
+  if (virtual) return null;
+  const label = reason || busy ? labels.hideReason : failed ? jobText(locale, JOB_MESSAGE_KEYS.retry) : labels.loadReason;
+  return (
+    <span className="jobs-reason">
+      <button type="button" data-touch-target="44" className="max-md:min-h-11 max-md:min-w-11" aria-expanded={Boolean(reason || busy || failed)} aria-controls={id}
+        aria-label={`${label}: ${job.title}`} onClick={toggle}>
+        <CornerDownRight aria-hidden="true" className="size-4 rtl:scale-x-[-1]" />{label}
+      </button>
+      <span role="status" id={id}>
+        {busy ? jobText(locale, JOB_MESSAGE_KEYS.drawerBusy) : failed ? labels.failed : reason}
+      </span>
+      {reason || failed ? (
+        <button type="button" data-touch-target="44" className="max-md:min-h-11 max-md:min-w-11" onClick={(event) => openMatch(event.currentTarget)}>{labels.details}</button>
+      ) : null}
+    </span>
+  );
+}
 
 export function JobsTable(props: JobsTableProps) {
   const {
@@ -412,7 +573,9 @@ export function JobsTable(props: JobsTableProps) {
     profileReadiness = "loading",
     onProfileRetry,
     scoreError,
+    workbench,
   } = props;
+  const labels = jobsLabels(locale);
 
   const router = useRouter();
   const pathname = usePathname() || "/jobs";
@@ -534,11 +697,22 @@ export function JobsTable(props: JobsTableProps) {
     return new URLSearchParams(searchParams?.toString() ?? "");
   }
 
-  function openJob(id: string) {
+  function openJob(id: string, match = false, origin?: HTMLElement) {
+    if (origin) returnFocusRef.current = origin;
+    else if (!drawerVisible) {
+      const index = jobs.findIndex((item) => item.id === id);
+      returnFocusRef.current = rootRef.current?.querySelector<HTMLElement>(`[data-row-index="${index}"]`) ?? null;
+    }
     setClosedFor(null);
-    onOpenJobChange(id);
+    if (workbench && match) workbench.openMatch(id);
+    else onOpenJobChange(id);
+    // The workbench owns its URL and aborts prior requests. Standalone
+    // tables preserve the same deep link without a second navigation.
+    if (workbench) return;
     const params = currentParams();
     params.set("job", id);
+    if (match) params.set("detail", "match");
+    else params.delete("detail");
     router.replace(`${pathname}?${params.toString()}`, { scroll: false });
   }
 
@@ -549,8 +723,10 @@ export function JobsTable(props: JobsTableProps) {
     }
     setClosedFor(openJobId);
     onOpenJobChange(null);
+    if (workbench) return;
     const params = currentParams();
     params.delete("job");
+    params.delete("detail");
     const query = params.toString();
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
   }
@@ -563,12 +739,15 @@ export function JobsTable(props: JobsTableProps) {
   React.useLayoutEffect(() => {
     if (drawerVisible && !wasVisibleRef.current) {
       const active = document.activeElement;
-      if (active instanceof HTMLElement && active !== document.body) {
+      if (!returnFocusRef.current?.isConnected && active instanceof HTMLElement && rootRef.current?.contains(active)) {
         returnFocusRef.current = active;
       }
     }
+    if (drawerVisible && !returnFocusRef.current?.isConnected) {
+      returnFocusRef.current = rootRef.current?.querySelector<HTMLElement>(`[data-row-index="${activeRowIndex}"]`) ?? rootRef.current;
+    }
     wasVisibleRef.current = drawerVisible;
-  }, [drawerVisible]);
+  }, [drawerVisible, activeRowIndex, jobs]);
 
   function resetAnchor() {
     anchorIndexRef.current = null;
@@ -635,7 +814,7 @@ export function JobsTable(props: JobsTableProps) {
 
   function onRowKeyDown(event: React.KeyboardEvent<HTMLElement>, index: number) {
     const target = event.target as HTMLElement;
-    if (target.closest(INTERACTIVE_SELECTOR)) {
+    if (!event.currentTarget.contains(target) || target.closest(INTERACTIVE_SELECTOR)) {
       return;
     }
     const job = jobs[index];
@@ -742,82 +921,14 @@ export function JobsTable(props: JobsTableProps) {
       resizeRef.current = null;
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
       cleanupResizeRef.current = null;
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
     cleanupResizeRef.current = onUp;
   }
-
-  const densityControls = (
-    <div className="jobs-density-control">
-      <span className="text-xs">{jobText(locale, JOB_MESSAGE_KEYS.densityLabel)}</span>
-      {(["comfortable", "compact"] as const).map((density) => (
-        <Button
-          key={density}
-          variant={preferences.density === density ? "secondary" : "outline"}
-          type="button"
-          data-testid={`density-${density}`}
-          aria-pressed={preferences.density === density}
-          className={TOUCH_TARGET_CLASS}
-          onClick={() => updatePreferences({ ...preferences, density })}
-        >
-          {jobText(
-            locale,
-            density === "compact"
-              ? JOB_MESSAGE_KEYS.densityCompact
-              : JOB_MESSAGE_KEYS.densityComfortable,
-          )}
-        </Button>
-      ))}
-    </div>
-  );
-
-  const columnControls = (
-    <DropdownMenu dir={locale === "he" ? "rtl" : "ltr"}>
-      <DropdownMenuTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          data-testid="columns-toggle"
-          className={TOUCH_TARGET_CLASS}
-        >
-          {jobText(locale, JOB_MESSAGE_KEYS.columnsLabel)}
-          <ChevronsUpDown aria-hidden="true" className="size-4" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="start"
-        aria-label={jobText(locale, JOB_MESSAGE_KEYS.columnsLabel)}
-        className="min-w-48"
-      >
-        {DEFAULT_JOB_COLUMNS.map((column) => {
-          const checked = columns.includes(column);
-          return (
-            <DropdownMenuCheckboxItem
-              key={column}
-              data-testid={`column-toggle-${column}`}
-              checked={checked}
-              disabled={checked && columns.length === 1}
-              className="min-h-11 ps-2 pe-8 [&>[data-slot=dropdown-menu-checkbox-item-indicator]]:start-auto [&>[data-slot=dropdown-menu-checkbox-item-indicator]]:end-2"
-              onSelect={(event) => event.preventDefault()}
-              onCheckedChange={(nextChecked) => {
-                if (!nextChecked && checked && columns.length === 1) return;
-                const nextColumns = nextChecked
-                  ? DEFAULT_JOB_COLUMNS.filter(
-                      (candidate) => candidate === column || columns.includes(candidate),
-                    )
-                  : columns.filter((candidate) => candidate !== column);
-                updatePreferences({ ...preferences, columns: [...nextColumns] });
-              }}
-            >
-              {columnLabel(column)}
-            </DropdownMenuCheckboxItem>
-          );
-        })}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
 
   const bulkTarget: JobSelection = allMatchingToken
     ? { kind: "all_matching", token: allMatchingToken }
@@ -858,13 +969,14 @@ export function JobsTable(props: JobsTableProps) {
       </div>
     ) : null;
 
-  const toolbar = (
-    <div className="flex w-full flex-col gap-2">
+  const toolbar = workbench && !showSelectAllMatching && !bulkBar ? null : (
+    <div className="jobs-bulk-tools flex w-full flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        {densityControls}
-        {columnControls}
+        {!workbench ? <>
+        <JobsViewControls locale={locale} preferences={preferences} onPreferencesChange={onPreferencesChange} />
         <ScoreRangePopover locale={locale} controls={filterControls} noMatches={jobs.length === 0} />
         <PostedAfterPopover locale={locale} controls={filterControls} noMatches={jobs.length === 0} />
+        </> : null}
         {showSelectAllMatching ? (
           <Button
             variant="outline"
@@ -878,82 +990,98 @@ export function JobsTable(props: JobsTableProps) {
         ) : null}
         {bulkBar}
       </div>
-      <ActiveFilterChips locale={locale} controls={filterControls} />
+      {!workbench ? <ActiveFilterChips locale={locale} controls={filterControls} /> : null}
     </div>
   );
 
-  const actionCell = (job: JobPostingDTO) => (
-    <div
-      data-testid={`job-actions-${job.id}`}
-      className="flex flex-nowrap items-center justify-end gap-1 whitespace-nowrap"
-    >
-      {QUICK_ACTIONS.map(({ action, icon: Icon }) => {
-        const label = jobText(locale, `jobs.actions.${action}`);
-        return (
-          <Button variant="ghost"
-            key={action}
-            type="button"
-            data-quick-action={action}
-            data-touch-target="44"
-            className={`${TOUCH_TARGET_CLASS} inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring`}
-            aria-label={`${label}: ${job.title}`}
-            title={label}
-            onClick={(event) => {
-              event.stopPropagation();
-              onRowAction(action, job);
-            }}
-          >
-            <Icon className="size-4" aria-hidden="true" />
-          </Button>
-        );
-      })}
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost"
-            type="button"
-            data-touch-target="44"
-            className={`${TOUCH_TARGET_CLASS} inline-flex items-center justify-center rounded-md px-2 text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring`}
-            aria-label={jobText(locale, JOB_MESSAGE_KEYS.columnsActions)}
-            aria-haspopup="menu"
-          >
-            <Ellipsis aria-hidden="true" className="size-4" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-44">
-          {BULK_ACTIONS.map((action) => (
-            <DropdownMenuCheckboxItem
-              key={action}
-              checked={job.action === action}
-              data-job-action={action}
-              onCheckedChange={() => onRowAction(action, job)}
-            >
-              {jobText(locale, `jobs.actions.${action}`)}
-            </DropdownMenuCheckboxItem>
-          ))}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem asChild>
-            <a
-              data-open-original
-              data-touch-target="44"
-              className="flex w-full cursor-default items-center gap-1.5"
-              href={job.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`${jobText(locale, JOB_MESSAGE_KEYS.original)}: ${job.title}`}
-            >
-              {jobText(locale, JOB_MESSAGE_KEYS.original)}
-            </a>
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
-  );
+  const actionCell = (job: JobPostingDTO) => {
+    const saved = job.action === "saved";
+    const menuLabel = jobText(locale, JOB_MESSAGE_KEYS.columnsActions);
+    const saveLabel = saved ? labels.saved : jobText(locale, JOB_MESSAGE_KEYS.actionSaved);
+    return (
+      <div data-testid={`job-actions-${job.id}`} className="jobs-row-actions">
+        {job.action === "open" || saved ? (
+          <Tooltip delayDuration={400}>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" type="button" data-quick-action="saved" data-touch-target="44"
+                className={`${TOUCH_TARGET_CLASS} jobs-icon`}
+                aria-label={`${saved ? labels.backToOpen : saveLabel}: ${job.title}`} aria-pressed={saved}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onRowAction(saved ? "open" : "saved", job);
+                }}>
+                <Bookmark className="size-[18px]" aria-hidden="true" fill={saved ? "currentColor" : "none"} />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent sideOffset={5}>{saved ? labels.backToOpen : saveLabel}</TooltipContent>
+          </Tooltip>
+        ) : null}
+        <DropdownMenu dir={locale === "he" ? "rtl" : "ltr"}>
+          <Tooltip delayDuration={400}>
+            <TooltipTrigger asChild>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" type="button" data-touch-target="44"
+                  className={`${TOUCH_TARGET_CLASS} jobs-icon`}
+                  aria-label={`${menuLabel}: ${job.title}`} aria-haspopup="menu">
+                  <Ellipsis aria-hidden="true" className="size-[18px]" />
+                </Button>
+              </DropdownMenuTrigger>
+            </TooltipTrigger>
+            <TooltipContent sideOffset={5}>{menuLabel}</TooltipContent>
+          </Tooltip>
+          <DropdownMenuContent align="end" className="jobs-row-menu" collisionPadding={8}>
+            <DropdownMenuRadioGroup value={job.action}>
+              {(job.action === "open" ? ROW_ACTIONS : (["open", ...ROW_ACTIONS] as const)).map((action) => (
+                <DropdownMenuRadioItem key={action} value={action} data-job-action={action}
+                  disabled={job.action === action} onSelect={() => onRowAction(action, job)}>
+                  {jobText(locale, `jobs.actions.${action}`)}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem asChild>
+              <a data-open-original data-touch-target="44" href={job.url} target="_blank"
+                rel="noopener noreferrer" aria-label={`${jobText(locale, JOB_MESSAGE_KEYS.original)}: ${job.title}`}>
+                <ExternalLink className="size-4" aria-hidden="true" />
+                {labels.original}
+              </a>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    );
+  };
 
   const openButton = (job: JobPostingDTO) => (
-    <span data-testid={`open-job-title-${job.id}`} className="font-medium">
-      {job.title}
+    <span className="jobs-post">
+      <button type="button" data-testid={`open-job-title-${job.id}`} title={job.title}
+        className="jobs-title max-md:min-h-11 max-md:min-w-11" data-touch-target="44" onClick={(event) => openJob(job.id, false, event.currentTarget)}>
+        {job.title}
+      </button>
+      {workbench?.reasons ? (
+        <JobReason key={`${job.id}:${job.score}`} locale={locale} job={job} filter={workbench.filter}
+          virtual={virtualize} openMatch={(element) => openJob(job.id, true, element)} />
+      ) : null}
     </span>
   );
+
+  const scoreButton = (job: JobPostingDTO) => {
+    const display = displayJobScore(job.score);
+    const badge = <ScoreBadge score={job.score} locale={locale} />;
+    if (display === null) return badge;
+    const why = labels.why.replace("{score}", String(display));
+    return (
+      <Tooltip delayDuration={400}>
+        <TooltipTrigger asChild>
+          <button className="jobs-score max-md:min-h-11 max-md:min-w-11" data-touch-target="44" type="button" aria-label={`${why} ${job.title}`}
+            data-testid={`job-match-${job.id}`} onClick={(event) => openJob(job.id, true, event.currentTarget)}>
+            {badge}<ChevronRight className="size-3.5 rtl:scale-x-[-1]" aria-hidden="true" />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent sideOffset={5}>{why}</TooltipContent>
+      </Tooltip>
+    );
+  };
 
   function rowSelectionCheckbox(job: JobPostingDTO) {
     return (
@@ -996,7 +1124,7 @@ export function JobsTable(props: JobsTableProps) {
       case "role":
         return (
           <span className="flex min-w-0 items-center gap-1.5">
-            <span className="min-w-0 flex-1 truncate" title={job.title}>{job.title}</span>
+            {openButton(job)}
             <DupBadge locale={locale} job={job} onOpen={onOpenSimilarJob} />
           </span>
         );
@@ -1014,18 +1142,14 @@ export function JobsTable(props: JobsTableProps) {
         );
       case "location":
         return (
-          <span className="block truncate" title={job.location ?? ""}>
+          <span className="jobs-place" title={job.location ?? ""}>
             {job.location ?? "—"}
           </span>
         );
       case "posted":
         return <span className="tabular-nums">{formatDate(locale, job.posted_at)}</span>;
       case "score":
-        return (
-          <span className="tabular-nums">
-            <ScoreBadge score={job.score} locale={locale} />
-          </span>
-        );
+        return scoreButton(job);
       case "status":
         return <UserActionBadge action={job.action} locale={locale} />;
       default:
@@ -1046,7 +1170,7 @@ export function JobsTable(props: JobsTableProps) {
         <Button variant="outline"
           type="button"
           className={TOUCH_TARGET_CLASS}
-          onClick={() => router.replace(pathname, { scroll: false })}
+          onClick={filterControls.clearAll}
         >
           {tc(locale, "jobs.empty.action")}
         </Button>
@@ -1074,7 +1198,7 @@ export function JobsTable(props: JobsTableProps) {
         cellClassName: `min-w-0 max-w-0 truncate px-2 text-start font-normal ${column === "posted" || column === "score" ? "tabular-nums" : ""}`,
       },
     })),
-    { id: "actions", size: 216, minSize: 216, maxSize: 216, enableSorting: false,
+    { id: "actions", size: ACTIONS_WIDTH, minSize: ACTIONS_WIDTH, maxSize: ACTIONS_WIDTH, enableSorting: false,
       meta: { headerClassName: "px-2 py-1 text-end text-xs text-muted-foreground", cellClassName: "px-2 py-0 text-end" } },
   ], [locale]);
   const gridSelection = React.useMemo<RowSelectionState>(
@@ -1089,7 +1213,7 @@ export function JobsTable(props: JobsTableProps) {
   const gridPreferences = React.useMemo(() => {
     const visible = effectiveColumns(preferences);
     return {
-      columnSizing: { select: 48, ...effectiveWidths(preferences), actions: 216 },
+      columnSizing: { select: 48, ...effectiveWidths(preferences), actions: ACTIONS_WIDTH },
       columnVisibility: Object.fromEntries(DEFAULT_JOB_COLUMNS.map((column) => [column, visible.includes(column)])),
       columnOrder: ["select", ...visible, "actions"],
     };
@@ -1134,7 +1258,7 @@ export function JobsTable(props: JobsTableProps) {
   if (jobs.length === 0) {
     content = emptyState;
   } else if (presentation === "table") {
-    const gridMinWidth = 48 + columns.reduce((sum, column) => sum + widths[column], 0) + 216;
+    const gridMinWidth = 48 + columns.reduce((sum, column) => sum + widths[column], 0) + ACTIONS_WIDTH;
     const visibleRows = gridTable.getRowModel().rows.slice(gridWindow.start, gridWindow.end);
     content = (
       <div data-testid="jobs-table" data-presentation="table" data-density={preferences.density}
@@ -1156,7 +1280,8 @@ export function JobsTable(props: JobsTableProps) {
           <DataGridContainer className="style-nova min-w-0 p-1 -m-1">
             <div ref={gridScrollRef} data-slot="scroll-area-viewport" data-testid="jobs-grid-scroll"
               role="region" tabIndex={0} aria-label={jobText(locale, JOB_MESSAGE_KEYS.tableCaption)}
-              className="jobs-grid-scroll overflow-x-auto overflow-y-hidden rounded-lg border border-border bg-card shadow-sm">
+              data-resized={Object.keys(preferences.widths ?? {}).length > 0}
+              className="jobs-grid-scroll overflow-x-auto overflow-y-hidden">
               <DataGridTableBase style={{ minWidth: gridMinWidth }}
                 caption={<caption className="sr-only">{jobText(locale, JOB_MESSAGE_KEYS.tableCaption)}</caption>}>
                 <DataGridTableHead>
@@ -1175,7 +1300,7 @@ export function JobsTable(props: JobsTableProps) {
                               <span className="flex min-w-0 items-center gap-1">
                                 {sortable ? (
                                   <Button variant="ghost" type="button" data-touch-target="44"
-                                    className={`${TOUCH_TARGET_CLASS} inline-flex min-w-0 items-center gap-1 px-0 font-medium`}
+                                    title={columnLabel(column)} className={`${TOUCH_TARGET_CLASS} inline-flex min-w-0 items-center gap-1 px-0 font-medium`}
                                     onClick={() => { const next = nextSort(column); onSortChange(next.sort, next.direction); }}>
                                     <span className="truncate">{columnLabel(column)}</span>
                                     <span data-sort-indicator data-sort-state={sortState} className="shrink-0">
@@ -1207,7 +1332,7 @@ export function JobsTable(props: JobsTableProps) {
                           tabIndex: index === activeRowIndex ? 0 : -1,
                           "aria-selected": selected.has(job.id),
                           onClick: (event) => {
-                            if (!(event.target as HTMLElement).closest(INTERACTIVE_SELECTOR)) openJob(job.id);
+                            if (event.currentTarget.contains(event.target as Node) && !(event.target as HTMLElement).closest(INTERACTIVE_SELECTOR)) openJob(job.id);
                           },
                           onKeyDown: (event) => onRowKeyDown(event, index),
                         }}>
@@ -1260,12 +1385,12 @@ export function JobsTable(props: JobsTableProps) {
                 data-row-index={index}
                 tabIndex={index === activeRowIndex ? 0 : -1}
                 onClick={(event) => {
-                  if (!(event.target as HTMLElement).closest(INTERACTIVE_SELECTOR)) {
+                  if (event.currentTarget.contains(event.target as Node) && !(event.target as HTMLElement).closest(INTERACTIVE_SELECTOR)) {
                     openJob(job.id);
                   }
                 }}
                 onKeyDown={(event) => onRowKeyDown(event, index)}
-                className="flex min-w-0 cursor-pointer flex-col gap-2 rounded-xl border border-border bg-card p-3 shadow-sm focus-visible:outline-2 focus-visible:outline-ring"
+                className="flex min-w-0 cursor-pointer flex-col gap-2 rounded-lg border border-divider p-3 focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <div className="flex items-start justify-between gap-2">
                   <h3 className="min-w-0 break-words text-sm font-medium">{openButton(job)}</h3>
@@ -1279,7 +1404,7 @@ export function JobsTable(props: JobsTableProps) {
                   {job.source} · {formatDate(locale, job.posted_at)}
                 </p>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <ScoreBadge score={job.score} locale={locale} />
+                  {scoreButton(job)}
                   <UserActionBadge action={job.action} locale={locale} />
                 </div>
                 <div className="mt-auto pt-2">{actionCell(job)}</div>
@@ -1314,7 +1439,7 @@ export function JobsTable(props: JobsTableProps) {
                 data-row-index={index}
                 tabIndex={index === activeRowIndex ? 0 : -1}
                 onClick={(event) => {
-                  if (!(event.target as HTMLElement).closest(INTERACTIVE_SELECTOR)) {
+                  if (event.currentTarget.contains(event.target as Node) && !(event.target as HTMLElement).closest(INTERACTIVE_SELECTOR)) {
                     openJob(job.id);
                   }
                 }}
@@ -1325,7 +1450,8 @@ export function JobsTable(props: JobsTableProps) {
                 <span className="text-sm font-medium">{openButton(job)}</span>
                 <span className="text-xs">{job.company}</span>
                 <span className="text-xs">{job.source}</span>
-                <ScoreBadge score={job.score} locale={locale} />
+                <span className="jobs-place">{job.location ?? "—"}</span>
+                {scoreButton(job)}
                 <UserActionBadge action={job.action} locale={locale} />
                 <DupBadge locale={locale} job={job} onOpen={onOpenSimilarJob} />
                 <span className="ms-auto">{actionCell(job)}</span>
@@ -1344,6 +1470,7 @@ export function JobsTable(props: JobsTableProps) {
     <div
       ref={scrollRef}
       data-testid="jobs-viewport"
+      data-virtual={virtualize}
       className={
         virtualize
           ? "jobs-viewport flex max-h-[72vh] flex-col gap-2 overflow-auto"
@@ -1355,10 +1482,15 @@ export function JobsTable(props: JobsTableProps) {
         }
       }}
     >
-      <div ref={rootRef}>{content}</div>
+      <TooltipProvider delayDuration={400}>
+        <div ref={rootRef} tabIndex={-1}>{content}</div>
+      </TooltipProvider>
       <JobDrawer
         locale={locale}
         returnFocus={returnFocusRef}
+        initialTab={searchParams?.get("detail") === "match" ? "match" : "summary"}
+        onEditNote={workbench?.editNote}
+        feedback={workbench?.feedback}
         open={drawerVisible}
         job={drawerVisible ? drawerJob : null}
         details={drawerDetails}

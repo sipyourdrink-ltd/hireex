@@ -469,7 +469,7 @@ async function rerenderWithParams(value: string, rerender?: (() => void) | null)
   (rerender ?? queueRerender)?.();
 }
 
-/** Drive a router.replace URL into the mocked search params and re-render. */
+/** Drive a history.replaceState URL into the mocked search params and re-render. */
 async function closeDrawerAndSync() {
   const drawer = screen.getByTestId("job-drawer");
   await userEvent.click(within(drawer).getByTestId("drawer-close"));
@@ -477,9 +477,9 @@ async function closeDrawerAndSync() {
 }
 
 async function syncReplace() {
-  const last = routerMock.replace.mock.calls.at(-1);
+  const last = vi.mocked(window.history.replaceState).mock.calls.at(-1);
   if (last) {
-    applyReplace(String(last[0]));
+    applyReplace(String(last[2]));
   }
   await rerenderWithParams(routerMock.params.toString());
 }
@@ -521,11 +521,13 @@ async function clickQuickAction(title: string, action: "saved" | "applied" | "sk
     applied: "Mark applied",
     skipped: "Skip",
   };
-  await userEvent.click(
-    within(rowFor(title)).getByRole("button", {
-      name: new RegExp(`${labels[action]}: ${title}`),
-    }),
-  );
+  const row = within(rowFor(title));
+  if (action === "saved") {
+    await userEvent.click(row.getByRole("button", { name: `Save: ${title}` }));
+  } else {
+    await userEvent.click(row.getByRole("button", { name: `Actions: ${title}` }));
+    await userEvent.click(await screen.findByRole("menuitemradio", { name: labels[action] }));
+  }
 }
 
 /** Clicks a workbench pagination button via its accessible name. */
@@ -553,6 +555,7 @@ beforeEach(() => {
   routerMock.replace.mockReset();
   routerMock.params = new URLSearchParams();
   window.history.replaceState(null, "", "/triage");
+  vi.spyOn(window.history, "replaceState");
   Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true });
 });
 
@@ -618,14 +621,14 @@ describe("triage queue", () => {
       action: "saved",
     });
 
-    // Filters serialize into the workbench URL via router.replace and the
+    // Filters serialize into the workbench URL via history.replaceState and the
     // server receives them on the next list request (sync the URL across
     // the mocked navigation boundary like the drawer tests do).
     const search = screen.getByRole("searchbox", { name: "Search jobs" });
     await userEvent.type(search, "designer");
     await userEvent.keyboard("{Enter}");
-    await waitFor(() => expect(routerMock.replace).toHaveBeenCalled());
-    expect(routerMock.replace.mock.calls.at(-1)?.[0]).toContain("q=designer");
+    await waitFor(() => expect(window.history.replaceState).toHaveBeenCalled());
+    expect(vi.mocked(window.history.replaceState).mock.calls.at(-1)?.[2]).toContain("q=designer");
     await syncReplace();
     await waitFor(() => expect(queueRows()).toHaveLength(1));
     const filteredParams = lastListParams(server);
@@ -634,12 +637,13 @@ describe("triage queue", () => {
 
     // Score range lives in its popover and also serializes to the URL.
     await userEvent.click(
-      screen.getByRole("button", { name: "Filter by score range" }),
+      screen.getByRole("button", { name: "Filters" }),
     );
     const minScore = await screen.findByRole("spinbutton", { name: "Minimum score" });
     await userEvent.type(minScore, "80");
+    await userEvent.click(screen.getByRole("button", { name: "Apply filters" }));
     await waitFor(() => {
-      const last = routerMock.replace.mock.calls.at(-1)?.[0] as string | undefined;
+      const last = vi.mocked(window.history.replaceState).mock.calls.at(-1)?.[2] as string | undefined;
       expect(last).toContain("min_score=80");
     });
     await syncReplace();
@@ -662,7 +666,7 @@ describe("triage queue", () => {
     // Reload: the open item is restored as the shared JobDrawer. Keep the
     // workbench URL filter state across the unmount/remount cycle.
     first.unmount();
-    routerMock.replace.mockClear();
+    vi.mocked(window.history.replaceState).mockClear();
     await renderQueue();
     const restored = await screen.findByTestId("job-drawer");
     expect(restored).toBeInTheDocument();
@@ -888,7 +892,7 @@ describe("selection, hydration and undo regressions", () => {
     const search = screen.getByRole("searchbox", { name: "Search jobs" });
     await userEvent.type(search, "designer");
     await userEvent.keyboard("{Enter}");
-    await waitFor(() => expect(routerMock.replace.mock.calls.at(-1)?.[0]).toContain("q=designer"));
+    await waitFor(() => expect(vi.mocked(window.history.replaceState).mock.calls.at(-1)?.[2]).toContain("q=designer"));
     await syncReplace();
     await waitFor(() => {
       expect(routerMock.params.get("q")).toBe("designer");
@@ -927,7 +931,7 @@ describe("selection, hydration and undo regressions", () => {
     const search = screen.getByRole("searchbox", { name: "Search jobs" });
     await userEvent.type(search, "designer");
     await userEvent.keyboard("{Enter}");
-    await waitFor(() => expect(routerMock.replace.mock.calls.at(-1)?.[0]).toContain("q=designer"));
+    await waitFor(() => expect(vi.mocked(window.history.replaceState).mock.calls.at(-1)?.[2]).toContain("q=designer"));
     await syncReplace();
     await waitFor(() => {
       expect(routerMock.params.get("q")).toBe("designer");
@@ -969,7 +973,7 @@ describe("selection, hydration and undo regressions", () => {
     await renderQueue();
 
     // Unknown deep link is dropped: the workbench removes ?job= (sync the
-    // router.replace back into params, like a real navigation would), the
+    // history.replaceState back into params, like a real navigation would), the
     // drawer closes, and jobs-detail-error reports the failure.
     await waitFor(() =>
       expect(screen.getByTestId("jobs-detail-error")).toBeInTheDocument(),
@@ -1039,9 +1043,9 @@ describe("selection, hydration and undo regressions", () => {
     // Hydrated root is not the renderQueue view, so close + sync manually.
     const hydratedDrawer = screen.getByTestId("job-drawer");
     await userEvent.click(within(hydratedDrawer).getByTestId("drawer-close"));
-    const last = routerMock.replace.mock.calls.at(-1);
+    const last = vi.mocked(window.history.replaceState).mock.calls.at(-1);
     if (last) {
-      applyReplace(String(last[0]));
+      applyReplace(String(last[2]));
     }
     await act(async () => {
       root?.unmount();

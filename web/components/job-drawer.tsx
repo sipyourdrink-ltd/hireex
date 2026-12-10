@@ -1,11 +1,13 @@
 "use client";
 
 import * as React from "react";
+import { jobsLabels, displayJobScore } from "@/lib/jobs-refinement";
+import { ScoreBadge } from "@/components/score-badge";
 import { jobsCopy } from "@/lib/job-controls-copy";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import type { ProfileReadiness } from "@/lib/profile-readiness";
-import { ChevronDown, ClipboardCopy, XIcon } from "lucide-react";
+import { ChevronUp, ChevronDown, Check, ClipboardCopy, ExternalLink, NotebookPen, XIcon } from "lucide-react";
 
 import { t, localePath, type Locale, type MessageKey } from "@/i18n";
 import {
@@ -28,7 +30,8 @@ import { SimilarJobs } from "@/components/similar-jobs";
 import { ReplySuggestion } from "@/components/reply-suggestion";
 import {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -123,6 +126,9 @@ export interface JobDrawerProps {
   onProfileRetry?: () => void;
   /** Resolved, honest failure text from the scoring endpoint. */
   scoreError?: string | null;
+  initialTab?: "summary" | "match";
+  onEditNote?: (job: JobPostingDTO, trigger: HTMLButtonElement) => void;
+  feedback?: React.ReactNode;
 }
 
 export { JOB_ACTIONS };
@@ -358,7 +364,7 @@ function desktopSnapshot() {
   return window.matchMedia(DESKTOP_QUERY).matches;
 }
 
-function useDesktopViewport() {
+export function useDesktopViewport() {
   return React.useSyncExternalStore(subscribeDesktop, desktopSnapshot, () => true);
 }
 
@@ -459,13 +465,20 @@ export function JobDrawer({
   profileReadiness = "loading",
   onProfileRetry,
   scoreError = null,
+  initialTab = "summary",
+  onEditNote,
+  feedback,
 }: JobDrawerProps) {
   const desktop = useDesktopViewport();
   const { mode: experienceMode } = useExperience();
   const showShortcuts = experienceMode === "power";
   const drawerText = (key: keyof (typeof drawerCopy)["en"]) => drawerCopy[locale][key];
   const open = openProp ?? job !== null;
-  const displayScore = details?.score ?? job?.score ?? null;
+  const displayScore = displayJobScore(details?.score ?? job?.score);
+  const copy = jobsLabels(locale);
+  const hasExplanation = Boolean(details?.criteria.length || details?.reasoning ||
+    details?.evidence.length || details?.missing_requirements?.length);
+  const [copiedId, setCopiedId] = React.useState<string | null>(null);
   const [copyState, setCopyState] = React.useState<"idle" | "copied" | "failed">("idle");
 
   const profileRegion = React.useRef<HTMLElement>(null);
@@ -508,6 +521,9 @@ export function JobDrawer({
         return;
       }
       const target = event.target as HTMLElement | null;
+      // Radix owns keys while a menu, note or other modal is above us.
+      if (target?.closest?.('[role="menu"]') ||
+          (target?.closest?.('[role="dialog"]') && !target.closest('[data-testid="job-drawer"]'))) return;
       const interactive =
         target !== null &&
         (target.isContentEditable ||
@@ -565,7 +581,8 @@ export function JobDrawer({
       }}
     >
       <DialogContent
-        className="job-drawer-panel"
+        className="job-drawer-panel jobs-detail"
+        dir={locale === "he" ? "rtl" : "ltr"}
         overlayClassName="job-drawer-overlay"
         showCloseButton={false}
         data-testid="job-drawer"
@@ -575,7 +592,7 @@ export function JobDrawer({
         data-busy={busy ? "true" : "false"}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          returnFocus?.current?.focus();
+          returnFocus?.current?.focus({ preventScroll: true });
         }}
       >
         <DialogDescription className="sr-only">
@@ -595,7 +612,7 @@ export function JobDrawer({
         <header className="flex shrink-0 items-start gap-3 border-b border-border px-6 pb-5 pt-6">
           <div className="min-w-0 flex-1">
             {job ? (
-              <p className="truncate text-[0.68rem] font-medium uppercase tracking-[0.16em] text-muted-foreground">
+              <p className="text-sm text-muted-foreground">
                 {job.company} · {job.location ?? "—"} · {formatDate(locale, job.posted_at)}
               </p>
             ) : null}
@@ -618,6 +635,7 @@ export function JobDrawer({
                     if (!job) {
                       return;
                     }
+                    setCopiedId(job.id);
                     try {
                       await navigator.clipboard.writeText(
                         copySummary(job, details, displayScore, locale),
@@ -628,7 +646,7 @@ export function JobDrawer({
                     }
                   }}
                 >
-                  <ClipboardCopy className="size-4" aria-hidden />
+                  {copyState === "copied" && copiedId === job?.id ? <Check className="size-4" aria-hidden /> : <ClipboardCopy className="size-4" aria-hidden />}
                 </Button>
                 <Button variant="ghost"
                   type="button"
@@ -642,7 +660,7 @@ export function JobDrawer({
                   disabled={previousJobId === null}
                   onClick={() => previousJobId && onOpenJobChange(previousJobId)}
                 >
-                  ▲
+                  <ChevronUp aria-hidden="true" />
                 </Button>
                 <Button variant="ghost"
                   type="button"
@@ -656,7 +674,7 @@ export function JobDrawer({
                   disabled={nextJobId === null}
                   onClick={() => nextJobId && onOpenJobChange(nextJobId)}
                 >
-                  ▼
+                  <ChevronDown aria-hidden="true" />
                 </Button>
                 <Button variant="ghost"
                   type="button"
@@ -676,7 +694,7 @@ export function JobDrawer({
 
         {job ? (
           <>
-            <Tabs defaultValue="summary" className="min-h-0 flex-1 gap-0 overflow-hidden">
+            <Tabs key={initialTab} defaultValue={initialTab} dir={locale === "he" ? "rtl" : "ltr"} className="min-h-0 flex-1 gap-0 overflow-hidden">
               <TabsList
                 variant="line"
                 aria-label={jobText(locale, JOB_MESSAGE_KEYS.drawerDescription)}
@@ -688,7 +706,7 @@ export function JobDrawer({
                   </TabsTrigger>
                 ))}
               </TabsList>
-            <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+            <div className="jobs-detail-body min-h-0 flex-1 overflow-y-auto px-6 py-6">
               <TabsContent value="summary" className="space-y-6">
               <div className="flex items-start gap-6">
                 {displayScore !== null ? (
@@ -733,15 +751,17 @@ export function JobDrawer({
               </div>
 
               {open && !busy && !job.archived && ["open", "saved", "applied", "interview"].includes(job.action) ? (
-                <ReplySuggestion
-                  key={job.id + ":" + job.action}
-                  locale={locale}
-                  job={job}
-                  onConfirm={(action) => {
-                    onRowAction(action, job);
-                    onOpenJobChange(null);
-                  }}
-                />
+                <div className="jobs-reply">
+                  <ReplySuggestion
+                    key={job.id + ":" + job.action}
+                    locale={locale}
+                    job={job}
+                    onConfirm={(action) => {
+                      onRowAction(action, job);
+                      onOpenJobChange(null);
+                    }}
+                  />
+                </div>
               ) : null}
 
               {details === null && job.score !== null ? (
@@ -832,33 +852,53 @@ export function JobDrawer({
 
               </TabsContent>
               <TabsContent value="match" className="space-y-6">
-                <section aria-label={jobText(locale, JOB_MESSAGE_KEYS.drawerCriteria)}>
-                  <SectionLabel>{jobText(locale, JOB_MESSAGE_KEYS.drawerCriteria)}</SectionLabel>
-                  {details && details.criteria.length > 0 ? (
-                    <ScoreBreakdown
-                      criteria={details.criteria}
-                      v2={details.v2 ?? null}
-                      evidence={details.evidence}
-                      locale={locale}
-                    />
-                  ) : details !== null && details.score === undefined ? (
-                    <p className="mt-2 text-sm">{jobText(locale, JOB_MESSAGE_KEYS.drawerUnscored)}</p>
+                <section className="jobs-why" aria-label={copy.explanation}>
+                  <div>
+                    <ScoreBadge locale={locale} score={displayScore} />
+                    {displayScore !== null ? <span>{tierLabel(displayScore, locale)}</span> : null}
+                  </div>
+                  {details?.freshness != null ? (
+                    <p>{jobText(locale, JOB_MESSAGE_KEYS.scoreFreshness, { score: Math.round(details.freshness) })}</p>
                   ) : null}
-                  {details?.reasoning ? (
-                    <section>
-                      <SectionLabel>{jobText(locale, JOB_MESSAGE_KEYS.scoreReasoning)}</SectionLabel>
-                      <p className="mt-2 text-sm leading-relaxed text-foreground/90">
-                        {details.reasoning}
-                      </p>
-                    </section>
+                  {!busy && displayScore !== null && !hasExplanation ? (
+                    <p data-testid="drawer-details-unavailable">
+                      {details ? copy.noReason : jobText(locale, JOB_MESSAGE_KEYS.detailsUnavailable)}
+                    </p>
                   ) : null}
                 </section>
+                {details?.reasoning ? (
+                  <section>
+                    <SectionLabel>{copy.explanation}</SectionLabel>
+                    <p className="mt-2 text-sm leading-relaxed">{details.reasoning}</p>
+                  </section>
+                ) : null}
+                {details?.criteria.length ? <section aria-label={jobText(locale, JOB_MESSAGE_KEYS.drawerCriteria)}>
+                  <SectionLabel>{jobText(locale, JOB_MESSAGE_KEYS.drawerCriteria)}</SectionLabel>
+                  <ScoreBreakdown
+                    criteria={details.criteria}
+                    v2={details.v2 ?? null}
+                    evidence={details.evidence}
+                    locale={locale}
+                  />
+                </section> : null}
+                {/* The server supplies independent quotes, not a relationship
+                    between specific criteria and a candidate's evidence. */}
+                {(["posting", "profile"] as const).map((source) => {
+                  const label = jobText(locale, source === "posting" ? JOB_MESSAGE_KEYS.scoreSourcePosting : JOB_MESSAGE_KEYS.scoreSourceProfile);
+                  const quote = details?.evidence.find((item) => item.label === label && item.quote.trim());
+                  return quote ? (
+                    <section key={source} className="jobs-source">
+                      <SectionLabel>{copy[source]}</SectionLabel>
+                      <blockquote dir="auto">{quote.quote}</blockquote>
+                    </section>
+                  ) : null;
+                })}
                 {details?.missing_requirements && details.missing_requirements.length > 0 ? (
                   <section
                     data-testid="drawer-missing"
                     aria-label={jobText(locale, JOB_MESSAGE_KEYS.scoreMissing)}
                   >
-                    <SectionLabel>{jobText(locale, JOB_MESSAGE_KEYS.scoreMissing)}</SectionLabel>
+                    <SectionLabel>{copy.clarify}</SectionLabel>
                     <ul className="mt-2 list-disc space-y-1 ps-5 text-sm">
                       {details.missing_requirements.map((requirement) => (
                         <li key={requirement}>{requirement}</li>
@@ -925,7 +965,7 @@ export function JobDrawer({
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  {jobText(locale, JOB_MESSAGE_KEYS.original)}
+                  <ExternalLink className="size-4" aria-hidden="true" />{jobText(locale, JOB_MESSAGE_KEYS.original)}
                 </a>
               </section>
               </TabsContent>
@@ -960,7 +1000,8 @@ export function JobDrawer({
             </Tabs>
 
             <footer className="shrink-0 border-t border-border bg-background px-4 py-3">
-              {copyState !== "idle" ? (
+              {feedback}
+              {copyState !== "idle" && copiedId === job.id ? (
                 <p
                   data-testid="drawer-copy-status"
                   role="status"
@@ -1001,7 +1042,7 @@ export function JobDrawer({
                     </Button>
                   );
                 })}
-                <DropdownMenu>
+                <DropdownMenu dir={locale === "he" ? "rtl" : "ltr"}>
                   <DropdownMenuTrigger asChild>
                     <Button variant="ghost"
                       type="button"
@@ -1014,21 +1055,29 @@ export function JobDrawer({
                       <ChevronDown aria-hidden="true" className="size-4" />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-44">
+                  <DropdownMenuContent align="end" className="jobs-row-menu">
+                    <DropdownMenuRadioGroup value={job.action}>
                     {(["open", "interview", "offer", "rejected"] as const).map((action) => (
-                      <DropdownMenuCheckboxItem
+                      <DropdownMenuRadioItem
                         key={action}
                         data-job-action={action}
-                        checked={job.action === action}
+                        value={action}
                         disabled={busy}
                         className={action === "rejected" ? "text-destructive" : undefined}
-                        onCheckedChange={() => onRowAction(action, job)}
+                        onSelect={() => onRowAction(action, job)}
                       >
                         {jobText(locale, `jobs.actions.${action}`)}
-                      </DropdownMenuCheckboxItem>
+                      </DropdownMenuRadioItem>
                     ))}
+                    </DropdownMenuRadioGroup>
                   </DropdownMenuContent>
                 </DropdownMenu>
+                {onEditNote ? (
+                  <Button type="button" variant="ghost" data-testid="jobs-edit-note" disabled={busy}
+                    onClick={(event) => onEditNote(job, event.currentTarget)}>
+                    <NotebookPen aria-hidden="true" />{jobText(locale, "applications.editNote")}
+                  </Button>
+                ) : null}
               </div>
               {showShortcuts ? (
               <div

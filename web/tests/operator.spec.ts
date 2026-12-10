@@ -208,12 +208,26 @@ afterEach(() => {
 });
 
 describe("operator page", () => {
+  it("shows the scheduled run in Russian before expanding technical details", async () => {
+    installFetch({
+      status: statusView({
+        currentRun: runSummary({ status: "queued" }),
+        schedule: { enabled: true, interval_seconds: 86400, next_run_at: "2026-12-09T10:00:00Z" },
+      }),
+    });
+    render(createElement(OperatorPage, { locale: "ru" }));
+    const discovery = await screen.findByTestId("operator-discovery");
+    expect(within(discovery).getByText("В очереди")).toBeVisible();
+    expect(within(discovery).getByText(/Раз в сутки · следующий запуск/)).toBeVisible();
+    expect(within(discovery).getByText("Подробности запуска").closest("details")).not.toHaveAttribute("open");
+  });
+
   it("test_operator_health_and_run_now_are_truthful", async () => {
     const user = userEvent.setup();
     const { calls } = installFetch();
     render(createElement(OperatorPage, { locale: "en" }));
 
-    expect(screen.getByRole("heading", { level: 1, name: "Operator" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "System" })).toBeInTheDocument();
 
     const health = await screen.findByTestId("operator-health");
     expect(within(screen.getByTestId("operator-health-database")).getByText("Healthy")).toBeInTheDocument();
@@ -230,8 +244,9 @@ describe("operator page", () => {
     expect(health).toBeInTheDocument();
 
     const discovery = screen.getByTestId("operator-discovery");
-    expect(within(discovery).getAllByText("completed").length).toBeGreaterThanOrEqual(1);
-    expect(within(discovery).getByText("7")).toBeInTheDocument();
+    expect(within(discovery).getByText("Completed")).toBeVisible();
+    await user.click(within(discovery).getByText("Run details"));
+    expect(within(discovery).getByText("7")).toBeVisible();
     expect(within(discovery).getByText("55")).toBeInTheDocument();
     expect(within(discovery).getByText(/Disabled · runs only when started manually/)).toBeInTheDocument();
     expect(
@@ -239,6 +254,9 @@ describe("operator page", () => {
     ).toBeInTheDocument();
 
     const windows = screen.getByTestId("operator-windows");
+    expect(windows).not.toHaveAttribute("open");
+    await user.click(within(windows).getByText("Retention windows"));
+    expect(windows).toHaveAttribute("open");
     const notifications = within(windows).getByTestId("operator-window-read_notifications");
     expect(within(notifications).getByText("90 days")).toBeInTheDocument();
     expect(within(notifications).getByText("Enforced")).toBeInTheDocument();
@@ -281,10 +299,10 @@ describe("operator page", () => {
 
     const model = await screen.findByTestId("operator-health-model");
     expect(within(model).getByText("Not configured")).toBeInTheDocument();
-    expect(within(model).getByText("Choose a model in Settings")).toBeInTheDocument();
+    expect(within(model).getByRole("link", { name: "Choose a model in Settings" })).toHaveAttribute("href", expect.stringContaining("/settings?tab=ai"));
 
     const failure = screen.getByTestId("operator-last-failure");
-    expect(within(failure).getByText("limit_reached")).toBeInTheDocument();
+    expect(within(failure).getByText("Limit reached")).toBeInTheDocument();
   });
 
   it("test_run_failure_is_an_error_state_without_fabricated_counts", async () => {

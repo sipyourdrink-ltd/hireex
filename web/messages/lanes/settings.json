@@ -1,5 +1,6 @@
 {
   "en": {
+    "settings.searchProviderHint": "Select a compatible provider to access this setting.",
     "settings.searchLabel": "Search settings",
     "settings.searchPlaceholder": "Search settings",
     "settings.searchResults": "Matching settings",
@@ -29,9 +30,12 @@
     "settings.cloudflareAccount": "Cloudflare account ID",
     "settings.cloudflareAccountHint": "The 32-character account ID from your Cloudflare dashboard. Use a token for this account.",
     "settings.huggingfaceHint": "Use an exact model ID with a named inference provider, for example org/model:novita. Automatic provider routing is disabled.",
-    "settings.exactProviderModelHint": "Enter the exact model ID offered by this provider. No model is selected automatically."
+    "settings.exactProviderModelHint": "Enter the exact model ID offered by this provider. No model is selected automatically.",
+    "settings.airtablePaste": "Paste CSV from Airtable shared view (no key needed)",
+    "settings.airtableImport": "Import CSV"
   },
   "ru": {
+    "settings.searchProviderHint": "Чтобы открыть этот параметр, выберите подходящего провайдера.",
     "settings.searchLabel": "Поиск по настройкам",
     "settings.searchPlaceholder": "Поиск по настройкам",
     "settings.searchResults": "Найденные настройки",
@@ -61,9 +65,12 @@
     "settings.cloudflareAccount": "ID аккаунта Cloudflare",
     "settings.cloudflareAccountHint": "32-значный ID из панели Cloudflare. Используйте токен этого аккаунта.",
     "settings.huggingfaceHint": "Укажите точный ID модели и конкретного провайдера, например org/model:novita. Автоматический выбор провайдера отключён.",
-    "settings.exactProviderModelHint": "Укажите точный ID модели у выбранного провайдера. Автоматической подстановки нет."
+    "settings.exactProviderModelHint": "Укажите точный ID модели у выбранного провайдера. Автоматической подстановки нет.",
+    "settings.airtablePaste": "Вставьте CSV из общего представления Airtable. Ключ не нужен.",
+    "settings.airtableImport": "Импортировать CSV"
   },
   "he": {
+    "settings.searchProviderHint": "כדי לגשת להגדרה זו, יש לבחור ספק מתאים.",
     "settings.searchLabel": "חיפוש בהגדרות",
     "settings.searchPlaceholder": "חיפוש בהגדרות",
     "settings.searchResults": "הגדרות מתאימות",
@@ -93,6 +100,8 @@
     "settings.cloudflareAccount": "מזהה חשבון Cloudflare",
     "settings.cloudflareAccountHint": "מזהה החשבון בן 32 התווים מלוח הבקרה של Cloudflare. יש להשתמש בטוקן של חשבון זה.",
     "settings.huggingfaceHint": "יש להזין מזהה מודל מדויק עם ספק מוגדר, למשל org/model:novita. בחירת ספק אוטומטית כבויה.",
-    "settings.exactProviderModelHint": "יש להזין את מזהה המודל המדויק אצל הספק שנבחר. לא נבחר מודל אוטומטית."
+    "settings.exactProviderModelHint": "יש להזין את מזהה המודל המדויק אצל הספק שנבחר. לא נבחר מודל אוטומטית.",
+    "settings.airtablePaste": "הדביקו CSV מתצוגה משותפת של Airtable. אין צורך במפתח.",
+    "settings.airtableImport": "ייבוא CSV"
   }
 }

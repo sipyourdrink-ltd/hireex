@@ -1,7 +1,10 @@
 "use client";
 
+import { NativeSelect } from "@/components/ui/native-select";
+
 import { useEffect, useRef, useState } from "react";
 
+import { Download, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -198,7 +201,7 @@ export function OllamaModelFields({
     <div className="grid gap-3 rounded-lg border bg-muted/30 p-4">
       <div className="grid gap-2">
         <Label htmlFor="settings-model">{t(locale, "settings.model")}</Label>
-        <select
+        <NativeSelect
           id="settings-model"
           value={custom || !known ? "__custom" : model}
           disabled={disabled || pulling}
@@ -217,7 +220,7 @@ export function OllamaModelFields({
             return <option key={option.id} value={option.id}>{`${name} · ${option.id}${size}${installed}`}</option>;
           })}
           <option value="__custom">{localAiCopy(locale, "customModel")}</option>
-        </select>
+        </NativeSelect>
         {custom || !known ? (
           <>
             <Label htmlFor="settings-custom-model">{localAiCopy(locale, "modelId")}</Label>
@@ -252,9 +255,11 @@ export function OllamaModelFields({
       <p className="text-xs text-muted-foreground">{localAiCopy(locale, "downloadHint", { url: url || "—" })}</p>
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" className="min-h-11 sm:min-h-8" disabled={disabled || loading || pulling} onClick={() => setRevision((value) => value + 1)}>
+          <RefreshCw aria-hidden />
           {localAiCopy(locale, "refreshModels")}
         </Button>
-        <Button type="button" variant="outline" className="min-h-11 sm:min-h-8" disabled={disabled || pulling || !catalog?.reachable || !model.trim() || selected?.installed} onClick={() => void download()}>
+        <Button type="button" variant="outline" className="min-h-11 sm:min-h-8" disabled={disabled || pulling || !catalog?.reachable || !model.trim() || selected?.installed} aria-busy={pulling} onClick={() => void download()}>
+          <Download aria-hidden />
           {pulling ? localAiCopy(locale, "downloading") : selected?.installed ? localAiCopy(locale, "alreadyInstalled") : localAiCopy(locale, "downloadSelected")}
         </Button>
       </div>
@@ -308,6 +313,7 @@ export function AppleModelStatus({ locale }: { locale: Locale }) {
         {localAiCopy(locale, "appleSetupGuide")}
       </a>
       <Button type="button" variant="outline" className="min-h-11 w-fit sm:min-h-8" disabled={current === null} onClick={() => setRevision((value) => value + 1)}>
+          <RefreshCw aria-hidden />
         {localAiCopy(locale, "checkApple")}
       </Button>
     </div>

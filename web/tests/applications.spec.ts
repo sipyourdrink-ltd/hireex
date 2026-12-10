@@ -1,4 +1,4 @@
-import { createElement, Suspense, useState, type ReactNode } from "react";
+import { createElement, Suspense, type ReactNode } from "react";
 
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -531,6 +531,7 @@ describe("applications history, aliases, notes and saved views", () => {
     );
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByTestId("jobs-note-dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("jobs-edit-note")).toHaveFocus());
     fireEvent.click(screen.getByTestId("drawer-close"));
     const afterClose = routerMock.replace.mock.calls.at(-1);
     if (afterClose) {
@@ -1120,5 +1121,8 @@ describe("applications history, aliases, notes and saved views", () => {
     );
     const puts = api.calls.filter((call) => call.method === "PUT");
     expect(puts.at(-1)?.body?.note).toBe("Draft survives retry");
+    expect(await screen.findByText("Note saved")).toHaveAttribute("role", "status");
+    await user.type(note, "!");
+    expect(screen.queryByText("Note saved")).not.toBeInTheDocument();
   });
 });

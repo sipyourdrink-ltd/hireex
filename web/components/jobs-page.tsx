@@ -1,11 +1,20 @@
 "use client";
 
 import * as React from "react";
+import { ChevronDown, Columns3, Search, SlidersHorizontal, TextSearch, Undo2, X } from "lucide-react";
+import { ActiveFilterChips, clearAllFilterParams } from "@/components/active-filter-chips";
+import { ScoreRangeFields } from "@/components/score-range-popover";
+import { PostedAfterFields } from "@/components/posted-after-popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { jobsLabels } from "@/lib/jobs-refinement";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { AppShell } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { readProfileReadiness, type ProfileReadiness } from "@/lib/profile-readiness";
@@ -17,12 +26,15 @@ import {
 } from "@/components/ui/dialog";
 import {
   JOB_MESSAGE_KEYS,
+  useDesktopViewport,
   evaluationToDrawerDetails,
   jobText,
   scoreErrorText,
 } from "@/components/job-drawer";
 import {
   JobsTable,
+  JobsViewControls,
+  VIRTUAL_THRESHOLD,
   loadJobsPreferences,
   type JobPresentation,
   type JobsViewPreferences,
@@ -121,21 +133,6 @@ function visibleFilter(filter: JobFilter): JobFilter {
   return copy;
 }
 
-const RESET_KEYS = [
-  "q",
-  "action",
-  "work_type",
-  "min_score",
-  "max_score",
-  "archived",
-  "posted_from",
-  "posted_to",
-  "collected_from",
-  "collected_to",
-  "page",
-  "job",
-];
-
 /* Mode UX: guided sees plain labels and only the necessary actions; standard
  * and power retain the advanced filters and selection controls. */
 const TABS_BY_MODE: Record<"guided" | "standard" | "power", readonly JobView[]> = {
@@ -144,8 +141,112 @@ const TABS_BY_MODE: Record<"guided" | "standard" | "power", readonly JobView[]> 
   power: WORKBENCH_TABS,
 };
 
-const ADVANCED_FILTER_KEYS = ["action", "work_type"] as const;
-void ADVANCED_FILTER_KEYS;
+
+function JobsPanel({ locale, kind, children }: {
+  locale: Locale;
+  kind: "view" | "filters";
+  children: (close: () => void) => React.ReactNode;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const desktop = useDesktopViewport();
+  const copy = jobsLabels(locale);
+  const Icon = kind === "view" ? Columns3 : SlidersHorizontal;
+  const trigger = (
+    <Button type="button" variant="outline" data-testid={`jobs-${kind}`}>
+      <Icon aria-hidden="true" />{copy[kind]}<ChevronDown className="size-3.5" aria-hidden="true" />
+    </Button>
+  );
+  const close = () => setOpen(false);
+  const dir = locale === "he" ? "rtl" : "ltr";
+  const body = (
+    <>
+      <div className="jobs-panel-head">
+        {desktop ? <h2>{copy[kind]}</h2> : <SheetTitle>{copy[kind]}</SheetTitle>}
+        <Button type="button" variant="ghost" className="jobs-icon" aria-label={jobText(locale, JOB_MESSAGE_KEYS.drawerClose)}
+          onClick={close}><X aria-hidden="true" /></Button>
+      </div>
+      {children(close)}
+    </>
+  );
+  return desktop ? (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      <PopoverContent dir={dir} className="jobs-panel" aria-label={copy[kind]} align="end" collisionPadding={12}>
+        {body}
+      </PopoverContent>
+    </Popover>
+  ) : (
+    <Sheet open={open} onOpenChange={setOpen}>
+      <SheetTrigger asChild>{trigger}</SheetTrigger>
+      <SheetContent side="bottom" dir={dir} showCloseButton={false} className="jobs-panel" aria-describedby={undefined}>
+        {body}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+/** The entire form is a local draft. Escape discards it, submit navigates once. */
+function JobsFilterForm({ locale, filter, close, update, advanced, allowStatus }: {
+  locale: Locale;
+  filter: JobFilter;
+  close: () => void;
+  update: (mutate: (params: URLSearchParams) => void) => void;
+  advanced: boolean;
+  allowStatus: boolean;
+}) {
+  const copy = jobsLabels(locale);
+  const [min, setMin] = React.useState(String(filter.min_score ?? ""));
+  const [max, setMax] = React.useState(String(filter.max_score ?? ""));
+  const [after, setAfter] = React.useState(filter.posted_from ?? null);
+  const invalid = min !== "" && max !== "" && Number(min) > Number(max);
+  return (
+    <form className="jobs-panel-form" onSubmit={(event) => {
+      event.preventDefault();
+      if (invalid) return;
+      const form = new FormData(event.currentTarget);
+      update((params) => {
+        const fields: Record<string, string | null> = { min_score: min, max_score: max, posted_from: after };
+        for (const key of ["action", "work_type"]) {
+          if (form.has(key)) fields[key] = String(form.get(key));
+        }
+        for (const [key, value] of Object.entries(fields)) {
+          if (value) params.set(key, value);
+          else params.delete(key);
+        }
+        params.delete("page");
+      });
+      close();
+    }}>
+      <ScoreRangeFields locale={locale} minDraft={min} maxDraft={max}
+        onChange={(lo, hi) => { setMin(lo); setMax(hi); }} />
+      {invalid ? <p role="alert">{copy.invalid}</p> : null}
+      <PostedAfterFields locale={locale} value={after} setPostedAfter={setAfter} />
+      {advanced && allowStatus ? (
+        <label>
+          {jobText(locale, JOB_MESSAGE_KEYS.actionFilter)}
+          <NativeSelect name="action" defaultValue={filter.action ?? ""}>
+            <option value="">{jobText(locale, JOB_MESSAGE_KEYS.anyAction)}</option>
+            {JOB_ACTIONS.map((action) => (
+              <option key={action} value={action}>{jobText(locale, `jobs.status.${action}`)}</option>
+            ))}
+          </NativeSelect>
+        </label>
+      ) : null}
+      {advanced ? (
+        <label>
+          {jobText(locale, JOB_MESSAGE_KEYS.workTypeFilter)}
+          <NativeSelect name="work_type" defaultValue={filter.work_type ?? ""}>
+            <option value="">{jobText(locale, JOB_MESSAGE_KEYS.anyWorkType)}</option>
+            {WORK_TYPES.map((workType: WorkType) => (
+              <option key={workType} value={workType}>{jobText(locale, WORK_TYPE_KEYS[workType])}</option>
+            ))}
+          </NativeSelect>
+        </label>
+      ) : null}
+      <Button type="submit">{copy.apply}</Button>
+    </form>
+  );
+}
 
 export type JobsWorkbenchProps = {
   locale: Locale;
@@ -239,11 +340,22 @@ export function JobsWorkbench({
       if (queryString === current) {
         setReloadToken((value) => value + 1);
       }
-      router.replace(queryString ? `${routePath}?${queryString}` : routePath, { scroll: false });
+      const href = queryString ? `${routePath}?${queryString}` : routePath;
+      // Next synchronizes replaceState with useSearchParams. A full router
+      // transition on a static export can reload the document on mobile,
+      // dropping selection, scroll position and the element to refocus.
+      if (window.location.pathname === routePath) {
+        window.history.replaceState(null, "", href);
+      } else {
+        router.replace(href, { scroll: false });
+      }
     },
     [routePath, router, searchParams],
   );
 
+  const copy = jobsLabels(locale);
+  const [showReasons, setShowReasons] = React.useState(false);
+  const searchRef = React.useRef<HTMLInputElement>(null);
   const [presentation, setPresentation] = React.useState<JobPresentation>("table");
   const [preferences, setPreferences] = React.useState<JobsViewPreferences>(DEFAULT_PREFERENCES);
 
@@ -283,6 +395,10 @@ export function JobsWorkbench({
   const [undoToken, setUndoToken] = React.useState<string | null>(null);
   const [actionError, setActionError] = React.useState<string | null>(null);
   const [actionStatus, setActionStatus] = React.useState<string | null>(null);
+  const rowToRestore = React.useRef<{ index: number; key: string } | null>(null);
+  const undoOrigin = React.useRef<{ id: string; key: string } | null>(null);
+  const listRef = React.useRef<HTMLElement>(null);
+  const mutation = React.useRef(false);
   const [selectionError, setSelectionError] = React.useState<string | null>(null);
 
   const [detailState, setDetailState] = React.useState<{
@@ -375,13 +491,12 @@ export function JobsWorkbench({
     reason: string;
     status: "loading" | "ready" | "error";
   } | null>(null);
-  const [noteSaveError, setNoteSaveError] = React.useState(false);
+  const [noteSave, setNoteSave] = React.useState<"idle" | "saving" | "saved" | "error">("idle");
+  const noteTrigger = React.useRef<HTMLButtonElement | null>(null);
   const noteRequest = React.useRef(0);
   const noteController = React.useRef<AbortController | null>(null);
 
-  /* eslint-disable react-hooks/set-state-in-effect -- view-scoped preferences
-     are hydrated from localStorage after mount so the static HTML and the
-     first client render stay identical. */
+  // Read preferences only after mount so static HTML and hydration agree.
   React.useEffect(() => {
     if (typeof window === "undefined") {
       return;
@@ -397,7 +512,7 @@ export function JobsWorkbench({
       Promise.resolve().then(() => setPreferences(stored));
     }
   }, []);
-  /* eslint-enable react-hooks/set-state-in-effect */
+
 
   React.useEffect(() => {
     const controller = new AbortController();
@@ -472,6 +587,7 @@ export function JobsWorkbench({
           });
           replaceParams((params) => {
             params.delete("job");
+            params.delete("detail");
           });
           return;
         }
@@ -533,7 +649,7 @@ export function JobsWorkbench({
       // Only the view param is written: the derived filter layer (the same
       // precedence as jobFilterFromUrl) applies the view's action/archived
       // constraint, so a stray action param can never outrank the view.
-      if (next === ALL_VIEW) {
+      if (next === initialView) {
         params.delete(JOB_VIEW_PARAM);
       } else {
         params.set(JOB_VIEW_PARAM, next);
@@ -558,7 +674,7 @@ export function JobsWorkbench({
     });
   }
 
-  function onOpenJobChange(id: string | null) {
+  function onOpenJobChange(id: string | null, match = false) {
     cancelDrawerRequests();
     // A local close/reopen may precede the router's URL commit. Even when
     // the ID is unchanged, this explicit open owns a fresh profile read.
@@ -566,7 +682,10 @@ export function JobsWorkbench({
     replaceParams((params) => {
       if (id) {
         params.set("job", id);
+        if (match) params.set("detail", "match");
+        else if (!openJobId) params.delete("detail");
       } else {
+        params.delete("detail");
         params.delete("job");
       }
     });
@@ -575,30 +694,24 @@ export function JobsWorkbench({
   function applySavedView(saved: SavedViewDTO) {
     const params = new URLSearchParams(saved.query);
     const stored = jobFilterFromSearchParams(params);
-    let targetView: JobView | undefined;
-    if (params.has("archived")) {
-      targetView = stored.archived === true ? "archived" : "all";
-    } else if (stored.action) {
-      targetView = stored.action === "open" ? "review" : stored.action === "saved" ? "all" : stored.action;
+    // Use a tab only if it exactly represents the saved action/archive pair.
+    // Other combinations (e.g. archived + applied) stay explicit on All.
+    let targetView: JobView = ALL_VIEW;
+    if (stored.archived === true && !stored.action) targetView = "archived";
+    else if (stored.archived === false && stored.action === "open") targetView = "review";
+    else if (stored.archived === false && stored.action === "saved") targetView = "saved";
+    else if (stored.archived == null && stored.action && stored.action !== "saved" && stored.action !== "open") {
+      targetView = stored.action;
     }
-    // The URL expresses the view and the remaining filters; the filter layer
-    // re-derives action/archived from the view, so a stored `action=`/`archived=`
-    // must not be copied into the URL (it would outrank or duplicate the view).
     replaceParams((next) => {
-      for (const key of RESET_KEYS) {
-        next.delete(key);
-      }
-      for (const [key, value] of params.entries()) {
-        if (key === "action" || key === "archived") {
-          continue;
-        }
+      clearAllFilterParams(next);
+      for (const key of ["sort", "direction", "page_size"]) next.delete(key);
+      for (const [key, value] of jobFilterToSearchParams(stored)) {
+        if (targetView !== ALL_VIEW && (key === "action" || key === "archived")) continue;
         next.set(key, value);
       }
-      if (targetView === undefined || targetView === ALL_VIEW) {
-        next.delete(JOB_VIEW_PARAM);
-      } else {
-        next.set(JOB_VIEW_PARAM, targetView);
-      }
+      if (targetView === initialView) next.delete(JOB_VIEW_PARAM);
+      else next.set(JOB_VIEW_PARAM, targetView);
     });
   }
 
@@ -640,7 +753,7 @@ export function JobsWorkbench({
     const controller = new AbortController();
     noteController.current = controller;
     setNoteJob(item);
-    setNoteSaveError(false);
+    setNoteSave("idle");
     setNoteEditor({ id: item.id, note: "", reason: "", status: "loading" });
     try {
       const state = await getJobState(item.id, { signal: controller.signal });
@@ -673,16 +786,19 @@ export function JobsWorkbench({
 
   async function saveNote(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (noteEditor === null || noteEditor.status !== "ready") {
+    if (noteEditor === null || noteEditor.status !== "ready" || noteSave === "saving") {
       return;
     }
     const target = noteEditor.id;
-    setNoteSaveError(false);
+    const request = noteRequest.current;
+    setNoteSave("saving");
     try {
       const state = await updateJobNote(target, {
         note: noteEditor.note,
         reason: noteEditor.reason === "" ? null : noteEditor.reason,
       });
+      if (request !== noteRequest.current) return;
+      setNoteSave("saved");
       setNoteEditor((current) =>
         current !== null && current.id === target
           ? {
@@ -694,7 +810,7 @@ export function JobsWorkbench({
           : current,
       );
     } catch {
-      setNoteSaveError(true);
+      if (request === noteRequest.current) setNoteSave("error");
     }
   }
 
@@ -727,6 +843,18 @@ export function JobsWorkbench({
   const activeError = listError?.key === listKey ? listError : null;
   const ready = pageData?.key === listKey && !activeError;
 
+  // Restore the visual position after a row leaves a filtered page. Never
+  // take focus away from a different control chosen during the round trip.
+  React.useLayoutEffect(() => {
+    const pending = rowToRestore.current;
+    if (!pending || !pageData || refreshing) return;
+    rowToRestore.current = null;
+    if (openJobId || pageData.key !== pending.key || document.activeElement !== document.body) return;
+    const index = Math.min(pending.index, pageData.items.length - 1);
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-row-index="${index}"]`);
+    (row ?? searchRef.current)?.focus();
+  }, [pageData, refreshing, openJobId]);
+
   function setSelection(ids: string[]) {
     // Explicit rows replace the entire query-wide selection, atomically.
     cancelSelectionRequest();
@@ -735,11 +863,17 @@ export function JobsWorkbench({
   }
 
   async function runAction(action: JobAction, target: JobSelection) {
+    if (mutation.current) return;
+    mutation.current = true;
+    const id = target.kind === "ids" && target.ids.length === 1 ? target.ids[0] : null;
+    const index = pageData?.items.findIndex((job) => job.id === id) ?? -1;
     cancelSelectionRequest();
     setActionError(null);
     setActionStatus(null);
     try {
       const result = await applyJobs(target, action);
+      undoOrigin.current = id ? { id, key: listKey } : null;
+      if (index >= 0) rowToRestore.current = { index, key: listKey };
       setUndoToken(result.undo_token);
       setActionStatus(jobText(locale, JOB_MESSAGE_KEYS.actionDone, { count: result.affected }));
       setSelectionState((current) => current === selection
@@ -754,6 +888,8 @@ export function JobsWorkbench({
             ? error.message
             : "action_error",
       );
+    } finally {
+      mutation.current = false;
     }
   }
 
@@ -822,12 +958,16 @@ export function JobsWorkbench({
   }
 
   async function runUndo() {
-    if (!undoToken) {
-      return;
-    }
+    if (!undoToken || mutation.current) return;
+    mutation.current = true;
     setActionError(null);
     try {
       await undoJobs(undoToken);
+      const origin = undoOrigin.current;
+      if (origin?.key === listKey) {
+        const index = pageData?.items.findIndex((job) => job.id === origin.id) ?? -1;
+        rowToRestore.current = { index: Math.max(0, index), key: listKey };
+      }
       setUndoToken(null);
       setActionStatus(jobText(locale, JOB_MESSAGE_KEYS.undoDone));
       setRefreshing(true);
@@ -839,10 +979,13 @@ export function JobsWorkbench({
         setUndoToken(null);
         setActionError(jobText(locale, JOB_MESSAGE_KEYS.undoConflict));
       } else if (error instanceof JobsRequestError && error.status === 409) {
+        setUndoToken(null);
         setActionError(jobText(locale, JOB_MESSAGE_KEYS.undoConflict));
       } else {
         setActionError(error instanceof Error ? error.message : "undo_error");
       }
+    } finally {
+      mutation.current = false;
     }
   }
 
@@ -881,6 +1024,7 @@ export function JobsWorkbench({
   const statusMessage =
     actionStatus || actionError ? (
       <p
+        className="jobs-feedback"
         data-testid={actionError ? "jobs-action-error" : "jobs-action-status"}
         role={actionError ? "alert" : "status"}
       >
@@ -892,15 +1036,39 @@ export function JobsWorkbench({
             className="min-h-11 min-w-11"
             onClick={runUndo}
           >
-            {jobText(locale, JOB_MESSAGE_KEYS.undo)}
+            <Undo2 aria-hidden="true" />{jobText(locale, JOB_MESSAGE_KEYS.undo)}
           </Button>
         ) : null}
+        <Button type="button" variant="ghost" className="jobs-icon" aria-label={copy.dismiss}
+          onClick={() => { setActionError(null); setActionStatus(null); setUndoToken(null); }}>
+          <X aria-hidden="true" />
+        </Button>
       </p>
     ) : null;
 
   const mode = experience.mode;
-  const visibleTabs = TABS_BY_MODE[mode];
+  const visibleTabs = TABS_BY_MODE[mode].includes(view)
+    ? TABS_BY_MODE[mode] : [...TABS_BY_MODE[mode], view];
   const showAdvancedFilters = mode !== "guided";
+  // Chips represent removable constraints only. Pinned tab constraints and
+  // URL filters masked by that tab must never pretend to be removable.
+  const removable = jobFilterFromSearchParams(new URLSearchParams(searchString));
+  if (view !== ALL_VIEW) {
+    delete removable.action;
+    delete removable.archived;
+  }
+  const chipControls = {
+    filter: removable,
+    updateParams: (mutate: (params: URLSearchParams) => void) => {
+      replaceParams(mutate);
+      searchRef.current?.focus({ preventScroll: true });
+    },
+    clearAll: () => {
+      setSearchDraft("");
+      replaceParams(clearAllFilterParams);
+      searchRef.current?.focus({ preventScroll: true });
+    },
+  };
 
   return (
     <AppShell
@@ -909,13 +1077,12 @@ export function JobsWorkbench({
       accountStatus={account.status}
       currentPath={localePath(locale, rootPath ?? "/jobs")}
     >
-      <section className="shell-page jobs-workbench" aria-labelledby="jobs-heading">
+      <section className="shell-page jobs-workbench" ref={listRef} aria-labelledby="jobs-heading">
         <h1 id="jobs-heading">{jobText(locale, JOB_MESSAGE_KEYS.pageTitle)}</h1>
-        <p>{jobText(locale, JOB_MESSAGE_KEYS.pageLede)}</p>
+
 
         <Tabs value={view} onValueChange={(value) => { if (isJobView(value)) setView(value); }} activationMode="manual" dir={locale === "he" ? "rtl" : "ltr"}>
-          <TabsList className="jobs-view-switch" aria-label={jobText(locale, JOB_MESSAGE_KEYS.pageTitle)}
-            style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 7rem), 1fr))", width: "100%", maxWidth: "42rem" }}>
+          <TabsList variant="line" className="jobs-view-switch" aria-label={jobText(locale, JOB_MESSAGE_KEYS.pageTitle)}>
             {visibleTabs.map((tab) => (
               <TabsTrigger key={tab} value={tab} data-testid={`workbench-view-${tab}`}
                 className="min-h-11 min-w-0 whitespace-normal break-words px-3 text-center">
@@ -925,92 +1092,81 @@ export function JobsWorkbench({
           </TabsList>
           <TabsContent value={view} className="grid min-w-0 gap-4">
 
-        <form
-          role="search"
-          onSubmit={applySearch}
-          className="jobs-filter-form"
-          aria-label={jobText(locale, JOB_MESSAGE_KEYS.searchLabel)}
-        >
-          <label className="flex flex-col">
-            <span>{jobText(locale, JOB_MESSAGE_KEYS.searchLabel)}</span>
-            <Input
-              key={filter.q ?? ""}
-              type="search"
-              name="q"
-              value={searchValue}
-              onChange={(event) => setSearchDraft(event.target.value)}
-              className="control"
-            />
-          </label>
-          <Button type="submit" className="control jobs-primary-action">
-            {jobText(locale, JOB_MESSAGE_KEYS.searchAction)}
-          </Button>
-          {showAdvancedFilters ? (
-            <>
-              <label className="flex flex-col">
-                <span>{jobText(locale, JOB_MESSAGE_KEYS.actionFilter)}</span>
-                <select
-                  value={filter.action ?? ""}
-                  className="control"
-                  onChange={(event) => setParam("action", event.target.value || null)}
-                >
-                  <option value="">{jobText(locale, JOB_MESSAGE_KEYS.anyAction)}</option>
-                  {JOB_ACTIONS.map((action) => (
-                    <option key={action} value={action}>
-                      {jobText(locale, `jobs.actions.${action}`)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex flex-col">
-                <span>{jobText(locale, JOB_MESSAGE_KEYS.workTypeFilter)}</span>
-                <select
-                  value={filter.work_type ?? ""}
-                  className="control"
-                  onChange={(event) => setParam("work_type", event.target.value || null)}
-                >
-                  <option value="">{jobText(locale, JOB_MESSAGE_KEYS.anyWorkType)}</option>
-                  {WORK_TYPES.map((workType: WorkType) => (
-                    <option key={workType} value={workType}>
-                      {jobText(locale, WORK_TYPE_KEYS[workType])}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </>
-          ) : null}
-          <Button variant="outline"
-            type="button"
-            className="control min-h-11 min-w-11"
-            onClick={() => replaceParams((params) => RESET_KEYS.forEach((key) => params.delete(key)))}
-          >
-            {jobText(locale, JOB_MESSAGE_KEYS.resetFilters)}
-          </Button>
-        </form>
-
-        {mode !== "guided" ? (
-          <div
-            className="jobs-presentation-control"
-            role="group"
-            aria-label={jobText(locale, JOB_MESSAGE_KEYS.viewLabel)}
-          >
-            {(["table", "cards", "compact"] as const).map((value) => (
-              <Button
-                key={value}
-                type="button"
-                variant={presentation === value ? "default" : "outline"}
-                data-testid={`presentation-${value}`}
-                aria-pressed={presentation === value}
-                className="min-h-11 min-w-11"
-                onClick={() => setPresentation(value)}
-              >
-                {jobText(locale, VIEW_KEYS[value])}
-              </Button>
-            ))}
+        <div className="jobs-tools">
+          <form role="search" onSubmit={applySearch} className="jobs-filter-form"
+            aria-label={jobText(locale, JOB_MESSAGE_KEYS.searchLabel)}>
+            <label>
+              <Search aria-hidden="true" className="size-4" />
+              <Input ref={searchRef} type="search" name="q" value={searchValue}
+                aria-label={jobText(locale, JOB_MESSAGE_KEYS.searchLabel)} placeholder={copy.placeholder}
+                onChange={(event) => setSearchDraft(event.target.value)} />
+            </label>
+            <Button type="submit" className="jobs-primary-action">
+              {jobText(locale, JOB_MESSAGE_KEYS.searchAction)}
+            </Button>
+          </form>
+          <div className="jobs-tools-end">
+            {ready && pageData && pageData.items.length > 0 && pageData.items.length <= VIRTUAL_THRESHOLD && pageData.items.some((job) => job.score != null) &&
+              (presentation !== "table" || preferences.columns.includes("role")) ? (
+              <TooltipProvider delayDuration={400}>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button type="button" variant="outline" aria-pressed={showReasons}
+                      onClick={() => setShowReasons((shown) => !shown)}>
+                      <TextSearch aria-hidden="true" />{copy.reasons}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent sideOffset={5}>{copy.showReasons}</TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            ) : null}
+            <JobsPanel locale={locale} kind="filters">
+              {(close) => <JobsFilterForm locale={locale} filter={filter} close={close}
+                advanced={showAdvancedFilters} allowStatus={view === ALL_VIEW} update={replaceParams} />}
+            </JobsPanel>
+            <JobsPanel locale={locale} kind="view">
+              {(close) => (
+                <div className="jobs-panel-form">
+                  {showAdvancedFilters ? (
+                    <div className="jobs-presentation-control" role="group"
+                      aria-label={jobText(locale, JOB_MESSAGE_KEYS.viewLabel)}>
+                      {(["table", "cards", "compact"] as const).map((value) => (
+                        <Button key={value} type="button" variant="ghost" data-testid={`presentation-${value}`}
+                          aria-pressed={presentation === value} onClick={() => setPresentation(value)}>
+                          {jobText(locale, VIEW_KEYS[value])}
+                        </Button>
+                      ))}
+                    </div>
+                  ) : null}
+                  <JobsViewControls locale={locale} preferences={preferences} onPreferencesChange={setPreferences} />
+                  <label>
+                    {copy.sort}
+                    <NativeSelect value={filter.sort ?? DEFAULT_JOB_SORT}
+                      onChange={(event) => onSortChange(event.target.value, event.target.value === "recent" ? null : "desc")}>
+                      <option value="adjusted">{jobText(locale, JOB_MESSAGE_KEYS.columnsScore)}</option>
+                      <option value="posted">{jobText(locale, JOB_MESSAGE_KEYS.columnsPosted)}</option>
+                      <option value="recent">{copy.newest}</option>
+                      <option value="raw">{copy.skills}</option>
+                    </NativeSelect>
+                  </label>
+                  {filter.sort !== "recent" ? (
+                    <div className="jobs-order">
+                      {(["desc", "asc"] as const).map((value) => (
+                        <Button type="button" key={value} variant="ghost" aria-pressed={(filter.direction ?? "desc") === value}
+                          onClick={() => onSortChange(filter.sort ?? DEFAULT_JOB_SORT, value)}>
+                          {value === "asc" ? copy.ascending : copy.descending}
+                        </Button>
+                      ))}
+                    </div>
+                  ) : null}
+                  <Button type="button" onClick={close}>{copy.close}</Button>
+                </div>
+              )}
+            </JobsPanel>
           </div>
-        ) : null}
-
-        {statusMessage}
+        </div>
+        <ActiveFilterChips locale={locale} controls={chipControls} />
+        {openJobId && ready && pageData?.items.length ? null : statusMessage}
         {selectionError ? (
           <p data-testid="jobs-selection-error" role="alert">
             {selectionError}
@@ -1062,6 +1218,16 @@ export function JobsWorkbench({
           <>
             <JobsTable
               locale={locale}
+              workbench={{
+                reasons: showReasons,
+                filter: effectiveFilter,
+                openMatch: (id) => onOpenJobChange(id, true),
+                editNote: (job, trigger) => {
+                  noteTrigger.current = trigger;
+                  void openNoteEditor(job);
+                },
+                feedback: statusMessage,
+              }}
               jobs={pageData.items}
               total={pageData.total}
               presentation={presentation}
@@ -1094,28 +1260,11 @@ export function JobsWorkbench({
                 cancelDrawerRequests();
                 if (id === openJobId) setProfileRetry((value) => value + 1);
                 replaceParams((params) => {
-                  for (const key of RESET_KEYS) {
-                    params.delete(key);
-                  }
+                  clearAllFilterParams(params);
                   params.set("job", id);
                 });
               }}
             />
-            {openJobId ? (
-              <Button variant="outline"
-                type="button"
-                data-testid="jobs-edit-note"
-                className="control min-h-11 min-w-11"
-                onClick={() => {
-                  const item = detail?.item ?? pageData.items.find((entry) => entry.id === openJobId);
-                  if (item) {
-                    void openNoteEditor(item);
-                  }
-                }}
-              >
-                {jobText(locale, "applications.editNote" as Parameters<typeof jobText>[1])}
-              </Button>
-            ) : null}
             <nav aria-label={jobText(locale, JOB_MESSAGE_KEYS.pagination)} className="flex flex-wrap items-center justify-between gap-2">
               <Button variant="outline"
                 type="button"
@@ -1147,7 +1296,7 @@ export function JobsWorkbench({
           </>
         ) : null}
 
-        <section aria-labelledby="saved-views-heading">
+        <section className="jobs-saved" aria-labelledby="saved-views-heading">
           <h2 id="saved-views-heading">
             {jobText(locale, "applications.savedViews" as Parameters<typeof jobText>[1])}
           </h2>
@@ -1168,6 +1317,12 @@ export function JobsWorkbench({
             </p>
           ) : null}
 
+          {savedViewsError === "load" ? (
+            <Button type="button" variant="outline" className="w-fit"
+              onClick={() => setSavedViewsListToken((token) => token + 1)}>
+              {jobText(locale, JOB_MESSAGE_KEYS.retry)}
+            </Button>
+          ) : null}
           {savedViewsState === "ready" && savedViews.length === 0 ? (
             <p>{jobText(locale, "applications.noSavedViews" as Parameters<typeof jobText>[1])}</p>
           ) : null}
@@ -1221,7 +1376,14 @@ export function JobsWorkbench({
             }
           }}
         >
-          <DialogContent data-testid="jobs-note-dialog">
+          <DialogContent className="jobs-note" data-testid="jobs-note-dialog"
+            dir={locale === "he" ? "rtl" : "ltr"}
+            onCloseAutoFocus={(event) => {
+              if (noteTrigger.current?.isConnected) {
+                event.preventDefault();
+                noteTrigger.current.focus({ preventScroll: true });
+              }
+            }}>
             <DialogTitle>
               {jobText(locale, "applications.editNote" as Parameters<typeof jobText>[1])}
             </DialogTitle>
@@ -1229,16 +1391,19 @@ export function JobsWorkbench({
               {jobText(locale, "applications.noteHint" as Parameters<typeof jobText>[1])}
             </DialogDescription>
             {noteJob && noteEditor ? (
-              <form onSubmit={saveNote}>
+              <form onSubmit={saveNote} aria-busy={noteSave === "saving"}>
                 <label htmlFor={`note-${noteJob.id}`}>
                   {jobText(locale, "applications.noteLabel" as Parameters<typeof jobText>[1])}
                 </label>
                 <Textarea
                   id={`note-${noteJob.id}`}
                   value={noteEditor.note}
-                  onChange={(event) =>
-                    setNoteEditor({ ...noteEditor, note: event.target.value })
-                  }
+                  dir="auto"
+                  readOnly={noteSave === "saving"}
+                  onChange={(event) => {
+                    setNoteSave("idle");
+                    setNoteEditor({ ...noteEditor, note: event.target.value });
+                  }}
                   disabled={noteEditor.status !== "ready"}
                 />
                 <label htmlFor={`reason-${noteJob.id}`}>
@@ -1247,9 +1412,12 @@ export function JobsWorkbench({
                 <Textarea
                   id={`reason-${noteJob.id}`}
                   value={noteEditor.reason}
-                  onChange={(event) =>
-                    setNoteEditor({ ...noteEditor, reason: event.target.value })
-                  }
+                  dir="auto"
+                  readOnly={noteSave === "saving"}
+                  onChange={(event) => {
+                    setNoteSave("idle");
+                    setNoteEditor({ ...noteEditor, reason: event.target.value });
+                  }}
                   disabled={noteEditor.status !== "ready"}
                 />
                 {noteEditor.status === "loading" ? (
@@ -1257,7 +1425,8 @@ export function JobsWorkbench({
                     {jobText(locale, "applications.loading" as Parameters<typeof jobText>[1])}
                   </p>
                 ) : null}
-                {noteEditor.status === "error" || noteSaveError ? (
+                {noteSave === "saved" ? <p role="status">{copy.noteSaved}</p> : null}
+                {noteEditor.status === "error" || noteSave === "error" ? (
                   <p role="alert">
                     {jobText(locale, "applications.noteError" as Parameters<typeof jobText>[1])}
                   </p>
@@ -1275,10 +1444,10 @@ export function JobsWorkbench({
                     {jobText(locale, "applications.retry" as Parameters<typeof jobText>[1])}
                   </Button>
                 ) : null}
-                <Button variant="outline"
+                <Button
                   type="submit"
-                  className="control min-h-11 min-w-11"
-                  disabled={noteEditor.status !== "ready"}
+                  className="min-h-11 min-w-11"
+                  disabled={noteEditor.status !== "ready" || noteSave === "saving"}
                 >
                   {jobText(locale, "applications.saveNote" as Parameters<typeof jobText>[1])}
                 </Button>

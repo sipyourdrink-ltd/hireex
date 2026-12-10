@@ -1,9 +1,9 @@
 {
   "en": {
     "agentWorkbench.title": "Agent",
-    "agentWorkbench.lede": "Discovery, Collect, Match and the agent's own data in one place. Figures below are read from stored runs and postings — nothing is estimated.",
+    "agentWorkbench.lede": "Find jobs, collect postings and match them to your profile.",
     "agentWorkbench.overview.title": "Pipeline overview",
-    "agentWorkbench.overview.description": "Current state from real runs and stored postings, not a progress animation.",
+    "agentWorkbench.overview.description": "Choose a stage to see details and controls.",
     "agentWorkbench.guidedSummary": "Here's where your pipeline stands: {summary}",
     "agentWorkbench.stageDiscover": "Discover",
     "agentWorkbench.stageCollect": "Collect",
@@ -25,14 +25,15 @@
     "agentWorkbench.tabCollect": "Collect",
     "agentWorkbench.tabMatch": "Match",
     "agentWorkbench.tabData": "Agent data",
-    "agentWorkbench.retry": "Retry"
+    "agentWorkbench.retry": "Retry",
+    "agentWorkbench.companies": "Watched companies · {count}"
   },
   "ru": {
     "agentWorkbench.title": "Агент",
-    "agentWorkbench.lede": "Поиск, сбор, подбор и данные агента в одном месте. Цифры ниже берутся из сохранённых запусков и вакансий — ничего не оценивается.",
-    "agentWorkbench.overview.title": "Обзор конвейера",
-    "agentWorkbench.overview.description": "Текущее состояние из реальных запусков и сохранённых вакансий, а не анимация прогресса.",
-    "agentWorkbench.guidedSummary": "Вот где ваш конвейер: {summary}",
+    "agentWorkbench.lede": "Ищите вакансии, собирайте их и сравнивайте со своим профилем.",
+    "agentWorkbench.overview.title": "Этапы работы",
+    "agentWorkbench.overview.description": "Выберите этап, чтобы посмотреть детали и управлять запуском.",
+    "agentWorkbench.guidedSummary": "Сводка за 30 дней · {summary}",
     "agentWorkbench.stageDiscover": "Поиск",
     "agentWorkbench.stageCollect": "Сбор",
     "agentWorkbench.stageMatch": "Подбор",
@@ -41,25 +42,26 @@
     "agentWorkbench.stageReady": "Готово",
     "agentWorkbench.stageEmpty": "Не начато",
     "agentWorkbench.stageFailed": "Требует внимания",
-    "agentWorkbench.stageDiscoverCount": "Текущий запуск: {status}",
+    "agentWorkbench.stageDiscoverCount": "Текущий запуск · {status}",
     "agentWorkbench.stageCollectCount": "Собрано вакансий: {count}",
-    "agentWorkbench.stageMatchCount": "Оценено: {count}, без оценки: {unscored}",
-    "agentWorkbench.stageReviewCount": "Открыто к проверке: {count}",
+    "agentWorkbench.stageMatchCount": "Оценено {count} · осталось {unscored}",
+    "agentWorkbench.stageReviewCount": "К проверке · {count}",
     "agentWorkbench.runStatus": "Статус запуска",
     "agentWorkbench.noRun": "Запусков поиска пока нет",
-    "agentWorkbench.statsError": "Не удалось прочитать цифры конвейера.",
+    "agentWorkbench.statsError": "Не удалось загрузить сводку.",
     "agentWorkbench.tabOverview": "Обзор",
     "agentWorkbench.tabDiscover": "Поиск",
     "agentWorkbench.tabCollect": "Сбор",
     "agentWorkbench.tabMatch": "Подбор",
     "agentWorkbench.tabData": "Данные агента",
-    "agentWorkbench.retry": "Повторить"
+    "agentWorkbench.retry": "Повторить",
+    "agentWorkbench.companies": "Компании под наблюдением · {count}"
   },
   "he": {
     "agentWorkbench.title": "סוכן",
-    "agentWorkbench.lede": "גילוי, איסוף, התאמה ונתוני הסוכן במקום אחד. המספרים למטה נקראים מהרצות וממשרות שמורות — שום דבר אינו מוערך.",
+    "agentWorkbench.lede": "חפשו משרות, אספו מודעות ובדקו את התאמתן לפרופיל שלכם.",
     "agentWorkbench.overview.title": "סקירת התהליך",
-    "agentWorkbench.overview.description": "המצב הנוכחי מהרצות אמיתיות וממשרות שמורות, לא אנימציית התקדמות.",
+    "agentWorkbench.overview.description": "בחרו שלב כדי לראות פרטים ופעולות.",
     "agentWorkbench.guidedSummary": "הנה מצב התהליך שלכם: {summary}",
     "agentWorkbench.stageDiscover": "גילוי",
     "agentWorkbench.stageCollect": "איסוף",
@@ -69,7 +71,7 @@
     "agentWorkbench.stageReady": "מוכן",
     "agentWorkbench.stageEmpty": "טרם התחיל",
     "agentWorkbench.stageFailed": "דורש טיפול",
-    "agentWorkbench.stageDiscoverCount": "הרצה נוכחית: {status}",
+    "agentWorkbench.stageDiscoverCount": "הרצה נוכחית · {status}",
     "agentWorkbench.stageCollectCount": "נאספו {count} ממשרות",
     "agentWorkbench.stageMatchCount": "נוקדו {count}, ללא ניקוד {unscored}",
     "agentWorkbench.stageReviewCount": "פתוחות לסקירה: {count}",
@@ -81,6 +83,7 @@
     "agentWorkbench.tabCollect": "איסוף",
     "agentWorkbench.tabMatch": "התאמה",
     "agentWorkbench.tabData": "נתוני הסוכן",
-    "agentWorkbench.retry": "ניסיון נוסף"
+    "agentWorkbench.retry": "ניסיון נוסף",
+    "agentWorkbench.companies": "חברות במעקב · {count}"
   }
 }

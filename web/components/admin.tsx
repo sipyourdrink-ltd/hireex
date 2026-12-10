@@ -1,8 +1,19 @@
 "use client";
 
+import { NativeSelect } from "@/components/ui/native-select";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
+  BriefcaseBusiness,
+  ChevronLeft,
+  ChevronRight,
+  Ellipsis,
+  ListChecks,
+  Monitor,
+  Trash2,
+  UserCheck,
+  UserMinus,
   CircleAlert,
   Database,
   Flag,
@@ -13,6 +24,13 @@ import {
   Users,
 } from "lucide-react";
 
+import { AlertDialog } from "radix-ui";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import laneCopy from "@/messages/lanes/admin.json";
 
 import { AppShell } from "@/components/app-shell";
@@ -86,6 +104,16 @@ function isDenied(error: unknown): error is ApiError {
   return error instanceof ApiError && (error.status === 401 || error.status === 403);
 }
 
+// Keep an unresponsive write from trapping focus in a confirmation dialog.
+// A timeout signals an unknown outcome, never permission to replay the write.
+function confirmedWrite(path: string, body?: string) {
+  return fetchJson(path, { method: "POST", body, signal: AbortSignal.timeout(30_000) });
+}
+
+function timedOut(error: unknown) {
+  return isRecord(error) && error.name === "TimeoutError";
+}
+
 async function fetchJson(path: string, init: RequestInit = {}): Promise<unknown> {
   const headers = new Headers(init.headers);
   if (init.body !== undefined) {
@@ -102,6 +130,7 @@ async function fetchJson(path: string, init: RequestInit = {}): Promise<unknown>
   } catch {
     body = null;
   }
+  init.signal?.throwIfAborted();
   if (!response.ok) {
     const detail = isRecord(body) ? str(body.detail) : null;
     throw new ApiError(response.status, detail);
@@ -421,7 +450,7 @@ function Pager<T>({
           disabled={data.page <= 1}
           onClick={() => onPage(data.page - 1)}
         >
-          {tc(locale, "admin.pager.prev")}
+          <ChevronLeft aria-hidden className="rtl:rotate-180" /> {tc(locale, "admin.pager.prev")}
         </Button>
         <span className="text-xs text-muted-foreground">
           {tc(locale, "admin.pager.page", { page: data.page, pages })}
@@ -433,7 +462,7 @@ function Pager<T>({
           disabled={data.page >= pages}
           onClick={() => onPage(data.page + 1)}
         >
-          {tc(locale, "admin.pager.next")}
+          {tc(locale, "admin.pager.next")} <ChevronRight aria-hidden className="rtl:rotate-180" />
         </Button>
       </div>
     </div>
@@ -441,6 +470,11 @@ function Pager<T>({
 }
 
 function ConfirmPanel({
+  children,
+  confirmDisabled = false,
+  testId = "admin-confirm",
+  returnFocus,
+  fallbackFocus,
   title,
   body,
   note,
@@ -455,6 +489,11 @@ function ConfirmPanel({
   title: string;
   body: string;
   note?: string | null;
+  children?: React.ReactNode;
+  confirmDisabled?: boolean;
+  testId?: string;
+  returnFocus: { current: HTMLButtonElement | null };
+  fallbackFocus?: { current: HTMLButtonElement | null };
   confirmLabel: string;
   cancelLabel: string;
   workingLabel: string;
@@ -464,31 +503,40 @@ function ConfirmPanel({
   onCancel: () => void;
 }) {
   return (
-    <div
-      role="alertdialog"
-      aria-label={title}
-      data-testid="admin-confirm"
-      className="grid gap-2 rounded-lg border border-destructive/30 bg-muted/40 p-3 text-sm"
-    >
-      <p className="font-medium">{title}</p>
-      <p>{body}</p>
-      {note ? <p className="text-muted-foreground">{note}</p> : null}
-      {error ? <p className="text-destructive">{error}</p> : null}
-      <div className="flex flex-wrap gap-2">
-        <Button
-          type="button"
-          variant="destructive"
-          size="sm"
-          disabled={working}
-          onClick={onConfirm}
+    <AlertDialog.Root open onOpenChange={(open) => { if (!open && !working) onCancel(); }}>
+      <AlertDialog.Portal>
+        <AlertDialog.Overlay className="fixed inset-0 z-50 bg-black/40" />
+        <AlertDialog.Content
+          data-slot="dialog-content"
+          data-testid={testId}
+          onCloseAutoFocus={(event) => {
+            const origin = returnFocus.current;
+            const target = origin?.isConnected && !origin.disabled
+              ? origin
+              : fallbackFocus?.current ?? document.querySelector<HTMLElement>("#main-content [role=tab][aria-selected=true]");
+            if (target) {
+              event.preventDefault();
+              target.focus();
+            }
+          }}
+          className="fixed start-1/2 top-1/2 z-50 grid w-[min(26rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 gap-3 rounded-xl bg-popover p-5 text-sm text-popover-foreground shadow-lg rtl:translate-x-1/2"
         >
-          {working ? workingLabel : confirmLabel}
-        </Button>
-        <Button type="button" variant="ghost" size="sm" disabled={working} onClick={onCancel}>
-          {cancelLabel}
-        </Button>
-      </div>
-    </div>
+          <AlertDialog.Title className="text-base font-semibold">{title}</AlertDialog.Title>
+          <AlertDialog.Description className="wrap-anywhere">{body}</AlertDialog.Description>
+          {note ? <p className="text-muted-foreground">{note}</p> : null}
+          {children}
+          {error ? <p role="alert" className="text-destructive">{error}</p> : null}
+          <div className="mt-2 flex flex-wrap justify-end gap-2">
+            <AlertDialog.Cancel asChild>
+              <Button type="button" variant="outline" disabled={working}>{cancelLabel}</Button>
+            </AlertDialog.Cancel>
+            <Button type="button" variant="destructive" disabled={working || confirmDisabled} aria-busy={working} onClick={onConfirm}>
+              {working ? workingLabel : confirmLabel}
+            </Button>
+          </div>
+        </AlertDialog.Content>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
   );
 }
 
@@ -661,6 +709,19 @@ function actionsFor(user: AdminUser): StateAction[] {
   return ["deactivate", "delete"];
 }
 
+function roleLabel(locale: Locale, role: string) {
+  if (role === "owner") return tc(locale, "admin.users.detailOwner");
+  if (role === "member" || role === "admin") return tc(locale, `admin.invitations.role.${role}`);
+  return role;
+}
+
+function statusLabel(locale: Locale, status: string) {
+  if (status === "active" || status === "deactivated" || status === "deleted") {
+    return tc(locale, `admin.users.status.${status}`);
+  }
+  return status;
+}
+
 function statusVariant(status: string): "default" | "secondary" | "destructive" | "outline" {
   if (status === "active") return "default";
   if (status === "deleted") return "destructive";
@@ -706,15 +767,15 @@ function UserSessions({
               : tc(locale, "admin.sessions.state.active");
           return (
             <TableRow key={session.id} data-testid={`admin-session-${session.id}`}>
-              <TableCell className="font-mono text-xs">{session.id.slice(0, 8)}</TableCell>
-              <TableCell>{dateLabel(locale, session.created_at)}</TableCell>
-              <TableCell>{dateLabel(locale, session.expires_at)}</TableCell>
-              <TableCell>
+              <TableCell mobileLabel={tc(locale, "admin.sessions.col.id")} className="font-mono text-xs">{session.id.slice(0, 8)}</TableCell>
+              <TableCell mobileLabel={tc(locale, "admin.sessions.col.created")}>{dateLabel(locale, session.created_at)}</TableCell>
+              <TableCell mobileLabel={tc(locale, "admin.sessions.col.expires")}>{dateLabel(locale, session.expires_at)}</TableCell>
+              <TableCell mobileLabel={tc(locale, "admin.sessions.col.state")}>
                 <Badge variant={session.revoked_at ? "secondary" : expired ? "outline" : "default"}>
                   {state}
                 </Badge>
               </TableCell>
-              <TableCell className="text-end">
+              <TableCell mobileLabel={tc(locale, "admin.users.col.actions")} className="text-end">
                 <Button
                   type="button"
                   variant="outline"
@@ -755,6 +816,7 @@ function UsersPanel({
     sessions: SessionView[];
     state: "loading" | "ready" | "error";
   } | null>(null);
+  const actionOrigin = useRef<HTMLButtonElement | null>(null);
   const [pending, setPending] = useState<{ user: AdminUser; action: StateAction } | null>(null);
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
@@ -816,12 +878,9 @@ function UsersPanel({
     setApplyError(null);
     try {
       if (pending.action === "purge") {
-        await fetchJson(`/admin/users/${pending.user.id}/purge`, { method: "POST" });
+        await confirmedWrite(`/admin/users/${pending.user.id}/purge`);
       } else {
-        await fetchJson(`/admin/users/${pending.user.id}/state`, {
-          method: "POST",
-          body: JSON.stringify({ state: STATE_TARGET[pending.action] }),
-        });
+        await confirmedWrite(`/admin/users/${pending.user.id}/state`, JSON.stringify({ state: STATE_TARGET[pending.action] }));
       }
       setPending(null);
       setReloadToken((token) => token + 1);
@@ -832,6 +891,12 @@ function UsersPanel({
     } catch (error) {
       if (isDenied(error)) {
         onDenied();
+        return;
+      }
+      if (timedOut(error)) {
+        setPending(null);
+        setApplyError(tc(locale, "admin.confirm.unknown"));
+        setReloadToken((token) => token + 1);
         return;
       }
       setApplyError(
@@ -887,6 +952,7 @@ function UsersPanel({
       <CardHeader>
         <CardTitle>{tc(locale, "admin.users.title")}</CardTitle>
         <CardDescription>{tc(locale, "admin.users.description")}</CardDescription>
+        {!pending && applyError ? <ErrorNote>{applyError}</ErrorNote> : null}
       </CardHeader>
       <CardContent className="grid gap-4">
         <form
@@ -908,7 +974,7 @@ function UsersPanel({
           </div>
           <div className="grid gap-1">
             <Label htmlFor="admin-users-status">{tc(locale, "admin.users.statusLabel")}</Label>
-            <select
+            <NativeSelect
               id="admin-users-status"
               data-testid="admin-users-status"
               className="min-h-11 rounded-lg border border-input bg-background px-2 text-sm"
@@ -922,7 +988,7 @@ function UsersPanel({
               <option value="active">{tc(locale, "admin.users.status.active")}</option>
               <option value="deactivated">{tc(locale, "admin.users.status.deactivated")}</option>
               <option value="deleted">{tc(locale, "admin.users.status.deleted")}</option>
-            </select>
+            </NativeSelect>
           </div>
           <Button type="submit" variant="outline">
             <Search aria-hidden className="size-4" />
@@ -972,7 +1038,10 @@ function UsersPanel({
                         onToggle={() =>
                           isOpen ? setDetail(null) : void openDetail(user)
                         }
-                        onAction={(action) => openAction(user, action)}
+                        onAction={(action, trigger) => {
+                          actionOrigin.current = trigger;
+                          openAction(user, action);
+                        }}
                       />
                     );
                   })}
@@ -982,6 +1051,7 @@ function UsersPanel({
 
               {pending ? (
                 <ConfirmPanel
+                  returnFocus={actionOrigin}
                   title={tc(locale, "admin.confirm.title")}
                   body={tc(locale, "admin.confirm.body", {
                     email: pending.user.email ?? pending.user.id,
@@ -1076,11 +1146,13 @@ function UserRow({
   user: AdminUser;
   isOpen: boolean;
   onToggle: () => void;
-  onAction: (action: StateAction) => void;
+  onAction: (action: StateAction, trigger: HTMLButtonElement | null) => void;
 }) {
+  const actions = actionsFor(user);
+  const trigger = useRef<HTMLButtonElement>(null);
   return (
     <TableRow data-testid={`admin-user-${user.id}`}>
-      <TableCell className="font-medium">
+      <TableCell mobileLabel={tc(locale, "admin.users.col.email")} className="font-medium">
         {user.email ?? tc(locale, "admin.common.none")}
         {user.is_owner ? (
           <Badge variant="outline" className="ms-2">
@@ -1088,28 +1160,49 @@ function UserRow({
           </Badge>
         ) : null}
       </TableCell>
-      <TableCell>{user.role}</TableCell>
-      <TableCell>
-        <Badge variant={statusVariant(user.status)}>{user.status}</Badge>
+      <TableCell mobileLabel={tc(locale, "admin.users.col.role")}>{roleLabel(locale, user.role)}</TableCell>
+      <TableCell mobileLabel={tc(locale, "admin.users.col.status")}>
+        <Badge variant={statusVariant(user.status)}>{statusLabel(locale, user.status)}</Badge>
       </TableCell>
-      <TableCell>{user.active_sessions}</TableCell>
-      <TableCell>{dateLabel(locale, user.created_at)}</TableCell>
-      <TableCell className="text-end">
+      <TableCell mobileLabel={tc(locale, "admin.users.col.sessions")}>{user.active_sessions}</TableCell>
+      <TableCell mobileLabel={tc(locale, "admin.users.col.created")}>{dateLabel(locale, user.created_at)}</TableCell>
+      <TableCell mobileLabel={tc(locale, "admin.users.col.actions")} className="text-end">
         <div className="flex flex-wrap justify-end gap-1.5">
-          <Button type="button" variant="ghost" size="sm" onClick={onToggle}>
+          <Button type="button" variant="ghost" size="sm" aria-expanded={isOpen} onClick={onToggle}>
             {isOpen ? tc(locale, "admin.users.hide") : tc(locale, "admin.users.view")}
           </Button>
-          {actionsFor(user).map((action) => (
-            <Button
-              key={action}
-              type="button"
-              variant={action === "delete" || action === "purge" ? "destructive" : "outline"}
-              size="sm"
-              onClick={() => onAction(action)}
-            >
-              {tc(locale, `admin.state.${action}`)}
-            </Button>
-          ))}
+          {actions.length > 0 && (
+            <DropdownMenu dir={locale === "he" ? "rtl" : "ltr"} modal={false}>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  ref={trigger}
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`${tc(locale, "admin.users.col.actions")} · ${user.email ?? user.id}`}
+                >
+                  <Ellipsis aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {actions.map((action) => {
+                  const destructive = action === "delete" || action === "purge";
+                  const Icon = destructive ? Trash2 : action === "deactivate" ? UserMinus : UserCheck;
+                  return (
+                    <DropdownMenuItem
+                      key={action}
+                      variant={destructive ? "destructive" : "default"}
+                      onSelect={() => {
+                        onAction(action, trigger.current);
+                      }}
+                    >
+                      <Icon aria-hidden /> {tc(locale, `admin.state.${action}`)}
+                    </DropdownMenuItem>
+                  );
+                })}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </div>
       </TableCell>
     </TableRow>
@@ -1127,6 +1220,8 @@ function SessionsPanel({ locale, onDenied }: { locale: Locale; onDenied: () => v
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const revokeOrigin = useRef<HTMLButtonElement | null>(null);
+  const clearOrigin = useRef<HTMLButtonElement | null>(null);
   const [confirmAll, setConfirmAll] = useState(false);
   const [revokingAll, setRevokingAll] = useState(false);
 
@@ -1205,9 +1300,7 @@ function SessionsPanel({ locale, onDenied }: { locale: Locale; onDenied: () => v
     setRevokingAll(true);
     setError(null);
     try {
-      const body = await fetchJson(`/admin/users/${selected.id}/sessions/revoke`, {
-        method: "POST",
-      });
+      const body = await confirmedWrite(`/admin/users/${selected.id}/sessions/revoke`);
       const count = isRecord(body) ? num(body.revoked) : 0;
       setConfirmAll(false);
       await loadSessions(selected);
@@ -1215,6 +1308,11 @@ function SessionsPanel({ locale, onDenied }: { locale: Locale; onDenied: () => v
     } catch (failure) {
       if (isDenied(failure)) {
         onDenied();
+        return;
+      }
+      if (timedOut(failure)) {
+        void loadSessions(selected);
+        setError(tc(locale, "admin.confirm.unknown"));
         return;
       }
       setError(tc(locale, "admin.sessions.revokeFailed"));
@@ -1285,7 +1383,11 @@ function SessionsPanel({ locale, onDenied }: { locale: Locale; onDenied: () => v
                   variant="outline"
                   size="sm"
                   disabled={revokingAll || sessions.every((item) => item.revoked_at !== null)}
-                  onClick={() => setConfirmAll(true)}
+                  ref={revokeOrigin}
+                  onClick={() => {
+                    setError(null);
+                    setConfirmAll(true);
+                  }}
                 >
                   {tc(locale, "admin.sessions.revokeAll")}
                 </Button>
@@ -1293,6 +1395,7 @@ function SessionsPanel({ locale, onDenied }: { locale: Locale; onDenied: () => v
                   type="button"
                   variant="ghost"
                   size="sm"
+                  ref={clearOrigin}
                   onClick={() => {
                     setSelected(null);
                     setSessions([]);
@@ -1310,10 +1413,12 @@ function SessionsPanel({ locale, onDenied }: { locale: Locale; onDenied: () => v
                 {notice}
               </p>
             ) : null}
-            {error ? <ErrorNote>{error}</ErrorNote> : null}
+            {error && !confirmAll ? <ErrorNote>{error}</ErrorNote> : null}
 
             {confirmAll ? (
               <ConfirmPanel
+                returnFocus={revokeOrigin}
+                fallbackFocus={clearOrigin}
                 title={tc(locale, "admin.sessions.revokeAll")}
                 body={tc(locale, "admin.sessions.selected", {
                   email: selected.email ?? selected.id,
@@ -1322,7 +1427,7 @@ function SessionsPanel({ locale, onDenied }: { locale: Locale; onDenied: () => v
                 cancelLabel={tc(locale, "admin.confirm.cancel")}
                 workingLabel={tc(locale, "admin.confirm.working")}
                 working={revokingAll}
-                error={null}
+                error={error}
                 onConfirm={() => void revokeAll()}
                 onCancel={() => setConfirmAll(false)}
               />
@@ -1461,7 +1566,7 @@ function InvitationsPanel({ locale, onDenied }: { locale: Locale; onDenied: () =
             </div>
             <div className="grid gap-1">
               <Label htmlFor="admin-invitation-role">{tc(locale, "admin.invitations.role")}</Label>
-              <select
+              <NativeSelect
                 id="admin-invitation-role"
                 data-testid="admin-invitation-role"
                 className="min-h-11 rounded-lg border border-input bg-background px-2 text-sm"
@@ -1470,9 +1575,9 @@ function InvitationsPanel({ locale, onDenied }: { locale: Locale; onDenied: () =
               >
                 <option value="member">{tc(locale, "admin.invitations.role.member")}</option>
                 <option value="admin">{tc(locale, "admin.invitations.role.admin")}</option>
-              </select>
+              </NativeSelect>
             </div>
-            <Button type="submit" disabled={creating}>
+            <Button type="submit" disabled={creating} aria-busy={creating}>
               <Mail aria-hidden className="size-4" />
               {creating
                 ? tc(locale, "admin.invitations.creating")
@@ -1545,11 +1650,11 @@ function InvitationsPanel({ locale, onDenied }: { locale: Locale; onDenied: () =
                 <TableBody>
                   {invitations.map((invitation) => (
                     <TableRow key={invitation.id} data-testid={`admin-invitation-${invitation.id}`}>
-                      <TableCell>{invitation.email}</TableCell>
-                      <TableCell>{invitation.role}</TableCell>
-                      <TableCell>{dateLabel(locale, invitation.created_at)}</TableCell>
-                      <TableCell>{dateLabel(locale, invitation.expires_at)}</TableCell>
-                      <TableCell>
+                      <TableCell mobileLabel={tc(locale, "admin.invitations.col.email")}>{invitation.email}</TableCell>
+                      <TableCell mobileLabel={tc(locale, "admin.invitations.col.role")}>{roleLabel(locale, invitation.role)}</TableCell>
+                      <TableCell mobileLabel={tc(locale, "admin.invitations.col.created")}>{dateLabel(locale, invitation.created_at)}</TableCell>
+                      <TableCell mobileLabel={tc(locale, "admin.invitations.col.expires")}>{dateLabel(locale, invitation.expires_at)}</TableCell>
+                      <TableCell mobileLabel={tc(locale, "admin.invitations.col.status")}>
                         <Badge variant="outline">{tc(locale, invitationStatus(locale, invitation))}</Badge>
                       </TableCell>
                     </TableRow>
@@ -1664,10 +1769,10 @@ function JobsPanel({ locale, onDenied }: { locale: Locale; onDenied: () => void 
                 <TableBody>
                   {jobs.items.map((job) => (
                     <TableRow key={job.id}>
-                      <TableCell className="font-medium">{job.title}</TableCell>
-                      <TableCell>{job.company}</TableCell>
-                      <TableCell>{job.source}</TableCell>
-                      <TableCell>{dateLabel(locale, job.collected_at)}</TableCell>
+                      <TableCell mobileLabel={tc(locale, "admin.jobs.col.title")} className="font-medium">{job.title}</TableCell>
+                      <TableCell mobileLabel={tc(locale, "admin.jobs.col.company")}>{job.company}</TableCell>
+                      <TableCell mobileLabel={tc(locale, "admin.jobs.col.source")}>{job.source}</TableCell>
+                      <TableCell mobileLabel={tc(locale, "admin.jobs.col.collected")}>{dateLabel(locale, job.collected_at)}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -1689,6 +1794,7 @@ function DiscoveryPanel({ locale, onDenied }: { locale: Locale; onDenied: () => 
   const [runs, setRuns] = useState<PageData<Run> | null>(null);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [reloadToken, setReloadToken] = useState(0);
+  const stopOrigin = useRef<HTMLButtonElement | null>(null);
   const [stopping, setStopping] = useState<Run | null>(null);
   const [reason, setReason] = useState("");
   const [working, setWorking] = useState(false);
@@ -1729,16 +1835,19 @@ function DiscoveryPanel({ locale, onDenied }: { locale: Locale; onDenied: () => 
     setWorking(true);
     setError(null);
     try {
-      await fetchJson(`/admin/discovery/runs/${stopping.id}/stop`, {
-        method: "POST",
-        body: JSON.stringify({ reason: cleaned }),
-      });
+      await confirmedWrite(`/admin/discovery/runs/${stopping.id}/stop`, JSON.stringify({ reason: cleaned }));
       setStopping(null);
       setReason("");
       setReloadToken((token) => token + 1);
     } catch (failure) {
       if (isDenied(failure)) {
         onDenied();
+        return;
+      }
+      if (timedOut(failure)) {
+        setStopping(null);
+        setError(tc(locale, "admin.confirm.unknown"));
+        setReloadToken((token) => token + 1);
         return;
       }
       setError(
@@ -1759,12 +1868,13 @@ function DiscoveryPanel({ locale, onDenied }: { locale: Locale; onDenied: () => 
       <CardHeader>
         <CardTitle>{tc(locale, "admin.discovery.title")}</CardTitle>
         <CardDescription>{tc(locale, "admin.discovery.description")}</CardDescription>
+        {!stopping && error ? <ErrorNote>{error}</ErrorNote> : null}
       </CardHeader>
       <CardContent className="grid gap-4">
         <div className="flex flex-wrap items-end gap-3">
           <div className="grid gap-1">
             <Label htmlFor="admin-run-status">{tc(locale, "admin.discovery.statusLabel")}</Label>
-            <select
+            <NativeSelect
               id="admin-run-status"
               data-testid="admin-run-status"
               className="min-h-11 rounded-lg border border-input bg-background px-2 text-sm"
@@ -1780,7 +1890,7 @@ function DiscoveryPanel({ locale, onDenied }: { locale: Locale; onDenied: () => 
                   {jobsCopy(locale)[value]}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </div>
           <Button
             type="button"
@@ -1822,8 +1932,8 @@ function DiscoveryPanel({ locale, onDenied }: { locale: Locale; onDenied: () => 
                 <TableBody>
                   {runs.items.map((run) => (
                     <TableRow key={run.id} data-testid={`admin-run-${run.id}`}>
-                      <TableCell>{run.user_email ?? run.user_id.slice(0, 8)}</TableCell>
-                      <TableCell>
+                      <TableCell mobileLabel={tc(locale, "admin.discovery.col.user")}>{run.user_email ?? run.user_id.slice(0, 8)}</TableCell>
+                      <TableCell mobileLabel={tc(locale, "admin.discovery.col.status")}>
                         <Badge
                           variant={
                             run.status === "failed"
@@ -1837,8 +1947,8 @@ function DiscoveryPanel({ locale, onDenied }: { locale: Locale; onDenied: () => 
                             ? jobsCopy(locale)[run.status as (typeof RUN_STATUSES)[number]] : run.status}
                         </Badge>
                       </TableCell>
-                      <TableCell>{dateLabel(locale, run.created_at)}</TableCell>
-                      <TableCell>
+                      <TableCell mobileLabel={tc(locale, "admin.discovery.col.created")}>{dateLabel(locale, run.created_at)}</TableCell>
+                      <TableCell mobileLabel={tc(locale, "admin.discovery.col.stopped")}>
                         {run.stopped_at
                           ? tc(locale, "admin.discovery.stopped", {
                               actor: run.stop_actor ?? tc(locale, "admin.common.none"),
@@ -1846,13 +1956,14 @@ function DiscoveryPanel({ locale, onDenied }: { locale: Locale; onDenied: () => 
                             })
                           : tc(locale, "admin.common.none")}
                       </TableCell>
-                      <TableCell className="text-end">
+                      <TableCell mobileLabel={tc(locale, "admin.users.col.actions")} className="text-end">
                         {isOpenRun(run) ? (
                           <Button
                             type="button"
                             variant="outline"
                             size="sm"
-                            onClick={() => {
+                            onClick={(event) => {
+                              stopOrigin.current = event.currentTarget;
                               setStopping(run);
                               setReason("");
                               setError(null);
@@ -1875,51 +1986,31 @@ function DiscoveryPanel({ locale, onDenied }: { locale: Locale; onDenied: () => 
         )}
 
         {stopping ? (
-          <div
-            role="alertdialog"
-            aria-label={tc(locale, "admin.discovery.stopTitle")}
-            data-testid="admin-stop-confirm"
-            className="grid gap-2 rounded-lg border border-destructive/30 bg-muted/40 p-3 text-sm"
+          <ConfirmPanel
+            returnFocus={stopOrigin}
+            testId="admin-stop-confirm"
+            title={tc(locale, "admin.discovery.stopTitle")}
+            body={tc(locale, "admin.discovery.stopBody", { email: stopping.user_email ?? stopping.user_id })}
+            confirmLabel={tc(locale, "admin.discovery.stopConfirm")}
+            cancelLabel={tc(locale, "admin.discovery.stopCancel")}
+            workingLabel={tc(locale, "admin.confirm.working")}
+            working={working}
+            confirmDisabled={!reason.trim()}
+            error={error}
+            onConfirm={() => void stopRun()}
+            onCancel={() => { setError(null); setStopping(null); }}
           >
-            <p className="font-medium">{tc(locale, "admin.discovery.stopTitle")}</p>
-            <p>
-              {tc(locale, "admin.discovery.stopBody", {
-                email: stopping.user_email ?? stopping.user_id,
-              })}
-            </p>
             <div className="grid gap-1">
               <Label htmlFor="admin-stop-reason">{tc(locale, "admin.discovery.stopReason")}</Label>
               <Input
                 id="admin-stop-reason"
                 maxLength={500}
                 value={reason}
+                disabled={working}
                 onChange={(event) => setReason(event.target.value)}
               />
             </div>
-            {error ? <p className="text-destructive">{error}</p> : null}
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                disabled={working || reason.trim().length === 0}
-                onClick={() => void stopRun()}
-              >
-                {working
-                  ? tc(locale, "admin.confirm.working")
-                  : tc(locale, "admin.discovery.stopConfirm")}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={working}
-                onClick={() => setStopping(null)}
-              >
-                {tc(locale, "admin.discovery.stopCancel")}
-              </Button>
-            </div>
-          </div>
+          </ConfirmPanel>
         ) : null}
       </CardContent>
     </Card>
@@ -2006,18 +2097,23 @@ function AuditPanel({ locale, onDenied }: { locale: Locale; onDenied: () => void
             <TableBody>
               {entries.map((entry) => (
                 <TableRow key={entry.id} data-testid={`admin-audit-${entry.id}`}>
-                  <TableCell>{dateLabel(locale, entry.created_at)}</TableCell>
-                  <TableCell className="font-mono text-xs">
+                  <TableCell mobileLabel={tc(locale, "admin.audit.col.when")}>{dateLabel(locale, entry.created_at)}</TableCell>
+                  <TableCell mobileLabel={tc(locale, "admin.audit.col.actor")} className="font-mono text-xs">
                     {entry.actor_user_id?.slice(0, 8) ?? tc(locale, "admin.common.none")}
                   </TableCell>
-                  <TableCell className="font-medium">{entry.action}</TableCell>
-                  <TableCell className="font-mono text-xs">
+                  <TableCell mobileLabel={tc(locale, "admin.audit.col.action")} className="font-medium">{entry.action}</TableCell>
+                  <TableCell mobileLabel={tc(locale, "admin.audit.col.target")} className="font-mono text-xs">
                     {entry.target_user_id?.slice(0, 8) ?? tc(locale, "admin.common.none")}
                   </TableCell>
-                  <TableCell className="max-w-64 truncate font-mono text-xs">
-                    {Object.keys(entry.detail).length > 0
-                      ? JSON.stringify(entry.detail)
-                      : tc(locale, "admin.common.none")}
+                  <TableCell mobileLabel={tc(locale, "admin.audit.col.detail")} className="max-w-72 whitespace-normal text-xs">
+                    {Object.keys(entry.detail).length > 0 ? (
+                      <details className="hx-disclosure">
+                        <summary>{tc(locale, "admin.audit.col.detail")}</summary>
+                        <pre dir="ltr" className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-2 text-start">
+                          {JSON.stringify(entry.detail, null, 2)}
+                        </pre>
+                      </details>
+                    ) : tc(locale, "admin.common.none")}
                   </TableCell>
                 </TableRow>
               ))}
@@ -2033,13 +2129,13 @@ function AuditPanel({ locale, onDenied }: { locale: Locale; onDenied: () => void
 
 type Section = "monitoring" | "users" | "sessions" | "invitations" | "jobs" | "audit";
 
-const SECTIONS: readonly { id: Section; key: LaneKey }[] = [
-  { id: "monitoring", key: "admin.tabs.monitoring" },
-  { id: "users", key: "admin.tabs.users" },
-  { id: "sessions", key: "admin.tabs.sessions" },
-  { id: "invitations", key: "admin.tabs.invitations" },
-  { id: "jobs", key: "admin.tabs.jobs" },
-  { id: "audit", key: "admin.tabs.audit" },
+const SECTIONS: readonly { id: Section; key: LaneKey; icon: typeof Activity }[] = [
+  { id: "monitoring", key: "admin.tabs.monitoring", icon: Activity },
+  { id: "users", key: "admin.tabs.users", icon: Users },
+  { id: "sessions", key: "admin.tabs.sessions", icon: Monitor },
+  { id: "invitations", key: "admin.tabs.invitations", icon: Mail },
+  { id: "jobs", key: "admin.tabs.jobs", icon: BriefcaseBusiness },
+  { id: "audit", key: "admin.tabs.audit", icon: ListChecks },
 ];
 
 export function AdminPage({ locale }: { locale: Locale }) {
@@ -2135,7 +2231,7 @@ export function AdminPage({ locale }: { locale: Locale }) {
       accountStatus={account.status}
       currentPath={localePath(locale, "/admin")}
     >
-      <div className="mx-auto grid w-full max-w-6xl gap-6" data-testid="admin-page">
+      <div className="hx-admin grid w-full max-w-6xl gap-6" data-testid="admin-page">
         <header className="grid gap-2">
           <h1 className="text-2xl font-semibold tracking-tight">{tc(locale, "admin.title")}</h1>
           <p className="max-w-prose text-sm text-muted-foreground">{tc(locale, "admin.lede")}</p>
@@ -2171,6 +2267,7 @@ export function AdminPage({ locale }: { locale: Locale }) {
             <TabsList
               aria-label={tc(locale, "admin.title")}
               className="h-auto w-full flex-wrap justify-start gap-1"
+              variant="line"
               data-testid="admin-tabs"
             >
               {SECTIONS.map((item) => (
@@ -2179,6 +2276,7 @@ export function AdminPage({ locale }: { locale: Locale }) {
                   value={item.id}
                   className="h-auto min-h-11 min-w-0 whitespace-normal px-3"
                 >
+                  <item.icon aria-hidden />
                   {tc(locale, item.key)}
                 </TabsTrigger>
               ))}

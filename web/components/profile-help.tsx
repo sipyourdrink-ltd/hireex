@@ -8,7 +8,7 @@ const external = { target: "_blank", rel: "noopener noreferrer" } as const;
 export function ProfileHelp({ locale }: { locale: Locale }) {
   const text = copy[locale];
   return (
-    <details className="text-sm">
+    <details className="hx-disclosure text-sm">
       <summary className="min-h-11 cursor-pointer rounded-md py-3 font-medium focus-visible:ring-2 focus-visible:ring-ring">
         {text.title}
       </summary>
@@ -36,7 +36,7 @@ export function ProfileHelp({ locale }: { locale: Locale }) {
 export function ProjectCredit({ locale }: { locale: Locale }) {
   const text = copy[locale];
   return (
-    <details className="mt-6 border-t border-border pt-2 text-sm text-muted-foreground">
+    <details className="hx-disclosure mt-6 border-t border-border pt-2 text-sm text-muted-foreground">
       <summary className="min-h-11 cursor-pointer rounded-md py-3 focus-visible:ring-2 focus-visible:ring-ring">
         {text.about}
       </summary>

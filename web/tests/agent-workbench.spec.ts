@@ -156,7 +156,7 @@ describe("agent workbench", () => {
 
     // Overview shows the real run and real counts, not fabricated progress.
     const overview = await screen.findByTestId("agent-workbench-overview");
-    expect(within(overview).getByText(/Current run: active/)).toBeInTheDocument();
+    expect(within(overview).getByText(/Current run: Active/)).toBeInTheDocument();
     expect(within(overview).getByText(/12 postings collected/)).toBeInTheDocument();
     expect(within(overview).getByText(/3 scored/)).toBeInTheDocument();
     expect(within(overview).getByText(/9 unscored/)).toBeInTheDocument();
@@ -232,7 +232,7 @@ describe("agent workbench", () => {
     await user.click(screen.getByRole("tab", { name: "Agent data" }));
     expect(await screen.findByTestId("agent-page")).toBeInTheDocument();
     expect(screen.getAllByTestId("app-rail")).toHaveLength(1);
-    expect(screen.getByRole("tab", { name: "Companies" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Section" })).toHaveTextContent("Companies");
   });
 
   it("test_discover_tab_preserves_start_pause_resume_stop_and_schedule_controls", async () => {

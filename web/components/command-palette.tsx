@@ -5,14 +5,17 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import { Search } from "lucide-react";
+import { ArrowUpRight, Search, X, type LucideIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 import {
   Dialog,
   DialogContent,
+  DialogClose,
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -23,6 +26,8 @@ export type PaletteCommand = {
   label: string;
   run: () => void;
   disabled?: boolean;
+  shortcut?: string;
+  icon?: LucideIcon;
 };
 
 export type PaletteContext = {
@@ -66,6 +71,8 @@ export function CommandPalette({
   shortcutCapture = false,
 }: CommandPaletteProps) {
   const listboxId = useId();
+  const previousFocus = useRef<HTMLElement | null>(null);
+  const searchField = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
 
@@ -82,7 +89,7 @@ export function CommandPalette({
       return;
     }
     const handler = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) {
+      if (event.defaultPrevented || event.isComposing) {
         return;
       }
       if (!(event.metaKey || event.ctrlKey) || event.altKey) {
@@ -91,7 +98,8 @@ export function CommandPalette({
       if (event.key.toLowerCase() !== "k") {
         return;
       }
-      if (isEditableTarget(event.target)) {
+      if (isEditableTarget(event.target) ||
+          (event.target instanceof Element && event.target.closest('[role="dialog"], [role="menu"]'))) {
         return;
       }
       event.preventDefault();
@@ -126,7 +134,14 @@ export function CommandPalette({
   const activeOption =
     filtered.length === 0 ? 0 : Math.min(activeIndex, filtered.length - 1);
 
+  useEffect(() => {
+    if (open && filtered.length > 0) {
+      document.getElementById(`${listboxId}-option-${activeOption}`)?.scrollIntoView({ block: "nearest" });
+    }
+  }, [activeOption, filtered.length, listboxId, open]);
+
   const onInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
       setActiveIndex((index) => (filtered.length === 0 ? 0 : (index + 1) % filtered.length));
@@ -147,8 +162,27 @@ export function CommandPalette({
 
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
-      <DialogContent className="palette-dialog" showCloseButton={false}>
-        <DialogTitle>{t(locale, "palette.title")}</DialogTitle>
+      <DialogContent className="palette-dialog" showCloseButton={false}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          searchField.current?.focus();
+        }}
+        onCloseAutoFocus={(event) => {
+          if (previousFocus.current?.isConnected) {
+            event.preventDefault();
+            previousFocus.current.focus({ preventScroll: true });
+          }
+        }}
+      >
+        <div className="palette-title">
+          <DialogTitle>{t(locale, "palette.title")}</DialogTitle>
+          <DialogClose asChild>
+            <Button type="button" variant="ghost" className="shell-icon-button" aria-label={t(locale, "triage.close")}>
+              <X className="size-[18px]" aria-hidden />
+            </Button>
+          </DialogClose>
+        </div>
         <DialogDescription className="sr-only">
           {t(locale, "palette.description")}
         </DialogDescription>
@@ -156,7 +190,7 @@ export function CommandPalette({
           <Search className="size-4" aria-hidden />
           <input
             type="text"
-            autoFocus
+            ref={searchField}
             role="combobox"
             aria-autocomplete="list"
             aria-expanded={filtered.length > 0}
@@ -194,7 +228,9 @@ export function CommandPalette({
                 onMouseEnter={() => setActiveIndex(index)}
                 onClick={() => run(command)}
               >
-                {command.label}
+                {command.icon ? <command.icon className="size-4" aria-hidden /> : <ArrowUpRight className="size-4" aria-hidden />}
+                <span>{command.label}</span>
+                {command.shortcut ? <kbd dir="ltr" className="shell-shortcut" aria-hidden>{command.shortcut}</kbd> : null}
               </li>
             ))}
           </ul>

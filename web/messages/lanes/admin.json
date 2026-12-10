@@ -1,7 +1,8 @@
 {
   "en": {
+    "admin.confirm.unknown": "The server did not confirm the operation in time. Check the current state before trying again.",
     "admin.title": "Administration",
-    "admin.lede": "Accounts, sessions, invitations, collection jobs, discovery runs, monitoring, and the audit trail for this installation. Every figure is read from the admin API; nothing is estimated.",
+    "admin.lede": "Manage access, review collection runs and inspect the audit log.",
     "admin.loading": "Loading administration",
     "admin.loadErrorTitle": "Administration could not load",
     "admin.loadErrorBody": "The admin API did not answer. Check that the instance is running and try again.",
@@ -168,8 +169,9 @@
     "admin.monitoring.badgeNotProbed": "Not probed"
   },
   "ru": {
+    "admin.confirm.unknown": "Сервер не подтвердил операцию вовремя. Проверьте текущее состояние перед повтором.",
     "admin.title": "Администрирование",
-    "admin.lede": "Аккаунты, сессии, приглашения, сбор вакансий, запуски поиска, мониторинг и журнал аудита этой установки. Все значения читаются из admin API, ничего не оценивается.",
+    "admin.lede": "Управляйте доступом, проверяйте запуски сбора и журнал действий.",
     "admin.loading": "Загрузка администрирования",
     "admin.loadErrorTitle": "Не удалось загрузить администрирование",
     "admin.loadErrorBody": "Admin API не ответил. Проверьте, что экземпляр запущен, и повторите попытку.",
@@ -336,8 +338,9 @@
     "admin.monitoring.badgeNotProbed": "Не проверено"
   },
   "he": {
+    "admin.confirm.unknown": "השרת לא אישר את הפעולה בזמן. יש לבדוק את המצב הנוכחי לפני ניסיון נוסף.",
     "admin.title": "ניהול",
-    "admin.lede": "חשבונות, הפעלות, הזמנות, איסוף משרות, ריצות גילוי, ניטור ויומן ביקורת של התקנה זו. כל נתון נקרא מ-API הניהול; דבר אינו מוערך.",
+    "admin.lede": "ניהול גישה, בדיקת ריצות איסוף ועיון ביומן הפעולות.",
     "admin.loading": "טוען את מסך הניהול",
     "admin.loadErrorTitle": "לא ניתן היה לטעון את מסך הניהול",
     "admin.loadErrorBody": "API הניהול לא השיב. בדקו שהמופע פועל ונסו שוב.",

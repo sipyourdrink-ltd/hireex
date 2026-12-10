@@ -6,6 +6,14 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   CircleAlert,
+  ContactRound,
+  Fingerprint,
+  LogOut,
+  MessageSquareText,
+  Send,
+  Settings2,
+  SlidersHorizontal,
+  UserRound,
   Download,
   ExternalLink,
   Lock,
@@ -20,7 +28,8 @@ import laneCopy from "@/messages/lanes/account.json";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { AppShell } from "@/components/app-shell";
 import { ExperienceSwitch } from "@/components/experience-switch";
-import { experienceCopy } from "@/lib/experience";
+import { SectionLinks } from "@/components/ui/section-links";
+import { experienceCopy, experienceGroupLabel } from "@/lib/experience";
 import { useExperience } from "@/lib/use-experience";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -186,7 +195,7 @@ function ExportSection({ locale }: { locale: Locale }) {
   };
 
   return (
-    <Card data-testid="privacy-export">
+    <Card id="privacy-export" tabIndex={-1} data-testid="privacy-export">
       <CardHeader>
         <CardTitle>
           <h2 className="text-base font-semibold">{tc(locale, "privacy.exportTitle")}</h2>
@@ -219,6 +228,7 @@ function ExportSection({ locale }: { locale: Locale }) {
       <CardFooter>
         <Button
           className="min-h-11 sm:min-h-8"
+          aria-busy={state === "exporting"}
           disabled={state === "exporting"}
           onClick={() => void run()}
         >
@@ -295,7 +305,7 @@ function DeletionSection({ locale }: { locale: Locale }) {
       .map(([key, value]) => `${key}: ${value}`)
       .join(", ");
     return (
-      <Card data-testid="privacy-deleted" role="status">
+      <Card id="privacy-delete" tabIndex={-1} data-testid="privacy-deleted" role="status">
         <CardHeader>
           <CardTitle>
             <h2 className="text-base font-semibold">{tc(locale, "privacy.deletedTitle")}</h2>
@@ -315,7 +325,7 @@ function DeletionSection({ locale }: { locale: Locale }) {
   }
 
   return (
-    <Card className="border-destructive/40" data-testid="privacy-delete">
+    <Card className="border-destructive/40" id="privacy-delete" tabIndex={-1} data-testid="privacy-delete">
       <CardHeader>
         <CardTitle>
           <h2 className="flex items-center gap-2 text-base font-semibold">
@@ -375,6 +385,7 @@ function DeletionSection({ locale }: { locale: Locale }) {
             <Button
               variant="destructive"
               className="min-h-11"
+              aria-busy={deleting}
               disabled={deleting}
               onClick={() => void submit()}
             >
@@ -518,7 +529,7 @@ function FeedbackSection({ locale }: { locale: Locale }) {
   };
 
   return (
-    <Card data-testid="privacy-feedback">
+    <Card id="privacy-feedback" tabIndex={-1} data-testid="privacy-feedback">
       <CardHeader>
         <CardTitle>
           <h2 className="text-base font-semibold">{tc(locale, "privacy.feedbackTitle")}</h2>
@@ -674,7 +685,8 @@ function FeedbackSection({ locale }: { locale: Locale }) {
             />
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" className="min-h-11 sm:min-h-8" disabled={sending}>
+            <Button type="submit" className="min-h-11 sm:min-h-8" aria-busy={sending} disabled={sending}>
+              <Send aria-hidden />
               {sending
                 ? tc(locale, "privacy.feedbackSending")
                 : tc(locale, "privacy.feedbackSubmit")}
@@ -736,7 +748,7 @@ export function PrivacyPage({ locale }: { locale: Locale }) {
       accountStatus={account.status}
       currentPath={dashboardHref(locale, "/data")}
     >
-      <div className="mx-auto grid w-full max-w-4xl gap-6" data-testid="privacy-page">
+      <div className="hx-account grid w-full max-w-5xl gap-6" data-testid="privacy-page">
         <header className="grid gap-2">
           <h1 className="text-2xl font-semibold tracking-tight">
             <Lock className="me-2 inline size-5" aria-hidden />
@@ -745,9 +757,19 @@ export function PrivacyPage({ locale }: { locale: Locale }) {
           <p className="max-w-prose text-sm text-muted-foreground">{tc(locale, "privacy.lede")}</p>
         </header>
 
+        <SectionLinks
+          label={tc(locale, "privacy.title")}
+          links={[
+            { id: "privacy-export", label: tc(locale, "privacy.exportTitle"), icon: Download },
+            { id: "privacy-disclosure", label: tc(locale, "privacy.disclosureTitle"), icon: ShieldCheck },
+            { id: "privacy-feedback", label: tc(locale, "privacy.feedbackTitle"), icon: MessageSquareText },
+            { id: "privacy-delete", label: tc(locale, "privacy.deleteTitle"), icon: Trash2 },
+          ]}
+        />
+
         <ExportSection locale={locale} />
 
-        <Card data-testid="privacy-disclosure">
+        <Card id="privacy-disclosure" tabIndex={-1} data-testid="privacy-disclosure">
           <CardHeader>
             <CardTitle>
               <h2 className="text-base font-semibold">{tc(locale, "privacy.disclosureTitle")}</h2>
@@ -779,10 +801,10 @@ export function PrivacyPage({ locale }: { locale: Locale }) {
           </CardHeader>
           <CardContent className="flex flex-wrap gap-3">
             <Button asChild variant="outline" className="min-h-11 sm:min-h-8">
-              <Link href={localePath(locale, "/settings")}>{tc(locale, "privacy.linkSettings")}</Link>
+              <Link href={localePath(locale, "/settings")}><Settings2 aria-hidden /> {tc(locale, "privacy.linkSettings")}</Link>
             </Button>
             <Button asChild variant="outline" className="min-h-11 sm:min-h-8">
-              <Link href={localePath(locale, "/account")}>{tc(locale, "privacy.linkAccount")}</Link>
+              <Link href={localePath(locale, "/account")}><UserRound aria-hidden /> {tc(locale, "privacy.linkAccount")}</Link>
             </Button>
           </CardContent>
         </Card>
@@ -892,7 +914,7 @@ export function AccountPage({ locale }: { locale: Locale }) {
       accountStatus={account.status}
       currentPath={dashboardHref(locale, "/account")}
     >
-      <div className="mx-auto grid w-full max-w-4xl gap-6" data-testid="account-page">
+      <div className="hx-account grid w-full max-w-5xl gap-6" data-testid="account-page">
         <header className="grid gap-2">
           <div className="flex items-center gap-4">
             <Avatar className="size-16" aria-hidden="true">
@@ -901,9 +923,9 @@ export function AccountPage({ locale }: { locale: Locale }) {
               </AvatarFallback>
             </Avatar>
             <div className="grid gap-1">
-              <Badge variant="secondary" className="w-fit">
-                {tc(locale, "accountPage.summary")}
-              </Badge>
+              {profile?.full_name?.trim() ? (
+                <p className="text-sm text-muted-foreground">{tc(locale, "accountPage.title")}</p>
+              ) : null}
               <h1 className="text-2xl font-semibold tracking-tight">{profile?.full_name?.trim() || tc(locale, "accountPage.title")}</h1>
               {profile?.headline ? (
                 <p className="text-sm text-muted-foreground">{profile.headline}</p>
@@ -939,7 +961,15 @@ export function AccountPage({ locale }: { locale: Locale }) {
 
         {status === "ready" && view ? (
           <>
-            <Card data-testid="account-profile">
+            <SectionLinks
+              label={tc(locale, "accountPage.title")}
+              links={[
+                { id: "account-profile", label: tc(locale, "accountPage.profileTitle"), icon: ContactRound },
+                { id: "account-identity", label: tc(locale, "accountPage.identityTitle"), icon: Fingerprint },
+                { id: "account-experience", label: experienceGroupLabel(locale), icon: SlidersHorizontal },
+              ]}
+            />
+            <Card id="account-profile" tabIndex={-1} data-testid="account-profile">
               <CardHeader>
                 <CardTitle>
                   <h2 className="text-base font-semibold">{tc(locale, "accountPage.profileTitle")}</h2>
@@ -964,13 +994,13 @@ export function AccountPage({ locale }: { locale: Locale }) {
               <CardFooter>
                 <Button asChild variant="outline" className="min-h-11 sm:min-h-8">
                   <Link href={localePath(locale, "/settings")}>
-                    {tc(locale, "accountPage.linkSettings")}
+                    <Settings2 aria-hidden /> {tc(locale, "accountPage.linkSettings")}
                   </Link>
                 </Button>
               </CardFooter>
             </Card>
 
-            <Card data-testid="account-identity">
+            <Card id="account-identity" tabIndex={-1} data-testid="account-identity">
               <CardHeader>
                 <CardTitle>
                   <h2 className="text-base font-semibold">{tc(locale, "accountPage.identityTitle")}</h2>
@@ -1022,7 +1052,7 @@ export function AccountPage({ locale }: { locale: Locale }) {
                   aria-describedby="account-signout-unavailable"
                   title={tc(locale, "accountPage.signOutUnavailable")}
                 >
-                  {tc(locale, "accountPage.signOut")}
+                  <LogOut aria-hidden /> {tc(locale, "accountPage.signOut")}
                 </Button>
                 <p
                   id="account-signout-unavailable"
@@ -1034,7 +1064,7 @@ export function AccountPage({ locale }: { locale: Locale }) {
               </CardFooter>
             </Card>
 
-            <section data-testid="account-experience" className="grid gap-3">
+            <section id="account-experience" tabIndex={-1} data-testid="account-experience" className="grid gap-3">
               <ExperienceSwitch value={experience.mode} onChange={(mode) => void experience.setExperienceMode(mode)} locale={locale} disabled={experience.status === "loading"} />
               {experience.isError ? (
                 <p role="alert" className="text-sm text-destructive">
@@ -1052,11 +1082,11 @@ export function AccountPage({ locale }: { locale: Locale }) {
               <CardContent className="flex flex-wrap gap-3">
                 <Button asChild variant="outline" className="min-h-11 sm:min-h-8">
                   <Link href={localePath(locale, "/settings")}>
-                    {tc(locale, "accountPage.linkSettings")}
+                    <Settings2 aria-hidden /> {tc(locale, "accountPage.linkSettings")}
                   </Link>
                 </Button>
                 <Button asChild variant="outline" className="min-h-11 sm:min-h-8">
-                  <Link href={localePath(locale, "/data")}>{tc(locale, "accountPage.linkData")}</Link>
+                  <Link href={localePath(locale, "/data")}><Lock aria-hidden /> {tc(locale, "accountPage.linkData")}</Link>
                 </Button>
               </CardContent>
             </Card>

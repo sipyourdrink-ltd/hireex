@@ -1,5 +1,8 @@
 "use client";
 
+import { ArrowLeft, ArrowRight, Check, FileUp } from "lucide-react";
+import { NativeSelect } from "@/components/ui/native-select";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -1990,7 +1993,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
         </div>
         <div className="onboarding-field">
           <label htmlFor="salary-period">{t(locale, "onboarding.field.period")}</label>
-          <select
+          <NativeSelect
             id="salary-period"
             className="control onboarding-input"
             value={form.salaryPeriod}
@@ -2003,7 +2006,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                 {t(locale, `onboarding.period.${period}` as MessageKey)}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </div>
       </div>
       <p className="onboarding-hint">{t(locale, "onboarding.salaryHint")}</p>
@@ -2167,7 +2170,15 @@ export default function Onboarding({ locale }: { locale: Locale }) {
           </header>
 
           <nav aria-label={t(locale, "onboarding.progressLabel")}>
-            <p className="onboarding-progress-text" data-testid="onboarding-progress">
+            <ol className="onboarding-track" data-testid="onboarding-progress">
+              {([1, 2, 3] as const).map((step) => (
+                <li key={step} aria-current={flowPosition === step ? "step" : undefined} data-state={flowPosition === step ? "current" : flowPosition > step ? "past" : "next"}>
+                  <span>{step}</span>
+                  {tw(locale, `wave3.step.${step}`)}
+                </li>
+              ))}
+            </ol>
+            <p className="sr-only" role="status">
               {tw(locale, "wave3.stepOf", { current: flowPosition })}
               {" — "}
               {tw(locale, `wave3.step.${flowPosition}`)}
@@ -2302,6 +2313,29 @@ export default function Onboarding({ locale }: { locale: Locale }) {
             </div>
           ) : null}
 
+          {activeStep === "profile" && extractionWarnings.length > 0 ? (
+            <div
+              className="shell-panel success onboarding-recovery"
+              data-testid="extraction-warnings"
+              role="status"
+            >
+              <h2>{t(locale, "onboarding.extractionWarningsHeading")}</h2>
+              <p>{t(locale, "onboarding.extractionWarningsBody")}</p>
+              <ul className="onboarding-errors">
+                {extractionWarnings.map((error, index) => (
+                  <li key={`${error.code}-${error.file ?? ""}-${index}`}>
+                    {error.file
+                      ? t(locale, "onboarding.errorWithFile", {
+                          file: error.file,
+                          message: t(locale, errorMessageKey(error.code)),
+                        })
+                      : t(locale, errorMessageKey(error.code))}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
           {activeStep === "profile" && profileStage === "upload" ? (
             <div
               className="onboarding-step"
@@ -2327,6 +2361,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                       aria-describedby="cv-files-hint"
                     />
                     <span className="onboarding-file-picker-face" aria-hidden="true">
+                      <FileUp className="mx-auto mb-2 size-6" aria-hidden />
                       {t(locale, "onboarding.dropLabel")}
                       <span className="onboarding-file-picker-sub">
                         {t(locale, "onboarding.dropHint")}
@@ -2500,29 +2535,6 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                       </li>
                     ))}
                   </ul>
-                ) : null}
-
-                {extractionWarnings.length > 0 ? (
-                  <div
-                    className="shell-panel success onboarding-recovery"
-                    data-testid="extraction-warnings"
-                    role="status"
-                  >
-                    <h3>{t(locale, "onboarding.extractionWarningsHeading")}</h3>
-                    <p>{t(locale, "onboarding.extractionWarningsBody")}</p>
-                    <ul className="onboarding-errors">
-                      {extractionWarnings.map((error, index) => (
-                        <li key={`${error.code}-${error.file ?? ""}-${index}`}>
-                          {error.file
-                            ? t(locale, "onboarding.errorWithFile", {
-                                file: error.file,
-                                message: t(locale, errorMessageKey(error.code)),
-                              })
-                            : t(locale, errorMessageKey(error.code))}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
                 ) : null}
 
                 {apiErrors.length > 0 ? (
@@ -2814,7 +2826,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                 </fieldset>
                 <label className="onboarding-field">
                   <span>{t(locale, "onboarding.providerLabel")}</span>
-                  <select
+                  <NativeSelect
                     className="control onboarding-input"
                     value={providerExplicit ? provider : "stored"}
                     onChange={(event) => {
@@ -2838,7 +2850,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                         {t(locale, PROVIDER_LABEL_KEYS[option])}
                       </option>
                     ))}
-                  </select>
+                  </NativeSelect>
                 </label>
                 <label className="onboarding-field">
                   <span>{t(locale, "onboarding.modelLabel")}</span>
@@ -2872,14 +2884,14 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                 onClick={() => void handleBack()}
                 disabled={busy !== null}
               >
-                {t(locale, "onboarding.back")}
+                <ArrowLeft aria-hidden className="rtl:rotate-180" /> {t(locale, "onboarding.back")}
               </Button>
             ) : null}
             {!editingInitialized ? (
               <>
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="ghost"
                   className="min-h-11 min-w-11 whitespace-normal"
                   onClick={() => void handleSkip(activeStep)}
                   aria-busy={busy === "skip" ? "true" : undefined}
@@ -2889,7 +2901,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                 </Button>
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="ghost"
                   className="min-h-11 min-w-11 whitespace-normal"
                   onClick={() => void handleSkipAll()}
                   aria-busy={busy === "skipAll" ? "true" : undefined}
@@ -2907,6 +2919,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                 aria-busy={busy === "finish" ? "true" : undefined}
                 disabled={busy !== null}
               >
+                <Check aria-hidden />
                 {busy === "finish"
                   ? t(locale, "onboarding.finishing")
                   : tw(locale, "wave3.finish")}
@@ -2918,7 +2931,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                 onClick={() => void handleContinue()}
                 disabled={busy !== null}
               >
-                {tw(locale, "wave3.looksRight")}
+                {tw(locale, "wave3.looksRight")} <ArrowRight aria-hidden className="rtl:rotate-180" />
               </Button>
             ) : null}
           </div>

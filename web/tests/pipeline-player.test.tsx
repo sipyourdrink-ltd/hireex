@@ -173,6 +173,15 @@ describe("PipelinePlayer", () => {
     expect(scheduleCalls.at(-1)).toMatchObject({ method: "PUT", body: { enabled: true, mode: "lite" } });
     expect(scheduleCalls.at(-1)?.body).toHaveProperty("next_run_at");
 
+    const callsBeforeHelp = scheduleCalls.length;
+    const help = screen.getByRole("button", { name: "How automatic search works" });
+    await user.click(help);
+    expect(screen.getByRole("dialog", { name: "How automatic search works" })).toHaveTextContent("Next search");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(help).toHaveFocus());
+    expect(auto).toBeChecked();
+    expect(scheduleCalls).toHaveLength(callsBeforeHelp);
+
     await user.click(auto);
     await waitFor(() => expect(auto).not.toBeChecked());
     expect(scheduleCalls.at(-1)).toEqual({ method: "DELETE", body: null });

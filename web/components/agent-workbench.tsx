@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import {
+  Building2,
+  ChevronRight,
   CircleAlert,
   Compass,
   Download,
@@ -23,6 +25,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatNumber, localePath, type Locale, type MessageValues } from "@/i18n";
+import { runLabel } from "@/lib/agent-refinement";
 import { useAccount } from "@/lib/account";
 import { API_BASE } from "@/lib/api-base";
 import { useExperience } from "@/lib/use-experience";
@@ -186,7 +189,7 @@ export default function AgentWorkbenchPage({ locale }: { locale: Locale }) {
           detail:
             data.runStatus === null
               ? tc(locale, "agentWorkbench.noRun")
-              : tc(locale, "agentWorkbench.stageDiscoverCount", { status: data.runStatus }),
+              : tc(locale, "agentWorkbench.stageDiscoverCount", { status: runLabel(locale, data.runStatus) }),
           tab: "discover",
         },
         {
@@ -247,7 +250,7 @@ export default function AgentWorkbenchPage({ locale }: { locale: Locale }) {
       accountStatus={account.status}
       currentPath={localePath(locale, "/agent")}
     >
-      <div className="mx-auto grid w-full max-w-6xl gap-6" data-testid="agent-workbench">
+      <div className="agent-surface" data-testid="agent-workbench">
         <header className="grid gap-2">
           <h1 className="text-2xl font-semibold tracking-tight">
             {tc(locale, "agentWorkbench.title")}
@@ -257,8 +260,8 @@ export default function AgentWorkbenchPage({ locale }: { locale: Locale }) {
           </p>
         </header>
 
-        <Tabs value={tab} dir={locale === "he" ? "rtl" : "ltr"} onValueChange={goToTab}>
-          <TabsList className="h-auto w-full flex-wrap justify-start sm:w-fit">
+        <Tabs activationMode="manual" value={tab} dir={locale === "he" ? "rtl" : "ltr"} onValueChange={goToTab}>
+          <TabsList variant="line" aria-label={tc(locale, "agentWorkbench.title")} className="agent-tabs">
             <TabsTrigger data-agent-tab="overview" value="overview" className="min-h-11 sm:min-h-8">
               {tc(locale, "agentWorkbench.tabOverview")}
             </TabsTrigger>
@@ -326,7 +329,7 @@ export default function AgentWorkbenchPage({ locale }: { locale: Locale }) {
                       </p>
                     ) : null}
 
-                    <ol className="grid list-none gap-3 p-0 sm:grid-cols-2 lg:grid-cols-4">
+                    <ol className="agent-stages">
                       {stages.map((stage) => {
                         const state = stageState(locale, stage.state);
                         const Icon = stage.icon;
@@ -336,21 +339,24 @@ export default function AgentWorkbenchPage({ locale }: { locale: Locale }) {
                               <Icon className="size-4" aria-hidden />
                               {stage.title}
                             </span>
-                            <Badge variant={state.variant}>{state.label}</Badge>
-                            <span className="text-xs text-muted-foreground">{stage.detail}</span>
+                            <span className="agent-stage-detail">{stage.detail}</span>
+                            {stage.id !== "discover" ? (
+                              <Badge variant={state.variant}>{state.label}</Badge>
+                            ) : null}
+                            <ChevronRight className="agent-chevron rtl:rotate-180" aria-hidden />
                           </>
                         );
                         return (
                           <li
                             key={stage.id}
                             data-stage={stage.id}
-                            className="grid gap-2 rounded-lg border border-border/70 bg-background/40 p-3"
+                            data-state={stage.state}
                           >
                             {stage.tab ? (
                               <Button
                                 variant="ghost"
                                 type="button"
-                                className="grid h-auto min-h-11 w-full min-w-0 gap-2 whitespace-normal px-1 text-start"
+                                className="agent-stage"
                                 onClick={(event) => {
                                   const tabs = event.currentTarget.closest('[data-slot="tabs"]');
                                   const next = stage.tab;
@@ -366,7 +372,7 @@ export default function AgentWorkbenchPage({ locale }: { locale: Locale }) {
                             ) : stage.href ? (
                               <Link
                                 href={stage.href}
-                                className="grid gap-2 text-start"
+                                className="agent-stage"
                                 aria-label={`${stage.title} — ${stage.detail}`}
                               >
                                 {inner}
@@ -379,10 +385,20 @@ export default function AgentWorkbenchPage({ locale }: { locale: Locale }) {
                       })}
                     </ol>
 
-                    <p className="text-xs text-muted-foreground" data-testid="agent-workbench-companies">
-                      {tc(locale, "agentWorkbench.tabData")}:{" "}
-                      {formatNumber(locale, data.companies)}
-                    </p>
+                    <Button
+                      variant="ghost"
+                      className="justify-self-start"
+                      data-testid="agent-workbench-companies"
+                      onClick={(event) => {
+                        const tabs = event.currentTarget.closest('[data-slot="tabs"]');
+                        goToTab("data");
+                        tabs?.querySelector<HTMLElement>('[data-agent-tab="data"]')?.focus();
+                      }}
+                    >
+                      <Building2 aria-hidden />
+                      {tc(locale, "agentWorkbench.companies", { count: formatNumber(locale, data.companies) })}
+                      <ChevronRight className="rtl:rotate-180" aria-hidden />
+                    </Button>
                   </>
                 ) : null}
               </CardContent>

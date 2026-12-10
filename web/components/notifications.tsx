@@ -8,10 +8,13 @@ import {
   CircleAlert,
   Clock,
   MailX,
+  MailOpen,
+  SlidersHorizontal,
   RefreshCw,
   Trash2,
 } from "lucide-react";
 
+import { inboxCopy } from "@/lib/agent-refinement";
 import laneCopy from "@/messages/lanes/account.json";
 
 import { AppShell } from "@/components/app-shell";
@@ -614,7 +617,7 @@ function PreferencesSection({ locale }: { locale: Locale }) {
       </CardHeader>
       <CardContent className="grid gap-6">
         <div className="grid gap-2" role="group" aria-label={tc(locale, "notifications.settings.topicColumn")}>
-          <div className="grid grid-cols-[1fr_auto_auto] items-center gap-3 text-xs text-muted-foreground">
+          <div className="agent-channel-row text-xs text-muted-foreground">
             <span>{tc(locale, "notifications.settings.topicColumn")}</span>
             <span className="min-w-14 text-center">{tc(locale, "notifications.settings.inApp")}</span>
             <span className="min-w-14 text-center">{tc(locale, "notifications.settings.email")}</span>
@@ -622,7 +625,7 @@ function PreferencesSection({ locale }: { locale: Locale }) {
           {TOPICS.map((topic) => (
             <div
               key={topic}
-              className="grid grid-cols-[1fr_auto_auto] items-center gap-3 border-t py-3"
+              className="agent-channel-row border-t py-3"
             >
               <span className="text-sm">{tc(locale, topicLabelKey(topic))}</span>
               <span className="flex min-w-14 justify-center">
@@ -646,7 +649,7 @@ function PreferencesSection({ locale }: { locale: Locale }) {
 
         <div className="grid gap-1.5">
           <Label htmlFor="notifications-digest">{tc(locale, "notifications.settings.digest")}</Label>
-          <Select
+          <Select dir={locale === "he" ? "rtl" : "ltr"}
             value={digest}
             onValueChange={(value) => {
               if (DIGEST_FREQUENCIES.includes(value as DigestFrequency)) {
@@ -721,6 +724,7 @@ function PreferencesSection({ locale }: { locale: Locale }) {
               <Label htmlFor="notifications-timezone">{tc(locale, "notifications.settings.timezone")}</Label>
               <Input
                 id="notifications-timezone"
+                dir="ltr"
                 className="min-h-11 sm:min-h-8"
                 value={timezone}
                 onChange={(event) => {
@@ -736,6 +740,7 @@ function PreferencesSection({ locale }: { locale: Locale }) {
           <Label htmlFor="notifications-email">{tc(locale, "notifications.settings.emailAddress")}</Label>
           <Input
             id="notifications-email"
+            dir="ltr"
             type="email"
             inputMode="email"
             className="min-h-11 sm:min-h-8"
@@ -806,6 +811,8 @@ export default function NotificationsPage({ locale }: { locale: Locale }) {
   const [status, setStatus] = useState<LoadStatus>("loading");
   const [page, setPage] = useState<NotificationPage | null>(null);
   const [unread, setUnread] = useState(0);
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const inboxHeading = useRef<HTMLHeadingElement>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [moreStatus, setMoreStatus] = useState<"idle" | "loading" | "error">("idle");
   const [notice, setNotice] = useState<string | null>(null);
@@ -1068,6 +1075,15 @@ export default function NotificationsPage({ locale }: { locale: Locale }) {
       ? tc(locale, "notifications.unreadBadge", { count: unread })
       : tc(locale, "notifications.unreadBadgeNone");
   const hasItems = (page?.items.length ?? 0) > 0;
+  const items = page?.items.filter((item) => !unreadOnly || !item.read_at) ?? [];
+  const copy = inboxCopy[locale];
+
+  // Keep keyboard users in the list when an optimistic update removes a row.
+  const focusAfterRemoval = (node: HTMLElement) => {
+    const row = node.closest("li");
+    const neighbor = row?.nextElementSibling ?? row?.previousElementSibling;
+    (neighbor?.querySelector<HTMLElement>("button") ?? inboxHeading.current)?.focus();
+  };
 
   return (
     <AppShell
@@ -1076,10 +1092,10 @@ export default function NotificationsPage({ locale }: { locale: Locale }) {
       accountStatus={account.status}
       currentPath={dashboardHref(locale, "/notifications")}
     >
-      <div className="mx-auto grid w-full max-w-4xl gap-6" data-testid="notifications-page">
+      <div className="agent-surface" data-testid="notifications-page">
         <header className="grid gap-2">
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-2xl font-semibold tracking-tight">
+            <h1 ref={inboxHeading} tabIndex={-1} className="text-2xl font-semibold tracking-tight">
               <Bell className="me-2 inline size-5" aria-hidden />
               {tc(locale, "notifications.title")}
             </h1>
@@ -1095,10 +1111,10 @@ export default function NotificationsPage({ locale }: { locale: Locale }) {
                 ? tc(locale, "notifications.stream.live")
                 : tc(locale, "notifications.stream.polling")}
             </span>
+            <Button asChild variant="ghost" className="ms-auto">
+              <a href="#delivery-settings"><SlidersHorizontal aria-hidden />{copy.delivery}</a>
+            </Button>
           </div>
-          <p className="max-w-prose text-sm text-muted-foreground">
-            {tc(locale, "notifications.lede")}
-          </p>
         </header>
 
         {notice ? (
@@ -1133,32 +1149,37 @@ export default function NotificationsPage({ locale }: { locale: Locale }) {
 
         {status === "ready" && page ? (
           <Card>
-            <CardHeader>
-              <CardTitle>
-                <h2 className="text-base font-semibold">{tc(locale, "notifications.title")}</h2>
-              </CardTitle>
-            </CardHeader>
             <CardContent className="grid gap-4">
               {hasItems ? (
-                <div className="flex flex-wrap gap-2">
+                <div className="agent-notification-actions">
                   <Button
-                    variant="outline"
+                    variant={unreadOnly ? "secondary" : "outline"}
+                    aria-pressed={unreadOnly}
+                    onClick={() => setUnreadOnly((value) => !value)}
+                  >
+                    <MailOpen aria-hidden />
+                    {copy.unreadOnly}
+                  </Button>
+                  <Button
+                    variant="ghost"
                     className="min-h-11 sm:min-h-8"
-                    disabled={busy !== null}
+                    disabled={busy !== null || unread === 0}
                     onClick={() => void bulk("read-all")}
                   >
                     <CheckCheck aria-hidden />
                     {tc(locale, "notifications.markAllRead")}
                   </Button>
-                  <Button
-                    variant="outline"
-                    className="min-h-11 sm:min-h-8"
-                    disabled={busy !== null}
-                    onClick={() => void bulk("dismiss-all")}
-                  >
-                    <Trash2 aria-hidden />
-                    {tc(locale, "notifications.dismissAll")}
-                  </Button>
+                  {!unreadOnly ? (
+                    <Button
+                      variant="ghost"
+                      className="min-h-11 sm:min-h-8"
+                      disabled={busy !== null}
+                      onClick={() => void bulk("dismiss-all")}
+                    >
+                      <Trash2 aria-hidden />
+                      {tc(locale, "notifications.dismissAll")}
+                    </Button>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -1168,12 +1189,15 @@ export default function NotificationsPage({ locale }: { locale: Locale }) {
                   title={tc(locale, "notifications.emptyTitle")}
                   description={tc(locale, "notifications.emptyBody")}
                 />
+              ) : items.length === 0 ? (
+                <p role="status" className="text-sm text-muted-foreground">{copy.noUnreadLoaded}</p>
               ) : (
-                <ul className="grid list-none gap-0 p-0" data-testid="notification-list">
-                  {page.items.map((item) => (
+                <ul className="agent-inbox" data-testid="notification-list">
+                  {items.map((item) => (
                     <li
                       key={item.id}
-                      className="grid gap-2 border-b py-4 last:border-b-0"
+                      className="agent-message"
+                      tabIndex={-1}
                       data-testid="notification-item"
                       data-unread={item.read_at ? "false" : "true"}
                     >
@@ -1184,14 +1208,24 @@ export default function NotificationsPage({ locale }: { locale: Locale }) {
                             aria-label={tc(locale, "notifications.unread")}
                           />
                         ) : null}
-                        <Button variant="ghost"
-                          type="button"
-                          className="h-auto min-h-11 min-w-0 max-w-full justify-start whitespace-normal rounded-sm px-1 text-start text-sm font-medium [overflow-wrap:anywhere] underline-offset-4 hover:underline"
-                          aria-label={tc(locale, "notifications.markReadLabel", { title: item.title })}
-                          onClick={() => void markRead(item)}
-                        >
-                          {item.title}
-                        </Button>
+                        {item.read_at ? (
+                          <span className="text-sm"><bdi>{item.title}</bdi></span>
+                        ) : (
+                          <Button
+                            variant="ghost"
+                            type="button"
+                            disabled={busy !== null}
+                            className="h-auto min-h-11 max-w-full justify-start whitespace-normal px-1 text-start font-semibold hover:underline"
+                            aria-label={tc(locale, "notifications.markReadLabel", { title: item.title })}
+                            onClick={(event) => {
+                              if (unreadOnly) focusAfterRemoval(event.currentTarget);
+                              else event.currentTarget.closest("li")?.focus();
+                              void markRead(item);
+                            }}
+                          >
+                            <bdi>{item.title}</bdi>
+                          </Button>
+                        )}
                         <Badge variant="outline">{tc(locale, topicLabelKey(item.topic))}</Badge>
                         {item.delivery_state === "deferred_quiet_hours" ? (
                           <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
@@ -1223,12 +1257,16 @@ export default function NotificationsPage({ locale }: { locale: Locale }) {
                           </a>
                         ) : null}
                       </div>
-                      <div className="flex flex-wrap gap-2">
+                      <div className="agent-message-action">
                         <Button
                           variant="ghost"
                           className="min-h-11 sm:min-h-8"
                           aria-label={tc(locale, "notifications.dismissLabel", { title: item.title })}
-                          onClick={() => void dismiss(item)}
+                          disabled={busy !== null}
+                          onClick={(event) => {
+                            focusAfterRemoval(event.currentTarget);
+                            void dismiss(item);
+                          }}
                         >
                           <Trash2 aria-hidden />
                           {tc(locale, "notifications.dismiss")}
@@ -1262,7 +1300,9 @@ export default function NotificationsPage({ locale }: { locale: Locale }) {
           </Card>
         ) : null}
 
-        <PreferencesSection locale={locale} />
+        <section id="delivery-settings" tabIndex={-1} aria-label={copy.delivery}>
+          <PreferencesSection locale={locale} />
+        </section>
       </div>
     </AppShell>
   );

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
@@ -36,6 +37,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatDate, localePath, type Locale, type MessageValues } from "@/i18n";
+import { cadenceLabel, runLabel } from "@/lib/agent-refinement";
 import { useAccount } from "@/lib/account";
 import { API_BASE } from "@/lib/api-base";
 
@@ -362,7 +364,7 @@ function stateLabel(locale: Locale, state: HealthState): string {
 }
 
 function stateVariant(state: HealthState): "default" | "secondary" | "destructive" | "outline" {
-  if (state === "ok") return "default";
+  if (state === "ok") return "secondary";
   if (state === "unavailable") return "destructive";
   if (state === "unknown") return "outline";
   return "secondary";
@@ -415,7 +417,8 @@ function HealthItem({ locale, card }: { locale: Locale; card: HealthCard }) {
   const note = noteKey ? tc(locale, noteKey) : null;
   return (
     <li
-      className="flex items-start gap-3 rounded-xl border bg-card p-4"
+      className="agent-health-row"
+      data-health={card.check.state}
       data-testid={`operator-health-${card.id}`}
     >
       <span className="mt-0.5 text-muted-foreground">
@@ -428,7 +431,11 @@ function HealthItem({ locale, card }: { locale: Locale; card: HealthCard }) {
             {stateLabel(locale, card.check.state)}
           </Badge>
           {card.check.detail ? <span className="font-mono">{card.check.detail}</span> : null}
-          {note ? <span>{note}</span> : null}
+          {noteKey === "operator.model.notConfigured" ? (
+            <Link className="agent-link" href={localePath(locale, "/settings?tab=ai")}>
+              {note}
+            </Link>
+          ) : note ? <span>{note}</span> : null}
         </span>
       </div>
     </li>
@@ -437,11 +444,7 @@ function HealthItem({ locale, card }: { locale: Locale; card: HealthCard }) {
 
 function RunDetails({ locale, run }: { locale: Locale; run: RunSummary }) {
   return (
-    <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
-      <div>
-        <dt className="text-xs text-muted-foreground">{tc(locale, "operator.discovery.status")}</dt>
-        <dd className="font-medium">{run.status}</dd>
-      </div>
+    <dl className="agent-run-summary">
       <div>
         <dt className="text-xs text-muted-foreground">{tc(locale, "operator.discovery.started")}</dt>
         <dd>{dateLabel(locale, run.started_at)}</dd>
@@ -460,7 +463,7 @@ function RunDetails({ locale, run }: { locale: Locale; run: RunSummary }) {
       </div>
       <div>
         <dt className="text-xs text-muted-foreground">{tc(locale, "operator.discovery.wall")}</dt>
-        <dd>{Math.round(run.wall_seconds)}s</dd>
+        <dd>{new Intl.NumberFormat(locale, { style: "unit", unit: "second" }).format(Math.round(run.wall_seconds))}</dd>
       </div>
     </dl>
   );
@@ -469,6 +472,7 @@ function RunDetails({ locale, run }: { locale: Locale; run: RunSummary }) {
 function StatusPage({ locale }: { locale: Locale }) {
   const account = useAccount();
   const [status, setStatus] = useState<OperatorStatus | null>(null);
+  const [stale, setStale] = useState(false);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [reloadToken, setReloadToken] = useState(0);
   const [runState, setRunState] = useState<"idle" | "running" | "error">("idle");
@@ -496,9 +500,11 @@ function StatusPage({ locale }: { locale: Locale }) {
         }
         if (cancelled) return;
         setStatus(parsed);
+        setStale(false);
         setLoadState("ready");
       } catch {
         if (cancelled || controller.signal.aborted) return;
+        setStale(true);
         setLoadState((previous) => (previous === "ready" ? "ready" : "error"));
       }
     };
@@ -536,6 +542,7 @@ function StatusPage({ locale }: { locale: Locale }) {
   }, [reloadToken]);
 
   const runNow = useCallback(async () => {
+    setLastRun(null);
     setRunState("running");
     try {
       const body = await fetchJson("/operator/maintenance/run", { method: "POST" });
@@ -557,7 +564,7 @@ function StatusPage({ locale }: { locale: Locale }) {
 
   const healthCards = useMemo<HealthCard[]>(() => {
     if (!status) return [];
-    return [
+    const cards: HealthCard[] = [
       {
         id: "database",
         labelKey: "operator.health.database",
@@ -589,6 +596,10 @@ function StatusPage({ locale }: { locale: Locale }) {
         icon: Timer,
       },
     ];
+    const priority: Record<HealthState, number> = {
+      unavailable: 0, degraded: 1, unconfigured: 2, unknown: 3, ok: 4,
+    };
+    return cards.sort((a, b) => priority[a.check.state] - priority[b.check.state]);
   }, [status]);
 
   return (
@@ -598,7 +609,7 @@ function StatusPage({ locale }: { locale: Locale }) {
       accountStatus={account.status}
       currentPath={localePath(locale, "/operator")}
     >
-      <div className="mx-auto grid w-full max-w-5xl gap-6" data-testid="operator-page">
+      <div className="agent-surface" data-testid="operator-page">
         <header className="grid gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-2xl font-semibold tracking-tight">{tc(locale, "operator.title")}</h1>
@@ -624,6 +635,9 @@ function StatusPage({ locale }: { locale: Locale }) {
               {tc(locale, "operator.refresh")}
             </Button>
           </div>
+          {status && stale ? (
+            <p role="status" className="text-sm text-destructive">{tc(locale, "operator.stale")}</p>
+          ) : null}
         </header>
 
         {loadState === "loading" && !status ? (
@@ -656,7 +670,7 @@ function StatusPage({ locale }: { locale: Locale }) {
               </CardHeader>
               <CardContent>
                 <ul
-                  className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+                  className="agent-health-list"
                   data-testid="operator-health"
                 >
                   {healthCards.map((card) => (
@@ -678,9 +692,12 @@ function StatusPage({ locale }: { locale: Locale }) {
                       <span className="text-sm font-medium">
                         {tc(locale, "operator.discovery.current")}
                       </span>
-                      <Badge variant="secondary">{status.current_run.status}</Badge>
+                      <Badge variant="secondary">{runLabel(locale, status.current_run.status)}</Badge>
                     </div>
-                    <RunDetails locale={locale} run={status.current_run} />
+                    <details className="agent-disclosure">
+                      <summary>{tc(locale, "operator.discovery.details")}</summary>
+                      <RunDetails locale={locale} run={status.current_run} />
+                    </details>
                   </div>
                 ) : (
                   <EmptyState
@@ -699,7 +716,8 @@ function StatusPage({ locale }: { locale: Locale }) {
                       ? tc(locale, "operator.discovery.scheduleUnknown")
                       : status.discovery_schedule.enabled
                         ? tc(locale, "operator.discovery.scheduleOn", {
-                            seconds: status.discovery_schedule.interval_seconds,
+                            cadence: cadenceLabel(locale, status.discovery_schedule.interval_seconds)
+                              ?? tc(locale, "operator.discovery.interval", { seconds: status.discovery_schedule.interval_seconds }),
                             when: dateLabel(locale, status.discovery_schedule.next_run_at),
                           })
                         : tc(locale, "operator.discovery.scheduleOff")}
@@ -712,7 +730,7 @@ function StatusPage({ locale }: { locale: Locale }) {
                   </span>
                   {status.last_failed_run ? (
                     <span className="flex flex-wrap items-center gap-2">
-                      <Badge variant="destructive">{status.last_failed_run.status}</Badge>
+                      <Badge variant="destructive">{runLabel(locale, status.last_failed_run.status)}</Badge>
                       <span>{dateLabel(locale, status.last_failed_run.finished_at)}</span>
                     </span>
                   ) : (
@@ -730,8 +748,8 @@ function StatusPage({ locale }: { locale: Locale }) {
                 <CardDescription>{tc(locale, "operator.maintenanceDescription")}</CardDescription>
               </CardHeader>
               <CardContent className="grid gap-4">
-                <div className="grid gap-2" data-testid="operator-windows">
-                  <span className="text-sm font-medium">{tc(locale, "operator.windowsTitle")}</span>
+                <details className="agent-disclosure" data-testid="operator-windows">
+                  <summary>{tc(locale, "operator.windowsTitle")}</summary>
                   <Table>
                     <TableCaption>{tc(locale, "operator.windowsDescription")}</TableCaption>
                     <TableHeader>
@@ -759,7 +777,7 @@ function StatusPage({ locale }: { locale: Locale }) {
                       ))}
                     </TableBody>
                   </Table>
-                </div>
+                </details>
 
                 <div className="flex flex-wrap items-center gap-3">
                   <Button
@@ -783,6 +801,7 @@ function StatusPage({ locale }: { locale: Locale }) {
                 {runState === "error" ? (
                   <div
                     className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm"
+                    role="alert"
                     data-testid="operator-run-error"
                   >
                     <CircleAlert aria-hidden className="mt-0.5 size-4 text-destructive" />
@@ -796,14 +815,19 @@ function StatusPage({ locale }: { locale: Locale }) {
                 {lastRun ? (
                   <div
                     className="grid gap-2 rounded-lg border bg-muted/40 p-3 text-sm"
+                    role="status"
                     data-testid="operator-run-result"
                   >
                     <div className="flex items-center gap-2 font-medium">
-                      <CircleCheck aria-hidden className="size-4" />
+                      {Object.keys(lastRun.errors).length > 0 ? (
+                        <CircleAlert aria-hidden className="size-4 text-destructive" />
+                      ) : (
+                        <CircleCheck aria-hidden className="size-4" />
+                      )}
                       {tc(locale, "operator.runResultTitle")}
                     </div>
                     <p>
-                      {removedTotal(lastRun) > 0
+                      {lastRun.dry_run ? tc(locale, "operator.history.dryRun") : removedTotal(lastRun) > 0
                         ? tc(locale, "operator.runRemoved", {
                             count: removedTotal(lastRun),
                             breakdown: removedBreakdown(locale, lastRun),
@@ -828,9 +852,6 @@ function StatusPage({ locale }: { locale: Locale }) {
                         })}
                       </p>
                     ) : null}
-                    {lastRun.dry_run ? (
-                      <p className="text-muted-foreground">{tc(locale, "operator.history.dryRun")}</p>
-                    ) : null}
                   </div>
                 ) : null}
               </CardContent>
@@ -849,7 +870,7 @@ function StatusPage({ locale }: { locale: Locale }) {
                     description={tc(locale, "operator.history.emptyBody")}
                   />
                 ) : (
-                  <Table>
+                  <Table className="agent-responsive">
                     <TableHeader>
                       <TableRow>
                         <TableHead>{tc(locale, "operator.history.when")}</TableHead>
@@ -861,18 +882,18 @@ function StatusPage({ locale }: { locale: Locale }) {
                     <TableBody>
                       {status.maintenance.runs.map((run) => (
                         <TableRow key={run.run_id}>
-                          <TableCell>{dateLabel(locale, run.finished_at)}</TableCell>
-                          <TableCell>
-                            {removedTotal(run) === 0
+                          <TableCell data-label={tc(locale, "operator.history.when")}>{dateLabel(locale, run.finished_at)}</TableCell>
+                          <TableCell data-label={tc(locale, "operator.history.removed")}>
+                            {run.dry_run ? tc(locale, "operator.history.dryRun") : removedTotal(run) === 0
                               ? tc(locale, "operator.history.none")
                               : removedBreakdown(locale, run)}
                           </TableCell>
-                          <TableCell>
+                          <TableCell data-label={tc(locale, "operator.history.errors")}>
                             {Object.keys(run.errors).length === 0
                               ? tc(locale, "operator.history.none")
                               : Object.keys(run.errors).join(", ")}
                           </TableCell>
-                          <TableCell>
+                          <TableCell data-label={tc(locale, "operator.history.retained")}>
                             {run.retained.length === 0
                               ? tc(locale, "operator.history.none")
                               : run.retained.join(", ")}

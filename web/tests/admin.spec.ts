@@ -251,7 +251,16 @@ describe("admin console", () => {
 
     await user.click(screen.getByRole("button", { name: "Previous" }));
     const firstRow = await screen.findByTestId(`admin-user-${USER_A.id}`);
-    await user.click(within(firstRow).getByRole("button", { name: "Deactivate" }));
+    const menu = within(firstRow).getByRole("button", { name: /Actions.*ada@example.com/ });
+    await user.click(menu);
+    await user.click(await screen.findByRole("menuitem", { name: "Deactivate" }));
+    const cancel = await screen.findByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel).toHaveFocus());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByTestId("admin-confirm")).toBeNull());
+    expect(posts(calls, `/api/admin/users/${USER_A.id}/state`)).toHaveLength(0);
+    await user.click(menu);
+    await user.click(await screen.findByRole("menuitem", { name: "Deactivate" }));
 
     const confirm = await screen.findByTestId("admin-confirm");
     expect(confirm).toHaveTextContent("Set ada@example.com to Deactivate?");
@@ -263,6 +272,26 @@ describe("admin console", () => {
     const call = posts(calls, `/api/admin/users/${USER_A.id}/state`)[0];
     expect(JSON.parse(call.body ?? "{}")).toEqual({ state: "deactivated" });
     await waitFor(() => expect(screen.queryByTestId("admin-confirm")).toBeNull());
+  });
+
+  it("rechecks account state after an uncertain timeout without replaying a change", async () => {
+    const user = userEvent.setup();
+    const calls = await openReady((url, method) => {
+      if (url.pathname === "/api/admin/monitoring") return jsonResponse(MONITORING);
+      if (url.pathname === "/api/admin/users" && method === "GET") {
+        return jsonResponse({ items: [USER_A], total: 1, page: 1, page_size: 20 });
+      }
+      if (method === "POST") throw new DOMException("Timed out", "TimeoutError");
+      return null;
+    });
+    await user.click(screen.getByRole("tab", { name: "Users" }));
+    await user.click(await screen.findByRole("button", { name: /Actions.*ada@example.com/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Deactivate" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm" }));
+    expect(await screen.findByText(/server did not confirm/i)).toBeVisible();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(gets(calls, "/api/admin/users")).toHaveLength(2);
+    expect(posts(calls, `/api/admin/users/${USER_A.id}/state`)).toHaveLength(1);
   });
 
   it("test_user_detail_revokes_a_session_through_the_admin_api", async () => {
@@ -297,7 +326,8 @@ describe("admin console", () => {
     );
   });
 
-  it("test_sessions_section_lists_and_revokes_all_for_an_account", async () => {
+  it("shows revocation errors in the dialog and can retry without closing it", async () => {
+    let attempts = 0;
     const user = userEvent.setup();
     const calls = await openReady((url, method) => {
       if (url.pathname === "/api/admin/monitoring") return jsonResponse(MONITORING);
@@ -308,6 +338,7 @@ describe("admin console", () => {
         return jsonResponse([SESSION]);
       }
       if (url.pathname === `/api/admin/users/${USER_A.id}/sessions/revoke` && method === "POST") {
+        if (++attempts === 1) return jsonResponse({ detail: "offline" }, 503);
         return jsonResponse({ revoked: 1 });
       }
       return null;
@@ -332,8 +363,11 @@ describe("admin console", () => {
     const confirm = await screen.findByTestId("admin-confirm");
     await user.click(within(confirm).getByRole("button", { name: "Confirm" }));
 
+    expect(await within(confirm).findByRole("alert")).toHaveTextContent("The session could not be revoked.");
+    expect(attempts).toBe(1);
+    await user.click(within(confirm).getByRole("button", { name: "Confirm" }));
     await waitFor(() =>
-      expect(posts(calls, `/api/admin/users/${USER_A.id}/sessions/revoke`)).toHaveLength(1),
+      expect(posts(calls, `/api/admin/users/${USER_A.id}/sessions/revoke`)).toHaveLength(2),
     );
     expect(await screen.findByText("Revoked 1 sessions.")).toBeInTheDocument();
   });

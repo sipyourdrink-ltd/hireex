@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, CircleAlert, Inbox, RefreshCw } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, CircleAlert, Inbox, LoaderCircle, RefreshCw } from "lucide-react";
 
 import { AppShell } from "@/components/app-shell";
 import { Badge } from "@/components/ui/badge";
@@ -18,7 +18,9 @@ import {
 } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
-import { TierRing } from "@/components/ui/tier-ring";
+import { TierRing, tierForScore } from "@/components/ui/tier-ring";
+import { displayJobScore } from "@/lib/jobs-refinement";
+import { shellCopy, scoreBatchLabel, scoringSummary } from "@/lib/shell-refinement";
 import { StatsStrip, type Stat } from "@/components/stats-strip";
 import { formatNumber, localePath, t, type Locale } from "@/i18n";
 import { experienceCopy, guidedStepLabel, GUIDED_STEPS } from "@/lib/experience";
@@ -36,6 +38,7 @@ import {
   JobsRequestError,
   type BulkScoreFailure,
   type JobPostingDTO,
+  type ScoreCriterionDTO,
 } from "@/lib/jobs-api";
 import { getOnboardingStatus, type OnboardingStatus } from "@/lib/onboarding";
 
@@ -233,13 +236,11 @@ function ProgressStrip({
       id: "matched",
       label: t(locale, "home.progress.matched"),
       value: count(scored),
-      tone: "applied",
     },
     {
       id: "applied",
       label: t(locale, "home.progress.applied"),
       value: count(applied),
-      tone: "next",
     },
     {
       id: "in_progress",
@@ -249,7 +250,7 @@ function ProgressStrip({
   ];
   return (
     <section aria-label={t(locale, "home.progress.label")} data-testid="progress-strip">
-      <StatsStrip stats={stats} />
+      <StatsStrip stats={stats} className="today-statistics" />
     </section>
   );
 }
@@ -258,55 +259,46 @@ function MatchCard({
   job,
   reason,
   locale,
+  featured = false,
 }: {
   job: JobPostingDTO;
-  reason: string | undefined;
+  reason: ScoreCriterionDTO | undefined;
   locale: Locale;
+  featured?: boolean;
 }) {
-  const score = job.score === null ? null : Math.round(job.score);
+  const score = displayJobScore(job.score);
   const jobsHref = `${localePath(locale, "/jobs")}?job=${encodeURIComponent(job.id)}`;
+  const copy = shellCopy(locale);
   return (
-    <Card size="sm" className="match-card h-full min-w-0" data-testid="match-card">
-      <CardHeader>
-        <div className="flex items-start gap-3">
-          {score === null ? (
-            <Badge variant="secondary" className="h-8 shrink-0 rounded-lg px-2.5 text-sm">
-              {t(locale, "home.matches.new")}
-            </Badge>
-          ) : (
-            <TierRing locale={locale} score={score} size={56} />
-          )}
-          <div className="min-w-0">
-            <CardTitle className="break-words">
-              <Link
-                className="rounded-sm underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-                href={jobsHref}
-              >
-                {job.title}
-              </Link>
-            </CardTitle>
-            <CardDescription className="break-words">
-              {job.company} · {job.location ?? t(locale, "home.locationUnknown")}
-            </CardDescription>
-          </div>
-        </div>
-      </CardHeader>
-      {reason ? (
-        <CardContent>
-          <p className="break-words text-sm text-muted-foreground" data-testid="match-reason">
-            {reason}
+    <article className="today-result" data-featured={featured} data-testid="match-card">
+      <div className="today-result-body">
+        <h3>
+          <Link href={jobsHref}><bdi>{job.title}</bdi></Link>
+        </h3>
+        <p><bdi>{job.company}</bdi> · <bdi>{job.location ?? t(locale, "home.locationUnknown")}</bdi></p>
+        {score !== null && reason ? (
+          <p className="today-reason" data-testid="match-reason">
+            <span className="sr-only">{copy.criterion} </span>
+            <bdi>{reason.name}</bdi>
+            {reason.note && reason.note !== reason.name ? <> · <bdi>{reason.note}</bdi></> : null}
           </p>
-        </CardContent>
-      ) : null}
-      <CardFooter className="mt-auto">
-        <Button asChild variant="outline" size="sm" className="min-h-11 sm:min-h-8">
-          <Link href={jobsHref}>
-            {t(locale, "home.matches.review")}
-            {locale === "he" ? <ArrowLeft aria-hidden /> : <ArrowRight aria-hidden />}
-          </Link>
-        </Button>
-      </CardFooter>
-    </Card>
+        ) : null}
+      </div>
+      {score === null ? (
+        <span className="today-unscored">{t(locale, "home.unscored")}</span>
+      ) : (
+        <Link className="today-score" href={jobsHref + "&detail=match"}
+          aria-label={`${copy.why} · ${score}% · ${job.title}`}>
+          <TierRing locale={locale} score={score} size={featured ? 52 : 44} />
+        </Link>
+      )}
+      <Button asChild variant={featured ? "default" : "ghost"} className="today-review">
+        <Link href={jobsHref} aria-label={`${t(locale, "home.matches.review")} · ${job.title}`}>
+          {t(locale, "home.matches.review")}
+          {locale === "he" ? <ArrowLeft aria-hidden /> : <ArrowRight aria-hidden />}
+        </Link>
+      </Button>
+    </article>
   );
 }
 
@@ -431,7 +423,7 @@ export default function Home({ locale }: { locale: Locale }) {
   const profileRecoveryPending = useRef(false);
   const profileRecoveryFailedIds = useRef(false);
   const profileRecoveryTarget = useRef<HTMLDivElement>(null);
-  const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [reasons, setReasons] = useState<Record<string, ScoreCriterionDTO>>({});
   const [scoring, setScoring] = useState<ScoringState>({ phase: "idle" });
   const scoringInFlight = useRef(false);
   const scoringSequence = useRef(0);
@@ -548,6 +540,13 @@ export default function Home({ locale }: { locale: Locale }) {
     };
   }, [landing, sample, briefingRetry]);
 
+  useEffect(() => {
+    if (landing !== "today" || sample) return;
+    const refresh = () => setBriefingRetry((value) => value + 1);
+    window.addEventListener("hireex:scores-updated", refresh);
+    return () => window.removeEventListener("hireex:scores-updated", refresh);
+  }, [landing, sample]);
+
   const matchItems = useMemo(
     () => (briefing.kind === "ready" ? briefing.items.slice(0, MATCH_SIZE) : []),
     [briefing],
@@ -567,13 +566,15 @@ export default function Home({ locale }: { locale: Locale }) {
         if (cancelled) {
           return;
         }
-        const next: Record<string, string> = {};
+        const next: Record<string, ScoreCriterionDTO> = {};
         results.forEach((result, index) => {
           if (result.status !== "fulfilled") {
             return;
           }
-          const criterion = result.value.evaluation?.criteria[0]?.name;
-          if (criterion) {
+          const evaluation = result.value.evaluation;
+          if (!evaluation || evaluation.posting_id !== scored[index].id) return;
+          const criterion = evaluation.criteria[0];
+          if (criterion?.name) {
             next[scored[index].id] = criterion;
           }
         });
@@ -760,12 +761,23 @@ export default function Home({ locale }: { locale: Locale }) {
   );
   const showReview = Boolean(profileReady && ready && !sample && ready.total > 0 && !showMatch);
   const ForwardArrow = locale === "he" ? ArrowLeft : ArrowRight;
+  const copy = shellCopy(locale);
+  const featured = matchItems.find((job) => {
+    const score = displayJobScore(job.score);
+    return score !== null && tierForScore(score) === "applied";
+  });
+  const remainingMatches = matchItems.filter((job) => job !== featured);
+  const lowOnly = matchItems.length > 0 && matchItems.every((job) => {
+    const score = displayJobScore(job.score);
+    return score !== null && tierForScore(score) === "skip";
+  });
+  const batchLabel = scoreBatchLabel(locale, SCORE_BATCH, (statsScored ?? 0) > 0);
 
   const guidedMode = experience.mode === "guided" && !experience.isError;
   const guidedSteps = (
-    <ol data-testid="guided-steps" className="flex flex-wrap gap-2" aria-label={experienceCopy(locale, "experience.guided.title")}>
+    <ol data-testid="guided-steps" className="today-guide" aria-label={experienceCopy(locale, "experience.guided.title")}>
       {GUIDED_STEPS.map((step) => (
-        <li key={step} aria-current={step === "collect" && ready?.total === 0 ? "step" : undefined} className="rounded-full border px-3 py-1 text-sm">
+        <li key={step} aria-current={step === (showMatch ? "match" : showReview ? "review" : "collect") ? "step" : undefined}>
           {guidedStepLabel(step, locale)}
         </li>
       ))}
@@ -773,8 +785,9 @@ export default function Home({ locale }: { locale: Locale }) {
   );
   const advancedTools = (
     <section data-testid="all-tools" aria-label={experienceCopy(locale, "experience.allTools")}>
-      <Button type="button" variant="outline" aria-expanded={advancedOpen} aria-controls="home-all-tools-panel" onClick={() => setAdvancedOpen((open) => !open)}>
+      <Button type="button" variant="ghost" aria-expanded={advancedOpen} aria-controls="home-all-tools-panel" onClick={() => setAdvancedOpen((open) => !open)}>
         {experienceCopy(locale, "experience.allTools")}
+        <ChevronDown className="size-4" aria-hidden />
       </Button>
       {advancedOpen ? (
         <div id="home-all-tools-panel" className="grid gap-3 pt-3">
@@ -805,44 +818,17 @@ export default function Home({ locale }: { locale: Locale }) {
       accountStatus={account.status}
       currentPath={localePath(locale, "/")}
     >
-      <div className="mx-auto grid w-full max-w-4xl gap-8" data-experience-mode={experience.mode}>
+      <div className="today-workspace" data-experience-mode={experience.mode}>
         <header className="grid gap-2">
           <h1 className="text-2xl font-semibold tracking-tight" id="today-heading">
             {t(locale, "home.title")}
           </h1>
-          <p className="max-w-prose text-sm text-muted-foreground">{t(locale, "home.today.lede")}</p>
           <HomeDemoEntry locale={locale} account={account} />
-          {guidedMode ? (
-            <div className="grid gap-2">
-              <h2 className="text-base font-semibold">{experienceCopy(locale, "experience.guided.title")}</h2>
-              <p className="text-sm text-muted-foreground">{experienceCopy(locale, "experience.guided.lede")}</p>
-              {guidedSteps}
-            </div>
-          ) : null}
-          {experience.mode === "power" && !experience.isError ? (
-            <div data-testid="power-tools" className="grid gap-2">
-              <h2 className="text-base font-semibold">{experienceCopy(locale, "experience.power.title")}</h2>
-              <p className="text-sm text-muted-foreground">{experienceCopy(locale, "experience.power.lede")}</p>
-              <ul className="grid gap-2">
-                {[
-                  { href: localePath(locale, "/stats"), label: t(locale, "nav.insights") },
-                  { href: localePath(locale, "/operator"), label: t(locale, "nav.operator") },
-                  { href: localePath(locale, "/data"), label: t(locale, "nav.data") },
-                  { href: localePath(locale, "/agent"), label: t(locale, "nav.agent") },
-                ].map((item) => (
-                  <li key={item.href}>
-                    <Link href={item.href}>{item.label}</Link>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
           {experience.isError ? (
-            <p role="alert" className="text-sm text-destructive">
+            <p role="alert" className="shell-sync-notice">
               {experienceCopy(locale, "experience.sync.error")}
             </p>
           ) : null}
-          {guidedMode ? advancedTools : null}
         </header>
 
         {landing === "loading" || landing === "redirecting" ? (
@@ -874,18 +860,18 @@ export default function Home({ locale }: { locale: Locale }) {
         ) : null}
 
         {landing === "today" ? (
-          <div className="grid gap-8" data-testid="today-queue">
+          <div className="today-queue" data-testid="today-queue">
             <Card
               aria-labelledby="next-step-heading"
               data-testid="next-step"
-              className="today-card border-primary/40 ring-primary/20"
+              className="today-card today-next"
             >
               <CardHeader>
                 <CardTitle
                   role="heading"
                   aria-level={2}
                   id="next-step-heading"
-                  className="text-sm font-medium text-muted-foreground"
+                  className="sr-only"
                 >
                   {t(locale, "home.nextStep.heading")}
                 </CardTitle>
@@ -935,30 +921,20 @@ export default function Home({ locale }: { locale: Locale }) {
                   </>
                 ) : null}
 
-                {showMatch && ready ? (
+                {(showMatch || showReview) && ready ? (
                   <>
-                    <CardTitle>{t(locale, "home.nextStep.match.title")}</CardTitle>
-                    <CardDescription>
-                      {unscoredRemaining !== null
-                        ? t(locale, "home.nextStep.match.remaining", {
-                            remaining: formatNumber(locale, unscoredRemaining),
-                          })
-                        : t(locale, "home.nextStep.match.body", {
-                            total: formatNumber(locale, ready.total),
-                          })}
-                    </CardDescription>
-                  </>
-                ) : null}
-
-                {showReview && ready ? (
-                  <>
-                    <CardTitle>{t(locale, "home.nextStep.review.title")}</CardTitle>
-                    <CardDescription>
-                      {t(locale, "home.nextStep.review.body", {
-                        scored: formatNumber(locale, statsScored ?? 0),
-                        total: formatNumber(locale, ready.total),
-                      })}
-                    </CardDescription>
+                    <CardTitle className="today-summary">
+                      {ready.scored !== null
+                        ? scoringSummary(locale, ready.scored, ready.total)
+                        : `${t(locale, "home.progress.collected")} · ${formatNumber(locale, ready.total)}`}
+                    </CardTitle>
+                    {lowOnly ? <CardDescription>{copy.weak}</CardDescription> : null}
+                    {featured ? (
+                      <div className="today-featured">
+                        <p>{copy.first}</p>
+                        <MatchCard job={featured} reason={reasons[featured.id]} locale={locale} featured />
+                      </div>
+                    ) : null}
                   </>
                 ) : null}
               </CardHeader>
@@ -1014,21 +990,26 @@ export default function Home({ locale }: { locale: Locale }) {
                   </div>
                 ) : null}
 
-                {showMatch ? (
+                {showMatch || (showReview && scoring.phase !== "idle") ? (
                   <div className="flex flex-col gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        onClick={() => void runMatching()}
-                        disabled={scoring.phase === "busy"}
-                        className="today-cta whitespace-normal h-auto min-h-11"
-                      >
-                        {scoring.phase === "busy"
-                          ? t(locale, "home.nextStep.match.busy")
-                          : scoring.phase === "complete"
-                            ? t(locale, "home.nextStep.match.retry")
-                            : t(locale, "home.nextStep.match.cta")}
-                        <ForwardArrow aria-hidden className={locale === "he" ? "rtl:-scale-x-100" : undefined} />
-                      </Button>
+                      {showMatch ? (
+                        <Button
+                          variant={featured ? "outline" : "default"}
+                          onClick={() => void runMatching()}
+                          disabled={scoring.phase === "busy"}
+                          className="today-cta whitespace-normal h-auto min-h-11"
+                        >
+                          <span className="today-batch-label">
+                            <span aria-hidden={scoring.phase === "busy"}>{batchLabel}</span>
+                            {scoring.phase === "busy" ? <span>{t(locale, "home.nextStep.match.busy")}</span> : null}
+                          </span>
+                          {scoring.phase === "busy" ? <LoaderCircle className="pipeline-spin" aria-hidden /> : <ForwardArrow aria-hidden />}
+                        </Button>
+                      ) : null}
+                      {lowOnly && showMatch ? (
+                        <Button asChild variant="ghost"><Link href={triageHref}>{copy.review}</Link></Button>
+                      ) : null}
                       {scoring.phase === "complete" && failedIds.length > 0 ? (
                         <Button variant="outline" data-retry-failed onClick={() => void runMatching(failedIds)}>
                           <RefreshCw aria-hidden />
@@ -1094,9 +1075,9 @@ export default function Home({ locale }: { locale: Locale }) {
 
                 {showReview ? (
                   <div>
-                    <Button asChild className="today-cta whitespace-normal h-auto min-h-11">
+                    <Button asChild variant={featured ? "ghost" : "default"} className="today-cta whitespace-normal h-auto min-h-11">
                       <Link href={triageHref}>
-                        {t(locale, "home.nextStep.review.cta")}
+                        {copy.review}
                         <ForwardArrow aria-hidden />
                       </Link>
                     </Button>
@@ -1118,26 +1099,25 @@ export default function Home({ locale }: { locale: Locale }) {
                   <p className="text-sm text-muted-foreground">{t(locale, "home.sampleQueueNote")}</p>
                 </CardFooter>
               </Card>
-            ) : (
+            ) : ready ? (
               <ProgressStrip
                 locale={locale}
                 total={statsTotal}
                 scored={statsScored}
-                applied={applied ?? 0}
-                inProgress={inProgress ?? 0}
+                applied={applied}
+                inProgress={inProgress}
               />
-            )}
+            ) : null}
 
-            {profileReady && !sample && ready && ready.items.length > 0 ? (
+            {profileReady && !sample && ready && remainingMatches.length > 0 ? (
               <section aria-labelledby="matches-heading" className="grid gap-4">
                 <div className="grid gap-1">
                   <h2 id="matches-heading" className="text-lg font-semibold">
-                    {t(locale, "home.matches.heading")}
+                    {copy.results}
                   </h2>
-                  <p className="text-sm text-muted-foreground">{t(locale, "home.matches.lede")}</p>
                 </div>
-                <ul className="grid list-none gap-3 p-0 sm:grid-cols-2 lg:grid-cols-3">
-                  {matchItems.map((job) => (
+                <ul className="today-results">
+                  {remainingMatches.map((job) => (
                     <li key={job.id} className="min-w-0">
                       <MatchCard job={job} reason={reasons[job.id]} locale={locale} />
                     </li>
@@ -1150,9 +1130,8 @@ export default function Home({ locale }: { locale: Locale }) {
               <section aria-labelledby="matches-heading" className="grid gap-4">
                 <div className="grid gap-1">
                   <h2 id="matches-heading" className="text-lg font-semibold">
-                    {t(locale, "home.matches.heading")}
+                    {copy.results}
                   </h2>
-                  <p className="text-sm text-muted-foreground">{t(locale, "home.matches.lede")}</p>
                 </div>
                 <EmptyState
                   className="today-empty"
@@ -1170,6 +1149,42 @@ export default function Home({ locale }: { locale: Locale }) {
               </section>
             ) : null}
           </div>
+        ) : null}
+        {landing === "today" ? (
+          <>
+            {guidedMode ? (
+              <div className="today-support">
+                <div>
+                  <h2>{experienceCopy(locale, "experience.guided.title")}</h2>
+                  {sample || ready?.total === 0 ? (
+                    <p>{experienceCopy(locale, "experience.guided.lede")}</p>
+                  ) : null}
+                  {guidedSteps}
+                </div>
+                {advancedTools}
+              </div>
+            ) : null}
+            {experience.mode === "power" && !experience.isError ? (
+              <div data-testid="power-tools" className="today-support">
+                <h2 className="text-base font-semibold">{experienceCopy(locale, "experience.power.title")}</h2>
+                <p className="text-sm text-muted-foreground">{experienceCopy(locale, "experience.power.lede")}</p>
+                <ul className="grid gap-2">
+                  {[
+                    { href: localePath(locale, "/stats"), label: t(locale, "nav.insights") },
+                    ...(account.user?.role === "owner"
+                      ? [{ href: localePath(locale, "/operator"), label: t(locale, "nav.operator") }]
+                      : []),
+                    { href: localePath(locale, "/data"), label: t(locale, "nav.data") },
+                    { href: localePath(locale, "/agent"), label: t(locale, "nav.agent") },
+                  ].map((item) => (
+                    <li key={item.href}>
+                      <Link href={item.href}>{item.label}</Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </>
         ) : null}
       </div>
     </AppShell>
