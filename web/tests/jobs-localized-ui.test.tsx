@@ -6,9 +6,21 @@ import { ActiveFilterChips, clearAllFilterParams } from "@/components/active-fil
 import { DupBadge } from "@/components/dup-badge";
 import { PostedAfterPopover } from "@/components/posted-after-popover";
 import { ScoreRangePopover } from "@/components/score-range-popover";
+import { scoreBand, ScoreBadge } from "@/components/score-badge";
 import { TierRing } from "@/components/ui/tier-ring";
 
 describe("localized Jobs controls", () => {
+  it.each([
+    [0, "skip"], [34, "skip"], [49.4, "skip"], [49.5, "maybe"], [50, "maybe"],
+    [59, "maybe"], [60, "maybe"], [69, "maybe"], [69.5, "next"], [70, "next"],
+    [79, "next"], [80, "next"], [82, "next"], [84, "next"], [84.5, "applied"],
+    [85, "applied"], [100, "applied"], [null, "unscored"], [NaN, "unscored"],
+  ] as const)("matches the rounded ring for %s", (score, tier) => {
+    expect(scoreBand(score)).toBe(tier);
+    render(<ScoreBadge locale="ru" score={score} />);
+    expect(screen.getByText(score == null || !Number.isFinite(score) ? "Без оценки" : `${Math.round(score)}%`)).toBeVisible();
+  });
+
   it("clears company, source and page without dropping sort, direction or view", () => {
     const params = new URLSearchParams("company=Test&source=lever&page=5&q=hi&min_score=2&sort=posted&direction=asc&view=saved");
     clearAllFilterParams(params);
@@ -16,7 +28,7 @@ describe("localized Jobs controls", () => {
   });
 
   it.each([
-    ["ru", "За всё время", "Оценка", "Минимальная оценка", "За 7 дней", "отлично", "Активные фильтры", "Сбросить все"],
+    ["ru", "За всё время", "Оценка", "Минимальная оценка", "За 7 дней", "отлично", "Активные фильтры", "Сбросить всё"],
     ["he", "בכל זמן", "ציון", "ציון מינימלי", "ב־7 הימים האחרונים", "התאמה גבוהה", "מסננים פעילים", "ניקוי הכול"],
   ] as const)("keeps %s filter text, bounds and recovery actions localized", async (locale, any, score, minimum, week, tier, active, clear) => {
     const clearAll = vi.fn();

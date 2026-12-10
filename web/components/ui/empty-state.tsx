@@ -21,13 +21,13 @@ function EmptyState({
     <div
       data-slot="empty-state"
       className={cn(
-        "flex flex-col items-center justify-center px-6 py-14 text-center",
+        "flex flex-col items-center justify-center px-5 py-8 text-center",
         className,
       )}
     >
       {Icon ? (
-        <div className="mb-3 flex size-12 items-center justify-center rounded-xl border bg-secondary/50 text-muted-foreground">
-          <Icon className="size-6" />
+        <div aria-hidden className="mb-3 flex size-10 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+          <Icon className="size-5" />
         </div>
       ) : null}
       <div className="text-sm font-medium text-foreground">{title}</div>

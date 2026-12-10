@@ -140,7 +140,7 @@ test("Russian edition renders localized shell text and direct path wins", async 
   await expect(nav.getByRole("link", { name: "Вакансии", exact: true })).toHaveAttribute("href", "/ru/jobs");
   await expect(page.getByRole("link", { name: "Перейти к содержимому" })).toHaveCount(1);
   await expect(page.getByTestId("account-role")).toHaveText("Владелец · Администратор");
-  await expect(page.getByRole("status", { name: "API сообщил, что готов к работе" })).toContainText("Готово");
+  await expect(page.getByTestId("shell-health")).toContainText("API готов");
   await expect(page.getByRole("button", { name: "Свернуть навигацию" })).toBeVisible();
   await expect(nav.getByText("Today")).toHaveCount(0);
   await screenshot(page, "shell-1400-ru.png");
@@ -169,6 +169,7 @@ test("Hebrew edition is RTL from the first response and survives a stored Englis
 test("switching the language control navigates to the matching edition", async ({ page }) => {
   await mockHttpBoundary(page);
   await page.goto("/ru");
+  await page.getByTestId("account-role").click();
   await page.getByLabel("Язык").selectOption("he");
   await expect(page).toHaveURL(/\/he$/);
   await expect(page.locator("html")).toHaveAttribute("lang", "he");
@@ -193,7 +194,9 @@ test("Hebrew has no horizontal overflow at 320 and 375, drawer included", async 
     await trigger.click();
     const dialog = page.getByRole("dialog", { name: "ניווט" });
     await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText(
+    await expect(dialog.getByRole("link", { name: "משרות", exact: true })).toHaveAttribute("href", "/he/jobs");
+    await expect(dialog.locator('[aria-disabled="true"]')).toHaveCount(0);
+    await expect(dialog).not.toContainText(
       "לצד יעדים לא זמינים מופיעה הסיבה שאי אפשר לפתוח אותם.",
     );
     await expect(dialog).toContainText("לחץ Escape");
@@ -335,8 +338,8 @@ test("not-found pages hydrate localizations without errors over an English first
     const raw = await page.request.get(item.path);
     expect(raw.status()).toBe(404);
     const html = await raw.text();
-    expect(html, "a single static 404.html is honestly English first").toContain(
-      '<html lang="en"',
+    expect(html, "a single static 404.html is honestly English first").toMatch(
+      /<html\b[^>]*\blang="en"/,
     );
     expect(html).toContain("Page not found");
     expect(html).toContain("hireex.theme");

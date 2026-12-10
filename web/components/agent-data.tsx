@@ -56,7 +56,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { runLabel } from "@/lib/agent-refinement";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDate, formatNumber, localePath, type Locale, type MessageValues } from "@/i18n";
 import { useAccount } from "@/lib/account";
@@ -806,6 +806,7 @@ function CompaniesSection({ locale }: { locale: Locale }) {
                 <Label htmlFor="agent-company-name">{tc(locale, "agent.companies.name")}</Label>
                 <Input
                   id="agent-company-name"
+                  disabled={submitting}
                   value={name}
                   maxLength={200}
                   placeholder={tc(locale, "agent.companies.namePlaceholder")}
@@ -814,9 +815,14 @@ function CompaniesSection({ locale }: { locale: Locale }) {
               </div>
               <div className="grid gap-1.5">
                 <Label htmlFor="agent-company-source">{tc(locale, "agent.companies.source")}</Label>
-                <Select
+                <Select dir={locale === "he" ? "rtl" : "ltr"}
                   value={source}
-                  onValueChange={(value) => setSource(value as CompanySource | "none")}
+                  disabled={submitting}
+                  onValueChange={(value) => {
+                    setSource(value as CompanySource | "none");
+                    setSlug("");
+                    setFormError(null);
+                  }}
                 >
                   <SelectTrigger
                     id="agent-company-source"
@@ -836,20 +842,28 @@ function CompaniesSection({ locale }: { locale: Locale }) {
                 </Select>
               </div>
             </div>
-            <div className="grid gap-1.5">
-              <Label htmlFor="agent-company-slug">{tc(locale, "agent.companies.slug")}</Label>
-              <Input
-                id="agent-company-slug"
-                value={slug}
-                maxLength={100}
-                placeholder={tc(locale, "agent.companies.slugPlaceholder")}
-                disabled={source === "none"}
-                onChange={(event) => setSlug(event.target.value)}
-              />
-              <p className="text-xs text-muted-foreground">
-                {tc(locale, "agent.companies.slugHint")}
-              </p>
-            </div>
+            {source !== "none" ? (
+              <div className="grid gap-1.5">
+                <Label htmlFor="agent-company-slug">{tc(locale, "agent.companies.slug")}</Label>
+                <Input
+                  id="agent-company-slug"
+                  dir="ltr"
+                  value={slug}
+                  maxLength={100}
+                  aria-describedby="agent-slug-example"
+                  placeholder={tc(locale, "agent.companies.slugPlaceholder")}
+                  disabled={submitting}
+                  onChange={(event) => setSlug(event.target.value)}
+                />
+                <p id="agent-slug-example" className="text-xs text-muted-foreground">
+                  {tc(locale, "agent.companies.slugHint")}{" "}
+                  <bdi dir="ltr" className="font-mono">
+                    {{ greenhouse: "job-boards.greenhouse.io", lever: "jobs.lever.co", ashby: "jobs.ashbyhq.com" }[source]}
+                    /<strong>acme</strong>
+                  </bdi>
+                </p>
+              </div>
+            ) : null}
             {formError ? (
               <FormError testId="agent-companies-form-error">{tc(locale, formError)}</FormError>
             ) : null}
@@ -858,13 +872,18 @@ function CompaniesSection({ locale }: { locale: Locale }) {
                 {tc(locale, "agent.companies.createFailed")}
               </FormError>
             ) : null}
-            <div>
+            <div className="flex flex-wrap items-center gap-3">
               <Button type="submit" className="min-h-11 sm:min-h-8" disabled={submitting}>
                 <Plus aria-hidden />
                 {submitting
                   ? tc(locale, "agent.companies.adding")
                   : tc(locale, "agent.companies.add")}
               </Button>
+              {status === "ready" && companies.length === 0 ? (
+                <span className="text-sm text-muted-foreground" role="status">
+                  {tc(locale, "agent.companies.emptyTitle")}
+                </span>
+              ) : null}
             </div>
           </form>
         </CardContent>
@@ -879,7 +898,7 @@ function CompaniesSection({ locale }: { locale: Locale }) {
           testId="agent-companies-error"
         />
       ) : null}
-      {status === "ready" ? (
+      {status === "ready" && companies.length > 0 ? (
         <Card>
           <CardHeader>
             <CardTitle>
@@ -889,49 +908,41 @@ function CompaniesSection({ locale }: { locale: Locale }) {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            {companies.length === 0 ? (
-              <EmptyState
-                icon={Building2}
-                title={tc(locale, "agent.companies.emptyTitle")}
-                description={tc(locale, "agent.companies.emptyBody")}
-              />
-            ) : (
-              <ul className="grid list-none gap-0 p-0" data-testid="agent-company-list">
-                {companies.map((company) => (
-                  <li
-                    key={company.id}
-                    className="flex flex-wrap items-center justify-between gap-3 border-b py-3 last:border-b-0"
-                  >
-                    <div className="grid gap-1">
-                      <span className="text-sm font-medium">{company.name}</span>
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                        {company.source && company.slug ? (
-                          <Badge variant="secondary">
-                            {company.source} · {company.slug}
-                          </Badge>
-                        ) : (
-                          <span>{tc(locale, "agent.companies.noBoard")}</span>
-                        )}
-                        <span>
-                          {tc(locale, "agent.companies.created")}: {dateLabel(locale, company.created_at)}
-                        </span>
-                      </div>
+            <ul className="grid list-none gap-0 p-0" data-testid="agent-company-list">
+              {companies.map((company) => (
+                <li
+                  key={company.id}
+                  className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b py-3 last:border-b-0"
+                >
+                  <div className="grid gap-1">
+                    <span className="text-sm font-medium"><bdi>{company.name}</bdi></span>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      {company.source && company.slug ? (
+                        <Badge variant="secondary">
+                          {company.source} · {company.slug}
+                        </Badge>
+                      ) : (
+                        <span>{tc(locale, "agent.companies.noBoard")}</span>
+                      )}
+                      <span>
+                        {tc(locale, "agent.companies.created")}: {dateLabel(locale, company.created_at)}
+                      </span>
                     </div>
-                    <Button
-                      variant="ghost"
-                      className="min-h-11 sm:min-h-8"
-                      aria-label={tc(locale, "agent.companies.remove", { name: company.name })}
-                      onClick={() => {
-                        setRemoveError(false);
-                        setRemoving(company);
-                      }}
-                    >
-                      <Trash2 aria-hidden />
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            )}
+                  </div>
+                  <Button
+                    variant="ghost"
+                    className="min-h-11 sm:min-h-8"
+                    aria-label={tc(locale, "agent.companies.remove", { name: company.name })}
+                    onClick={() => {
+                      setRemoveError(false);
+                      setRemoving(company);
+                    }}
+                  >
+                    <Trash2 aria-hidden />
+                  </Button>
+                </li>
+              ))}
+            </ul>
           </CardContent>
         </Card>
       ) : null}
@@ -1164,7 +1175,7 @@ function SignalsSection({ locale }: { locale: Locale }) {
                 <Label htmlFor="agent-collect-channel">
                   {tc(locale, "agent.signals.collectChannel")}
                 </Label>
-                <Select
+                <Select dir={locale === "he" ? "rtl" : "ltr"}
                   value={collectChannel}
                   onValueChange={(value) => setCollectChannel(value as CollectChannel)}
                 >
@@ -1262,7 +1273,7 @@ function SignalsSection({ locale }: { locale: Locale }) {
               <Label htmlFor="agent-signals-resolution">
                 {tc(locale, "agent.signals.filterResolution")}
               </Label>
-              <Select
+              <Select dir={locale === "he" ? "rtl" : "ltr"}
                 value={resolution}
                 onValueChange={(value) => setResolution(value as SignalResolution | "all")}
               >
@@ -1287,7 +1298,7 @@ function SignalsSection({ locale }: { locale: Locale }) {
               <Label htmlFor="agent-signals-channel">
                 {tc(locale, "agent.signals.filterChannel")}
               </Label>
-              <Select value={channel} onValueChange={setChannel}>
+              <Select dir={locale === "he" ? "rtl" : "ltr"} value={channel} onValueChange={setChannel}>
                 <SelectTrigger
                   id="agent-signals-channel"
                   className="min-h-11 w-44 sm:min-h-8"
@@ -1306,6 +1317,11 @@ function SignalsSection({ locale }: { locale: Locale }) {
               </Select>
             </div>
           </div>
+          {resolution !== "all" || channel !== "all" ? (
+            <Button variant="ghost" onClick={() => { setResolution("all"); setChannel("all"); }}>
+              {tc(locale, "agent.clearFilters")}
+            </Button>
+          ) : null}
           <CsvLink
             locale={locale}
             href={exportHref("/agent/signals/export.csv", filterParams)}
@@ -1360,7 +1376,10 @@ function SignalsSection({ locale }: { locale: Locale }) {
                           })}
                         </span>
                         <span className="text-xs text-muted-foreground">
-                          {tc(locale, "agent.signals.classification")}: {signal.classification}
+                          {tc(locale, "agent.signals.classification")} ·{" "}
+                          {signal.classification === "deterministic" || signal.classification === "model"
+                            ? tc(locale, `agent.signals.classification.${signal.classification}`)
+                            : signal.classification}
                         </span>
                       </div>
                       <p className="text-sm">{signal.source_text}</p>
@@ -1683,7 +1702,7 @@ function QueriesSection({ locale }: { locale: Locale }) {
             <div className="grid gap-4 sm:grid-cols-3">
               <div className="grid gap-1.5">
                 <Label htmlFor="agent-query-intent">{tc(locale, "agent.queries.intent")}</Label>
-                <Select
+                <Select dir={locale === "he" ? "rtl" : "ltr"}
                   value={intent}
                   onValueChange={(value) => {
                     if (isIntent(value)) {
@@ -1709,7 +1728,7 @@ function QueriesSection({ locale }: { locale: Locale }) {
               </div>
               <div className="grid gap-1.5">
                 <Label htmlFor="agent-query-channel">{tc(locale, "agent.queries.channel")}</Label>
-                <Select
+                <Select dir={locale === "he" ? "rtl" : "ltr"}
                   value={channel}
                   onValueChange={(value) => {
                     if (isChannel(value)) {
@@ -1737,10 +1756,14 @@ function QueriesSection({ locale }: { locale: Locale }) {
                 <Label htmlFor="agent-query-priority">{tc(locale, "agent.queries.priority")}</Label>
                 <Input
                   id="agent-query-priority"
+                  aria-describedby="agent-query-priority-range"
                   value={priority}
                   inputMode="numeric"
                   onChange={(event) => setPriority(event.target.value)}
                 />
+                <span id="agent-query-priority-range" className="text-xs text-muted-foreground">
+                  <bdi dir="ltr">0 – 100</bdi>
+                </span>
               </div>
             </div>
             {formError ? (
@@ -1770,7 +1793,7 @@ function QueriesSection({ locale }: { locale: Locale }) {
               <Label htmlFor="agent-queries-intent">
                 {tc(locale, "agent.queries.filterIntent")}
               </Label>
-              <Select
+              <Select dir={locale === "he" ? "rtl" : "ltr"}
                 value={intentFilter}
                 onValueChange={(value) =>
                   setIntentFilter(value === "all" || isIntent(value) ? value : "all")
@@ -1797,7 +1820,7 @@ function QueriesSection({ locale }: { locale: Locale }) {
               <Label htmlFor="agent-queries-channel">
                 {tc(locale, "agent.queries.filterChannel")}
               </Label>
-              <Select
+              <Select dir={locale === "he" ? "rtl" : "ltr"}
                 value={channelFilter}
                 onValueChange={(value) =>
                   setChannelFilter(value === "all" || isChannel(value) ? value : "all")
@@ -1821,6 +1844,11 @@ function QueriesSection({ locale }: { locale: Locale }) {
               </Select>
             </div>
           </div>
+          {intentFilter !== "all" || channelFilter !== "all" ? (
+            <Button variant="ghost" onClick={() => { setIntentFilter("all"); setChannelFilter("all"); }}>
+              {tc(locale, "agent.clearFilters")}
+            </Button>
+          ) : null}
           <CsvLink
             locale={locale}
             href={exportHref("/agent/queries/export.csv", {
@@ -1866,8 +1894,12 @@ function QueriesSection({ locale }: { locale: Locale }) {
                       >
                         <p className="text-sm font-medium">{query.text}</p>
                         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                          <Badge variant="outline">{query.intent}</Badge>
-                          <Badge variant="secondary">{query.channel}</Badge>
+                          <Badge variant="outline">
+                            {isIntent(query.intent) ? tc(locale, `agent.queries.intent.${query.intent}`) : query.intent}
+                          </Badge>
+                          <Badge variant="secondary">
+                            {isChannel(query.channel) ? tc(locale, `agent.queries.channel.${query.channel}`) : query.channel}
+                          </Badge>
                           <span>{tc(locale, "agent.queries.priority")}: {query.priority}</span>
                           <span>
                             {query.fired_at
@@ -2065,7 +2097,7 @@ function ProbesSection({ locale }: { locale: Locale }) {
           >
             <div className="grid gap-1.5">
               <Label htmlFor="agent-probe-kind">{tc(locale, "agent.probes.kind")}</Label>
-              <Select
+              <Select dir={locale === "he" ? "rtl" : "ltr"}
                 value={kind}
                 onValueChange={(value) => {
                   if (isProbeKind(value)) {
@@ -2093,6 +2125,8 @@ function ProbesSection({ locale }: { locale: Locale }) {
               <Label htmlFor="agent-probe-payload">{tc(locale, "agent.probes.payload")}</Label>
               <Textarea
                 id="agent-probe-payload"
+                dir="ltr"
+                spellCheck={false}
                 value={payload}
                 rows={5}
                 className="font-mono text-xs"
@@ -2121,7 +2155,7 @@ function ProbesSection({ locale }: { locale: Locale }) {
                       ) : null}
                     </p>
                     {outcome.probe ? (
-                      <pre className="overflow-x-auto rounded bg-muted p-2 text-xs">
+                      <pre dir="ltr" className="overflow-x-auto rounded bg-muted p-2 text-xs">
                         {JSON.stringify(outcome.probe.output, null, 2)}
                       </pre>
                     ) : null}
@@ -2154,7 +2188,7 @@ function ProbesSection({ locale }: { locale: Locale }) {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="grid gap-1.5">
             <Label htmlFor="agent-probes-filter">{tc(locale, "agent.probes.filterKind")}</Label>
-            <Select
+            <Select dir={locale === "he" ? "rtl" : "ltr"}
               value={kindFilter}
               onValueChange={(value) =>
                 setKindFilter(value === "all" || isProbeKind(value) ? value : "all")
@@ -2177,6 +2211,11 @@ function ProbesSection({ locale }: { locale: Locale }) {
               </SelectContent>
             </Select>
           </div>
+          {kindFilter !== "all" ? (
+            <Button variant="ghost" onClick={() => { setKindFilter("all"); }}>
+              {tc(locale, "agent.clearFilters")}
+            </Button>
+          ) : null}
           <CsvLink
             locale={locale}
             href={exportHref("/agent/probes/export.csv", {
@@ -2224,7 +2263,7 @@ function ProbesSection({ locale }: { locale: Locale }) {
                           </span>
                         ) : null}
                       </div>
-                      <pre className="max-h-48 overflow-auto rounded bg-muted p-2 text-xs">
+                      <pre dir="ltr" className="max-h-48 overflow-auto rounded bg-muted p-2 text-xs">
                         {JSON.stringify(probe.output, null, 2)}
                       </pre>
                       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
@@ -2384,7 +2423,7 @@ function HuntsSection({ locale }: { locale: Locale }) {
           {hunt ? (
             <div className="grid gap-2 rounded-lg border p-3" data-testid="agent-hunt-summary">
               <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="secondary">{hunt.status}</Badge>
+                <Badge variant="secondary">{runLabel(locale, hunt.status)}</Badge>
                 <span className="font-mono text-xs text-muted-foreground">
                   {tc(locale, "agent.hunts.run")}: {shortId(hunt.run_id)}
                 </span>
@@ -2450,7 +2489,7 @@ function HuntsSection({ locale }: { locale: Locale }) {
                   />
                 ) : (
                   <div className="overflow-x-auto">
-                    <Table>
+                    <Table className="agent-responsive">
                       <TableHeader>
                         <TableRow>
                           <TableHead>{tc(locale, "agent.hunts.columnSource")}</TableHead>
@@ -2462,8 +2501,8 @@ function HuntsSection({ locale }: { locale: Locale }) {
                       <TableBody>
                         {results.items.map((result) => (
                           <TableRow key={result.id}>
-                            <TableCell>{result.source}</TableCell>
-                            <TableCell>
+                            <TableCell data-label={tc(locale, "agent.hunts.columnSource")}>{result.source}</TableCell>
+                            <TableCell data-label={tc(locale, "agent.hunts.columnUrl")}>
                               <a
                                 href={result.url}
                                 target="_blank"
@@ -2477,10 +2516,10 @@ function HuntsSection({ locale }: { locale: Locale }) {
                                 {result.url}
                               </a>
                             </TableCell>
-                            <TableCell className="font-mono text-xs">
+                            <TableCell data-label={tc(locale, "agent.hunts.columnQuery")} className="font-mono text-xs">
                               {result.query_id ? shortId(result.query_id) : "—"}
                             </TableCell>
-                            <TableCell>{dateLabel(locale, result.created_at)}</TableCell>
+                            <TableCell data-label={tc(locale, "agent.hunts.columnCreated")}>{dateLabel(locale, result.created_at)}</TableCell>
                           </TableRow>
                         ))}
                       </TableBody>
@@ -2529,48 +2568,40 @@ export default function AgentDataPage({
   const account = useAccount();
   const [tab, setTab] = useState<TabId>("companies");
 
+  const sections = [
+    { id: "companies", key: "agent.tabCompanies", icon: Building2, component: CompaniesSection },
+    { id: "signals", key: "agent.tabSignals", icon: Radio, component: SignalsSection },
+    { id: "queries", key: "agent.tabQueries", icon: Search, component: QueriesSection },
+    { id: "probes", key: "agent.tabProbes", icon: FlaskConical, component: ProbesSection },
+    { id: "hunts", key: "agent.tabHunts", icon: Crosshair, component: HuntsSection },
+  ] as const;
+  const Section = (sections.find(({ id }) => id === tab) ?? sections[0]).component;
   const body = (
-      <div className="mx-auto grid w-full max-w-5xl gap-6" data-testid="agent-page">
+    <div className="agent-surface" data-testid="agent-page">
+      {!embedded ? (
         <header className="grid gap-2">
           <h1 className="text-2xl font-semibold tracking-tight">{tc(locale, "agent.title")}</h1>
           <p className="max-w-prose text-sm text-muted-foreground">{tc(locale, "agent.lede")}</p>
         </header>
-
-        <Tabs value={tab} onValueChange={(value) => setTab(value as TabId)}>
-          <TabsList className="h-auto w-full flex-wrap justify-start sm:w-fit">
-            <TabsTrigger value="companies" className="min-h-11 sm:min-h-8">
-              {tc(locale, "agent.tabCompanies")}
-            </TabsTrigger>
-            <TabsTrigger value="signals" className="min-h-11 sm:min-h-8">
-              {tc(locale, "agent.tabSignals")}
-            </TabsTrigger>
-            <TabsTrigger value="queries" className="min-h-11 sm:min-h-8">
-              {tc(locale, "agent.tabQueries")}
-            </TabsTrigger>
-            <TabsTrigger value="probes" className="min-h-11 sm:min-h-8">
-              {tc(locale, "agent.tabProbes")}
-            </TabsTrigger>
-            <TabsTrigger value="hunts" className="min-h-11 sm:min-h-8">
-              {tc(locale, "agent.tabHunts")}
-            </TabsTrigger>
-          </TabsList>
-          <TabsContent value="companies" className="mt-4">
-            <CompaniesSection locale={locale} />
-          </TabsContent>
-          <TabsContent value="signals" className="mt-4">
-            <SignalsSection locale={locale} />
-          </TabsContent>
-          <TabsContent value="queries" className="mt-4">
-            <QueriesSection locale={locale} />
-          </TabsContent>
-          <TabsContent value="probes" className="mt-4">
-            <ProbesSection locale={locale} />
-          </TabsContent>
-          <TabsContent value="hunts" className="mt-4">
-            <HuntsSection locale={locale} />
-          </TabsContent>
-        </Tabs>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-3">
+        <Label htmlFor="agent-section">{tc(locale, "agent.section")}</Label>
+        <Select dir={locale === "he" ? "rtl" : "ltr"} value={tab} onValueChange={(value) => setTab(value as TabId)}>
+          <SelectTrigger id="agent-section" className="min-w-44">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {sections.map(({ id, key, icon: Icon }) => (
+              <SelectItem value={id} key={id}>
+                <Icon aria-hidden />
+                {tc(locale, key)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
+      <Section locale={locale} />
+    </div>
   );
 
   if (embedded) {

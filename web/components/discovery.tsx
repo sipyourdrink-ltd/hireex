@@ -2,9 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  CalendarClock,
   CircleAlert,
   CircleCheck,
   Compass,
+  History,
+  ListTree,
   Pause,
   Play,
   RefreshCw,
@@ -514,7 +517,7 @@ function mergeRun(items: RunView[], run: RunView): RunView[] {
   return next;
 }
 
-const RING_DURATION_MS = 700;
+const RING_DURATION_MS = 180;
 
 function easeOutCubic(t: number): number {
   return 1 - (1 - t) ** 3;
@@ -1291,11 +1294,13 @@ export default function DiscoveryPage({
 
   const body = (
     <>
-      <div className="mx-auto grid w-full max-w-5xl gap-6" data-testid="discovery-page">
-        <header className="grid gap-2">
-          <h1 className="text-2xl font-semibold tracking-tight">{tc(locale, "discovery.title")}</h1>
-          <p className="max-w-prose text-sm text-muted-foreground">{tc(locale, "discovery.lede")}</p>
-        </header>
+      <div className="agent-surface" data-testid="discovery-page">
+        {!embedded ? (
+          <header className="grid gap-2">
+            <h1 className="text-2xl font-semibold tracking-tight">{tc(locale, "discovery.title")}</h1>
+            <p className="max-w-prose text-sm text-muted-foreground">{tc(locale, "discovery.lede")}</p>
+          </header>
+        ) : null}
 
         {loading ? (
           <div className="grid gap-3" role="status" aria-busy="true" aria-live="polite">
@@ -1322,6 +1327,20 @@ export default function DiscoveryPage({
 
         {!loading && !loadError ? (
           <div className="grid gap-6">
+            <nav className="agent-jumps" aria-label={tc(locale, "discovery.title")}>
+              <Button asChild variant="ghost">
+                <a href="#discovery-start"><Play aria-hidden />{tc(locale, "discovery.jumpStart")}</a>
+              </Button>
+              <Button asChild variant="ghost">
+                <a href="#discovery-history"><History aria-hidden />{tc(locale, "discovery.jumpHistory")}</a>
+              </Button>
+              <Button asChild variant="ghost">
+                <a href="#discovery-logs"><ListTree aria-hidden />{tc(locale, "discovery.jumpLogs")}</a>
+              </Button>
+              <Button asChild variant="ghost">
+                <a href="#discovery-schedule"><CalendarClock aria-hidden />{tc(locale, "discovery.jumpSchedule")}</a>
+              </Button>
+            </nav>
             <Card data-testid="discovery-current">
               <CardHeader>
                 <CardTitle>
@@ -1472,7 +1491,7 @@ export default function DiscoveryPage({
               </CardContent>
             </Card>
 
-            <Card>
+            <Card id="discovery-start" tabIndex={-1}>
               <CardHeader>
                 <CardTitle>
                   <h2 className="text-base font-semibold">{tc(locale, "discovery.startTitle")}</h2>
@@ -1489,7 +1508,7 @@ export default function DiscoveryPage({
                 >
                   <div className="grid gap-1.5">
                     <Label htmlFor="discovery-mode">{tc(locale, "discovery.mode")}</Label>
-                    <Select value={mode} onValueChange={(value) => setMode(value as RunMode)}>
+                    <Select dir={locale === "he" ? "rtl" : "ltr"} value={mode} onValueChange={(value) => setMode(value as RunMode)}>
                       <SelectTrigger id="discovery-mode" className="w-full min-h-11 sm:min-h-8" aria-label={tc(locale, "discovery.mode")}>
                         <SelectValue />
                       </SelectTrigger>
@@ -1573,14 +1592,14 @@ export default function DiscoveryPage({
                       data-testid="discovery-start-defaults"
                     >
                       <Play aria-hidden />
-                      Start with defaults
+                      {tc(locale, "discovery.startDefaults")}
                     </Button>
                   </div>
                 </form>
               </CardContent>
             </Card>
 
-            <Card data-testid="discovery-history">
+            <Card id="discovery-history" tabIndex={-1} data-testid="discovery-history">
               <CardHeader>
                 <CardTitle>
                   <h2 className="text-base font-semibold">{tc(locale, "discovery.historyTitle")}</h2>
@@ -1591,7 +1610,7 @@ export default function DiscoveryPage({
                 <div className="flex flex-wrap items-end gap-3">
                   <div className="grid gap-1.5">
                     <Label htmlFor="discovery-filter">{tc(locale, "discovery.filterStatus")}</Label>
-                    <Select
+                    <Select dir={locale === "he" ? "rtl" : "ltr"}
                       value={filter}
                       onValueChange={(value) => {
                         setFilter(value as RunStatus | "all");
@@ -1634,7 +1653,7 @@ export default function DiscoveryPage({
                       {tc(locale, "discovery.historyEmpty")}
                     </p>
                   ) : (
-                    <Table>
+                    <Table className="agent-responsive">
                       <TableHeader>
                         <TableRow>
                           <TableHead>{tc(locale, "discovery.columnRun")}</TableHead>
@@ -1649,14 +1668,14 @@ export default function DiscoveryPage({
                       <TableBody>
                         {history.items.map((run) => (
                           <TableRow key={run.id} data-selected={logRunId === run.id ? "true" : undefined}>
-                            <TableCell className="font-mono text-xs">{shortId(run.id)}</TableCell>
-                            <TableCell>
+                            <TableCell data-label={tc(locale, "discovery.columnRun")} className="font-mono text-xs">{shortId(run.id)}</TableCell>
+                            <TableCell data-label={tc(locale, "discovery.columnStatus")}>
                               <Badge variant={statusVariant(run.status)}>{statusLabel(locale, run.status)}</Badge>
                             </TableCell>
-                            <TableCell>
+                            <TableCell data-label={tc(locale, "discovery.columnStarted")}>
                               {run.started_at ? dateLabel(locale, run.started_at) : tc(locale, "discovery.never")}
                             </TableCell>
-                            <TableCell className="tabular-nums">
+                            <TableCell data-label={tc(locale, "discovery.columnUsage")} className="tabular-nums">
                               {formatNumber(locale, run.usage.network_calls)} / {formatNumber(locale, run.usage.tokens)}
                             </TableCell>
                             <TableCell className="text-end">
@@ -1666,7 +1685,11 @@ export default function DiscoveryPage({
                                 className="min-h-11 sm:min-h-7"
                                 aria-label={tc(locale, "discovery.viewLog", { id: shortId(run.id) })}
                                 aria-pressed={logRunId === run.id}
-                                onClick={() => setLogRunId(run.id)}
+                                aria-controls="discovery-logs"
+                                onClick={() => {
+                                  setLogRunId(run.id);
+                                  document.getElementById("discovery-logs")?.focus();
+                                }}
                               >
                                 {tc(locale, "discovery.logsTitle")}
                               </Button>
@@ -1707,7 +1730,7 @@ export default function DiscoveryPage({
               </CardContent>
             </Card>
 
-            <Card data-testid="discovery-logs">
+            <Card id="discovery-logs" tabIndex={-1} data-testid="discovery-logs">
               <CardHeader>
                 <CardTitle>
                   <h2 className="text-base font-semibold">{logTitle}</h2>
@@ -1779,7 +1802,7 @@ export default function DiscoveryPage({
               </CardContent>
             </Card>
 
-            <Card data-testid="discovery-schedule">
+            <Card id="discovery-schedule" tabIndex={-1} data-testid="discovery-schedule">
               <CardHeader>
                 <CardTitle>
                   <h2 className="text-base font-semibold">{tc(locale, "discovery.scheduleTitle")}</h2>
@@ -1802,7 +1825,7 @@ export default function DiscoveryPage({
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="grid gap-1.5">
                     <Label htmlFor="discovery-cadence">{tc(locale, "discovery.scheduleCadence")}</Label>
-                    <Select value={cadence} onValueChange={setCadence}>
+                    <Select dir={locale === "he" ? "rtl" : "ltr"} value={cadence} onValueChange={setCadence}>
                       <SelectTrigger id="discovery-cadence" className="w-full min-h-11 sm:min-h-8" aria-label={tc(locale, "discovery.scheduleCadence")}>
                         <SelectValue />
                       </SelectTrigger>
@@ -1817,7 +1840,7 @@ export default function DiscoveryPage({
                   </div>
                   <div className="grid gap-1.5">
                     <Label htmlFor="discovery-schedule-mode">{tc(locale, "discovery.mode")}</Label>
-                    <Select value={scheduleMode} onValueChange={(value) => setScheduleMode(value as RunMode)}>
+                    <Select dir={locale === "he" ? "rtl" : "ltr"} value={scheduleMode} onValueChange={(value) => setScheduleMode(value as RunMode)}>
                       <SelectTrigger id="discovery-schedule-mode" className="w-full min-h-11 sm:min-h-8" aria-label={tc(locale, "discovery.mode")}>
                         <SelectValue />
                       </SelectTrigger>

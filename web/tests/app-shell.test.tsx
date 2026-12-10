@@ -184,27 +184,15 @@ describe("application shell", () => {
       "System",
       "Administration",
     ]);
-    for (const group of ["Today", "Work", "Discover", "Insights", "Account"]) {
-      expect(within(primary).getByRole("button", { name: group })).toBeInTheDocument();
-    }
-    expect(within(primary).getByRole("button", { name: "Today" })).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
-    expect(within(primary).getByRole("button", { name: "Work" })).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
-    for (const group of ["Discover", "Insights", "Account"]) {
-      expect(within(primary).getByRole("button", { name: group })).toHaveAttribute(
-        "aria-expanded",
-        "false",
-      );
-      await user.click(within(primary).getByRole("button", { name: group }));
-      expect(within(primary).getByRole("button", { name: group })).toHaveAttribute(
-        "aria-expanded",
-        "true",
-      );
+    expect(within(primary).queryByRole("button", { name: "Today" })).not.toBeInTheDocument();
+    expect(within(primary).getByRole("link", { name: "Agent" })).toBeVisible();
+    for (const group of ["Insights", "Account"]) {
+      const button = within(primary).getByRole("button", { name: group });
+      expect(button).toHaveAttribute("aria-expanded", "true");
+      await user.click(button);
+      expect(button).toHaveAttribute("aria-expanded", "false");
+      await user.click(button);
+      expect(button).toHaveAttribute("aria-expanded", "true");
     }
     expect(
       within(primary)
@@ -316,6 +304,7 @@ describe("application shell", () => {
     ).toBeInTheDocument();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 
   it("test_navigation_is_ordered_role_gated_and_only_real_routes_are_links", () => {
@@ -360,14 +349,9 @@ describe("application shell", () => {
 
     renderShell();
     const primary = screen.getByRole("navigation", { name: "Primary" });
-    const visible = within(primary).getAllByRole("link");
-    expect(visible.map((link) => link.getAttribute("href"))).toEqual([
-      "/",
-      "/jobs",
-    ]);
-    for (const group of ["Discover", "Insights", "Account"]) {
-      fireEvent.click(within(primary).getByRole("button", { name: group }));
-    }
+    expect(within(primary).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(
+      navigationFor(owner).map((item) => item.href),
+    );
     const links = within(primary).getAllByRole("link");
     expect(links).toHaveLength(10);
     expect(links[0]).toHaveAttribute("href", "/");
@@ -511,17 +495,14 @@ describe("application shell", () => {
       await Promise.resolve();
     });
     expect(screen.getByTestId("shell-health")).toHaveTextContent("Ready");
-    const timestamp = document.querySelector(".shell-health-time time");
+    expect(screen.queryByText(/Last checked/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "API Ready" }));
+    const timestamp = document.querySelector(".shell-checked");
     expect(timestamp).toHaveAttribute("dateTime");
-    expect(timestamp).toHaveAttribute(
-      "title",
-      new Intl.DateTimeFormat("en", {
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-      }).format(new Date()),
+    expect(timestamp).toHaveTextContent("Last checked now");
+    expect(timestamp).toHaveTextContent(
+      new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "medium" }).format(new Date()),
     );
-    expect(screen.getByTestId("shell-health")).toHaveTextContent("Last checked now");
   });
 
   it("test_health_timestamp_is_localized_for_hebrew", async () => {
@@ -533,7 +514,8 @@ describe("application shell", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(screen.getByTestId("shell-health")).toHaveTextContent("בדיקה אחרונה");
+    fireEvent.click(screen.getByTestId("shell-health").querySelector("button")!);
+    expect(document.querySelector(".shell-checked")).toHaveTextContent("בדיקה אחרונה");
     expect(screen.getByTestId("shell-health")).toHaveTextContent("מוכן");
   });
 
@@ -560,7 +542,8 @@ describe("application shell", () => {
       await Promise.resolve();
     });
     expect(screen.getByTestId("shell-health")).toHaveTextContent("Offline");
-    expect(screen.getByTestId("shell-health")).toHaveTextContent("Last checked");
+    fireEvent.click(screen.getByTestId("shell-health").querySelector("button")!);
+    expect(document.querySelector(".shell-checked")).toHaveTextContent("Last checked");
   });
 
   it("test_health_proxy_plain_text_500_maps_to_offline_not_not_ready", async () => {
@@ -576,7 +559,8 @@ describe("application shell", () => {
     const health = screen.getByTestId("shell-health");
     expect(health).toHaveTextContent("Offline");
     expect(health).not.toHaveTextContent("Not ready");
-    expect(health).toHaveTextContent("Last checked");
+    fireEvent.click(health.querySelector("button")!);
+    expect(document.querySelector(".shell-checked")).toHaveTextContent("Last checked");
   });
 
   it("test_health_does_not_poll_a_hidden_tab_on_mount", async () => {
@@ -595,10 +579,12 @@ describe("application shell", () => {
 
   it("uses shared shell buttons without changing native navigation and locale semantics", () => {
     renderShell();
+    expect(screen.queryByLabelText("Language")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Account and appearance" }));
     for (const name of ["Open navigation", "Collapse navigation", "Light", "Dark", "System"]) {
       expect(screen.getByRole("button", { name })).toHaveAttribute("data-variant", name === "Open navigation" || name === "Collapse navigation" ? "outline" : "ghost");
     }
-    expect(screen.getByRole("link", { name: t("en", "shell.notifications") })).toHaveAttribute("href", "/notifications");
+    expect(within(screen.getByRole("banner")).getByRole("link", { name: t("en", "shell.notifications") })).toHaveAttribute("href", "/notifications");
     expect(screen.getByLabelText("Language").tagName).toBe("SELECT");
   });
 
@@ -607,6 +593,7 @@ describe("application shell", () => {
     const { unmount } = renderShell();
     expect(document.documentElement.classList.contains("dark")).toBe(false);
 
+    await user.click(screen.getByTestId("account-role"));
     await user.click(screen.getByRole("button", { name: "Dark" }));
     expect(document.documentElement.classList.contains("dark")).toBe(true);
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
@@ -670,6 +657,7 @@ describe("application shell", () => {
       "href",
       "#main-content",
     );
+    fireEvent.click(screen.getByTestId("account-role"));
     expect(screen.getByRole("group", { name: "Тема" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Тёмная" })).toHaveAttribute(
       "title",
@@ -679,10 +667,7 @@ describe("application shell", () => {
     const notificationLink = screen
       .getAllByRole("link", { name: "Уведомления" })
       .find((link) => link.getAttribute("href")?.endsWith("/notifications"));
-    expect(notificationLink).toHaveAttribute(
-      "title",
-      expect.stringContaining("следующей задаче"),
-    );
+    expect(notificationLink).toHaveAccessibleName("Уведомления");
     expect(screen.getByTestId("account-role")).toHaveTextContent(
       "Владелец · Администратор",
     );

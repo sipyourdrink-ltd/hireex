@@ -217,7 +217,7 @@ describe("stats page", () => {
     render(createElement(StatsPage, { locale: "en" }));
 
     expect(
-      screen.getByRole("heading", { level: 1, name: "Pipeline statistics" }),
+      screen.getByRole("heading", { level: 1, name: "Progress" }),
     ).toBeInTheDocument();
 
     const summary = await screen.findByTestId("stats-summary");
@@ -227,12 +227,12 @@ describe("stats page", () => {
     expect(within(summary).getByText("$0.0123")).toBeInTheDocument();
 
     const sources = screen.getByTestId("stats-source-panel");
-    expect(within(sources).getByText("greenhouse")).toBeInTheDocument();
+    expect(within(sources).getByRole("link", { name: "greenhouse" })).toHaveAttribute("href", expect.stringContaining("/jobs?source=greenhouse"));
     expect(within(sources).getByText("9")).toBeInTheDocument();
     expect(within(sources).getByText("Not reported")).toBeInTheDocument();
 
     const actions = screen.getByTestId("stats-action-panel");
-    expect(within(actions).getByText("Applied")).toBeInTheDocument();
+    expect(within(actions).getByRole("link", { name: "Applied" })).toHaveAttribute("href", expect.stringContaining("/jobs?action=applied"));
     expect(within(actions).getByText("Archived: 2")).toBeInTheDocument();
 
     const models = screen.getByTestId("stats-model-panel");

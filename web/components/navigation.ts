@@ -42,7 +42,7 @@ export type NavigationGroupId = "today" | "work" | "discover" | "insights" | "ac
 export type NavigationGroup = {
   id: NavigationGroupId;
   labelKey: MessageKey;
-  /** Groups that hold the daily path stay open; the rest start folded. */
+  /** Single destinations are direct links. Multiple destinations can fold together. */
   defaultExpanded: boolean;
 };
 
@@ -61,9 +61,9 @@ export type NavigationItem = {
 export const NAVIGATION_GROUPS: readonly NavigationGroup[] = [
   { id: "today", labelKey: "nav.group.today", defaultExpanded: true },
   { id: "work", labelKey: "nav.group.work", defaultExpanded: true },
-  { id: "discover", labelKey: "nav.group.discover", defaultExpanded: false },
-  { id: "insights", labelKey: "nav.group.insights", defaultExpanded: false },
-  { id: "account", labelKey: "nav.group.account", defaultExpanded: false },
+  { id: "discover", labelKey: "nav.group.discover", defaultExpanded: true },
+  { id: "insights", labelKey: "nav.group.insights", defaultExpanded: true },
+  { id: "account", labelKey: "nav.group.account", defaultExpanded: true },
 ];
 
 /**
@@ -234,5 +234,8 @@ export function isActivePath(item: NavigationItem, pathname: string): boolean {
   if (item.href === "/") {
     return path === "/";
   }
+  // Legacy routes render workbench views. Mark one parent link as current.
+  if (item.id === "jobs" && ["/triage", "/applications", "/history", "/applied", "/skipped", "/rejected", "/archived"].includes(path)) return true;
+  if (item.id === "agent" && ["/discovery", "/ingest", "/score"].includes(path)) return true;
   return path === item.href || path.startsWith(`${item.href}/`);
 }

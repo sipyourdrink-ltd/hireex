@@ -1,35 +1,17 @@
 import { cn } from "cn";
 
-import { Badge } from "@/components/ui/badge";
+import { tierForScore, type TierKey } from "@/components/ui/tier-ring";
 import type { Locale } from "@/i18n";
-import laneCopy from "@/messages/lanes/wave4.json";
+import { displayJobScore, jobsLabels } from "@/lib/jobs-refinement";
 
-export type ScoreBand = "high" | "medium" | "low" | "new";
-
-const BAND_CLASS: Record<ScoreBand, string> = {
-  high: "bg-green-100 text-green-800",
-  medium: "bg-amber-100 text-amber-800",
-  low: "bg-gray-100 text-gray-600",
-  new: "bg-blue-100 text-blue-800",
-};
+export type ScoreBand = TierKey | "unscored";
 
 export function scoreBand(score: number | null | undefined): ScoreBand {
-  if (score === null || score === undefined || !Number.isFinite(score)) {
-    return "new";
-  }
-  if (score >= 80) {
-    return "high";
-  }
-  if (score >= 60) {
-    return "medium";
-  }
-  return "low";
+  const value = displayJobScore(score);
+  return value === null ? "unscored" : tierForScore(value);
 }
 
-/**
- * Compact score pill for job lists. Colour encodes the band (green / amber /
- * grey) and an unscored posting reads as "New" instead of a dash.
- */
+/** Match uses a segmented reading in lists. It is independent of posting age. */
 export function ScoreBadge({
   score,
   locale,
@@ -39,18 +21,17 @@ export function ScoreBadge({
   locale: Locale;
   className?: string;
 }) {
-  const band = scoreBand(score);
-  const text =
-    band === "new"
-      ? laneCopy[locale]["jobs.badge.new"]
-      : `${Math.round(score as number)}%`;
+  const value = displayJobScore(score);
   return (
-    <Badge
-      data-slot="score-badge"
-      data-band={band}
-      className={cn(BAND_CLASS[band], className)}
-    >
-      {text}
-    </Badge>
+    <span data-slot="score-badge" data-band={scoreBand(value)} className={cn("jobs-rating", className)}>
+      {value === null ? jobsLabels(locale).unscored : (
+        <>
+          <span className="jobs-rating-track" aria-hidden="true">
+            <span style={{ inlineSize: `${value}%` }} />
+          </span>
+          <bdi dir="ltr">{value}%</bdi>
+        </>
+      )}
+    </span>
   );
 }

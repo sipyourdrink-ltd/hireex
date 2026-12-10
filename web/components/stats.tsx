@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { readProfileReadiness, type ProfileReadiness } from "@/lib/profile-readiness";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CircleAlert, CircleCheck, Download, RefreshCw } from "lucide-react";
+import { CircleAlert, CircleCheck, Download, RefreshCw, SlidersHorizontal } from "lucide-react";
 
 import laneCopy from "@/messages/lanes/stats.json";
 
@@ -30,6 +30,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatDate, formatNumber, localePath, t, type Locale, type MessageValues } from "@/i18n";
+import { isJobAction } from "@/lib/job-filters";
 import { useAccount } from "@/lib/account";
 import { API_BASE } from "@/lib/api-base";
 
@@ -393,7 +394,7 @@ function WindowSelector({
 }) {
   return (
     <div
-      className="flex flex-wrap items-center gap-2"
+      className="agent-period"
       role="group"
       aria-label={tc(locale, "stats.windowLabel")}
     >
@@ -424,15 +425,11 @@ function Metric({
   hint?: string;
 }) {
   return (
-    <Card>
-      <CardContent className="grid gap-1 pt-6">
-        <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-          {label}
-        </span>
-        <span className="text-2xl font-semibold tabular-nums">{value}</span>
-        {hint ? <span className="text-xs text-muted-foreground">{hint}</span> : null}
-      </CardContent>
-    </Card>
+    <div className="agent-metric">
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+      {hint ? <dd className="text-xs text-muted-foreground">{hint}</dd> : null}
+    </div>
   );
 }
 
@@ -466,7 +463,7 @@ function LoadError({ locale, onRetry }: { locale: Locale; onRetry: () => void })
 
 function Summary({ locale, data }: { locale: Locale; data: StatsPayload }) {
   return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="stats-summary">
+    <dl className="agent-metrics" data-testid="stats-summary">
       <Metric label={tc(locale, "stats.total")} value={count(locale, data.jobs.total)} />
       <Metric label={tc(locale, "stats.scored")} value={count(locale, data.scores.scored)} />
       <Metric
@@ -476,7 +473,9 @@ function Summary({ locale, data }: { locale: Locale; data: StatsPayload }) {
       <Metric
         label={tc(locale, "stats.averageScore")}
         value={scoreValue(locale, data.scores.average)}
-        hint={`${scoreValue(locale, data.scores.minimum)} – ${scoreValue(locale, data.scores.maximum)}`}
+        hint={data.scores.minimum !== null && data.scores.maximum !== null
+          ? `${scoreValue(locale, data.scores.minimum)} – ${scoreValue(locale, data.scores.maximum)}`
+          : undefined}
       />
       <Metric
         label={tc(locale, "stats.costTotal")}
@@ -486,6 +485,27 @@ function Summary({ locale, data }: { locale: Locale; data: StatsPayload }) {
         label={tc(locale, "stats.tokensTotal")}
         value={count(locale, data.scores.total_tokens)}
       />
+    </dl>
+  );
+}
+
+function SourceName({ locale, source }: { locale: Locale; source: string }) {
+  return (
+    <Link className="agent-link" href={localePath(locale, `/jobs?source=${encodeURIComponent(source)}`)}>
+      <bdi>{source}</bdi>
+    </Link>
+  );
+}
+
+function CountBar({ locale, value, total }: { locale: Locale; value: number; total: number }) {
+  return (
+    <div className="agent-count">
+      {total > 0 ? (
+        <span aria-hidden className="agent-count-track">
+          <span style={{ inlineSize: `${Math.min(100, Math.max(0, value / total * 100))}%` }} />
+        </span>
+      ) : null}
+      {count(locale, value)}
     </div>
   );
 }
@@ -515,9 +535,9 @@ function SourcePanel({ locale, data }: { locale: Locale; data: StatsPayload }) {
             <TableBody>
               {data.jobs.by_source.map((row) => (
                 <TableRow key={row.source}>
-                  <TableCell className="font-medium">{row.source}</TableCell>
+                  <TableCell className="font-medium"><SourceName locale={locale} source={row.source} /></TableCell>
                   <TableCell className="text-end tabular-nums">
-                    {count(locale, row.count)}
+                    <CountBar locale={locale} value={row.count} total={data.jobs.total} />
                   </TableCell>
                   <TableCell>{when(locale, row.last_collected_at)}</TableCell>
                 </TableRow>
@@ -554,9 +574,15 @@ function ActionPanel({ locale, data }: { locale: Locale; data: StatsPayload }) {
             <TableBody>
               {data.jobs.by_action.map((row) => (
                 <TableRow key={row.action}>
-                  <TableCell className="font-medium">{actionLabel(locale, row.action)}</TableCell>
+                  <TableCell className="font-medium">
+                    {isJobAction(row.action) ? (
+                      <Link className="agent-link" href={localePath(locale, `/jobs?action=${row.action}`)}>
+                        {actionLabel(locale, row.action)}
+                      </Link>
+                    ) : actionLabel(locale, row.action)}
+                  </TableCell>
                   <TableCell className="text-end tabular-nums">
-                    {count(locale, row.count)}
+                    <CountBar locale={locale} value={row.count} total={data.jobs.total} />
                   </TableCell>
                 </TableRow>
               ))}
@@ -582,7 +608,7 @@ function ModelPanel({ locale, data }: { locale: Locale; data: StatsPayload }) {
         {data.scores.by_model.length === 0 ? (
           <p className="text-sm text-muted-foreground">{tc(locale, "stats.modelsEmpty")}</p>
         ) : (
-          <Table>
+          <Table className="agent-responsive">
             <TableCaption className="sr-only">{tc(locale, "stats.modelsTitle")}</TableCaption>
             <TableHeader>
               <TableRow>
@@ -602,15 +628,15 @@ function ModelPanel({ locale, data }: { locale: Locale; data: StatsPayload }) {
             <TableBody>
               {data.scores.by_model.map((row) => (
                 <TableRow key={`${row.provider}:${row.model}`}>
-                  <TableCell className="font-medium">{row.model}</TableCell>
-                  <TableCell>{row.provider}</TableCell>
-                  <TableCell className="text-end tabular-nums">
+                  <TableCell data-label={tc(locale, "stats.model")} className="font-medium">{row.model}</TableCell>
+                  <TableCell data-label={tc(locale, "stats.provider")}>{row.provider}</TableCell>
+                  <TableCell data-label={tc(locale, "stats.scored")} className="text-end tabular-nums">
                     {count(locale, row.count)}
                   </TableCell>
-                  <TableCell className="text-end tabular-nums">
+                  <TableCell data-label={tc(locale, "stats.tokens")} className="text-end tabular-nums">
                     {count(locale, row.total_tokens)}
                   </TableCell>
-                  <TableCell className="text-end tabular-nums">
+                  <TableCell data-label={tc(locale, "stats.cost")} className="text-end tabular-nums">
                     {cost(locale, row.cost_usd)}
                   </TableCell>
                 </TableRow>
@@ -678,7 +704,7 @@ function RunsPanel({ locale, data }: { locale: Locale; data: StatsPayload }) {
         {data.discovery_runs.length === 0 ? (
           <p className="text-sm text-muted-foreground">{tc(locale, "stats.runsEmpty")}</p>
         ) : (
-          <Table>
+          <Table className="agent-responsive">
             <TableCaption className="sr-only">{tc(locale, "stats.runsTitle")}</TableCaption>
             <TableHeader>
               <TableRow>
@@ -696,15 +722,15 @@ function RunsPanel({ locale, data }: { locale: Locale; data: StatsPayload }) {
             <TableBody>
               {data.discovery_runs.map((run) => (
                 <TableRow key={run.id}>
-                  <TableCell>
+                  <TableCell data-label={tc(locale, "stats.status")}>
                     <Badge variant="secondary">{runStatusLabel(locale, run.status)}</Badge>
                   </TableCell>
-                  <TableCell>{when(locale, run.created_at)}</TableCell>
-                  <TableCell>{when(locale, run.finished_at)}</TableCell>
-                  <TableCell className="text-end tabular-nums">
+                  <TableCell data-label={tc(locale, "stats.created")}>{when(locale, run.created_at)}</TableCell>
+                  <TableCell data-label={tc(locale, "stats.finished")}>{when(locale, run.finished_at)}</TableCell>
+                  <TableCell data-label={tc(locale, "stats.networkCalls")} className="text-end tabular-nums">
                     {count(locale, run.network_calls)}
                   </TableCell>
-                  <TableCell className="text-end tabular-nums">
+                  <TableCell data-label={tc(locale, "stats.tokens")} className="text-end tabular-nums">
                     {count(locale, run.tokens_used)}
                   </TableCell>
                 </TableRow>
@@ -739,8 +765,8 @@ export default function StatsPage({
   const state = useStats(window, reloadToken);
 
   const body = (
-      <div className="mx-auto grid w-full max-w-6xl gap-6" data-testid="stats-page">
-        <PageHeader locale={locale} title="stats.title" lede="stats.lede" />
+      <div className="agent-surface" data-testid="stats-page">
+        {!embedded ? <PageHeader locale={locale} title="stats.title" lede="stats.lede" /> : null}
         <WindowSelector locale={locale} value={window} onChange={setWindow} />
 
         {state.kind === "loading" ? <Loading locale={locale} /> : null}
@@ -753,7 +779,7 @@ export default function StatsPage({
               {tc(locale, "stats.generatedAt", { when: when(locale, state.data.generated_at) })}
             </p>
             <Summary locale={locale} data={state.data} />
-            <div className="grid gap-6 lg:grid-cols-2">
+            <div className="agent-stat-panels">
               <SourcePanel locale={locale} data={state.data} />
               <ActionPanel locale={locale} data={state.data} />
               <ModelPanel locale={locale} data={state.data} />
@@ -821,11 +847,17 @@ export function IngestPage({
   const runView = collect.kind === "done" ? collect.view : null;
 
   const body = (
-      <div className="mx-auto grid w-full max-w-5xl gap-6" data-testid="ingest-page">
-        <PageHeader locale={locale} title="ingest.title" lede="ingest.lede" />
+      <div className="agent-surface" data-testid="ingest-page">
+        {!embedded ? <PageHeader locale={locale} title="ingest.title" lede="ingest.lede" /> : null}
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <WindowSelector locale={locale} value={window} onChange={setWindow} />
+          <Button asChild variant="ghost" className="sm:ms-auto">
+            <Link href={localePath(locale, "/settings?tab=sources")}>
+              <SlidersHorizontal aria-hidden />
+              {tc(locale, "ingest.manageSources")}
+            </Link>
+          </Button>
           <Button
             type="button"
             className="min-h-11"
@@ -913,7 +945,7 @@ export function IngestPage({
                 />
               </Card>
             ) : null}
-            <div className="grid gap-6 lg:grid-cols-2">
+            <div className="agent-stat-panels">
               <Card data-testid="ingest-by-source">
                 <CardHeader>
                   <CardTitle>{tc(locale, "ingest.bySourceTitle")}</CardTitle>
@@ -939,9 +971,9 @@ export function IngestPage({
                       <TableBody>
                         {state.data.jobs.by_source.map((row) => (
                           <TableRow key={row.source}>
-                            <TableCell className="font-medium">{row.source}</TableCell>
+                            <TableCell className="font-medium"><SourceName locale={locale} source={row.source} /></TableCell>
                             <TableCell className="text-end tabular-nums">
-                              {count(locale, row.count)}
+                              <CountBar locale={locale} value={row.count} total={state.data.jobs.total} />
                             </TableCell>
                             <TableCell>{when(locale, row.last_collected_at)}</TableCell>
                           </TableRow>
@@ -1128,8 +1160,8 @@ export function ScorePage({
   const scores = state.kind === "ready" ? state.data.scores : null;
 
   const body = (
-      <div className="mx-auto grid w-full max-w-6xl gap-6" data-testid="score-page">
-        <PageHeader locale={locale} title="score.title" lede="score.lede" />
+      <div className="agent-surface" data-testid="score-page">
+        {!embedded ? <PageHeader locale={locale} title="score.title" lede="score.lede" /> : null}
         <WindowSelector locale={locale} value={window} onChange={setWindow} />
 
         {Object.entries(rowState).some(
@@ -1138,7 +1170,7 @@ export function ScorePage({
           <div className="grid gap-1" data-testid="score-rescore-status" aria-live="polite">
             {Object.entries(rowState).map(([jobId, row]) =>
               row.kind === "done" ? (
-                <p key={jobId} role="status" className="text-sm text-emerald-700">
+                <p key={jobId} role="status" className="text-sm text-[var(--state-success-foreground)]">
                   {tc(locale, "score.rescored", { model: row.model })}
                 </p>
               ) : row.kind === "error" ? (
@@ -1185,7 +1217,7 @@ export function ScorePage({
                     description={tc(locale, "score.emptyBody")}
                   />
                 ) : (
-                  <Table>
+                  <Table className="agent-responsive">
                     <TableCaption className="sr-only">{tc(locale, "score.receiptsTitle")}</TableCaption>
                     <TableHeader>
                       <TableRow>
@@ -1212,29 +1244,34 @@ export function ScorePage({
                         const row = rowState[receipt.job_id];
                         return (
                           <TableRow key={receipt.job_id}>
-                            <TableCell>
-                              <span className="font-medium">{receipt.title}</span>
+                            <TableCell data-label={tc(locale, "score.job")}>
+                              <Link
+                                className="agent-link agent-receipt-title"
+                                href={localePath(locale, `/jobs?job=${encodeURIComponent(receipt.job_id)}`)}
+                              >
+                                <bdi>{receipt.title}</bdi>
+                              </Link>
                               <span className="block text-xs text-muted-foreground">
                                 {receipt.company}
                               </span>
                             </TableCell>
-                            <TableCell>{receipt.source}</TableCell>
-                            <TableCell className="text-end tabular-nums">
+                            <TableCell data-label={tc(locale, "score.source")}>{receipt.source}</TableCell>
+                            <TableCell data-label={tc(locale, "score.score")} className="text-end tabular-nums">
                               {scoreValue(locale, receipt.score)}
                             </TableCell>
-                            <TableCell>
+                            <TableCell data-label={tc(locale, "score.model")}>
                               <span className="block">{receipt.model}</span>
                               <span className="block text-xs text-muted-foreground">
                                 {receipt.provider}
                               </span>
                             </TableCell>
-                            <TableCell className="text-end tabular-nums">
+                            <TableCell data-label={tc(locale, "score.tokens")} className="text-end tabular-nums">
                               {count(locale, receipt.total_tokens)}
                             </TableCell>
-                            <TableCell className="text-end tabular-nums">
+                            <TableCell data-label={tc(locale, "score.cost")} className="text-end tabular-nums">
                               {cost(locale, receipt.cost_usd)}
                             </TableCell>
-                            <TableCell>{when(locale, receipt.scored_at)}</TableCell>
+                            <TableCell data-label={tc(locale, "score.scoredAt")}>{when(locale, receipt.scored_at)}</TableCell>
                             <TableCell>
                               <div className="grid gap-1">
                                 <Button

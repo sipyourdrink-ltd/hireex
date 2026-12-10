@@ -80,6 +80,59 @@ function PresetButton({
   );
 }
 
+/** Presets use rolling windows. A picked date starts at local midnight. */
+export function PostedAfterFields({ locale, value, setPostedAfter }: {
+  locale: Locale;
+  value?: string | null;
+  setPostedAfter: (iso: string | null) => void;
+}) {
+  const copy = jobsCopy(locale);
+  const activePreset = matchPreset(value ?? null);
+  const active = value != null;
+  const inputValue = useMemo(
+    () => (active && activePreset === null ? toInputDate(value!) : ""),
+    [active, activePreset, value],
+  );
+
+  function onPickDate(value: string) {
+    if (!value) {
+      setPostedAfter(null);
+      return;
+    }
+    const [year, month, day] = value.split("-").map(Number);
+    if (!year || !month || !day) return;
+    setPostedAfter(new Date(year, month - 1, day).toISOString());
+  }
+
+  return (
+    <fieldset className="grid min-w-0 gap-2" aria-label={copy.dateFilter}>
+      <div className="flex flex-wrap gap-1">
+        <PresetButton label={copy.any} active={!active} onClick={() => setPostedAfter(null)} />
+        {PRESETS.map((preset) => (
+          <PresetButton
+            key={preset.hours}
+            label={copy[preset.label]}
+            active={activePreset === preset.hours}
+            onClick={() => setPostedAfter(hoursAgoISO(preset.hours))}
+          />
+        ))}
+      </div>
+      <div className="border-t pt-2">
+        <label className="flex flex-col gap-1 px-1 pb-1 text-sm text-muted-foreground">
+          {copy.custom}
+          <Input
+            type="date"
+            aria-label={copy.dateInput}
+            value={inputValue}
+            max={toInputDate(new Date().toISOString())}
+            onChange={(event) => onPickDate(event.target.value)}
+          />
+        </label>
+      </div>
+    </fieldset>
+  );
+}
+
 interface PostedAfterPopoverProps {
   locale: Locale;
   controls: JobsFilterControls;
@@ -89,13 +142,8 @@ interface PostedAfterPopoverProps {
 export function PostedAfterPopover({ locale, controls, noMatches = false }: PostedAfterPopoverProps) {
   const copy = jobsCopy(locale);
   const { filter, updateParams, clearAll } = controls;
-  const activePreset = matchPreset(filter.posted_from ?? null);
-  const label = triggerLabel(locale, filter.posted_from ?? null);
   const active = filter.posted_from != null;
-  const inputValue = useMemo(
-    () => (active && activePreset === null ? toInputDate(filter.posted_from!) : ""),
-    [active, activePreset, filter.posted_from],
-  );
+  const label = triggerLabel(locale, filter.posted_from ?? null);
 
   function setPostedAfter(iso: string | null) {
     updateParams((params) => {
@@ -106,16 +154,6 @@ export function PostedAfterPopover({ locale, controls, noMatches = false }: Post
       }
       params.delete("page");
     });
-  }
-
-  function onPickDate(value: string) {
-    if (!value) {
-      setPostedAfter(null);
-      return;
-    }
-    const [year, month, day] = value.split("-").map(Number);
-    if (!year || !month || !day) return;
-    setPostedAfter(new Date(year, month - 1, day).toISOString());
   }
 
   return (
@@ -133,29 +171,7 @@ export function PostedAfterPopover({ locale, controls, noMatches = false }: Post
       </PopoverTrigger>
       <PopoverContent dir={locale === "he" ? "rtl" : "ltr"} className="w-64 p-2" align="start">
         <div className="flex flex-col gap-2">
-          <div className="flex flex-wrap gap-1">
-            <PresetButton label={copy.any} active={!active} onClick={() => setPostedAfter(null)} />
-            {PRESETS.map((preset) => (
-              <PresetButton
-                key={preset.hours}
-                label={copy[preset.label]}
-                active={activePreset === preset.hours}
-                onClick={() => setPostedAfter(hoursAgoISO(preset.hours))}
-              />
-            ))}
-          </div>
-          <div className="border-t pt-2">
-            <label className="flex flex-col gap-1 px-1 pb-1 text-[11px] text-muted-foreground">
-              {copy.custom}
-              <Input
-                type="date"
-                aria-label={copy.dateInput}
-                value={inputValue}
-                max={toInputDate(new Date().toISOString())}
-                onChange={(event) => onPickDate(event.target.value)}
-              />
-            </label>
-          </div>
+          <PostedAfterFields locale={locale} value={filter.posted_from} setPostedAfter={setPostedAfter} />
           {active ? (
             <div className="flex justify-end border-t pt-2">
               <Button variant="ghost"

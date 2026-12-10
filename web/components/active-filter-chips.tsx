@@ -2,6 +2,7 @@
 
 import { Button } from "@/components/ui/button";
 import { formatDate, t, type Locale } from "@/i18n";
+import { jobsLabels } from "@/lib/jobs-refinement";
 import { jobsCopy } from "@/lib/job-controls-copy";
 import { X } from "lucide-react";
 
@@ -22,6 +23,8 @@ export interface JobsFilterControls {
 /** Drop every active filter param, matching `?` cleanup used by the page. */
 const FILTER_PARAM_KEYS = [
   "q",
+  "role",
+  "location",
   "company",
   "source",
   "action",
@@ -35,6 +38,7 @@ const FILTER_PARAM_KEYS = [
   "collected_to",
   "page",
   "job",
+  "detail",
 ] as const;
 
 function setParam(key: string, value: string | null) {
@@ -74,7 +78,7 @@ function buildChips(controls: JobsFilterControls, locale: Locale): Chip[] {
   const { filter, updateParams } = controls;
   const chips: Chip[] = [];
 
-  if (filter.action && filter.action !== "open") {
+  if (filter.action) {
     chips.push({
       key: "action",
       label: `${t(locale, "jobs.filters.actionLabel")}: ${t(locale, `jobs.status.${filter.action}`)}`,
@@ -117,6 +121,26 @@ function buildChips(controls: JobsFilterControls, locale: Locale): Chip[] {
       label: `${copy.collected}: ${label}`,
       onClear: () => updateParams(setParam("collected_from", null)),
     });
+  }
+  for (const key of ["posted_to", "collected_to"] as const) {
+    const value = filter[key];
+    if (value) {
+      const caption = key === "posted_to" ? t(locale, "jobs.columns.posted") : copy.collected;
+      chips.push({
+        key,
+        label: `${caption} ${jobsLabels(locale).until} ${formatFilterDate(locale, value)}`,
+        onClear: () => updateParams(setParam(key, null)),
+      });
+    }
+  }
+  for (const key of ["role", "location"] as const) {
+    if (filter[key]) {
+      chips.push({
+        key,
+        label: `${t(locale, `jobs.columns.${key}`)}: ${filter[key]}`,
+        onClear: () => updateParams(setParam(key, null)),
+      });
+    }
   }
   if (filter.company) {
     chips.push({
@@ -161,30 +185,14 @@ export function ActiveFilterChips({ controls, locale }: { controls: JobsFilterCo
       className="flex flex-wrap items-center gap-1 text-xs"
     >
       {chips.map((chip) => (
-        <span
-          key={chip.key}
-          className="inline-flex max-w-full items-center [overflow-wrap:anywhere] gap-1 rounded-md border bg-muted/50 px-2 py-0.5 text-muted-foreground"
-        >
-          {chip.label}
-          <Button variant="ghost"
-            type="button"
-            aria-label={`${copy.remove}: ${chip.label}`}
-            className="min-h-11 min-w-11 rounded-md p-0.5 hover:bg-accent"
-            onClick={chip.onClear}
-          >
-            <X className="size-3" />
-          </Button>
-        </span>
-      ))}
-      {chips.length >= 2 && (
-        <Button variant="ghost"
-          type="button"
-          className="ms-1 min-h-11 rounded px-1.5 py-0.5 text-muted-foreground underline-offset-2 hover:underline"
-          onClick={controls.clearAll}
-        >
-          {copy.clearAll}
+        <Button key={chip.key} variant="ghost" type="button" className="jobs-chip"
+          aria-label={`${copy.remove}: ${chip.label}`} onClick={chip.onClear}>
+          <bdi>{chip.label}</bdi><X className="size-3.5" aria-hidden="true" />
         </Button>
-      )}
+      ))}
+      <Button variant="ghost" type="button" className="jobs-clear" onClick={controls.clearAll}>
+        {jobsLabels(locale).clear}
+      </Button>
     </div>
   );
 }

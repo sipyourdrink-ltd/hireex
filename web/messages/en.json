@@ -479,7 +479,7 @@
   "home.errorNextAction": "Retry or open Jobs to continue without it.",
   "home.reviewNextCta": "Review matches",
   "settings.title": "Settings",
-  "settings.lede": "Model, sources and preferences. Changes are written only when you choose Save.",
+  "settings.lede": "Save model and board changes explicitly. Search preferences and automation save automatically.",
   "settings.loading": "Loading settings",
   "settings.loadErrorTitle": "Settings could not load",
   "settings.loadErrorBody": "The settings API did not answer. Retry without leaving this page.",

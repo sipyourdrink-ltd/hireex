@@ -26,11 +26,16 @@ export const ROUTE_INVENTORY: readonly RouteExpectation[] = [
   {
     route: "/",
     heading: "Today",
-    marker: "Your pipeline at a glance",
+    marker: "Loading your workspace",
   },
+  { route: "/onboarding", heading: "Set up your search", marker: "Loading your saved answers" },
   { route: "/triage", heading: "Jobs", marker: "Loading jobs" },
   { route: "/jobs", heading: "Jobs", marker: "Loading jobs" },
-  { route: "/applications", heading: "Applications", marker: "Loading applications" },
+  ...["/applications", "/history", "/applied", "/skipped", "/rejected", "/archived"].map((route) => ({
+    route,
+    heading: "Applications",
+    marker: "Loading applications",
+  })),
   {
     route: "/discovery",
     heading: "Discovery",
@@ -39,15 +44,15 @@ export const ROUTE_INVENTORY: readonly RouteExpectation[] = [
   { route: "/agent", heading: "Agent", marker: "Pipeline overview" },
   {
     route: "/stats",
-    heading: "Pipeline statistics",
-    marker: "Nothing is estimated or sampled",
+    heading: "Progress",
+    marker: "Jobs, matches and model usage",
   },
   { route: "/ingest", heading: "Ingest", marker: "Collect now" },
   { route: "/score", heading: "Scores", marker: "7 days" },
   { route: "/notifications", heading: "Notifications", marker: "No unread notifications" },
   { route: "/data", heading: "Data & privacy", marker: "Download JSON export" },
   { route: "/account", heading: "Account", marker: "Loading account" },
-  { route: "/operator", heading: "Operator", marker: "Refresh" },
+  { route: "/operator", heading: "System", marker: "Refresh" },
   { route: "/settings", heading: "Settings", marker: "Loading settings" },
   {
     route: "/legal/privacy",
@@ -58,7 +63,7 @@ export const ROUTE_INVENTORY: readonly RouteExpectation[] = [
   {
     route: "/admin",
     heading: "Administration",
-    marker: "nothing is estimated",
+    marker: "review collection runs and inspect the audit log",
   },
 ];
 
@@ -99,6 +104,11 @@ const ROUTES_WITHOUT_STATIC_SHELL = new Set([
   "/jobs",
   "/triage",
   "/applications",
+  "/history",
+  "/applied",
+  "/skipped",
+  "/rejected",
+  "/archived",
   "/legal/privacy",
   "/legal/terms",
 ]);

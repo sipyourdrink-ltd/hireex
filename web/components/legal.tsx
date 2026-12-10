@@ -1,5 +1,7 @@
 import legalMessages from "@/messages/lanes/legal.json";
-import type { Locale } from "@/i18n";
+import { ArrowLeft, List } from "lucide-react";
+import Link from "next/link";
+import { localePath, type Locale } from "@/i18n";
 
 export const LEGAL_DOCUMENTS = ["privacy", "terms"] as const;
 
@@ -119,8 +121,12 @@ export default function LegalPage({ document, locale, markdown }: LegalPageProps
         className="shell-page legal-page mx-auto w-full max-w-[72ch]"
         aria-labelledby={headingId}
         lang="en"
+        dir="ltr"
       >
         <header>
+          <Link href={localePath(locale, "/")} className="legal-return">
+            <ArrowLeft className="size-4" aria-hidden /> Hireex
+          </Link>
           <h1 id={headingId} className="text-balance">
             {title || legalCopy(locale, `doc.${document}` as const)}
           </h1>
@@ -131,6 +137,18 @@ export default function LegalPage({ document, locale, markdown }: LegalPageProps
             </p>
           ) : null}
         </header>
+        {blocks.some((block) => block.kind === "heading" && block.level === 2) && (
+          <details className="hx-disclosure legal-contents">
+            <summary lang={locale} dir={locale === "he" ? "rtl" : "ltr"}>
+              <List className="size-4" aria-hidden /> {legalCopy(locale, "contents")}
+            </summary>
+            <nav aria-label={legalCopy(locale, "contents")}>
+              {blocks.map((block, index) => block.kind === "heading" && block.level === 2 ? (
+                <a href={`#${block.id}`} key={index}>{block.text}</a>
+              ) : null)}
+            </nav>
+          </details>
+        )}
         {blocks.map((block, index) => {
           if (block.kind === "heading") {
             return block.level === 2 ? (

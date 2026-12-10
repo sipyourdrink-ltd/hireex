@@ -397,10 +397,26 @@ afterEach(() => {
 });
 
 async function openTab(user: ReturnType<typeof userEvent.setup>, name: string) {
-  await user.click(screen.getByRole("tab", { name }));
+  await user.click(screen.getByRole("combobox", { name: "Section" }));
+  await user.click(await screen.findByRole("option", { name }));
 }
 
 describe("agent data", () => {
+  it("only requests a board identifier for the selected source", async () => {
+    const user = userEvent.setup();
+    installFetch();
+    render(createElement(AgentDataPage, { locale: "en" }));
+    await screen.findByTestId("agent-company-list");
+    expect(screen.queryByLabelText("Board slug")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "Board source" }));
+    await user.click(await screen.findByRole("option", { name: "greenhouse" }));
+    await user.type(screen.getByLabelText("Board slug"), "acme");
+    await user.click(screen.getByRole("combobox", { name: "Board source" }));
+    await user.click(await screen.findByRole("option", { name: "lever" }));
+    expect(screen.getByLabelText("Board slug")).toHaveValue("");
+    expect(screen.getByLabelText("Board slug")).toHaveAccessibleDescription(/jobs.lever.co/);
+  });
+
   it("test_loads_real_watched_companies_with_their_board_state", async () => {
     installFetch();
     render(createElement(AgentDataPage, { locale: "en" }));
@@ -662,7 +678,7 @@ describe("agent data", () => {
 
     await user.click(screen.getByRole("button", { name: "Start hunt" }));
     const summary = await screen.findByTestId("agent-hunt-summary");
-    expect(within(summary).getByText("queued")).toBeInTheDocument();
+    expect(within(summary).getByText("Queued")).toBeInTheDocument();
     expect(within(summary).getByText(/34343434/)).toBeInTheDocument();
     expect(within(summary).getByText(/3,600 s/)).toBeInTheDocument();
 
@@ -711,14 +727,14 @@ describe("agent data", () => {
     installFetch();
     const { unmount } = render(createElement(AgentDataPage, { locale: "ru" }));
     expect(screen.getByRole("heading", { level: 1, name: "Данные агента" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Компании" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Раздел" })).toHaveTextContent("Компании");
     await screen.findByText("Наблюдаем: 2");
     unmount();
 
     installFetch();
     render(createElement(AgentDataPage, { locale: "he" }));
     expect(screen.getByRole("heading", { level: 1, name: "נתוני הסוכן" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "חברות" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "קטגוריה" })).toHaveTextContent("חברות");
     expect(await screen.findByText("במעקב: 2")).toBeInTheDocument();
   });
 });

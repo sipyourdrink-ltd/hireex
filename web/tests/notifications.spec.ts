@@ -253,6 +253,21 @@ afterEach(() => {
 });
 
 describe("notification center", () => {
+  it("filters loaded notifications without exposing dismiss-all in a partial view", async () => {
+    const user = userEvent.setup();
+    installFetch();
+    render(createElement(NotificationsPage, { locale: "en" }));
+    await user.click(await screen.findByRole("button", { name: "Unread only" }));
+    expect(screen.getAllByTestId("notification-item")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Dismiss all" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Mark Notification 1 as read" }));
+    expect(screen.getByRole("button", { name: "Mark Notification 2 as read" })).toHaveFocus();
+    expect(screen.getAllByTestId("notification-item")).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Unread only" }));
+    expect(screen.getAllByTestId("notification-item")).toHaveLength(20);
+    expect(screen.getByRole("link", { name: "Delivery settings" })).toHaveAttribute("href", "#delivery-settings");
+  });
+
   it("test_polling_fallback_updates_the_badge_and_the_list_is_one_page_of_twenty", async () => {
     const { calls } = installFetch({ unreadSequence: [3] });
     render(createElement(NotificationsPage, { locale: "en" }));

@@ -2,6 +2,10 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "./syd-tokens.css";
+@import "../components/ui/workspace.css";
+@import "../components/shell-refinement.css";
+@import "../components/jobs-refinement.css";
+@import "../components/agent-refinement.css";
 
 @custom-variant dark (&:is(.dark *));
 

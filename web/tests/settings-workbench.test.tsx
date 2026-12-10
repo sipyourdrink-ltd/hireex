@@ -643,6 +643,14 @@ describe("settings workbench search, deep links, validation and reset", () => {
     expect(results).toHaveTextContent("Matching settings");
     expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
     expect(results.textContent).not.toMatch(/Model/);
+    await user.keyboard("{ArrowDown}");
+    expect(results).toContainElement(document.activeElement as HTMLElement);
+    await user.keyboard("{ArrowUp}");
+    expect(search).toHaveFocus();
+    await user.keyboard("{ArrowDown}{Escape}");
+    expect(search).toHaveFocus();
+    expect(search).toHaveValue("");
+    await user.type(search, "threshold");
 
     await user.click(screen.getByRole("button", { name: /Duplicate threshold/ }));
     await waitFor(() =>
@@ -661,6 +669,17 @@ describe("settings workbench search, deep links, validation and reset", () => {
     );
   });
 
+  it("keeps the provider unchanged when a search result needs another provider", async () => {
+    const user = userEvent.setup();
+    const { putBodies } = installFetch();
+    render(<SettingsWorkbench locale="en" />);
+    const search = await screen.findByRole("searchbox", { name: "Search settings" });
+    await user.type(search, "custom compatible{Enter}");
+    expect(screen.getByRole("combobox", { name: "Provider" })).toHaveFocus();
+    expect(screen.getByText("Select a compatible provider to access this setting.")).toBeVisible();
+    expect(putBodies).toEqual([]);
+  });
+
   it("test_deep_link_tab_query_and_tab_switch_rewrite_the_url", async () => {
     const user = userEvent.setup();
     window.history.replaceState(null, "", "/settings?tab=sources");
@@ -677,7 +696,7 @@ describe("settings workbench search, deep links, validation and reset", () => {
 
     await user.click(screen.getByRole("tab", { name: "Preferences" }));
     await waitFor(() =>
-      expect(routerMock.replace).toHaveBeenCalledWith("/settings?tab=preferences"),
+      expect(window.location.pathname + window.location.search).toBe("/settings?tab=preferences"),
     );
   });
 

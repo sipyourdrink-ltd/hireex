@@ -19,6 +19,59 @@ interface ScoreRangePopoverProps {
   noMatches?: boolean;
 }
 
+/** Shared fields. The workbench applies its entire filter draft in one URL update. */
+export function ScoreRangeFields({ locale, minDraft, maxDraft, onChange }: {
+  locale: Locale;
+  minDraft: string;
+  maxDraft: string;
+  onChange: (min: string, max: string) => void;
+}) {
+  const copy = jobsCopy(locale);
+  return (
+    <fieldset className="grid min-w-0 gap-1" aria-label={copy.scoreFilter}>
+      <div className="flex items-center justify-between text-sm text-muted-foreground">
+        <span className="font-medium text-foreground">{copy.score}</span>
+        <span>
+          <bdi dir="ltr">{minDraft || MIN}–{maxDraft || MAX}</bdi>
+        </span>
+      </div>
+      <div className="flex items-center gap-2">
+        <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm text-muted-foreground">
+          {copy.min}
+          <Input
+            type="number" step="any"
+            inputMode="numeric"
+            min={MIN}
+            max={MAX}
+            aria-label={copy.minimum}
+            value={minDraft}
+            onChange={(event) => {
+              onChange(event.target.value, maxDraft);
+            }}
+          />
+        </label>
+        <span aria-hidden="true" className="pt-4 text-muted-foreground">
+          –
+        </span>
+        <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm text-muted-foreground">
+          {copy.max}
+          <Input
+            type="number" step="any"
+            inputMode="numeric"
+            min={MIN}
+            max={MAX}
+            aria-label={copy.maximum}
+            value={maxDraft}
+            onChange={(event) => {
+              onChange(minDraft, event.target.value);
+            }}
+          />
+        </label>
+      </div>
+    </fieldset>
+  );
+}
+
 export function ScoreRangePopover({ locale, controls, noMatches = false }: ScoreRangePopoverProps) {
   const copy = jobsCopy(locale);
   const { filter, updateParams, clearAll } = controls;
@@ -94,47 +147,12 @@ export function ScoreRangePopover({ locale, controls, noMatches = false }: Score
       </PopoverTrigger>
       <PopoverContent dir={locale === "he" ? "rtl" : "ltr"} className="w-64 p-3" align="start">
         <div className="flex flex-col gap-3">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span className="font-medium text-foreground">{copy.score}</span>
-            <span>
-              {active ? `${filter.min_score ?? MIN}-${filter.max_score ?? MAX}` : "0-100"}
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <label className="flex flex-1 flex-col gap-1 text-[11px] text-muted-foreground">
-              {copy.min}
-              <Input
-                type="number"
-                inputMode="numeric"
-                min={MIN}
-                max={MAX}
-                aria-label={copy.minimum}
-                value={minDraft}
-                onChange={(event) => {
-                  setMinDraft(event.target.value);
-                  commit(event.target.value, maxDraft);
-                }}
-              />
-            </label>
-            <span aria-hidden="true" className="pt-4 text-muted-foreground">
-              –
-            </span>
-            <label className="flex flex-1 flex-col gap-1 text-[11px] text-muted-foreground">
-              {copy.max}
-              <Input
-                type="number"
-                inputMode="numeric"
-                min={MIN}
-                max={MAX}
-                aria-label={copy.maximum}
-                value={maxDraft}
-                onChange={(event) => {
-                  setMaxDraft(event.target.value);
-                  commit(minDraft, event.target.value);
-                }}
-              />
-            </label>
-          </div>
+          <ScoreRangeFields locale={locale} minDraft={minDraft} maxDraft={maxDraft}
+            onChange={(min, max) => {
+              setMinDraft(min);
+              setMaxDraft(max);
+              commit(min, max);
+            }} />
           <div className="flex justify-between text-[10px] text-muted-foreground">
             <span>{MIN}</span>
             <span>{MAX}</span>

@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ListChecks, LoaderCircle, Play, Square } from "lucide-react";
+import { CircleHelp, ListChecks, LoaderCircle, Play, RefreshCw, Square } from "lucide-react";
 
 import Link from "next/link";
-import { localePath, t, type Locale, type MessageValues } from "@/i18n";
+import { formatDate, localePath, t, type Locale, type MessageValues } from "@/i18n";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { shellCopy } from "@/lib/shell-refinement";
 import { readProfileReadiness, type ProfileReadiness } from "@/lib/profile-readiness";
 import { listJobs, scoreJobs, MAX_SCORE_BATCH } from "@/lib/jobs-api";
 import {
@@ -368,11 +370,11 @@ export function PipelinePlayer({ locale }: { locale: Locale }) {
     : run?.status === "paused"
       ? text(locale, "pipeline.search.resume")
       : text(locale, "pipeline.search.start");
-  const searchVisibleLabel = searchRunning
-    ? text(locale, "pipeline.search.stopLabel")
-    : run?.status === "paused"
-      ? text(locale, "pipeline.search.resumeLabel")
-      : text(locale, "pipeline.search.label");
+  const copy = shellCopy(locale);
+  const automatic = Boolean(schedule?.enabled && autoPipeline);
+  const nextRun = automatic && schedule?.nextRunAt ? Date.parse(schedule.nextRunAt) : null;
+  const status = run ? text(locale, `pipeline.search.${run.status}`) :
+    text(locale, loaded ? "pipeline.search.idle" : "pipeline.loading");
   const matchFailures = match.kind === "complete" ? match.failedIds.length : 0;
   const matchLabel = match.kind === "busy"
     ? text(locale, "pipeline.match.busy")
@@ -388,18 +390,26 @@ export function PipelinePlayer({ locale }: { locale: Locale }) {
       data-testid="pipeline-player"
     >
       <div className="pipeline-controls">
-        <Button
-          type="button"
-          variant="ghost" className="pipeline-control h-auto"
-          aria-label={searchLabel}
-          title={searchLabel}
-          disabled={!loaded || searchBusy}
-          data-search-state={run?.status ?? "unknown"}
-          onClick={() => void searchAction()}
-        >
-          {searchBusy ? <LoaderCircle className="pipeline-icon pipeline-spin" aria-hidden /> : searchRunning ? <Square className="pipeline-icon" aria-hidden /> : <Play className="pipeline-icon" aria-hidden />}
-          <span>{searchVisibleLabel}</span>
-        </Button>
+        <div className="pipeline-run">
+          {!statusError ? (
+            <span role="status" data-testid="pipeline-search-status" className="pipeline-status"
+              data-run-state={run?.status ?? "idle"}>
+              {status}
+            </span>
+          ) : null}
+          <Button
+            type="button"
+            variant="ghost" className="pipeline-control h-auto"
+            aria-label={searchLabel}
+            title={searchLabel}
+            disabled={!loaded || searchBusy}
+            data-search-state={run?.status ?? "unknown"}
+            onClick={() => void searchAction()}
+          >
+            {searchBusy ? <LoaderCircle className="pipeline-icon pipeline-spin" aria-hidden /> : searchRunning ? <Square className="pipeline-icon" aria-hidden /> : <Play className="pipeline-icon" aria-hidden />}
+            <span>{searchLabel}</span>
+          </Button>
+        </div>
         <div ref={profileRecovery} tabIndex={-1} className="inline-flex min-w-0 max-w-full" role="group" aria-label={text(locale, "pipeline.match.label")}>
           {profileGate === "missing" ? (
             <Button asChild variant="ghost" className="pipeline-control h-auto min-h-11 whitespace-normal">
@@ -429,26 +439,49 @@ export function PipelinePlayer({ locale }: { locale: Locale }) {
             </Button>
           )}
         </div>
-        <label className="pipeline-auto" title={text(locale, "pipeline.autoHint")}>
-          <Checkbox
-            checked={(schedule?.enabled ?? false) && autoPipeline === true}
-            disabled={!schedule || autoBusy}
-            aria-label={text(locale, "pipeline.auto")}
-            onCheckedChange={() => void automaticAction()}
-          />
-          <span aria-hidden="true">{text(locale, "pipeline.autoShort")}</span>
-        </label>
+        <div className="pipeline-schedule">
+          <label className="pipeline-auto">
+            <Checkbox
+              checked={automatic}
+              disabled={!schedule || autoBusy}
+              aria-label={text(locale, "pipeline.auto")}
+              aria-describedby="pipeline-auto-hint"
+              onCheckedChange={() => void automaticAction()}
+            />
+            <span aria-hidden="true">{text(locale, "pipeline.autoShort")}</span>
+          </label>
+          <span id="pipeline-auto-hint" hidden>{text(locale, "pipeline.autoHint")}</span>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button variant="ghost" type="button" aria-label={copy.autoHelp} className="pipeline-info">
+                <CircleHelp className="size-4" aria-hidden />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="shell-popover" collisionPadding={12} aria-label={copy.autoHelp}>
+              <strong>{text(locale, "pipeline.auto")}</strong>
+              <p>{text(locale, "pipeline.autoHint")}</p>
+              {nextRun !== null && Number.isFinite(nextRun) ? (
+                <p>{copy.nextRun} · {formatDate(locale, nextRun, { dateStyle: "medium", timeStyle: "short" })}</p>
+              ) : null}
+            </PopoverContent>
+          </Popover>
+        </div>
       </div>
-      <span className="sr-only" role="status" data-testid="pipeline-search-status">
-        {run ? text(locale, `pipeline.search.${run.status}` as LaneKey) : text(locale, loaded ? "pipeline.search.idle" : "pipeline.loading")}
-      </span>
       {match.kind === "complete" ? (
-        <span className="sr-only" role="status" data-testid="pipeline-match-status">
+        <span className="pipeline-result" role="status" data-testid="pipeline-match-status">
           {text(locale, "pipeline.match.result", { matched: match.matched, failed: match.failedIds.length })}
         </span>
       ) : null}
-      {match.kind === "empty" ? <span className="sr-only" role="status">{text(locale, "pipeline.match.empty")}</span> : null}
-      {statusError ? <span className="pipeline-feedback" role="status" data-testid="pipeline-status-error">{text(locale, "pipeline.unavailable")}</span> : null}
+      {match.kind === "empty" ? <span className="pipeline-result" role="status">{copy.noBatch}</span> : null}
+      {statusError ? (
+        <div className="pipeline-feedback">
+          <span role="status" data-testid="pipeline-status-error">{text(locale, "pipeline.unavailable")}</span>
+          <Button type="button" variant="ghost" className="pipeline-control" disabled={autoBusy || searchBusy}
+            onClick={() => setRefreshToken((value) => value + 1)}>
+            <RefreshCw className="size-4" aria-hidden />{copy.unknownRun}
+          </Button>
+        </div>
+      ) : null}
       {executeFailedId || searchError || autoError || match.kind === "error" ? (
         <div className="pipeline-feedback" role="alert">
           {executeFailedId ? <span>{text(locale, "pipeline.executionFailed")}</span> : null}

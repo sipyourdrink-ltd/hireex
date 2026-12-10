@@ -528,7 +528,7 @@ function jobIdsIn(container: HTMLElement): string[] {
     .filter((id): id is string => id !== null);
 }
 
-const ROW_ACTIONS: JobAction[] = ["saved", "applied", "rejected"];
+const ROW_ACTIONS: JobAction[] = ["saved", "applied", "skipped", "rejected"];
 
 function actionKeysIn(scope: HTMLElement): string[] {
   return Array.from(scope.querySelectorAll<HTMLElement>("[data-job-action]"))
@@ -542,7 +542,7 @@ async function openColumnsMenu(user: ReturnType<typeof userEvent.setup>) {
 }
 
 async function openRowActions(user: ReturnType<typeof userEvent.setup>, row: HTMLElement) {
-  const trigger = within(row).getByRole("button", { name: "Actions" });
+  const trigger = within(row).getByRole("button", { name: /^Actions: / });
   await user.click(trigger);
   return screen.getByRole("menu");
 }
@@ -643,8 +643,8 @@ describe("jobs table, cards and drawer equivalence", () => {
       const row = table.querySelector(`[data-job-id="${id}"]`) as HTMLElement;
       expect(row).toBeTruthy();
       expect(actionKeysIn(row)).toEqual([]);
-      expect(within(row).getByRole("button", { name: "Actions" })).toBeInTheDocument();
-      expect(row.querySelectorAll("[data-quick-action]")).toHaveLength(3);
+      expect(within(row).getByRole("button", { name: /^Actions: / })).toBeInTheDocument();
+      expect(row.querySelectorAll("[data-quick-action]")).toHaveLength(["saved","open"].includes(pageJobs.find(job => job.id === id)!.action) ? 1 : 0);
       expect(row.querySelector("[data-open-job]")).toBeNull();
       // Opening the drawer is not a job action; the original site is separate.
       // Every row checkbox is labelled with the record it selects (JOB-05).
@@ -661,7 +661,7 @@ describe("jobs table, cards and drawer equivalence", () => {
       const card = cards.querySelector(`[data-job-id="${id}"]`) as HTMLElement;
       expect(actionKeysIn(card)).toEqual([]);
       expect(card.querySelector("[data-open-job]")).toBeNull();
-      expect(card.querySelectorAll("[data-quick-action]")).toHaveLength(3);
+      expect(card.querySelectorAll("[data-quick-action]")).toHaveLength(["saved","open"].includes(pageJobs.find(job => job.id === id)!.action) ? 1 : 0);
       const cardMenu = await openRowActions(user, card);
       expect(actionKeysIn(document.body)).toEqual(expect.arrayContaining(ROW_ACTIONS));
       expect(cardMenu.querySelector("[data-open-original]")).toBeTruthy();
@@ -764,9 +764,14 @@ describe("jobs table, cards and drawer equivalence", () => {
       ["applied", "Mark applied"],
       ["skipped", "Skip"],
     ] as const) {
-      const button = within(row).getByRole("button", { name: `${label}: Senior Frontend Engineer` });
-      expect(button).toHaveAttribute("data-quick-action", action);
-      await user.click(button);
+      if (action === "saved") {
+        const button = within(row).getByRole("button", { name: `${label}: Senior Frontend Engineer` });
+        expect(button).toHaveAttribute("data-quick-action", action);
+        await user.click(button);
+      } else {
+        const menu = await openRowActions(user, row);
+        await user.click(within(menu).getByRole("menuitemradio", { name: label }));
+      }
       expect(view.spies.onRowAction).toHaveBeenCalledWith(
         action,
         expect.objectContaining({ id: "j-senior-react" }),
@@ -1871,7 +1876,7 @@ describe("jobs table polished data-grid", () => {
     const row = screen
       .getByTestId("jobs-table")
       .querySelector("tbody tr[data-job-id]") as HTMLElement;
-    const menuButton = within(row).getByRole("button", { name: "Actions" });
+    const menuButton = within(row).getByRole("button", { name: /^Actions: / });
     expect(menuButton).toHaveAttribute("data-touch-target", "44");
   });
 });

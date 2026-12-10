@@ -129,11 +129,11 @@ test("desktop 1400: rail persistence, role, health, theme, locale and screenshot
   const toggleBox = await railToggle.boundingBox();
   expect((await railNavigation)?.y ?? 0).toBeGreaterThan(toggleBox?.y ?? 0);
   await expect(page.getByTestId("account-role")).toContainText("Owner · Administrator");
-  await expect(page.getByRole("status")).toContainText("Ready");
+  await expect(page.getByTestId("shell-health")).toContainText("Ready");
   const primary = page.getByRole("navigation", { name: "Primary" });
   const today = primary.getByRole("link", { name: "Today" });
   await expect(today).toHaveAttribute("aria-current", "page");
-  await expect(primary.getByText("Not available in this build").first()).toBeVisible();
+  await expect(primary.getByRole("link", { name: "Agent" })).toHaveAttribute("href", "/agent");
 
   await screenshot(page, "shell-desktop-1400-light.png");
 
@@ -152,14 +152,15 @@ test("desktop 1400: rail persistence, role, health, theme, locale and screenshot
   await page.keyboard.press("Control+b");
   await expect(rail).toHaveAttribute("data-collapsed", "false");
   await expect.poll(async () => Math.round(await railWidth(page))).toBe(240);
-  await expect(rail.getByRole("button", { name: "Discover" })).toHaveAttribute(
-    "aria-expanded",
-    "false",
-  );
-  await rail.getByRole("button", { name: "Discover" }).click();
-  await expect(rail.getByRole("link", { name: "Collect" })).toBeVisible();
+  await expect(rail.getByRole("button", { name: "Insights" })).toHaveAttribute("aria-expanded", "true");
+  await rail.getByRole("button", { name: "Insights" }).click();
+  await expect(rail.getByRole("link", { name: "Progress" })).toBeHidden();
+  await rail.getByRole("button", { name: "Insights" }).click();
+  await expect(rail.getByRole("link", { name: "Progress" })).toBeVisible();
 
+  await page.getByTestId("account-role").click();
   await page.getByRole("button", { name: "Dark", exact: true }).click();
+  await page.keyboard.press("Escape");
   await expect(page.locator("html")).toHaveClass(/dark/);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await screenshot(page, "shell-desktop-1400-dark.png");
@@ -169,7 +170,9 @@ test("desktop 1400: rail persistence, role, health, theme, locale and screenshot
     await page.evaluate(() => document.documentElement.classList.contains("dark")),
   ).toBe(true);
 
+  await page.getByTestId("account-role").click();
   await page.getByRole("button", { name: "Light", exact: true }).click();
+  await page.keyboard.press("Escape");
   await expect(page.locator("html")).not.toHaveClass(/dark/);
   await page.evaluate(() => {
     document.documentElement.style.filter = "grayscale(1)";
@@ -179,6 +182,7 @@ test("desktop 1400: rail persistence, role, health, theme, locale and screenshot
     document.documentElement.style.filter = "";
   });
 
+  await page.getByTestId("account-role").click();
   await page.getByLabel("Language").selectOption("he");
   await expect(page).toHaveURL(/\/he$/);
   await expect(page.locator("html")).toHaveAttribute("lang", "he");
@@ -201,12 +205,35 @@ test("desktop 1400: rail persistence, role, health, theme, locale and screenshot
   expect(await axeViolations(page)).toEqual([]);
 });
 
+test("a collapsed rail keeps the experience error and retry accessible from the account", async ({ page }) => {
+  let recovered = false;
+  await page.route("**/api/settings", (route) => route.fulfill({
+    status: recovered ? 200 : 503,
+    json: recovered ? { experience_mode: "power", auto_pipeline: false } : {},
+  }));
+  await open(page);
+  await page.getByRole("button", { name: "Collapse navigation" }).click();
+  const account = page.getByTestId("account-role");
+  await expect(account).toHaveAccessibleDescription(/could not load or save your experience mode/);
+  await account.click();
+  const menu = page.getByRole("dialog", { name: "Account and appearance" });
+  await expect(menu.getByRole("alert")).toContainText("last known setting");
+  recovered = true;
+  await menu.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.getByTestId("app-rail")).toHaveAttribute("data-experience-mode", "power");
+  await expect(account).not.toHaveAttribute("aria-describedby");
+  await expect(menu.getByRole("alert")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(account).toBeFocused();
+});
+
 test("role gating: a member never sees administration", async ({ page }) => {
   await open(page, undefined, "member");
   const primary = page.getByRole("navigation", { name: "Primary" });
   await expect(page.getByTestId("account-role")).toHaveText("Member");
   await expect(primary.getByText("Administration")).toHaveCount(0);
-  await expect(primary.getByText("Not available in this build")).toHaveCount(5);
+  await expect(primary.getByRole("link")).toHaveCount(8);
+  await expect(primary.getByRole("link", { name: "System" })).toHaveCount(0);
 });
 
 test("mobile 375: drawer focus trap, restore, scroll lock, backdrop and RTL docking", async ({
@@ -262,6 +289,7 @@ test("mobile 375: drawer focus trap, restore, scroll lock, backdrop and RTL dock
   await dialog.getByRole("link", { name: "Today" }).click();
   await expect(dialog).toBeHidden();
 
+  await page.getByTestId("account-role").click();
   await page.getByLabel("Language").selectOption("he");
   await expect(page).toHaveURL(/\/he$/);
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
@@ -358,23 +386,23 @@ test("keyboard only: tab to the menu, open, trap, escape and restore focus", asy
 
 test("health fake boundary: not-ready and offline are reported honestly", async ({ page }) => {
   await open(page, { ready: false });
-  await expect(page.getByRole("status")).toContainText("Not ready");
-  await expect(page.getByRole("status")).not.toHaveText(/^Ready/);
+  await expect(page.getByTestId("shell-health")).toContainText("Not ready");
+  await expect(page.getByTestId("shell-health")).not.toContainText("API Ready");
 
   await page.unroute("**/api/healthz");
   await page.route("**/api/healthz", (route) => route.abort("failed"));
   await page.reload();
-  await expect(page.getByRole("status")).toContainText("Offline");
+  await expect(page.getByTestId("shell-health")).toContainText("Offline");
 });
 
 test("health animates only the checking icon", async ({ page }) => {
   await open(page, { ready: true, delayMs: 1500 });
-  await expect(page.getByRole("status")).toHaveText(/Checking/);
+  await expect(page.getByTestId("shell-health")).toHaveText(/Checking/);
   const animation = await page
     .locator('[data-health-state="checking"] svg')
     .evaluate((element) => getComputedStyle(element).animationName);
   expect(animation).toBe("loading-spin");
-  await expect(page.getByRole("status")).toHaveText(/Ready/, { timeout: 5000 });
+  await expect(page.getByTestId("shell-health")).toHaveText(/Ready/, { timeout: 5000 });
   const readyAnimation = await page
     .locator('[data-health-state="ready"] svg')
     .evaluate((element) => getComputedStyle(element).animationName);
@@ -399,7 +427,7 @@ test("reduced motion removes drawer and checking-icon animation", async ({ page 
       : Number.parseFloat(duration);
     expect(seconds).toBeLessThanOrEqual(0.001);
   }
-  await expect(page.getByRole("status")).toHaveText(/Checking/);
+  await expect(page.getByTestId("shell-health")).toHaveText(/Checking/);
   const spinner = await page
     .locator('[data-health-state="checking"] svg')
     .evaluate((element) => getComputedStyle(element).animationName);
@@ -410,11 +438,15 @@ test("axe WCAG A/AA on desktop light and mobile drawer", async ({ page }) => {
   await open(page);
   expect(await axeViolations(page)).toEqual([]);
 
+  await page.getByTestId("account-role").click();
   await page.getByRole("button", { name: "Dark", exact: true }).click();
+  await page.keyboard.press("Escape");
   await page.waitForTimeout(300);
   expect(await axeViolations(page)).toEqual([]);
 
+  await page.getByTestId("account-role").click();
   await page.getByRole("button", { name: "Light", exact: true }).click();
+  await page.keyboard.press("Escape");
   await page.waitForTimeout(300);
   await page.setViewportSize({ width: 375, height: 812 });
   await page.getByRole("button", { name: "Open navigation" }).click();
@@ -442,8 +474,10 @@ test("coarse pointer keeps theme controls at 44px", async ({ browser }) => {
   const page = await context.newPage();
   await open(page);
   expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
-  const box = await page.getByRole("button", { name: "Dark", exact: true }).boundingBox();
-  expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
-  expect(box?.width ?? 0).toBeGreaterThanOrEqual(44);
+  await page.getByTestId("account-role").click();
+  const dark = page.getByRole("button", { name: "Dark", exact: true });
+  // The popover's entry animation briefly scales its contents.
+  await expect.poll(async () => (await dark.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+  await expect.poll(async () => (await dark.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(44);
   await context.close();
 });

@@ -2,8 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { CircleAlert, CircleCheck, RefreshCw, Search, X } from "lucide-react";
+import { Activity, BriefcaseBusiness, CircleAlert, CircleCheck, Cpu, FileUp, Layers, Pencil, RefreshCw, RotateCcw, Save, Search, SlidersHorizontal, Undo2, UserRound, Workflow, X } from "lucide-react";
 
 import laneCopy from "@/messages/lanes/settings.json";
 import onboardingPathCopy from "@/messages/lanes/onboarding-path.json";
@@ -635,9 +634,6 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
   const [resetOpen, setResetOpen] = useState(false);
   const [resetStatus, setResetStatus] = useState<SectionStatus>({ kind: "idle" });
 
-  const router = useRouter();
-  const pathname = usePathname();
-
   const [onboarding, setOnboarding] = useState<OnboardingStatus | null>(null);
   const [onboardingFailed, setOnboardingFailed] = useState(false);
 
@@ -887,7 +883,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
         label: `${source.label} — ${t(locale, "settings.sourcesTitle")}`,
         keywords: "source board enabled on off",
       });
-      if (source.id !== "remoteok") {
+      if (source.boardKind !== "none") {
         entries.push({
           id: `boards-${source.id}`,
           tab: "sources",
@@ -917,7 +913,10 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
   );
 
   const replaceUrl = (value: TabId) => {
-    router.replace(`${pathname || localePath(locale, "/settings")}?tab=${value}`);
+    // Keep drafts and focus in this static document while switching panels.
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", value);
+    window.history.replaceState(null, "", url);
   };
 
   const chooseResult = (entry: SearchEntry) => {
@@ -931,7 +930,14 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
     if (!hit) {
       return;
     }
-    const node = document.getElementById(hit);
+    // Provider-specific fields and board inputs may be hidden until enabled.
+    // Do not change the provider or enable a source on the user's behalf.
+    const field = document.getElementById(hit === "settings-local-setup" ? "settings-local-url" : hit);
+    const parent = hit.startsWith("boards-")
+      ? document.getElementById(hit.replace(/^boards-/, "source-"))
+      : hit.startsWith("settings-") ? document.getElementById("settings-provider") : null;
+    const node = [field, parent, document.querySelector<HTMLElement>(".hx-settings [role=tab][aria-selected=true]")]
+      .find((candidate) => candidate && !candidate.matches(":disabled"));
     node?.focus();
     node?.scrollIntoView?.({ block: "center" });
   }, [hit]);
@@ -1463,7 +1469,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
       accountStatus={account.status}
       currentPath={localePath(locale, "/settings")}
     >
-      <div className="mx-auto grid w-full max-w-4xl gap-6">
+      <div className="hx-settings grid w-full max-w-5xl gap-6">
         <header className="grid gap-2">
           <h1 className="text-2xl font-semibold tracking-tight">{t(locale, "settings.title")}</h1>
           <p className="max-w-prose text-sm text-muted-foreground">{t(locale, "settings.lede")}</p>
@@ -1504,6 +1510,22 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
               />
               <Input
                 id="settings-search"
+                aria-controls={trimmedQuery ? "settings-results" : undefined}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return;
+                  if (event.key === "Escape" && query) {
+                    event.preventDefault();
+                    setQuery("");
+                  } else if (trimmedQuery && searchResults.length) {
+                    if (event.key === "ArrowDown") {
+                      event.preventDefault();
+                      document.querySelector<HTMLButtonElement>("#settings-results button")?.focus();
+                    } else if (event.key === "Enter" && searchResults.length === 1) {
+                      event.preventDefault();
+                      chooseResult(searchResults[0]);
+                    }
+                  }
+                }}
                 type="search"
                 className="h-11 ps-9 pe-10 sm:h-9"
                 placeholder={tc(locale, "settings.searchPlaceholder")}
@@ -1522,7 +1544,10 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                   variant="ghost"
                   size="icon-sm"
                   className="absolute top-1/2 end-1 -translate-y-1/2"
-                  onClick={() => setQuery("")}
+                  onClick={() => {
+                    setQuery("");
+                    document.getElementById("settings-search")?.focus();
+                  }}
                   aria-label={tc(locale, "settings.searchClear")}
                 >
                   <X aria-hidden />
@@ -1532,7 +1557,22 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
 
             {trimmedQuery ? (
               <Card
+                id="settings-results"
                 data-testid="settings-search-results"
+                onKeyDown={(event) => {
+                  if (!["ArrowUp", "ArrowDown", "Escape"].includes(event.key)) return;
+                  event.preventDefault();
+                  const input = document.getElementById("settings-search");
+                  if (event.key === "Escape") {
+                    setQuery("");
+                    input?.focus();
+                    return;
+                  }
+                  const results = Array.from(event.currentTarget.querySelectorAll("button"));
+                  const index = results.indexOf(event.target as HTMLButtonElement);
+                  if (event.key === "ArrowUp") (results[index - 1] ?? input)?.focus();
+                  else results[index + 1]?.focus();
+                }}
                 role="region"
                 aria-label={tc(locale, "settings.searchResults")}
               >
@@ -1566,27 +1606,34 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
               </Card>
             ) : (
               <Tabs
+                dir={locale === "he" ? "rtl" : "ltr"}
                 value={tab}
                 onValueChange={(value) => {
                   const next = value as TabId;
+                  setHit(null);
                   setTab(next);
                   replaceUrl(next);
                 }}
               >
-                <TabsList className="h-auto w-full flex-wrap justify-start gap-1">
+                <TabsList variant="line" aria-label={t(locale, "settings.title")} className="h-auto w-full flex-wrap justify-start gap-1">
                   <TabsTrigger className="min-h-11 px-3 sm:min-h-8" value="ai">
+                    <Cpu aria-hidden />
                     {t(locale, "settings.tabAi")}
                   </TabsTrigger>
                   <TabsTrigger className="min-h-11 px-3 sm:min-h-8" value="sources">
+                    <Layers aria-hidden />
                     {t(locale, "settings.tabSources")}
                   </TabsTrigger>
                   <TabsTrigger className="min-h-11 px-3 sm:min-h-8" value="preferences">
+                    <SlidersHorizontal aria-hidden />
                     {t(locale, "settings.tabPreferences")}
                   </TabsTrigger>
                   <TabsTrigger className="min-h-11 px-3 sm:min-h-8" value="automation">
+                    <Workflow aria-hidden />
                     {tc(locale, "settings.tabAutomation")}
                   </TabsTrigger>
                   <TabsTrigger className="min-h-11 px-3 sm:min-h-8" value="profile">
+                    <UserRound aria-hidden />
                     {t(locale, "settings.tabProfile")}
                   </TabsTrigger>
                 </TabsList>
@@ -1761,6 +1808,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                         if (!aiForm || !isProvider(value)) {
                           return;
                         }
+                        setHit(null);
                         changeProvider(value);
                       }}
                     >
@@ -1780,6 +1828,15 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                     </Select>
                   </div>
 
+                  {hit && hit !== "settings-provider" && searchIndex.some((entry) => entry.id === hit && entry.tab === "ai")
+                    && aiForm && (
+                      (hit === "settings-custom-url" && !(CUSTOM_PROVIDERS as readonly string[]).includes(aiForm.provider))
+                      || (hit.startsWith("settings-local-") && aiForm.provider !== "local")
+                      || (["settings-model", "settings-api-key", "settings-reasoning"].includes(hit)
+                        && !REMOTE_PROVIDERS.includes(aiForm.provider) && !(hit === "settings-model" && aiForm.provider === "local"))
+                    ) ? (
+                    <p role="status" className="text-sm text-muted-foreground">{tc(locale, "settings.searchProviderHint")}</p>
+                  ) : null}
                   {aiForm?.provider === "local" ? (
                     <div className="grid gap-2">
                       <Label htmlFor="settings-local-url">{t(locale, "settings.localBaseUrl")}</Label>
@@ -1929,11 +1986,12 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                 </CardContent>
                 <CardFooter className="flex-wrap gap-2">
                   <Button
+                    aria-busy={aiStatus.kind === "saving"}
                     onClick={saveAi}
                     disabled={!aiDirty || aiStatus.kind === "saving"}
                     className="min-h-11 sm:min-h-8"
                   >
-                    {t(locale, "settings.save")}
+                    <Save aria-hidden /> {t(locale, "settings.save")}
                   </Button>
                   <Button
                     variant="outline"
@@ -1950,15 +2008,17 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                     disabled={!aiDirty || aiStatus.kind === "saving"}
                     className="min-h-11 sm:min-h-8"
                   >
-                    {t(locale, "settings.revert")}
+                    <Undo2 aria-hidden /> {t(locale, "settings.revert")}
                   </Button>
                   <Separator orientation="vertical" className="hidden h-6 sm:block" />
                   <Button
                     variant="outline"
+                    aria-busy={testStatus.kind === "running"}
                     onClick={testModel}
                     disabled={testStatus.kind === "running" || aiDirty || aiForm?.provider === "none"}
                     className="min-h-11 sm:min-h-8"
                   >
+                    <Activity aria-hidden />
                     {testStatus.kind === "running"
                       ? t(locale, "settings.testRunning")
                       : t(locale, "settings.testModel")}
@@ -2000,7 +2060,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                   {sources && sources.length > 0 ? (
                     <ul className="grid list-none gap-3 p-0">
                       {sources.map((source) => (
-                        <li key={source.id} className="rounded-lg border border-border">
+                        <li key={source.id} className="settings-source">
                           <label className="flex min-h-11 cursor-pointer flex-wrap items-center justify-between gap-3 p-3">
                             <span className="flex min-w-0 flex-col gap-1">
                               <span className="flex flex-wrap items-center gap-2">
@@ -2085,7 +2145,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                           {source.id === "airtable" ? (
                             <div className="border-t border-border p-3">
                               <Label htmlFor="airtable-csv">
-                                Paste CSV from Airtable shared view (no key needed)
+                                {tc(locale, "settings.airtablePaste")}
                               </Label>
                               <Textarea
                                 id="airtable-csv"
@@ -2100,13 +2160,14 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                               <div className="mt-2 flex flex-wrap items-center gap-2">
                                 <Button
                                   variant="outline"
+                                  aria-busy={airtableStatus.kind === "running"}
                                   onClick={importAirtableCsv}
                                   disabled={
                                     !airtableCsv.trim() || airtableStatus.kind === "running"
                                   }
                                   className="min-h-11 sm:min-h-8"
                                 >
-                                  Import CSV
+                                  <FileUp aria-hidden /> {tc(locale, "settings.airtableImport")}
                                 </Button>
                                 {airtableStatus.kind === "done" ? (
                                   <p
@@ -2142,11 +2203,12 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                   {sourcesDirty ? (
                     <>
                       <Button
+                        aria-busy={sourcesStatus.kind === "saving"}
                         onClick={saveSources}
                         disabled={sourcesStatus.kind === "saving" || boardsInvalid}
                         className="min-h-11 sm:min-h-8"
                       >
-                        {t(locale, "settings.save")}
+                        <Save aria-hidden /> {t(locale, "settings.save")}
                       </Button>
                       <Button
                         variant="outline"
@@ -2159,16 +2221,18 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                         disabled={sourcesStatus.kind === "saving"}
                         className="min-h-11 sm:min-h-8"
                       >
-                        {t(locale, "settings.revert")}
+                        <Undo2 aria-hidden /> {t(locale, "settings.revert")}
                       </Button>
                     </>
                   ) : null}
                   <Button
                     variant="outline"
+                    aria-busy={ingestStatus.kind === "running"}
                     onClick={runIngest}
                     disabled={ingestStatus.kind === "running"}
                     className="min-h-11 sm:min-h-8"
                   >
+                    <RefreshCw aria-hidden />
                     {ingestStatus.kind === "running"
                       ? t(locale, "settings.fetching")
                       : t(locale, "settings.fetchNow")}
@@ -2306,7 +2370,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                     }}
                     className="min-h-11 sm:min-h-8"
                   >
-                    {tc(locale, "settings.resetDefaults")}
+                    <RotateCcw aria-hidden /> {tc(locale, "settings.resetDefaults")}
                   </Button>
                   <div className="basis-full">
                     <StatusLine locale={locale} status={preferencesStatus} />
@@ -2488,10 +2552,10 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                 </CardContent>
                 <CardFooter className="flex-wrap gap-2">
                   <Button asChild className="min-h-11 sm:min-h-8">
-                    <Link href={onboardingHref}>{t(locale, "settings.profileEdit")}</Link>
+                    <Link href={onboardingHref}><Pencil aria-hidden /> {t(locale, "settings.profileEdit")}</Link>
                   </Button>
                   <Button asChild variant="outline" className="min-h-11 sm:min-h-8">
-                    <Link href={jobsHref}>{t(locale, "settings.profileJobs")}</Link>
+                    <Link href={jobsHref}><BriefcaseBusiness aria-hidden /> {t(locale, "settings.profileJobs")}</Link>
                   </Button>
                 </CardFooter>
               </Card>

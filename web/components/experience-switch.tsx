@@ -14,6 +14,7 @@
  * changes provider, jobs, profile, or permissions. The coordinator owns
  * wiring `value` / `onChange` to the `/api/settings` document later.
  */
+import { Compass, LayoutList, SlidersHorizontal } from "lucide-react";
 import { useId } from "react";
 
 import { cn } from "cn";
@@ -59,6 +60,7 @@ export function ExperienceSwitch({
     >
       {radios.map((radio) => {
         const selected = radio.mode === value;
+        const Icon = { guided: Compass, standard: LayoutList, power: SlidersHorizontal }[radio.mode];
         return (
           <label
             key={radio.mode}
@@ -96,7 +98,8 @@ export function ExperienceSwitch({
               ) : null}
             </span>
             <span className="flex min-w-0 flex-col gap-0.5 break-words">
-              <span id={radio.labelId} className="font-medium">
+              <span id={radio.labelId} className="inline-flex items-center gap-1.5 font-medium">
+                <Icon aria-hidden className="size-4 shrink-0" />
                 {experienceLabel(radio.mode, locale)}
               </span>
               <span id={radio.descId} className="text-muted-foreground">
