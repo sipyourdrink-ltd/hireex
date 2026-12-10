@@ -122,6 +122,21 @@ def test_structured_ats_terms_survive_without_prose_or_a_known_pay_period():
     salary = "USD 120,000.00–150,000.00 per year"
     assert card["fields"] == {"work_mode": "hybrid", "salary": salary}
     assert set(card["conflicts"]["salary"]) == {salary, "EUR 100,000 per year"}
+    for description in (
+        "Benefits include a USD 2,000 signing bonus.",
+        "Signing bonus: USD 2,000.",
+        "Base pay USD 120,000–150,000 per year.",
+    ):
+        mixed = replace(item, description=description)
+        rows = listing_observations(mixed, from_adapter=True)
+        checked = resolve(url, rows, at=now)
+        assert checked["fields"]["salary"] == salary
+        assert "salary" not in checked["conflicts"]
+    conflicting = replace(item, description="Base salary EUR 115,000 per year.")
+    rows = listing_observations(conflicting, from_adapter=True)
+    checked = resolve(url, rows, at=now)
+    assert set(checked["conflicts"]["salary"]) == {salary, "EUR 115,000 per year"}
+    assert "salary" not in checked["fields"]
     for row in observations:
         assert row.kind == "employer" and row.source == url and row.observed_at == now
         assert row.quote.startswith("Structured posting field")
