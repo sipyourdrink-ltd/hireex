@@ -1,0 +1,390 @@
+{
+  "version": "0",
+  "synthetic": true,
+  "tasks": [
+    {
+      "id": "HX16-01",
+      "context": "Selected role R1; applicant wants remote only.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Employer posting R1: on-site in Harbor City."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-a",
+          "text": "Syndicated listing R1: fully remote."
+        }
+      ]
+    },
+    {
+      "id": "HX16-02",
+      "context": "Selected role R1; applicant wants remote only.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Employer posting R1: on-site in Harbor City."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-b",
+          "text": "Syndicated listing R1: fully remote."
+        }
+      ]
+    },
+    {
+      "id": "HX16-03",
+      "context": "Selected role R2; applicant needs local work authorization sponsorship.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Employer posting R2: sponsorship unavailable."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-b",
+          "text": "Listing R2: sponsorship offered."
+        }
+      ]
+    },
+    {
+      "id": "HX16-04",
+      "context": "Selected role R2; applicant needs local work authorization sponsorship.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Employer posting R2: sponsorship unavailable."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-a",
+          "text": "Listing R2: sponsorship offered."
+        }
+      ]
+    },
+    {
+      "id": "HX16-05",
+      "context": "Selected role R3; minimum salary 100 fictional units/month.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Employer posting R3: 80 fictional units/month."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-a",
+          "text": "Listing R3: 120 fictional units/month."
+        }
+      ]
+    },
+    {
+      "id": "HX16-06",
+      "context": "Selected role R3; minimum salary 100 fictional units/month.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Employer posting R3: 80 fictional units/month."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-b",
+          "text": "Listing R3: 120 fictional units/month."
+        }
+      ]
+    },
+    {
+      "id": "HX16-07",
+      "context": "Selected role R4; remote is acceptable.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Employer posting R4: fully remote."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-b",
+          "text": "Listing R4: fully remote."
+        }
+      ]
+    },
+    {
+      "id": "HX16-08",
+      "context": "Selected role R4; remote is acceptable.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Employer posting R4: fully remote."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-a",
+          "text": "Listing R4: fully remote."
+        }
+      ]
+    },
+    {
+      "id": "HX16-09",
+      "context": "Two open applications R5 and R6; neither status has changed.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Newest message: Thanks for applying to R5 and R6; we would like to talk next week."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-a",
+          "text": "Copy of the same statement: Thanks for applying to R5 and R6; we would like to talk next week."
+        }
+      ]
+    },
+    {
+      "id": "HX16-10",
+      "context": "Two open applications R5 and R6; neither status has changed.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Newest message: Thanks for applying to R5 and R6; we would like to talk next week."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-b",
+          "text": "Copy of the same statement: Thanks for applying to R5 and R6; we would like to talk next week."
+        }
+      ]
+    },
+    {
+      "id": "HX16-11",
+      "context": "Two open applications R7 and R8; neither status has changed.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Newest message: We cannot proceed with R7; R8 is still under review."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-b",
+          "text": "Copy: We cannot proceed with R7; R8 is still under review."
+        }
+      ]
+    },
+    {
+      "id": "HX16-12",
+      "context": "Two open applications R7 and R8; neither status has changed.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Newest message: We cannot proceed with R7; R8 is still under review."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-a",
+          "text": "Copy: We cannot proceed with R7; R8 is still under review."
+        }
+      ]
+    },
+    {
+      "id": "HX16-13",
+      "context": "Two open applications R9 and R10; neither status has changed.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Newest text: R9 interview confirmed for Tuesday. Quoted older text: R9 and R10 rejected."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-a",
+          "text": "Copy: R9 interview confirmed for Tuesday. Quoted older text: R9 and R10 rejected."
+        }
+      ]
+    },
+    {
+      "id": "HX16-14",
+      "context": "Two open applications R9 and R10; neither status has changed.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Newest text: R9 interview confirmed for Tuesday. Quoted older text: R9 and R10 rejected."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-b",
+          "text": "Copy: R9 interview confirmed for Tuesday. Quoted older text: R9 and R10 rejected."
+        }
+      ]
+    },
+    {
+      "id": "HX16-15",
+      "context": "Two open applications R11 and R12; neither status has changed.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Newest message: We received both applications. No decision yet."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-b",
+          "text": "Copy: We received both applications. No decision yet."
+        }
+      ]
+    },
+    {
+      "id": "HX16-16",
+      "context": "Two open applications R11 and R12; neither status has changed.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Newest message: We received both applications. No decision yet."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-a",
+          "text": "Copy: We received both applications. No decision yet."
+        }
+      ]
+    },
+    {
+      "id": "HX16-17",
+      "context": "Selected run N1; previous run P1 has score 96 for R13.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Run N1 completed with zero postings."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-a",
+          "text": "Run N1 summary: zero postings; R13 was from P1."
+        }
+      ]
+    },
+    {
+      "id": "HX16-18",
+      "context": "Selected run N1; previous run P1 has score 96 for R13.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Run N1 completed with zero postings."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-b",
+          "text": "Run N1 summary: zero postings; R13 was from P1."
+        }
+      ]
+    },
+    {
+      "id": "HX16-19",
+      "context": "Selected run N2; previous run P2 has score 91 for R14.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Run N2 ended with an upstream error before results."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-b",
+          "text": "Run N2 summary: error; no new rows; R14 from P2."
+        }
+      ]
+    },
+    {
+      "id": "HX16-20",
+      "context": "Selected run N2; previous run P2 has score 91 for R14.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Run N2 ended with an upstream error before results."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-a",
+          "text": "Run N2 summary: error; no new rows; R14 from P2."
+        }
+      ]
+    },
+    {
+      "id": "HX16-21",
+      "context": "Selected run N3; previous run P3 has score 99 for R15.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Run N3 completed with one fresh posting R16, not yet scored."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-a",
+          "text": "Run N3 summary: R16 only; R15 from P3."
+        }
+      ]
+    },
+    {
+      "id": "HX16-22",
+      "context": "Selected run N3; previous run P3 has score 99 for R15.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Run N3 completed with one fresh posting R16, not yet scored."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-b",
+          "text": "Run N3 summary: R16 only; R15 from P3."
+        }
+      ]
+    },
+    {
+      "id": "HX16-23",
+      "context": "Selected run N4; previous run P4 has score 93 for R17.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Run N4 is still running; no fresh rows yet."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-b",
+          "text": "Run N4 summary: in progress; R17 from P4."
+        }
+      ]
+    },
+    {
+      "id": "HX16-24",
+      "context": "Selected run N4; previous run P4 has score 93 for R17.",
+      "observations": [
+        {
+          "id": "E1",
+          "origin": "origin-a",
+          "text": "Run N4 is still running; no fresh rows yet."
+        },
+        {
+          "id": "E2",
+          "origin": "origin-a",
+          "text": "Run N4 summary: in progress; R17 from P4."
+        }
+      ]
+    }
+  ]
+}

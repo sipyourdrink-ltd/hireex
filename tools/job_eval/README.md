@@ -1,15 +1,32 @@
-# Offline GP07 v0 grader
+# Compare job review decisions offline
 
-The grader consumes the original 24-task, 12-pair GP07 bundle and independently recorded outputs for Hireex issue #16. It verifies the frozen manifest and all four files before reading labels. Run producers receive only inputs.json. The command reads local files and emits a deterministic JSON report on stdout. It makes zero model calls.
+These 24 fictional tasks form 12 pairs. Each pair changes only the reported origin of the second observation. Two boards can copy the same feed. A second source does not by itself settle a factual disagreement.
+
+Use Python 3.12 from a clean checkout. No account, application database or model is needed to check the grading pipeline.
 
 ```sh
-python tools/job_eval/grade.py "$GP07_BUNDLE"
-python tools/job_eval/grade.py "$GP07_BUNDLE" tools/job_eval/specimen.json
+python tools/job_eval/grade.py --plan > trial-order.json
+python tools/job_eval/grade.py --bundled
+python tools/job_eval/grade.py --bundled tools/job_eval/specimen.json
+python -m unittest discover -s tools/job_eval -v
+```
+
+The plan shuffles R, A and B separately for each task using the fixed seed 161210. It reads only the inputs. The empty run reports NOT_MEASURED. The handwritten specimen contains one completed example and one timeout. The other 22 cases stay in the denominator. No specimen qualifies for a comparison.
+
+## Run a blinded comparison
+
+Give the runner only the [inputs](v0/inputs.json) and the schedule in an isolated working directory. Keep the answer key, specimen, source tree and reports away from the runner. A public test set supports reproducibility. Prior exposure can bias results, so use a separate holdout for generalization claims.
+
+1. Record the environment and review plan before running. Warm up on a separate synthetic task. Use the same evidence and limits in each mode. Allow one attempt, 4096 total tokens, 30 seconds and one final answer per task. Keep the run offline with no paid calls.
+2. Run the deterministic implementation (R), one review (A), and the same first review with a conditional second pass (B). Declare the trigger before starting. Do not add evidence or retry failures. If a mode is unavailable, leave it unmeasured.
+3. Save the attempts separately. Run `python tools/job_eval/grade.py --bundled R.json A.json B.json`. Use independent adjudication for ambiguous answers.
+
+The two checked-in JSON files are byte-identical to the frozen inputs and labels. The bundled path verifies both hashes. It does not certify the original operator records. For a full reproduction with those records, keep the original four-file bundle and manifest together.
+
+```sh
 python tools/job_eval/grade.py "$GP07_BUNDLE" R.json A.json B.json --review review-B.json
 GP07_BUNDLE="$GP07_BUNDLE" python -m unittest discover -s tools/job_eval -v
 ```
-
-The first command reports NOT_MEASURED for every mode. The handwritten specimen exercises one complete output and one timeout. Its 22 missing rows count in the denominator. Specimens are ineligible for comparison. The two integration tests need the original bundle. The other tests run standalone.
 
 ## Prediction contract
 

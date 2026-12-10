@@ -1,9 +1,12 @@
 import copy
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import grade
 
@@ -155,12 +158,63 @@ class GradingTests(unittest.TestCase):
                 grade.frozen(directory)
 
 
-@unittest.skipUnless(
-    os.environ.get("GP07_BUNDLE"), "set GP07_BUNDLE to the original frozen directory"
-)
 class FrozenIntegrationTests(unittest.TestCase):
+    def test_bundled_pairs_and_origin_are_frozen(self):
+        tasks, labels = grade.frozen(None)
+        self.assertEqual(len(tasks), 24)
+        self.assertEqual(tasks.keys(), labels.keys())
+        pairs = {}
+        for key, task in tasks.items():
+            label = labels[key]
+            first, second = task["observations"]
+            self.assertEqual(first["origin"] != second["origin"], label["independent"])
+            normalized = copy.deepcopy(task)
+            del normalized["id"], normalized["observations"][1]["origin"]
+            pairs.setdefault(label["pair"], {})[label["independent"]] = normalized
+        self.assertEqual(len(pairs), 12)
+        for pair in pairs.values():
+            self.assertEqual(pair[False], pair[True])
+
+    def test_plan_uses_only_inputs_and_keeps_task_order(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(grade, "V0", Path(tmp)):
+            inputs = (HERE / "v0" / "inputs.json").read_bytes()
+            (Path(tmp) / "inputs.json").write_bytes(inputs)
+            plan = grade.trial_plan()
+            self.assertEqual(plan, grade.trial_plan())
+            self.assertEqual(plan["seed"], 161210)
+            expected = [row["id"] for row in json.loads(inputs)["tasks"]]
+            self.assertEqual([row["id"] for row in plan["schedule"]], expected)
+            for row in plan["schedule"]:
+                self.assertEqual(set(row), {"id", "order"})
+                self.assertEqual(sorted(row["order"]), ["A", "B", "R"])
+            self.assertGreater(len({tuple(x["order"]) for x in plan["schedule"]}), 1)
+
+    def test_modified_bundled_data_is_rejected(self):
+        for name in ("inputs.json", "labels.json"):
+            with self.subTest(file=name), tempfile.TemporaryDirectory() as tmp:
+                for f in ("inputs.json", "labels.json"):
+                    data = (HERE / "v0" / f).read_bytes()
+                    (Path(tmp) / f).write_bytes(data + (b" " if name == f else b""))
+                with (
+                    patch.object(grade, "V0", Path(tmp)),
+                    self.assertRaisesRegex(ValueError, "frozen file mismatch"),
+                ):
+                    grade.frozen(None)
+
+    def test_cli_is_portable_and_does_not_invent_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cmd = [sys.executable, str(HERE / "grade.py")]
+            raw = subprocess.check_output([*cmd, "--bundled"], cwd=tmp)
+            result = json.loads(raw)
+            self.assertFalse(result["data_source"]["original_bundle_verified"])
+            self.assertFalse(result["comparison_complete"])
+            for mode in result["modes"].values():
+                self.assertEqual(mode, {"status": "NOT_MEASURED"})
+            invalid = subprocess.run([*cmd, "--plan", "R.json"], cwd=tmp, capture_output=True)
+            self.assertEqual(invalid.returncode, 2)
+
     def test_frozen_specimen_and_no_runs(self):
-        bundle = Path(os.environ["GP07_BUNDLE"])
+        bundle = Path(os.environ["GP07_BUNDLE"]) if os.getenv("GP07_BUNDLE") else None
         report = grade.report(bundle, [HERE / "specimen.json"])
         self.assertEqual(report["modes"]["R"]["correct"], 1)
         self.assertEqual(report["modes"]["R"]["n"], 24)
@@ -170,7 +224,7 @@ class FrozenIntegrationTests(unittest.TestCase):
         self.assertEqual(grade.report(bundle, [])["modes"]["R"], {"status": "NOT_MEASURED"})
 
     def test_changed_predictions_invalidate_review(self):
-        bundle = Path(os.environ["GP07_BUNDLE"])
+        bundle = Path(os.environ["GP07_BUNDLE"]) if os.getenv("GP07_BUNDLE") else None
         with tempfile.TemporaryDirectory() as tmp:
             review = Path(tmp) / "review.json"
             review.write_text(
