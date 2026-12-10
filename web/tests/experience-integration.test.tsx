@@ -73,6 +73,8 @@ function installFetch(opts: ExpOptions = {}) {
       return Promise.resolve(jsonResponse({ ...serverSettings, experience_mode: serverMode }));
     }
     if (url.endsWith("/api/sources")) return Promise.resolve(jsonResponse([{ id: "greenhouse", label: "Greenhouse", available: true, enabled: false }]));
+    // First-run guidance requires a confirmed empty history, not an unavailable response.
+    if (url.includes("/api/discovery/runs?")) return Promise.resolve(jsonResponse({ items: [], total: 0, page: 1, page_size: 1 }));
     if (url.includes("/api/jobs/stats")) return Promise.resolve(jsonResponse({ total: (opts.jobs ?? []).length, scored: 0, min_score: null, max_score: null, avg_score: null }));
     if (url.includes("/api/jobs?")) return Promise.resolve(opts.jobsResponse?.() ?? jsonResponse({ items: opts.jobs ?? [], total: (opts.jobs ?? []).length, page: 1, page_size: 20, has_next: false }));
     if (url.endsWith("/api/jobs/score")) return Promise.resolve(jsonResponse({ results: [], errors: [] }));
