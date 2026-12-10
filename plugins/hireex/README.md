@@ -1,12 +1,16 @@
-# Hireex local Claude plugin · 0.1.0
+# Hireex local Claude plugin · 0.1.1
 
 For an existing local Hireex source installation. This is not an
 Anthropic directory listing or an "official Claude Jobs" product.
 
+For a returning user, [review previously collected jobs](../../docs/job-review.md)
+with `find_jobs_to_review`. Use `tools/list` for the exact catalog in a running
+installation. The inventory below describes the 0.1.1 baseline.
+
 ## What it does
 
 The plugin supplies one `job-search` skill and a local stdio MCP server with
-11 tools, including review-first `extract_cv` and these result readers:
+12 tools, including review-first `extract_cv` and these result readers:
 
 - `read_shortlist`: open, unarchived jobs; the owner's blocked-company filter,
   saved adjusted scores first, unscored jobs last, deterministic ordering.

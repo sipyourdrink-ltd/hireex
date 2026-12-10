@@ -1,0 +1,173 @@
+"""Decision path from a connected assistant; no live model or external API."""
+
+from __future__ import annotations
+
+import json
+import sys
+from typing import Any
+
+import httpx
+import mcp.__main__ as main
+import pytest
+from mcp.client import HireexApiClient
+from mcp.server import handle_message
+from mcp.tools import TOOL_DEFINITIONS, McpContext, ToolError, call_tool
+
+NAME = "find_jobs_to_review"
+
+
+async def _rpc(ctx: McpContext, method: str, **params: Any) -> dict[str, Any]:
+    response = await handle_message(
+        ctx, {"jsonrpc": "2.0", "method": method, "id": 8, "params": params}
+    )
+    assert response and response["id"] == 8 and "error" not in response
+    return response["result"]
+
+
+async def test_review_only_does_not_advertise_or_dispatch_other_tools() -> None:
+    ctx = McpContext(review_only=True)
+    assert NAME in (await _rpc(ctx, "initialize"))["instructions"]
+    listing = (await _rpc(ctx, "tools/list"))["tools"]
+    assert [tool["name"] for tool in listing] == [NAME]
+    hints = listing[0]["annotations"]
+    assert hints["readOnlyHint"] and not hints["openWorldHint"]
+    assert not hints["destructiveHint"] and hints["idempotentHint"]
+    assert not listing[0]["inputSchema"]["additionalProperties"]
+    for tool in TOOL_DEFINITIONS:
+        if tool["name"] == NAME:
+            continue
+        result = await _rpc(ctx, "tools/call", name=tool["name"], arguments={})
+        assert result["isError"]
+        assert json.loads(result["content"][0]["text"])["error"] == "unknown_tool"
+    assert len((await _rpc(McpContext(), "tools/list"))["tools"]) == len(TOOL_DEFINITIONS)
+
+
+def test_review_cli_keeps_default_setup_separate(monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = McpContext()
+    calls: list[bool] = []
+    monkeypatch.setattr(main, "_context", lambda: ctx)
+    monkeypatch.setattr(main, "run_stdio", lambda c: calls.append(c.review_only))
+    for args in (["--review-only"], []):
+        monkeypatch.setattr(sys, "argv", ["hireex-mcp", *args])
+        assert main.run() == 0
+    assert calls == [True, False]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"user_id": 1},
+        {"page": 2},
+        {"page_size": 500},
+        {"work_type": "any"},
+        {"cv": "private"},
+        {"q": "x" * 201},
+        {"q": 2},
+        {"send": True},
+        {"run_id": "R"},
+    ],
+)
+async def test_strict_inputs_before_read(args: dict[str, object]) -> None:
+    with pytest.raises(ToolError) as raised:
+        await call_tool(McpContext(), NAME, args)
+    assert raised.value.code == "invalid_params"
+
+
+async def test_only_one_bounded_get_and_no_private_fields() -> None:
+    requests: list[httpx.Request] = []
+
+    def serve(req: httpx.Request) -> httpx.Response:
+        requests.append(req)
+        row = {
+            "title": "Platform",
+            "source": "fixture",
+            "company": "Example",
+            "archived": False,
+            "action": "open",
+            "profile": "never-expose",
+            "description": "never-expose",
+            "raw_score": 65,
+            "score": None,
+            "collected_at": "2026-10-02T09:00:00Z",
+            "url": "https://example.org/?id=never-expose",
+        }
+        rows = [
+            {**row, "id": str(i), "work_type": mode}
+            for i, mode in enumerate(["onsite", None, "remote"])
+        ]
+        return httpx.Response(
+            200,
+            json={
+                "total": 3,
+                "page_size": 50,
+                "page": 1,
+                "items": rows,
+                "notes": "never-expose",
+            },
+        )
+
+    cli = HireexApiClient("http://127.0.0.1:8080/api", transport=httpx.MockTransport(serve))
+    try:
+        result = await _rpc(
+            McpContext(client=cli, review_only=True),
+            "tools/call",
+            name=NAME,
+            arguments={"work_type": "remote", "q": "Platform"},
+        )
+    finally:
+        await cli.close()
+    assert len(requests) == 1
+    req = requests[0]
+    assert req.method == "GET" and req.url.path == "/api/jobs"
+    assert dict(req.url.params) == {
+        "action": "open",
+        "archived": "false",
+        "page": "1",
+        "page_size": "50",
+        "sort": "adjusted",
+        "q": "Platform",
+    }
+    assert not result["isError"] and "never-expose" not in json.dumps(result)
+    data = json.loads(result["content"][0]["text"])
+    assert data["scope"] == "stored_open_jobs"
+    assert data["excluded"] == data["uncertain"] == 1
+    assert [x["id"] for x in data["items"]] == ["2", "1"]
+    assert data["next_action"] == {"kind": "verify_location", "job_id": "2"}
+    assert data["items"][0]["score"] is None and data["items"][0]["url"] is None
+
+
+async def test_invalid_job_is_an_error_not_a_successful_empty_result() -> None:
+    def serve(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "total": 1,
+                "page": 1,
+                "page_size": 50,
+                "items": [{"title": "private"}],
+            },
+        )
+
+    cli = HireexApiClient("http://127.0.0.1:8080/api", transport=httpx.MockTransport(serve))
+    try:
+        result = await _rpc(McpContext(client=cli), "tools/call", name=NAME, arguments={})
+        assert result["isError"] and "private" not in json.dumps(result)
+        assert json.loads(result["content"][0]["text"])["error"] == "results_unavailable"
+    finally:
+        await cli.close()
+
+
+async def test_large_loopback_response_is_a_safe_actionable_error() -> None:
+    from mcp.client import MAX_RESPONSE_BYTES
+
+    def serve(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"private": "X" * MAX_RESPONSE_BYTES})
+
+    cli = HireexApiClient("http://127.0.0.1:8080/api", transport=httpx.MockTransport(serve))
+    try:
+        response = await _rpc(McpContext(client=cli), "tools/call", name=NAME, arguments={})
+        body = json.loads(response["content"][0]["text"])
+        assert response["isError"] and body["error"] == "results_unavailable"
+        assert "narrow" in body["message"] and "private" not in body["message"]
+    finally:
+        await cli.close()
