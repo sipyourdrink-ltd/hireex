@@ -128,6 +128,9 @@ def test_structured_ats_terms_survive_without_prose_or_a_known_pay_period():
         "A USD 2,000 one-time signing bonus is offered.",
         "Salary USD 120,000–150,000 per year plus USD 2,000 signing bonus.",
         "The training budget is USD 4,000.",
+        "Base salary is between USD 120,000 and USD 150,000 per year.",
+        "Base salary is between USD 120,000 and 150,000 per year.",
+        "Salary budget: USD 120,000–150,000 per year.",
         "Base pay USD 120,000–150,000 per year.",
     ):
         mixed = replace(item, description=description)
@@ -137,6 +140,7 @@ def test_structured_ats_terms_survive_without_prose_or_a_known_pay_period():
         assert "salary" not in checked["conflicts"]
     for description in (
         "Base salary EUR 115,000 per year.",
+        "The salary budget for this role is EUR 115,000 per year.",
         "Signing bonus: USD 2,000. Base salary EUR 115,000 per year.",
         "Signing bonus: USD 2,000 and base salary EUR 115,000 per year.",
         "Base salary EUR 115,000 per year, plus a USD 2,000 bonus.",
@@ -146,6 +150,11 @@ def test_structured_ats_terms_survive_without_prose_or_a_known_pay_period():
         checked = resolve(url, rows, at=now)
         assert set(checked["conflicts"]["salary"]) == {salary, "EUR 115,000 per year"}
         assert "salary" not in checked["fields"]
+    between = "EUR 115,000 and 135,000 per year"
+    rows = listing_observations(
+        replace(item, description="Salary is between " + between + "."), from_adapter=True,
+    )
+    assert set(resolve(url, rows, at=now)["conflicts"]["salary"]) == {salary, between}
     for row in observations:
         assert row.kind == "employer" and row.source == url and row.observed_at == now
         assert row.quote.startswith("Structured posting field")

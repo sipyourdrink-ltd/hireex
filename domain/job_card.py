@@ -295,12 +295,16 @@ def _structured_salary(item: Any) -> str | None:
     return f"{value} per {item.salary_period}" if item.salary_period else value
 
 
+_BETWEEN_AMOUNTS = re.compile(
+    r"(\bbetween\s+(?:[A-Z]{3}\s*|[$€£₪])?[\d,.]+k?\s+)and(?=\s+(?:[A-Z]{3}\s*|[$€£₪])?\d)",
+    re.I,
+)
 _PAY_CLAUSES = re.compile(
     r"(?<=[.!?])\s+|[\r\n;]+|,\s+|\s+(?:plus|and|including|with)\s+|\s+\+\s+",
     re.I,
 )
 _EXTRAS = re.compile(
-    r"\b(?:bonus(?:es)?|stipend|budget|allowance|reimbursement|relocation|one[- ]time)\b", re.I,
+    r"\b(?:bonus(?:es)?|stipend|allowance|reimbursement|relocation|one[- ]time)\b", re.I,
 )
 _BASE_PAY = re.compile(r"\b(?:salary|base pay|pay range|wages?|compensation)\b", re.I)
 
@@ -310,8 +314,15 @@ def _salary_excerpts(text: str, item: Any, structured: bool) -> list[str]:
     from domain.posting_fields import _salary_fields
 
     excerpts = []
-    for clause in _PAY_CLAUSES.split(text):
+    # Normalize only the connector, preserving character offsets for the source quote.
+    marked = _BETWEEN_AMOUNTS.sub(r"\1 - ", text)
+    offset = 0
+    for divider in _PAY_CLAUSES.finditer(marked + "\n"):
+        left, offset = offset, divider.end()
+        clause = marked[left:divider.start()]
         if not any(ch.isdigit() for ch in clause) or _EXTRAS.search(clause):
+            continue
+        if "budget" in clause.lower() and not _BASE_PAY.search(clause):
             continue
         fields = _salary_fields(clause)
         pieces = [piece for field in fields.values() for piece in field.evidence]
@@ -329,7 +340,7 @@ def _salary_excerpts(text: str, item: Any, structured: bool) -> list[str]:
                     and fields["salary_max"].value == item.salary_max
                     and (not unit or unit.group().lower() == item.salary_period)):
                 continue
-        excerpts.append(clause[start:period.end() if period else end])
+        excerpts.append(text[left + start:left + (period.end() if period else end)])
     return excerpts
 
 
