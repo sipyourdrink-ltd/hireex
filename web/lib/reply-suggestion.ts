@@ -28,7 +28,11 @@ function latestReply(input: string): string {
 
 export type ReplySignal = { action: ReplyEvent | "under_review"; evidence: string };
 
-const underReview = /(?:\b(?:applications?|roles?|positions?)\b[^.!?]{0,80}\bunder review\b|(?:заявк[аиу]|отклик|кандидатур[ау])[^.!?]{0,80}(?:на рассмотрении|рассматрива(?:ется|ем))|(?:המועמדות|מועמדותך|הבקשה)[^.!?]{0,80}(?:בבדיקה|בבחינה|נבחנת))/iu;
+const underReview = new RegExp([
+  /\b(?:(?:applications?|roles?|positions?)\b[^.!?]{0,80}|(?:is|are|remains?) (?:still )?|still )under review\b/.source,
+  /(?:(?:заявк[аиу]|отклик|кандидатур[ау])[^.!?]{0,80}|ещ[её] )(?:на рассмотрении|рассматрива(?:ется|ем))/.source,
+  /(?:(?:המועמדות|מועמדותך|הבקשה)[^.!?]{0,80}|עדיין )(?:בבדיקה|בבחינה|נבחנת)/.source,
+].join("|"), "iu");
 
 export function allowsReplyAction(current: JobAction, action: ReplyEvent): boolean {
   return (

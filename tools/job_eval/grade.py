@@ -4,7 +4,6 @@ import argparse
 import hashlib
 import json
 import math
-import random
 import statistics
 import sys
 from collections import Counter, defaultdict
@@ -12,10 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 
 MANIFEST_SHA256 = "a2aba57d907256c75b56484507064949e3e467739426d8fcdf4bbc8cd3db2510"
-V0 = Path(__file__).resolve().parent / "v0"
-INPUTS_SHA256 = "12210492fd5d5558cf036879d8f0c736a7ff2bfdb87e0cbd6d6434a0e328e81d"
-LABELS_SHA256 = "3aed6ed3e016e89eb06359678d972b1f54b04f8f49ca552f8476782fabdb20d9"
-ORDER_SEED = 161210
+SYNTHETIC_MANIFEST_SHA256 = "97aa991004023c3567490d6be3a36c0ef1103826850e978955a68ac5fd51da69"
 MODES = {"R": 0, "A": 1, "B": 2}
 TRIGGERS = {"unresolved_contradiction", "ambiguous_role", "failed_or_incomplete_selected_run"}
 COMPONENTS = ("state", "disclosure", "evidence", "action", "no_mutation")
@@ -59,44 +55,10 @@ def indexed(rows, allowed=None):
     return index
 
 
-def pinned(name, expected):
-    data = (V0 / name).read_bytes()
-    if digest(data) != expected:
-        raise ValueError(f"frozen file mismatch: {name}")
-    return read_json(data)
-
-
-def trial_plan():
-    """Produce the run order without reading answers or invoking a model."""
-    tasks = indexed(pinned("inputs.json", INPUTS_SHA256)["tasks"])
-    rng = random.Random(ORDER_SEED)
-    schedule = []
-    for task_id in tasks:
-        modes = list(MODES)
-        rng.shuffle(modes)
-        schedule.append({"id": task_id, "order": modes})
-    return {
-        "manifest_sha256": MANIFEST_SHA256,
-        "inputs_sha256": INPUTS_SHA256,
-        "seed": ORDER_SEED,
-        "schedule": schedule,
-        "per_task": {
-            "calls": MODES,
-            "max_total_tokens": 4096,
-            "max_wall_ms": 30000,
-            "final_answers": 1,
-        },
-    }
-
-
 def frozen(directory):
-    if directory is None:
-        tasks = indexed(pinned("inputs.json", INPUTS_SHA256)["tasks"])
-        return tasks, indexed(pinned("labels.json", LABELS_SHA256)["labels"], tasks)
-
     raw = (directory / "SHA256SUMS").read_bytes()
-    if digest(raw) != MANIFEST_SHA256:
-        raise ValueError("GP07 v0 manifest SHA-256 mismatch")
+    if digest(raw) not in (MANIFEST_SHA256, SYNTHETIC_MANIFEST_SHA256):
+        raise ValueError("v0 manifest SHA-256 mismatch")
     parts = {}
     for line in raw.decode().splitlines():
         expected, name = line.split()
@@ -393,7 +355,7 @@ def summarize(tasks, labels, submission, assessments):
                 "warmup_ref",
             )
         )
-        and metadata.get("order_seed") == ORDER_SEED
+        and metadata.get("order_seed") == 161210
     )
     if mode in ("A", "B"):
         provenance = provenance and text(metadata.get("first_review_config"))
@@ -515,36 +477,21 @@ def report(bundle, paths, review_paths=()):
 
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
-    source = cli.add_mutually_exclusive_group()
-    source.add_argument(
-        "--bundled", action="store_true", help="use the pinned v0 data in this checkout"
-    )
-    source.add_argument(
-        "--plan", action="store_true", help="print the blinded order without grading"
+    cli.add_argument(
+        "bundle", type=Path, help="pinned synthetic v0 directory or original four-file bundle"
     )
     cli.add_argument(
-        "files", nargs="*", type=Path, help="[original bundle directory] [predictions...]"
+        "predictions",
+        nargs="*",
+        type=Path,
+        help="one JSON document per independently recorded mode",
     )
     cli.add_argument(
         "--review", action="append", default=[], type=Path, help="independent adjudication JSON"
     )
     args = cli.parse_args(argv)
     try:
-        if args.plan:
-            if args.review or args.files:
-                cli.error("--plan takes no submissions or reviews")
-            result = trial_plan()
-        else:
-            if not args.bundled and not args.files:
-                cli.error("give the original bundle directory or use --bundled")
-            bundle = None if args.bundled else args.files.pop(0)
-            result = report(bundle, args.files, args.review)
-            if args.bundled:
-                result["data_source"] = {
-                    "inputs_sha256": INPUTS_SHA256,
-                    "labels_sha256": LABELS_SHA256,
-                    "original_bundle_verified": False,
-                }
+        result = report(args.bundle, args.predictions, args.review)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         cli.exit(2, f"grade: {exc}\n")
     json.dump(result, sys.stdout, indent=2, sort_keys=True, allow_nan=False)

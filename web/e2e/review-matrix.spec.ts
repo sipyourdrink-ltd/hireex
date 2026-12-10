@@ -101,7 +101,27 @@ for (const size of dimensions) {
         const search = action.getByRole("link",{name:today[locale].search});
         const rectangle = await search.boundingBox();
         expect(rectangle?.height).toBeGreaterThanOrEqual(size.touch ? 44 : 24);
-        await activate(search);
+        if (size.touch) {
+          await activate(search);
+        } else {
+          // Use the actual tab order, including the skip link and the optional action.
+          await page.keyboard.press("Tab");
+          await expect(page.locator('a[href="#main-content"]')).toBeFocused();
+          await page.keyboard.press("Enter");
+          await expect(page.locator("#main-content")).toBeFocused();
+          for (let i = 0; i < 12 && !await search.evaluate(el => el === document.activeElement); i++) {
+            await page.keyboard.press("Tab");
+          }
+          await expect(search).toBeFocused();
+          await page.keyboard.press("Tab");
+          await expect(action.getByRole("button", { name: today[locale].mark })).toBeFocused();
+          await page.keyboard.press("Tab");
+          await expect(action.getByRole("link", { name: today[locale].longer })).toBeFocused();
+          await page.keyboard.press("Shift+Tab");
+          await page.keyboard.press("Shift+Tab");
+          await expect(search).toBeFocused();
+          await page.keyboard.press("Enter");
+        }
         await expect(page).toHaveURL(new RegExp("run_id="+runId));
         await expect(page.getByTestId("discovery-current")).toBeVisible();
         await expect(page.getByText(discovery[locale]["discovery.results.automation_disabled"], {exact:true})).toBeVisible();

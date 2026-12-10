@@ -1,14 +1,13 @@
 import copy
 import json
 import os
-import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import grade
+import plan as plan_v0
 
 HERE = Path(__file__).resolve().parent
 SPECIMEN = json.loads((HERE / "specimen.json").read_bytes())
@@ -160,7 +159,7 @@ class GradingTests(unittest.TestCase):
 
 class FrozenIntegrationTests(unittest.TestCase):
     def test_bundled_pairs_and_origin_are_frozen(self):
-        tasks, labels = grade.frozen(None)
+        tasks, labels = grade.frozen(HERE / "v0")
         self.assertEqual(len(tasks), 24)
         self.assertEqual(tasks.keys(), labels.keys())
         pairs = {}
@@ -176,11 +175,11 @@ class FrozenIntegrationTests(unittest.TestCase):
             self.assertEqual(pair[False], pair[True])
 
     def test_plan_uses_only_inputs_and_keeps_task_order(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(grade, "V0", Path(tmp)):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(plan_v0, "V0", Path(tmp)):
             inputs = (HERE / "v0" / "inputs.json").read_bytes()
             (Path(tmp) / "inputs.json").write_bytes(inputs)
-            plan = grade.trial_plan()
-            self.assertEqual(plan, grade.trial_plan())
+            plan = plan_v0.trial_plan()
+            self.assertEqual(plan, plan_v0.trial_plan())
             self.assertEqual(plan["seed"], 161210)
             expected = [row["id"] for row in json.loads(inputs)["tasks"]]
             self.assertEqual([row["id"] for row in plan["schedule"]], expected)
@@ -189,32 +188,12 @@ class FrozenIntegrationTests(unittest.TestCase):
                 self.assertEqual(sorted(row["order"]), ["A", "B", "R"])
             self.assertGreater(len({tuple(x["order"]) for x in plan["schedule"]}), 1)
 
-    def test_modified_bundled_data_is_rejected(self):
-        for name in ("inputs.json", "labels.json"):
-            with self.subTest(file=name), tempfile.TemporaryDirectory() as tmp:
-                for f in ("inputs.json", "labels.json"):
-                    data = (HERE / "v0" / f).read_bytes()
-                    (Path(tmp) / f).write_bytes(data + (b" " if name == f else b""))
-                with (
-                    patch.object(grade, "V0", Path(tmp)),
-                    self.assertRaisesRegex(ValueError, "frozen file mismatch"),
-                ):
-                    grade.frozen(None)
-
-    def test_cli_is_portable_and_does_not_invent_runs(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            cmd = [sys.executable, str(HERE / "grade.py")]
-            raw = subprocess.check_output([*cmd, "--bundled"], cwd=tmp)
-            result = json.loads(raw)
-            self.assertFalse(result["data_source"]["original_bundle_verified"])
-            self.assertFalse(result["comparison_complete"])
-            for mode in result["modes"].values():
-                self.assertEqual(mode, {"status": "NOT_MEASURED"})
-            invalid = subprocess.run([*cmd, "--plan", "R.json"], cwd=tmp, capture_output=True)
-            self.assertEqual(invalid.returncode, 2)
+            (Path(tmp) / "inputs.json").write_bytes(inputs + b" ")
+            with self.assertRaisesRegex(ValueError, "frozen inputs"):
+                plan_v0.trial_plan()
 
     def test_frozen_specimen_and_no_runs(self):
-        bundle = Path(os.environ["GP07_BUNDLE"]) if os.getenv("GP07_BUNDLE") else None
+        bundle = Path(os.environ.get("GP07_BUNDLE", HERE / "v0"))
         report = grade.report(bundle, [HERE / "specimen.json"])
         self.assertEqual(report["modes"]["R"]["correct"], 1)
         self.assertEqual(report["modes"]["R"]["n"], 24)
@@ -224,7 +203,7 @@ class FrozenIntegrationTests(unittest.TestCase):
         self.assertEqual(grade.report(bundle, [])["modes"]["R"], {"status": "NOT_MEASURED"})
 
     def test_changed_predictions_invalidate_review(self):
-        bundle = Path(os.environ["GP07_BUNDLE"]) if os.getenv("GP07_BUNDLE") else None
+        bundle = Path(os.environ.get("GP07_BUNDLE", HERE / "v0"))
         with tempfile.TemporaryDirectory() as tmp:
             review = Path(tmp) / "review.json"
             review.write_text(
@@ -239,6 +218,34 @@ class FrozenIntegrationTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "does not bind"):
                 grade.report(bundle, [HERE / "specimen.json"], [review])
+
+    def test_recorded_rules_preserve_denominator_resources_and_unreviewed_components(self):
+        bundle = HERE / "v0"
+        report = grade.report(bundle, [bundle / "rules.json"])
+        rules = report["modes"]["R"]
+        self.assertEqual(
+            rules["prediction_sha256"],
+            "6368e35f2aa104e7a9f927103c51f853e80020982b234194af0f63c17c9cf170",
+        )
+        self.assertEqual((rules["n"], rules["components"]["evidence"]), (24, 24))
+        self.assertIsNone(rules["cost"])
+        self.assertFalse(rules["provenance_complete"])
+        self.assertFalse(rules["review_complete"])
+        self.assertFalse(report["comparison_complete"])
+        self.assertEqual(report["modes"]["A"], {"status": "NOT_MEASURED"})
+        self.assertEqual(report["modes"]["B"], {"status": "NOT_MEASURED"})
+
+    def test_portable_inputs_and_labels_reject_byte_changes(self):
+        source = HERE / "v0"
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            for corrupt in ("inputs.json", "labels.json"):
+                with self.subTest(corrupt=corrupt):
+                    for name in ("SHA256SUMS", "inputs.json", "labels.json"):
+                        data = (source / name).read_bytes()
+                        (directory / name).write_bytes(data + (b" " if name == corrupt else b""))
+                    with self.assertRaisesRegex(ValueError, f"frozen file mismatch: {corrupt}"):
+                        grade.frozen(directory)
 
 
 if __name__ == "__main__":

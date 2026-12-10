@@ -112,12 +112,14 @@ question the status already answers.
 5. **Job sources.** Use `read_settings` to show the supported sources. Every
    source starts off. Explain each in one line and ask which to turn on
    (question 4). Call `choose_sources` with exactly the ones the user picked.
-6. **Discovery.** Ask whether to start the first search now. If yes, call
-   `start_discovery`, then `status` to show progress and the run ID. Tell
-   the user to open `http://localhost:8080` to review matches. Report the
-   local URL, the selected mode/provider/sources and the run ID from the
-   tools; report each failed or skipped step rather than fabricating
-   success.
+6. **Discovery.** Ask whether to start the first search now. If yes, keep the
+   run ID from `start_discovery` and find that run in `read_history`. If the
+   run is queued with Auto off, show the user how to run it in Hireex. Pass
+   the same `run_id` on every page of `read_shortlist` for that search. Report
+   the run state and observed count, and label reused scores and unscored jobs.
+   Omit `run_id` only for a request to see saved jobs. Include the local URL
+   (`http://localhost:8080`), mode, provider, sources, run ID and any pending,
+   failed or skipped steps.
 
 ## Rules
 

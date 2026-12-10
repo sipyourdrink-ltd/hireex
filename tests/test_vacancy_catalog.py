@@ -1,9 +1,12 @@
 import json
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
+from threading import Thread
 
 import httpx
 import pytest
+from tools.catalog_fixture import fixture_server
 
 from domain.vacancy_catalog import VacancyCatalog, fingerprint
 
@@ -96,3 +99,66 @@ def test_no_change_does_not_extend_ttl() -> None:
     assert result["history"]["result"]["changes"] == []
     assert result["current"]["state"] == "stale"
     client.close()
+
+
+@contextmanager
+def running_fixture(scenario: str):
+    with fixture_server(0, scenario) as server:
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        try:
+            yield server.server_port
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_loopback_catalog_offers_dated_claims_and_reopening() -> None:
+    with running_fixture("open") as port:
+        client = VacancyCatalog(port)
+        try:
+            assert client.lookup(KEY)["result"]["status"] == "open"
+            comparison = client.lookup(KEY, operation="compare_public_claims")["result"]
+            assert len(comparison["fresh_lineages"]) == 2
+            assert comparison["conflicts"]["hiring_region"] == ["US", "worldwide"]
+            assert comparison["sources"][0]["claims"]["hiring_region"] == "worldwide"
+            revisit = client.revisit(KEY, 1)
+            assert revisit["current"]["state"] == "current"
+            change = revisit["history"]["result"]["changes"][0]
+            assert change["facts"]["status"] == {"before": "closed", "after": "open"}
+            assert client.revisit(KEY, 2)["history"]["result"]["changes"] == []
+            assert client.lookup("job_" + "f" * 64)["state"] == "unknown"
+        finally:
+            client.close()
+        with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as http:
+            private_payload = {"lookup": KEY, "profile": "x"}
+            assert http.post("/v1/check_job", json=private_payload).status_code == 400
+            assert http.post("/v1/import", json={"lookup": KEY}).status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected"),
+    [("closed", "current"), ("expired", "stale"), ("withdrawn", "withdrawn"),
+     ("rate-limited", "rate_limited"), ("unavailable", "unavailable")],
+)
+def test_loopback_catalog_availability(scenario: str, expected: str) -> None:
+    with running_fixture(scenario) as port:
+        client = VacancyCatalog(port)
+        try:
+            answer = client.lookup(KEY)
+        finally:
+            client.close()
+    assert answer["state"] == expected
+    expected_status = "closed" if scenario == "closed" else "unknown"
+    assert answer.get("result", answer)["status"] == expected_status
+
+
+def test_posting_identity_drops_only_known_tracking_parameters() -> None:
+    from domain.job_card import public_link
+
+    base = "https://jobs.example.org/careers"
+    assert public_link(base + "?jobId=1") != public_link(base + "?jobId=2")
+    assert public_link(base + "?gh_src=ref&jobId=1&utm_source=feed") == base + "?jobId=1"
+    for params in ("job=123", "jobId=1&jobId=2", "role=456&jobId=1"):
+        with pytest.raises(ValueError, match="ambiguous posting identity"):
+            public_link(base + "?" + params)

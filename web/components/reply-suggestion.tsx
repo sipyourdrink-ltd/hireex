@@ -133,7 +133,7 @@ export function ReplySuggestion({ locale, job, onConfirm, ownerId }: Props) {
             ) : result ? <p>{text[result.kind]}</p> : null}
           </div>
           {result?.kind === "suggest" && <TodayReplyButton ownerId={ownerId} jobId={result.target.id} locale={locale} />}
-          {signals.length > 1 && (
+          {signals.length > 0 && (
             <MixedReplyReview locale={locale} company={job.company} signals={signals} busy={checking}
               onReview={(target, action, evidence) => void checkTarget(action, evidence, target)} />
           )}

@@ -232,6 +232,63 @@ def test_edit_review_and_delete_are_scoped_to_profile_and_job(api):
     assert client.delete(link_url).status_code == 404
 
 
+@pytest.mark.parametrize("change", ["profile", "requirement", "target"])
+def test_rebinding_verified_evidence_requires_explicit_review(api, change):
+    client, state, url = api
+    original, second = client.get(url).json()["requirements"]
+    body = draft(
+        original,
+        source_type="work_sample",
+        source_label=PRIVATE,
+        excerpt="",
+        attribution="external_reference",
+        verification_status="verified",
+    )
+    link = client.post(url, json=body).json()
+    link_url = f"{url}/{link['id']}"
+    target = original
+    if change == "profile":
+        state.profiles[state.user_id] = ProfileSnapshot(profile=CandidateProfile(), version=2)
+    elif change == "requirement":
+        state.detail = detail_for(state.posting, REQUIREMENT.upper())
+        target = client.get(url).json()["requirements"][0]
+    else:
+        target = second
+
+    page = client.get(url).json()
+    update = {
+        **body,
+        "profile_version": page["profile_version"],
+        "requirement_id": target["id"],
+        "requirement_version": target["version"],
+        "expected_revision": link["revision"],
+        "next_action": "Request project approval.",
+    }
+    rejected = client.put(link_url, json={**update, "reviewed": False})
+    assert rejected.status_code == 409
+    assert rejected.json()["detail"] == "review_required"
+    assert client.get(url).json()["links"] == page["links"]
+
+    confirmed = client.put(link_url, json={**update, "reviewed": True})
+    assert confirmed.is_success
+    saved = confirmed.json()
+    assert saved["review_reasons"] == [] and saved["verification_status"] == "verified"
+    assert saved["requirement_id"] == target["id"] and saved["revision"] == link["revision"] + 1
+    edited = client.put(
+        link_url,
+        json={
+            **update,
+            "expected_revision": saved["revision"],
+            "reviewed": True,
+            "excerpt": "Corrected source.",
+        },
+    ).json()
+    assert (
+        edited["review_reasons"] == ["source_edited"]
+        and edited["verification_status"] == "unverified"
+    )
+
+
 def test_scored_reordering_and_duplicate_labels_keep_explicit_identity(api):
     client, state, url = api
     state.detail = detail_for(state.posting, "", ("python", "Incident response", "Python"))

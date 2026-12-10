@@ -1005,3 +1005,37 @@ async def test_unscoped_ingest_shares_exact_origin_and_keeps_qualified_facts(
         assert card["fields"]["salary"] == "EUR 100,000 per year"
         assert card["fields"]["work_authorization"] == "Work authorization is required."
         assert card["conflicts"]["hiring_region"] == ["Remote worldwide", "US only"]
+
+
+async def test_frequent_mirror_cannot_displace_employer_claim(
+    jobs_database: str, tmp_path: Path
+) -> None:
+    from dataclasses import replace
+    from datetime import timedelta
+
+    from domain.job_query import JobFilter, query_job_detail
+
+    owner = await _create_user()
+    service = IngestService(SettingsStore(tmp_path / "owners"))
+    origin = "https://jobs.lever.co/acme/role-100"
+    start = datetime.now(UTC) - timedelta(hours=1)
+    source = replace(
+        _raw(source="lever", url=origin, location="US only"), collected_at=start
+    )
+    outcome = await service.ingest(owner, [source], IngestRun(start))
+    mirror = replace(
+        source, source="remoteok", url="https://remoteok.com/jobs/acme-100",
+        original_url=origin + "?utm_source=feed", location="Remote worldwide",
+        source_lineage="https://feed.example.org/job-100",
+    )
+    for minute in range(1, 34):
+        at = start + timedelta(minutes=minute)
+        await service.ingest(owner, [replace(mirror, collected_at=at)], IngestRun(at))
+    async with session_scope(user_id=owner) as session:
+        detail = await query_job_detail(
+            session, user_id=owner, filter=JobFilter(), job_id=outcome.postings[0].posting_id
+        )
+    assert detail and detail.public_check
+    assert detail.public_check["fields"]["hiring_region"] == "US only"
+    assert detail.public_check["conflicts"]["hiring_region"] == ["Remote worldwide", "US only"]
+    assert len([r for r in detail.observations if r.field == "hiring_region"]) == 2

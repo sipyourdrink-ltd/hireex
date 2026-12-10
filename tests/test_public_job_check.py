@@ -1,6 +1,8 @@
 """Synthetic contract tests; no DB, provider, credentials or real network."""
 import asyncio
 import json
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -11,6 +13,88 @@ from domain.public_job_check import PublicJobClient
 
 FIXTURE = Path(__file__).parents[1] / "docs/examples/catalog-check.json"
 KEY = json.loads(FIXTURE.read_text())["fingerprint"]
+
+
+def replay(document, at, *options):
+    return subprocess.check_output(
+        [sys.executable, "-m", "domain.job_card", str(document), "--at", at, *options],
+        cwd=FIXTURE.parents[2], text=True,
+    )
+
+
+def test_expired_text_card_preserves_last_check_and_quotes():
+    document = FIXTURE.with_name("job-check.json")
+    output = replay(document, "2026-12-13T00:00:00Z", "--text")
+    assert "Status: unknown" in output
+    assert "Last checked: 2026-12-10T09:00:00+00:00" in output
+    assert "Evaluated at: 2026-12-13T00:00:00+00:00" in output
+    sources = [line for line in output.splitlines() if "[expired]" in line]
+    assert len(sources) == len(json.loads(document.read_text())["observations"])
+    assert any("board-a.example.com" in line and "Remote worldwide" in line for line in sources)
+    assert any("careers.example.com" in line and "US only" in line for line in sources)
+    assert "Conflict hiring_region" not in output
+
+
+def test_text_card_distinguishes_missing_future_and_superseded_checks(tmp_path):
+    url = "https://careers.example.com/jobs/1"
+    document = tmp_path / "job.json"
+    document.write_text(json.dumps({"canonical_url": url}))
+    at = "2026-12-10T12:00:00Z"
+    assert "Last checked: unknown" in replay(document, at, "--text")
+    observations = [
+        {"source": url, "kind": "employer", "field": "status", "value": value,
+         "quote": value, "observed_at": f"2026-12-10T{hour}:00:00Z"}
+        for hour, value in (("09", "open"), ("11", "closed"), ("13", "open"))
+    ]
+    document.write_text(json.dumps({"canonical_url": url, "observations": observations}))
+    output = replay(document, at, "--text")
+    assert "Status: closed" in output
+    assert "Last checked: 2026-12-10T11:00:00+00:00" in output
+    for label, hour in (("superseded", "09"), ("current", "11"), ("future", "13")):
+        assert any(f"[{label}]" in line and f"T{hour}:" in line for line in output.splitlines())
+
+
+def test_offline_claim_lookup_reports_the_field_and_only_matching_sources():
+    document = FIXTURE.with_name("job-check.json")
+    at = "2026-12-10T12:00:00Z"
+    card = json.loads(replay(document, at))
+    key = next(row["claim_fingerprint"] for row in card["sources"]
+               if row["kind"] == "employer" and row["field"] == "hiring_region")
+    assert key == "claim_99a6cead2daeeb6b14ac4f3836855a0615a8efe8a43807e19ebe50c7253b6eff"
+    found = json.loads(replay(document, at, "--claim", key))
+    assert found["recognized"] and found["fingerprint"] == card["fingerprint"]
+    assert found["resolved_value"] == "US" and found["conflicts"] == card["conflicts"]
+    assert [row["quote"] for row in found["sources"]] == ["US only"]
+    assert found["last_checked"] == "2026-12-10T09:00:00+00:00"
+    expired = json.loads(replay(document, "2026-12-13T00:00:00Z", "--claim", key))
+    assert expired["recognized"] and expired["sources"][0]["freshness"] == "expired"
+    assert expired["resolved_value"] is None and expired["conflicts"] == {}
+    assert expired["last_checked"] == found["last_checked"]
+
+
+def test_claim_rechecks_keep_identity_and_other_jobs_or_deleted_claims_do_not_match():
+    from domain.job_card import Observation, resolve
+
+    at = datetime(2026, 12, 10, 12, tzinfo=UTC)
+    job = "https://careers.example.com/jobs/1"
+    old = Observation(field="status", value="closed", quote="closed", source=job,
+                      kind="employer", observed_at=at - timedelta(hours=2))
+    recent = old.model_copy(update={"observed_at": at - timedelta(hours=1), "ttl_seconds": 3600})
+    reopened = old.model_copy(update={"value": "open", "quote": "open", "observed_at": at})
+    key = resolve(job, [old], at=at)["sources"][0]["claim_fingerprint"]
+    history = [reopened, recent, old]
+    current = resolve(job + "?utm_source=example", history, at=at, claim_fingerprint=key)
+    assert current["recognized"] and current["resolved_value"] == "open"
+    assert [r["freshness"] for r in current["sources"]] == ["superseded", "expired"]
+    assert {r["claim_fingerprint"] for r in current["sources"]} == {key}
+    assert current["last_checked"] == recent.observed_at.isoformat()
+    for url, rows in ((job + "2", history), (job, [reopened]), (job, [])):
+        missing = resolve(url, rows, at=at, claim_fingerprint=key)
+        assert not missing["recognized"] and missing["sources"] == []
+        assert missing["last_checked"] is None and missing["resolved_value"] is None
+        assert missing["conflicts"] == {}
+    with pytest.raises(ValueError):
+        resolve(job, history, at=at, claim_fingerprint="invalid")
 
 
 def test_contract():

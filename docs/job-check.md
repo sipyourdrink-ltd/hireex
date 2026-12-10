@@ -13,7 +13,26 @@ From an installed source checkout, run
 The first command prints JSON. The second prints a short version with sources.
 At this historical date the region is US, the two worldwide entries share one
 origin, and the disagreement remains visible. Replay at 2026-12-13T00:00:00Z
-to see the expired state. Neither example contacts an employer.
+to see the expired state. Neither example contacts an employer. The text card labels
+each dated quote and distinguishes the last source check from the time you evaluated
+the file.
+
+## Look up one public claim
+
+The JSON card gives the job a `fingerprint` and each source statement a
+`claim_fingerprint`. To revisit the employer's hiring-region claim in the example, run
+
+    python -m domain.job_card docs/examples/job-check.json --at 2026-12-10T12:00:00Z --claim claim_99a6cead2daeeb6b14ac4f3836855a0615a8efe8a43807e19ebe50c7253b6eff
+
+For MCP, add the same `claim_fingerprint` to the existing `check_job` arguments.
+The response includes matching dated quotes, the most recent observation of that
+statement, and the resolved value and conflicting current values for its field.
+At expiry the historical quote remains visible. A missing or other job's claim
+returns `recognized: false` with no source records.
+
+The identifier binds the normalized public job URL, field, source, source kind,
+lineage, value and literal quote. Observing the same statement again preserves its
+identifier. A different statement or job gets a different identifier.
 
 ## Use the installed Hireex plugin in Claude Code
 

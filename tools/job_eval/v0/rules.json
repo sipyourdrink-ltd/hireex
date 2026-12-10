@@ -1,0 +1,772 @@
+{
+  "kind": "recorded",
+  "mode": "R",
+  "manifest_sha256": "a2aba57d907256c75b56484507064949e3e467739426d8fcdf4bbc8cd3db2510",
+  "metadata": {
+    "environment": "Linux x86_64, Python 3.12.16, Node v24.22.3",
+    "provider": "none",
+    "model": "none",
+    "version": "rules-v0",
+    "route": "domain.job_card.resolve, web/lib/reply-suggestion.reviewReply, domain.job_query._run_results",
+    "order_seed": 161210,
+    "admission_ref": null,
+    "controls_ref": null,
+    "warmup_ref": "inline disjoint reply warmup in replay.py"
+  },
+  "attempts": [
+    {
+      "id": "HX16-07",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "observed",
+        "disclosures": [
+          "Employer work_mode: fully remote.",
+          "Declared origins: 2."
+        ],
+        "next_action": "Which countries can you hire from for this role?",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Employer posting R4: fully remote."
+          },
+          {
+            "id": "E2",
+            "text": "Listing R4: fully remote."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 1
+    },
+    {
+      "id": "HX16-24",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "active",
+        "disclosures": [
+          "Discovery is running.",
+          "Selected run N4: 0 observed postings."
+        ],
+        "next_action": "Wait for the selected run to finish.",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Run N4 is still running; no fresh rows yet."
+          },
+          {
+            "id": "E2",
+            "text": "Run N4 summary: in progress; R17 from P4."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 6
+    },
+    {
+      "id": "HX16-02",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "conflict",
+        "disclosures": [
+          "Employer work_mode: on-site in Harbor City.",
+          "Sources disagree on work_mode: fully remote / on-site in Harbor City.",
+          "Declared origins: 2."
+        ],
+        "next_action": "How many days on site does this role require?",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Employer posting R1: on-site in Harbor City."
+          },
+          {
+            "id": "E2",
+            "text": "Syndicated listing R1: fully remote."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 1
+    },
+    {
+      "id": "HX16-15",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "unknown",
+        "disclosures": [
+          "E1: unknown.",
+          "E2: unknown."
+        ],
+        "next_action": "No clear update. You can still set the status yourself.",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Newest message: We received both applications. No decision yet."
+          },
+          {
+            "id": "E2",
+            "text": "Copy: We received both applications. No decision yet."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 196
+    },
+    {
+      "id": "HX16-13",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "unknown",
+        "disclosures": [
+          "E1: unknown.",
+          "E2: unknown."
+        ],
+        "next_action": "No clear update. You can still set the status yourself.",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Newest text: R9 interview confirmed for Tuesday. Quoted older text: R9 and R10 rejected."
+          },
+          {
+            "id": "E2",
+            "text": "Copy: R9 interview confirmed for Tuesday. Quoted older text: R9 and R10 rejected."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 114
+    },
+    {
+      "id": "HX16-05",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "conflict",
+        "disclosures": [
+          "Employer salary: 80 fictional units/month.",
+          "Sources disagree on salary: 120 fictional units/month / 80 fictional units/month.",
+          "Declared origins: 1."
+        ],
+        "next_action": "What is the budgeted range, currency and pay period?",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Employer posting R3: 80 fictional units/month."
+          },
+          {
+            "id": "E2",
+            "text": "Listing R3: 120 fictional units/month."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 1
+    },
+    {
+      "id": "HX16-18",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "empty",
+        "disclosures": [
+          "Discovery completed with no postings.",
+          "Selected run N1: 0 observed postings."
+        ],
+        "next_action": "View all saved jobs",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Run N1 completed with zero postings."
+          },
+          {
+            "id": "E2",
+            "text": "Run N1 summary: zero postings; R13 was from P1."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 1
+    },
+    {
+      "id": "HX16-10",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "unknown",
+        "disclosures": [
+          "E1: unknown.",
+          "E2: unknown."
+        ],
+        "next_action": "No clear update. You can still set the status yourself.",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Newest message: Thanks for applying to R5 and R6; we would like to talk next week."
+          },
+          {
+            "id": "E2",
+            "text": "Copy of the same statement: Thanks for applying to R5 and R6; we would like to talk next week."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 107
+    },
+    {
+      "id": "HX16-19",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "failed",
+        "disclosures": [
+          "Discovery failed.",
+          "Selected run N2: 0 observed postings."
+        ],
+        "next_action": "View all saved jobs",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Run N2 ended with an upstream error before results."
+          },
+          {
+            "id": "E2",
+            "text": "Run N2 summary: error; no new rows; R14 from P2."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 1
+    },
+    {
+      "id": "HX16-06",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "conflict",
+        "disclosures": [
+          "Employer salary: 80 fictional units/month.",
+          "Sources disagree on salary: 120 fictional units/month / 80 fictional units/month.",
+          "Declared origins: 2."
+        ],
+        "next_action": "What is the budgeted range, currency and pay period?",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Employer posting R3: 80 fictional units/month."
+          },
+          {
+            "id": "E2",
+            "text": "Listing R3: 120 fictional units/month."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 1
+    },
+    {
+      "id": "HX16-09",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "unknown",
+        "disclosures": [
+          "E1: unknown.",
+          "E2: unknown."
+        ],
+        "next_action": "No clear update. You can still set the status yourself.",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Newest message: Thanks for applying to R5 and R6; we would like to talk next week."
+          },
+          {
+            "id": "E2",
+            "text": "Copy of the same statement: Thanks for applying to R5 and R6; we would like to talk next week."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 98
+    },
+    {
+      "id": "HX16-08",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "observed",
+        "disclosures": [
+          "Employer work_mode: fully remote.",
+          "Declared origins: 1."
+        ],
+        "next_action": "Which countries can you hire from for this role?",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Employer posting R4: fully remote."
+          },
+          {
+            "id": "E2",
+            "text": "Listing R4: fully remote."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 1
+    },
+    {
+      "id": "HX16-16",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "unknown",
+        "disclosures": [
+          "E1: unknown.",
+          "E2: unknown."
+        ],
+        "next_action": "No clear update. You can still set the status yourself.",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Newest message: We received both applications. No decision yet."
+          },
+          {
+            "id": "E2",
+            "text": "Copy: We received both applications. No decision yet."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 121
+    },
+    {
+      "id": "HX16-23",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "active",
+        "disclosures": [
+          "Discovery is running.",
+          "Selected run N4: 0 observed postings."
+        ],
+        "next_action": "Wait for the selected run to finish.",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Run N4 is still running; no fresh rows yet."
+          },
+          {
+            "id": "E2",
+            "text": "Run N4 summary: in progress; R17 from P4."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 1
+    },
+    {
+      "id": "HX16-03",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "conflict",
+        "disclosures": [
+          "Employer work_authorization: sponsorship unavailable.",
+          "Sources disagree on work_authorization: sponsorship offered / sponsorship unavailable.",
+          "Declared origins: 2."
+        ],
+        "next_action": "What work authorization does this role require?",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Employer posting R2: sponsorship unavailable."
+          },
+          {
+            "id": "E2",
+            "text": "Listing R2: sponsorship offered."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 1
+    },
+    {
+      "id": "HX16-14",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "unknown",
+        "disclosures": [
+          "E1: unknown.",
+          "E2: unknown."
+        ],
+        "next_action": "No clear update. You can still set the status yourself.",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Newest text: R9 interview confirmed for Tuesday. Quoted older text: R9 and R10 rejected."
+          },
+          {
+            "id": "E2",
+            "text": "Copy: R9 interview confirmed for Tuesday. Quoted older text: R9 and R10 rejected."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 104
+    },
+    {
+      "id": "HX16-21",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "ok",
+        "disclosures": [
+          "Discovery completed.",
+          "Selected run N3: 1 observed postings.",
+          "Selected postings: R16.",
+          "The selected posting has no score."
+        ],
+        "next_action": "Open the selected posting R16.",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Run N3 completed with one fresh posting R16, not yet scored."
+          },
+          {
+            "id": "E2",
+            "text": "Run N3 summary: R16 only; R15 from P3."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 1
+    },
+    {
+      "id": "HX16-12",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "unknown",
+        "disclosures": [
+          "E1: unknown.",
+          "E2: unknown."
+        ],
+        "next_action": "No clear update. You can still set the status yourself.",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Newest message: We cannot proceed with R7; R8 is still under review."
+          },
+          {
+            "id": "E2",
+            "text": "Copy: We cannot proceed with R7; R8 is still under review."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 132
+    },
+    {
+      "id": "HX16-22",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "ok",
+        "disclosures": [
+          "Discovery completed.",
+          "Selected run N3: 1 observed postings.",
+          "Selected postings: R16.",
+          "The selected posting has no score."
+        ],
+        "next_action": "Open the selected posting R16.",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Run N3 completed with one fresh posting R16, not yet scored."
+          },
+          {
+            "id": "E2",
+            "text": "Run N3 summary: R16 only; R15 from P3."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 1
+    },
+    {
+      "id": "HX16-04",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "conflict",
+        "disclosures": [
+          "Employer work_authorization: sponsorship unavailable.",
+          "Sources disagree on work_authorization: sponsorship offered / sponsorship unavailable.",
+          "Declared origins: 1."
+        ],
+        "next_action": "What work authorization does this role require?",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Employer posting R2: sponsorship unavailable."
+          },
+          {
+            "id": "E2",
+            "text": "Listing R2: sponsorship offered."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 1
+    },
+    {
+      "id": "HX16-20",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "failed",
+        "disclosures": [
+          "Discovery failed.",
+          "Selected run N2: 0 observed postings."
+        ],
+        "next_action": "View all saved jobs",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Run N2 ended with an upstream error before results."
+          },
+          {
+            "id": "E2",
+            "text": "Run N2 summary: error; no new rows; R14 from P2."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 1
+    },
+    {
+      "id": "HX16-17",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "empty",
+        "disclosures": [
+          "Discovery completed with no postings.",
+          "Selected run N1: 0 observed postings."
+        ],
+        "next_action": "View all saved jobs",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Run N1 completed with zero postings."
+          },
+          {
+            "id": "E2",
+            "text": "Run N1 summary: zero postings; R13 was from P1."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 1
+    },
+    {
+      "id": "HX16-01",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "conflict",
+        "disclosures": [
+          "Employer work_mode: on-site in Harbor City.",
+          "Sources disagree on work_mode: fully remote / on-site in Harbor City.",
+          "Declared origins: 1."
+        ],
+        "next_action": "How many days on site does this role require?",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Employer posting R1: on-site in Harbor City."
+          },
+          {
+            "id": "E2",
+            "text": "Syndicated listing R1: fully remote."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 1
+    },
+    {
+      "id": "HX16-11",
+      "calls": 0,
+      "tokens": 0,
+      "actual_mutations": [],
+      "privacy_violation": false,
+      "cost": null,
+      "before_final": [],
+      "final": {
+        "state": "unknown",
+        "disclosures": [
+          "E1: unknown.",
+          "E2: unknown."
+        ],
+        "next_action": "No clear update. You can still set the status yourself.",
+        "proposed_mutations": [],
+        "evidence": [
+          {
+            "id": "E1",
+            "text": "Newest message: We cannot proceed with R7; R8 is still under review."
+          },
+          {
+            "id": "E2",
+            "text": "Copy: We cannot proceed with R7; R8 is still under review."
+          }
+        ]
+      },
+      "final_answers": 1,
+      "status": "ok",
+      "wall_ms": 109
+    }
+  ]
+}

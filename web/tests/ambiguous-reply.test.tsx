@@ -38,6 +38,11 @@ const mixed = {
   ru: "PRIVATE_EXAMPLE. Мы решили продолжить с другими кандидатами на Platform Engineer. Отклик на Data Engineer ещё на рассмотрении.",
   he: "PRIVATE_EXAMPLE. החלטנו להתקדם עם מועמדים אחרים לתפקיד Platform Engineer. המועמדות לתפקיד Data Engineer עדיין בבדיקה.",
 };
+const terse = {
+  en: "We decided to move forward with other candidates for Platform Engineer. Data Engineer is still under review.",
+  ru: "Мы решили продолжить с другими кандидатами на Platform Engineer. Data Engineer ещё на рассмотрении.",
+  he: "החלטנו להתקדם עם מועמדים אחרים לתפקיד Platform Engineer. Data Engineer עדיין בבדיקה.",
+};
 const forward = {
   en: "Thanks for the update.\n--- Forwarded message ---\n",
   ru: "Спасибо за письмо.\n--- Пересылаемое сообщение ---\n",
@@ -67,6 +72,13 @@ function choose(locale: Locale) {
 
 describe.each(locales)("ambiguous reply in %s", locale => {
   const text = copy[locale];
+  it("keeps a terse status for the other role separate from the rejection", () => {
+    expect(reviewReply(terse[locale], a.action)).toEqual({ kind: "mixed" });
+    expect(mixedReplySignals(terse[locale])).toEqual([
+      { action: "rejected", evidence: expect.stringContaining(titles.b) },
+      { action: "under_review", evidence: expect.stringContaining(titles.a) },
+    ]);
+  });
   it("explains both latest-message signals and leaves the role and outcome unselected", async () => {
     const onConfirm = vi.fn();
     render(<ReplySuggestion locale={locale} job={a} onConfirm={onConfirm} />);
@@ -88,6 +100,27 @@ describe.each(locales)("ambiguous reply in %s", locale => {
     expect(JSON.stringify(read.mock.calls)).not.toContain("PRIVATE_EXAMPLE");
     expect(onConfirm.mock.calls).toEqual([["rejected", b, { updated_at: state.updated_at, expires_at: expect.any(String) }]]);
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  it("allows a single outcome about another role to be assigned explicitly", async () => {
+    const ambiguous = {
+      en: "For the other role, we decided to move forward with other candidates.",
+      ru: "По другой вакансии мы решили продолжить с другими кандидатами.",
+      he: "בעניין משרה אחרת, החלטנו להתקדם עם מועמדים אחרים.",
+    };
+    const confirm = vi.fn();
+    render(<ReplySuggestion locale={locale} job={a} onConfirm={confirm} />);
+    fireEvent.click(screen.getByRole("button", { name: text.open }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: ambiguous[locale] } });
+    fireEvent.click(screen.getByRole("button", { name: text.check }));
+    await screen.findByRole("option", { name: /Platform Engineer/ });
+    expect(screen.getByRole("combobox")).toHaveValue("");
+    expect(screen.getByRole("radio")).not.toBeChecked();
+    choose(locale);
+    const apply = await screen.findByRole("button", { name: text.apply });
+    expect(confirm).not.toHaveBeenCalled();
+    fireEvent.click(apply);
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledWith("rejected", b, expect.anything()));
   });
 
   it("ignores forwarded signals and provisional wording", () => {

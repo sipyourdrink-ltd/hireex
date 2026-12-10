@@ -944,18 +944,30 @@ async def query_job_detail(
         canonical = str(related[0])
     # Match only an exact source posting ID or canonical job URL. A similar title
     # alone cannot establish that a mirror refers to the same role.
+    # Keep every claim tied at the latest time for its field and source.
+    # A busy feed must never crowd the original employer out of the result.
+    as_of = datetime.now(UTC)
     history = await session.scalars(
         text("""
-            SELECT observation FROM posting_observations
-            WHERE user_id = :owner AND (posting_id = :job OR canonical_url = :canonical)
-            ORDER BY observed_at DESC, digest, posting_id LIMIT 32
+            SELECT observation FROM (
+                SELECT observation, observed_at, digest, posting_id,
+                       dense_rank() OVER (
+                           PARTITION BY observation->>'field', observation->>'source'
+                           ORDER BY observed_at DESC
+                       ) AS pos
+                FROM posting_observations
+                WHERE user_id = :owner AND observed_at <= :as_of
+                  AND (posting_id = :job OR canonical_url = :canonical)
+            ) AS claims
+            WHERE pos = 1
+            ORDER BY observed_at DESC, digest, posting_id
         """),
-        {"owner": user_id, "job": job_id, "canonical": canonical},
+        {"owner": user_id, "job": job_id, "canonical": canonical, "as_of": as_of},
     )
     observations = [Observation.model_validate(raw) for raw in history]
     try:
         card = resolve(
-            canonical or item.url, observations or listing_observations(item), at=datetime.now(UTC)
+            canonical or item.url, observations or listing_observations(item), at=as_of
         )
     except (ValueError, OverflowError):
         card = None  # Legacy postings may use an unshareable URL.
