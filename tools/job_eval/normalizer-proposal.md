@@ -1,11 +1,11 @@
-# Decision state normalization proposal 0.3
+# Decision state normalization proposal 0.4
 
 `normalize_decision(surface, decision, actual_mutations=...)` annotates one frozen raw decision with a version and a nullable state. The producing route identifies the surface. All modes use the same function. It reads only the supplied decision and the observed mutation list. The original state, disclosures, quotations, proposed changes and next action remain in the returned raw copy. The proposal assigns no quality credit and the grader does not invoke it.
 
 | Surface and native state | Normalized state | Required output |
 | --- | --- | --- |
 | Posting, `conflict` | `CLARIFY_CONFLICT` | An explicit field disagreement names two complete cited values that satisfy a field-specific incompatibility rule below. |
-| Posting, `observed` | `READY_FOR_REVIEW` | An explicit employer field matches the complete attributed employer quotation. Every cited value agrees. This supports reviewing the posting. |
+| Posting, `observed` | `READY_FOR_REVIEW` | An explicit employer field matches the complete attributed employer quotation. Every cited value agrees. A salary requires the same supported unit and ordered interval as the conflict check. This supports reviewing the posting. |
 | Reply, `mixed` | `ASK_ROLE` | The native mixed-role review instruction, a mixed decision for each citation, and two explicitly named roles in one quoted message. |
 | Reply, `same` | `KEEP_UNCHANGED` | The native keep-status instruction, same-stage decisions for each citation, and exclusively receipt messages. Extra claims or proposals leave the output unmapped. |
 | Reply, `suggest` | `SUGGEST_ROLE_SPECIFIC` | The native verification instruction and cited suggestion decisions. The explicit role and event in one confirmation-required proposal must match the quoted message. The current replay's generic proposal omits the role and stays unmapped. |

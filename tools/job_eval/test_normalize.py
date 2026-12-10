@@ -35,6 +35,22 @@ class NormalizerProposalTests(unittest.TestCase):
         )
         self.assertIsNone(mapped("posting", {**observed, "state": "unknown"}))
 
+    def test_observed_salary_requires_a_supported_unit_and_valid_interval(self):
+        for value, expected in (
+            ("EUR 60-40/hour", None),
+            ("ZZZ 90/hour", None),
+            ("EUR 40–60/hour", "READY_FOR_REVIEW"),
+            ("90 fictional units/hour", "READY_FOR_REVIEW"),
+        ):
+            for state in ("observed", "READY_FOR_REVIEW"):
+                with self.subTest(value=value, state=state):
+                    decision = raw(
+                        state,
+                        [f"Employer salary: {value}."],
+                        [f"Employer posting Willow: {value}."],
+                    )
+                    self.assertEqual(mapped("posting", decision), expected)
+
     def test_conflict_requires_incompatible_values(self):
         conflict = "CLARIFY_CONFLICT"
         for field, left, right, expected in (

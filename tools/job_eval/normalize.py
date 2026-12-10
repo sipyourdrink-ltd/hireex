@@ -3,7 +3,7 @@
 import re
 from copy import deepcopy
 
-VERSION = "job-decision-state/0.3-proposal"
+VERSION = "job-decision-state/0.4-proposal"
 _PLACE = r"(?-i:(?:[A-Z][a-z]+(?:[ -][A-Z][a-z]+)?|[A-Z]{2}))"
 _CITY_PREFIX = r"(?i:(?:the )?city of )"
 _LOCATION = rf"(?:{_CITY_PREFIX})?{_PLACE}"
@@ -104,11 +104,13 @@ def posting(state, claims, quotes, action):
     ):
         return None
     supplied = set(claims) - set(origin)
-    fact = f"Employer {field}: {next(iter(employer))}."
+    primary = next(iter(employer))
+    fact = f"Employer {field}: {primary}."
     if (
         state in {"observed", "READY_FOR_REVIEW"}
         and len(values) == 1
         and supplied == {fact}
+        and (field != "salary" or _salary_interval(primary) is not None)
         and action in {"Review.", QUESTIONS["hiring_region"]}
     ):
         return "READY_FOR_REVIEW"
