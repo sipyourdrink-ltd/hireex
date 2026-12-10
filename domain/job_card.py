@@ -295,6 +295,44 @@ def _structured_salary(item: Any) -> str | None:
     return f"{value} per {item.salary_period}" if item.salary_period else value
 
 
+_PAY_CLAUSES = re.compile(
+    r"(?<=[.!?])\s+|[\r\n;]+|,\s+|\s+(?:plus|and|including|with)\s+|\s+\+\s+",
+    re.I,
+)
+_EXTRAS = re.compile(
+    r"\b(?:bonus(?:es)?|stipend|budget|allowance|reimbursement|relocation|one[- ]time)\b", re.I,
+)
+_BASE_PAY = re.compile(r"\b(?:salary|base pay|pay range|wages?|compensation)\b", re.I)
+
+
+def _salary_excerpts(text: str, item: Any, structured: bool) -> list[str]:
+    """Keep separate pay statements. Money in a benefit is not a salary range."""
+    from domain.posting_fields import _salary_fields
+
+    excerpts = []
+    for clause in _PAY_CLAUSES.split(text):
+        if not any(ch.isdigit() for ch in clause) or _EXTRAS.search(clause):
+            continue
+        fields = _salary_fields(clause)
+        pieces = [piece for field in fields.values() for piece in field.evidence]
+        if not pieces or not fields["salary_currency"].evidence:
+            continue
+        start, end = min(p.start for p in pieces), max(p.end for p in pieces)
+        period = _PAY_PERIOD.match(clause, end)
+        unit = re.search(r"\b(year|month|hour|day)\b", period.group() if period else "", re.I)
+        if structured:
+            # Only an explicit pay claim can dispute a structured salary.
+            if not unit and not _BASE_PAY.search(clause):
+                continue
+            if (fields["salary_currency"].value == item.salary_currency
+                    and fields["salary_min"].value == item.salary_min
+                    and fields["salary_max"].value == item.salary_max
+                    and (not unit or unit.group().lower() == item.salary_period)):
+                continue
+        excerpts.append(clause[start:period.end() if period else end])
+    return excerpts
+
+
 def listing_observations(
     item: Any, *, from_adapter: bool = False, lineage: str | None = None,
 ) -> list[Observation]:
@@ -332,31 +370,11 @@ def listing_observations(
         append("work_mode", mode.evidence[0].quote, authoritative=item.work_type == mode.value)
     if from_adapter and item.work_type and (not mode.evidence or item.work_type != mode.value):
         append("work_mode", item.work_type, structured=True)
-    salary = [piece for name in ("salary_min", "salary_max", "salary_currency")
-              for piece in fields[name].evidence]
     structured_salary = _structured_salary(item) if from_adapter else None
     if structured_salary is not None:
         append("salary", structured_salary, structured=True)
-    if salary and fields["salary_currency"].evidence:
-        start, end = min(p.start for p in salary), max(p.end for p in salary)
-        period = _PAY_PERIOD.match(text, end)
-        # The extractor finds currency amounts, including one-off bonuses.
-        prefix = text[max(0, start - 64):start]
-        suffix = text[end:end + 64]
-        bonus = re.search(r"\bbonus(?:\s+of)?[\s:–-]*$", prefix, re.I) or re.match(
-            r"\s*(?:(?:signing|sign[- ]on|annual|relocation|retention)\s+)?bonus\b", suffix, re.I,
-        )
-        unit = period.group() if period else ""
-        period_label = re.search(r"\b(year|month|hour|day)\b", unit, re.I)
-        same_pay = (
-            structured_salary is not None
-            and fields["salary_currency"].value == item.salary_currency
-            and fields["salary_min"].value == item.salary_min
-            and fields["salary_max"].value == item.salary_max
-            and (not period_label or period_label.group().lower() == item.salary_period)
-        )
-        if not bonus and not same_pay:
-            append("salary", text[start:period.end() if period else end])
+    for excerpt in _salary_excerpts(text, item, structured_salary is not None):
+        append("salary", excerpt)
     for statement in re.split(r"(?<=[.!?])\s+|[\r\n]+", item.description):
         statement = statement.strip()
         if _AUTHORIZATION.search(statement):
