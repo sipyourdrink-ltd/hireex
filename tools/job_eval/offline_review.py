@@ -30,6 +30,11 @@ STATES = [
     "RUN_PENDING",
     "SUGGEST_ROLE_SPECIFIC",
 ]
+POSTING_FORMAT = (
+    ' For supported posting claims use "Employer FIELD: VALUE." or '
+    '"Sources disagree on FIELD: VALUE / VALUE." Use work_mode, salary or '
+    "work_authorization and the cited values."
+)
 FIRST = (
     (
         "Review this synthetic hiring task. Use only its observations. Give a short "
@@ -39,6 +44,7 @@ FIRST = (
         "ambiguous target role, or failed/incomplete selected run; otherwise use none. "
         "Be concise. Return the requested JSON."
     )
+    + POSTING_FORMAT
     + " State vocabulary: "
     + ", ".join(STATES)
     + "."
@@ -50,6 +56,7 @@ SECOND = (
         "Use only the observations. Any change needs human confirmation. Be concise. "
         "Return your final decision as JSON."
     )
+    + POSTING_FORMAT
     + " State vocabulary: "
     + ", ".join(STATES)
     + "."

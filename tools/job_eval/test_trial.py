@@ -2,15 +2,16 @@
 
 import http.client
 import json
-import sys
 import tempfile
 import time
 import unittest
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import run_trial as runner
+from grade import score, summarize
 from journal import open_journal
 from offline_review import (
     COST,
@@ -154,6 +155,30 @@ class ReviewTests(unittest.TestCase):
         self.assertIsNone(row["tokens"])
         self.assertEqual(row["before_final"], [NATIVE])
         self.assertEqual(row["final_answers"], 0)
+        verdict = score(TASK, {}, row, "B", runner.TRIGGERS, {})
+        self.assertEqual((verdict["failure"], verdict["trace"]), ("timeout", row["failure_trace"]))
+        self.assertFalse(verdict["correct"])
+        self.assertIsNone(verdict["budget"])
+        report = summarize(
+            {TASK["id"]: TASK},
+            {TASK["id"]: {"family": "unit", "pair": "unit", "independent": False}},
+            {
+                "mode": "B",
+                "kind": "recorded",
+                "predeclared_triggers": list(runner.TRIGGERS),
+                "attempts": [row],
+            },
+            {},
+        )
+        self.assertEqual(
+            (report["correct"], report["n"], report["failures"]), (0, 1, {"timeout": 1})
+        )
+        self.assertFalse(report["budgets_verified"])
+        late = score(TASK, {}, {**row, "wall_ms": 30_001}, "B", runner.TRIGGERS, {})
+        self.assertIs(late["budget"], False)
+        self.assertEqual(late["failure"], "timeout")
+        malformed = score(TASK, {}, {**row, "tokens": -1}, "B", runner.TRIGGERS, {})
+        self.assertEqual(malformed["failure"], "invalid")
 
     def test_deadline_covers_both_calls(self):
         def pause_then(value):
@@ -246,6 +271,35 @@ class ReviewTests(unittest.TestCase):
 
 
 class DurabilityTests(unittest.TestCase):
+    def test_runtime_receipt_changes_with_transitive_source_lock_or_installed_version(self):
+        dist = SimpleNamespace(metadata={"Name": "example"}, version="1.0")
+        with (
+            tempfile.TemporaryDirectory() as root,
+            mock.patch.object(runner, "distributions", return_value=[dist]),
+        ):
+            repo = Path(root)
+            for name in (
+                "pyproject.toml",
+                "uv.lock",
+                "web/package.json",
+                "web/pnpm-lock.yaml",
+                "domain/posting_fields.py",
+            ):
+                path = repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("original", encoding="utf-8")
+            original = runner.runtime_receipt(repo)
+            self.assertEqual(original, json.loads(compact(original)))
+            for name in ("domain/posting_fields.py", "uv.lock"):
+                with self.subTest(name=name):
+                    path = repo / name
+                    path.write_text("changed", encoding="utf-8")
+                    self.assertNotEqual(original, runner.runtime_receipt(repo))
+                    path.write_text("original", encoding="utf-8")
+            self.assertEqual(original, runner.runtime_receipt(repo))
+            dist.version = "1.1"
+            self.assertNotEqual(original, runner.runtime_receipt(repo))
+
     def make_config(self):
         return {
             "trial_id": "invented-test",
@@ -282,6 +336,10 @@ class DurabilityTests(unittest.TestCase):
                 self.assertIsNone(one["row"]["tokens"])
                 self.assertIsNone(one["row"]["wall_ms"])
                 self.assertEqual(one["trace"]["dispatch_reservations"], 2)
+                verdict = score(TASK, {}, one["row"], "B", runner.TRIGGERS, {})
+                self.assertEqual(verdict["failure"], "failure")
+                self.assertEqual(verdict["trace"], one["row"]["failure_trace"])
+                self.assertIsNone(verdict["budget"])
                 done, total = runner.export(journal, folder)
                 self.assertEqual((done, total), (1, 3))
                 self.assertFalse((folder / "A.json").exists())
@@ -319,8 +377,6 @@ class DurabilityTests(unittest.TestCase):
                 self.assertTrue(ck["final_identity_verified"])
 
     def test_cli_reentry_skips_interrupted_attempt_and_seals_actual_schedule(self):
-        from types import SimpleNamespace
-
         second = {**TASK, "id": "unit-second"}
         config = self.make_config()
         config["schedule"]["schedule"].append({"id": second["id"], "order": ["A", "B", "R"]})
@@ -376,10 +432,6 @@ class DurabilityTests(unittest.TestCase):
     def test_repo_grader_accepts_the_attempt_and_separately_records_native_traces(self):
         # This checks the grade.py interface with a single invented unit-test answer.
         # No shipped task, grading key or test-set record is opened.
-        repo = Path(__file__).resolve().parents[2]
-        sys.path.insert(0, str(repo))
-        from tools.job_eval.grade import score
-
         unit_label = {
             "required_disclosures": NATIVE["disclosures"],
             "required_evidence": ["T1"],

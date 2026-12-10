@@ -12,6 +12,7 @@ import uuid
 from contextlib import contextmanager
 from copy import deepcopy
 from functools import partial
+from importlib.metadata import distributions
 from pathlib import Path
 
 from journal import open_journal, write_json
@@ -69,6 +70,37 @@ RULE_SOURCES = [
 
 def hashes(directory, names):
     return {name: sha((directory / name).read_bytes()) for name in names}
+
+
+def runtime_receipt(repo):
+    """Bind imported source and dependencies, including lazy imports and uncommitted edits."""
+    files = {"pyproject.toml", "uv.lock", "web/package.json", "web/pnpm-lock.yaml"}
+    for directory, subdirs, filenames in os.walk(repo):
+        relative = Path(directory).relative_to(repo)
+        subdirs[:] = [
+            name
+            for name in subdirs
+            if not name.startswith(".")
+            and name not in {"__pycache__", "node_modules", "site-packages", "venv", "dist", "out"}
+            and relative / name != Path("tools/job_eval/v0")
+        ]
+        for name in filenames:
+            if Path(name).suffix in {".py", ".js", ".mjs", ".cjs", ".ts", ".tsx"}:
+                files.add((relative / name).as_posix())
+    receipt = {
+        "sources_and_locks_sha256": fingerprint(hashes(repo, sorted(files))),
+        "installed_python_packages": sorted(
+            [dist.metadata["Name"].casefold(), dist.version] for dist in distributions()
+        ),
+    }
+    if (repo / ".git").exists():
+        receipt["git_tree"] = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--verify", "HEAD^{tree}"],
+            capture_output=True,
+            check=True,
+            text=True,
+        ).stdout.strip()
+    return receipt
 
 
 @contextmanager
@@ -236,6 +268,7 @@ def bind(repo, local, args):
         "controls_file_sha256": sha(args.controls.read_bytes()),
         "environment": f"{platform.system()} {platform.release()} {platform.machine()}, "
         f"Python {platform.python_version()}, Node {node}",
+        "runtime": runtime_receipt(repo),
         "sources": {**source, **hashes(repo, RULE_SOURCES)},
         "first_review": first_config,
         "first_review_config": fingerprint(first_config),

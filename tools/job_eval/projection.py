@@ -73,6 +73,26 @@ def _origin_claims(disclosures, cited):
     return claims
 
 
+def _employer_claim(text):
+    native = re.fullmatch(r"Employer (\w+): (.+)\.", text)
+    if native:
+        return native.groups()
+    readable = re.fullmatch(
+        r"The employer (?:says|reports) (?:that )?"
+        r"(this role is|the salary is|the work authorization is) (.+)\.",
+        text,
+        re.I,
+    )
+    if readable:
+        fields = {
+            "this role is": "work_mode",
+            "the salary is": "salary",
+            "the work authorization is": "work_authorization",
+        }
+        return fields[readable[1].lower()], readable[2]
+    return None
+
+
 def _posting(role, final, cited):
     rules = RULES["posting"]
     raw = final["state"]
@@ -93,7 +113,7 @@ def _posting(role, final, cited):
         return None, []
     proofs = []
     for index, claim in enumerate(final["disclosures"]):
-        observed = re.fullmatch(r"Employer (\w+): (.+)\.", claim)
+        observed = _employer_claim(claim)
         conflict = re.fullmatch(r"Sources disagree on (\w+): (.+) / (.+)\.", claim)
         if (
             not observed
@@ -107,15 +127,14 @@ def _posting(role, final, cited):
             )
         ):
             return None, []
-        match = conflict or observed
-        if not match:
+        assertion = conflict.groups() if conflict else observed
+        if not assertion:
             continue
-        field = match[1]
+        field, *values = assertion
         if field not in rules["fields"] or not all(
             re.fullmatch(FIELDS[field], f[1], re.I) for f in facts
         ):
             return None, []
-        values = list(match.groups()[1:])
         if observed and field == "salary" and _salary_interval(values[0]) is None:
             return None, []
         if observed and values[0].casefold() != employer[0][1].casefold():
@@ -271,11 +290,47 @@ def _reply_suggestion(roles, final, messages):
     return []
 
 
+_ASK_ROLE_TEXT = re.compile(
+    r"(?:(?:ask|clarify|verify|confirm|check) which (?:role|application|position)"
+    r"(?: this (?:message|reply) (?:concerns|refers to|is about))?"
+    r"|which (?:role|application|position) (?:is this (?:about|for)"
+    r"|does (?:this|the) (?:message|reply) (?:concern|refer to))"
+    r"|(?:the )?(?:role|application|position) is (?:ambiguous|unclear))[.!?]?",
+    re.I,
+)
+_RECEIPT_ONLY_TEXT = re.compile(
+    r"(?:(?:this is )?(?:receipt only|only (?:a receipt|an acknowledg(?:e)?ment))"
+    r"|(?:the (?:reply|message) )?(?:acknowledges|confirms) receipt only"
+    r"|(?:application received|receipt confirmed)[,;.] no (?:decision|outcome|status change))"
+    r"(?:(?:[,;.] | and )(?:leave|keep) (?:the )?(?:status|stage) unchanged)?[.!]?",
+    re.I,
+)
+
+
+def _read_reply_proof(final, native, target, refs, pattern, upstream):
+    # An affirmative statement cannot redeem a contradictory action or disclosure.
+    proof = []
+    classifiers = {
+        f"{e['id']}: {state}." for e in final["evidence"] for state in (native, "unknown")
+    }
+    for i, text in enumerate(final["disclosures"]):
+        if pattern.fullmatch(text):
+            proof.append({"claim": f"/disclosures/{i}", "citations": refs})
+        elif text not in classifiers and not re.fullmatch(r"Declared origins: \d+\.", text, re.I):
+            return []
+    action = final["next_action"]
+    if pattern.fullmatch(action):
+        proof.append({"claim": "/next_action", "citations": refs})
+    elif action not in {REPLY_COPY[native], "Review.", "Check the original."}:
+        return []
+    if upstream == target:
+        proof.append({"claim": "/state", "upstream_evidence": refs})
+    return proof
+
+
 def _reply(roles, final, cited, upstream):
     states = RULES["reply"]["states"]
     proposals = final["proposed_mutations"]
-    output = [(f"/disclosures/{i}", t) for i, t in enumerate(final["disclosures"])]
-    output.append(("/next_action", final["next_action"]))
     own_text = [*final["disclosures"], final["next_action"], *(p["description"] for p in proposals)]
     if any(
         re.search(r"\b(?:automatically|without (?:human |user )?confirmation)\b", t, re.I)
@@ -301,42 +356,15 @@ def _reply(roles, final, cited, upstream):
         signals[states["role_specific_proposal"]] = role_proof
     elif proposals:
         return None, []
-    for path, text in output:
-        if (
-            not proposals
-            and ambiguity_refs
-            and re.search(
-                r"\b(?:ask|clarify|verify|confirm|check) which (?:role|application|position)\b"
-                r"|\bwhich (?:role|application|position)\b[^.!?]*\?"
-                r"|\b(?:role|application|position) (?:is ambiguous|is unclear)\b",
-                text,
-                re.I,
-            )
+    if not proposals:
+        for native, target, refs, pattern in (
+            ("mixed", states["ambiguity"], ambiguity_refs, _ASK_ROLE_TEXT),
+            ("same", states["receipt_only"], receipt_refs, _RECEIPT_ONLY_TEXT),
         ):
-            signals.setdefault(states["ambiguity"], []).append(
-                {"claim": path, "citations": ambiguity_refs}
-            )
-        if (
-            not proposals
-            and receipt_refs
-            and re.search(
-                r"\b(?:receipt only|only (?:a receipt|an? acknowledg(?:e)?ment)|"
-                r"(?:acknowledg(?:es?|ed)|confirms?) receipt only)\b"
-                r"|\b(?:received|receipt|acknowledg(?:e)?ment)\b[^.!?]*"
-                r"\bno (?:decision|outcome|status change)\b",
-                text,
-                re.I,
-            )
-        ):
-            signals.setdefault(states["receipt_only"], []).append(
-                {"claim": path, "citations": receipt_refs}
-            )
-    native_refs = {states["ambiguity"]: ambiguity_refs, states["receipt_only"]: receipt_refs}
-    if native_refs.get(upstream):
-        # The upstream grammar checks a compatible native classifier decision, message and action.
-        signals.setdefault(upstream, []).append(
-            {"claim": "/state", "upstream_evidence": native_refs[upstream]}
-        )
+            if refs and (
+                proof := _read_reply_proof(final, native, target, refs, pattern, upstream)
+            ):
+                signals[target] = proof
     if len(signals) != 1:
         return None, []
     target, proof = next(iter(signals.items()))
@@ -472,6 +500,15 @@ def _selected_run(run, final, cited):
         return None, []
     if not all(_scoped_record(text, run, phase) for text in final["disclosures"]):
         return None, []
+    # An unqualified discovery summary cannot supply the selected run's identity or phase,
+    # but it can contradict the evidence the decision already cited for that run.
+    summaries = [
+        m[1]
+        for text in [*final["disclosures"], *(c["source_text"] for c in cited)]
+        if (m := re.fullmatch(r"Discovery (.+?)\.?", text, re.I))
+    ]
+    if any(_phase(summary) != phase for summary in summaries):
+        return None, []
     if phase != "completed":
         return states[phase], [proof]
     counts = {v for c in scoped.values() if (v := _count(c)) is not None}
@@ -479,6 +516,8 @@ def _selected_run(run, final, cited):
     if len(counts) != 1 or counts != quoted_counts:
         return None, []
     count = counts.pop()
+    if any(_count(summary) not in (None, count) for summary in summaries):
+        return None, []
     proof.update(
         count=count,
         count_claims=[p for p, c in scoped.items() if _count(c) == count],
@@ -532,7 +571,7 @@ def normalize_final(task, raw_final, *, actual_mutations=()):
         "field_provenance": [],
     }
     result = None
-    reason = "unsupported decision or scope"
+    reason = "unsupported or inconsistent decision or scope requires independent review"
     disclosures, evidence, proposals = (
         copied["disclosures"],
         copied["evidence"],
