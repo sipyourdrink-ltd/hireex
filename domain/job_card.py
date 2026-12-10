@@ -20,8 +20,9 @@ from pydantic import (
     model_validator,
 )
 
+from domain.claim_identity import CLAIM_PATTERN, claim_fingerprint
+
 FieldName = Literal["hiring_region", "work_mode", "salary", "work_authorization", "status"]
-CLAIM_PATTERN = r"^claim_[0-9a-f]{64}$"
 QUESTIONS: dict[str, str] = {
     "hiring_region": "Which countries can you hire from for this role?",
     "work_mode": "How many days on site does this role require?",
@@ -129,11 +130,9 @@ def job_fingerprint(canonical_url: str) -> str:
 
 def observation_fingerprint(job_id: str, row: Observation) -> str:
     """Reobserving the same statement updates its dates without changing its identity."""
-    identity = (
-        job_id, row.field, row.source, row.kind, row.lineage or row.source, row.value, row.quote,
+    return claim_fingerprint(
+        job_id, row.field, row.source, row.kind, row.lineage, row.value, row.quote,
     )
-    encoded = json.dumps(identity, ensure_ascii=False, separators=(",", ":")).encode()
-    return "claim_" + sha256(encoded).hexdigest()
 
 
 def resolve(

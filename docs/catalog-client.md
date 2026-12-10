@@ -28,6 +28,18 @@ returns an empty change list and checks the current facts again. The fixture
 shifts the checked-in timestamps once at startup, preserving source ages and
 expiry intervals. Its dates describe the replay.
 
+To check when the employer last confirmed the US hiring region, send the
+claim fingerprint from the offline job card to the loopback fixture.
+
+```sh
+curl -sS --json '{"lookup":"claim_99a6cead2daeeb6b14ac4f3836855a0615a8efe8a43807e19ebe50c7253b6eff"}' \
+  http://127.0.0.1:8765/v1/check_claim
+```
+
+The response identifies the job, public source, field and literal value. Check
+`fresh` before using the value. An expired statement retains its last check and
+expiry date. An unknown or withdrawn fingerprint returns `recognized: false`.
+
 To reproduce an outage, stop the fixture with Ctrl+C and run the first lookup
 again. It exits with status 1 and returns `unavailable` with job status
 `unknown`. Restart the fixture with `--scenario rate-limited`, `unavailable`,
@@ -41,5 +53,5 @@ MCP server, keep that server on stdio or start it with
 choose a different catalog port by passing the same `--port` to the fixture and
 the catalog client.
 
-Only a vacancy fingerprint and an optional revision cursor cross the loopback
-connection. Saved profiles and application decisions stay local to Hireex.
+The lookup takes one vacancy or claim fingerprint. Job history also accepts a
+revision cursor. Saved profiles and application decisions stay local to Hireex.

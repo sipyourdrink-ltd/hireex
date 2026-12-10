@@ -136,6 +136,55 @@ def test_loopback_catalog_offers_dated_claims_and_reopening() -> None:
             assert http.post("/v1/import", json={"lookup": KEY}).status_code == 404
 
 
+@pytest.mark.parametrize(("scenario", "fresh"), [("open", True), ("expired", False)])
+def test_loopback_claim_uses_the_offline_identity_and_returns_only_public_facts(
+    scenario: str, fresh: bool,
+) -> None:
+    from domain.job_card import JobCheck, resolve
+
+    fixture = Path(__file__).parents[1] / "docs/examples/job-check.json"
+    local = JobCheck.model_validate_json(fixture.read_bytes())
+    card = resolve(local.canonical_url, local.observations, at=AT)
+    source = next(row for row in card["sources"]
+                  if row["field"] == "hiring_region" and row["kind"] == "employer")
+    key = source["claim_fingerprint"]
+    assert key == "claim_99a6cead2daeeb6b14ac4f3836855a0615a8efe8a43807e19ebe50c7253b6eff"
+    with running_fixture(scenario) as port, httpx.Client(
+        base_url=f"http://127.0.0.1:{port}", trust_env=False
+    ) as http:
+        response = http.post("/v1/check_claim", json={"lookup": key})
+        assert response.status_code == 200
+        claim = response.json()
+        assert set(claim) == {
+            "recognized", "synthetic", "fingerprint", "claim_fingerprint", "evaluated_at",
+            "field", "value", "source", "kind", "fresh", "last_checked", "expires_at",
+        }
+        assert claim["recognized"] and claim["synthetic"] and claim["fresh"] is fresh
+        assert (claim["fingerprint"], claim["claim_fingerprint"]) == (KEY, key)
+        assert (claim["field"], claim["value"], claim["source"], claim["kind"]) == (
+            "hiring_region", "US", CARD["canonical_url"], "employer",
+        )
+        checked, expires, evaluated = (datetime.fromisoformat(claim[field])
+                                       for field in ("last_checked", "expires_at", "evaluated_at"))
+        assert checked < expires and (checked <= evaluated < expires) is fresh
+        missing = http.post("/v1/check_claim", json={"lookup": "claim_" + "f" * 64}).json()
+        assert not missing["recognized"] and missing["last_checked"] is None
+        assert missing["fingerprint"] is None and "source" not in missing
+        assert http.post("/v1/check_claim", json={"lookup": key, "profile": "x"}).status_code == 400
+        assert http.post("/v1/check_claim", json={"lookup": KEY}).status_code == 400
+        assert http.post("/v1/check_job", json={"lookup": key}).status_code == 400
+
+
+def test_withdrawn_catalog_claim_has_no_public_facts() -> None:
+    key = "claim_99a6cead2daeeb6b14ac4f3836855a0615a8efe8a43807e19ebe50c7253b6eff"
+    with running_fixture("withdrawn") as port, httpx.Client(
+        base_url=f"http://127.0.0.1:{port}", trust_env=False
+    ) as http:
+        claim = http.post("/v1/check_claim", json={"lookup": key}).json()
+    assert not claim["recognized"] and claim["last_checked"] is None
+    assert "value" not in claim and "source" not in claim
+
+
 @pytest.mark.parametrize(
     ("scenario", "expected"),
     [("closed", "current"), ("expired", "stale"), ("withdrawn", "withdrawn"),

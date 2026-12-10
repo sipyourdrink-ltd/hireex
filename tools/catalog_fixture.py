@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import sys
 from contextlib import suppress
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
@@ -10,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "docs" / "examples"
-OPERATIONS = {"/v1/check_job", "/v1/compare_public_claims", "/v1/job_changes"}
+OPERATIONS = {"/v1/check_job", "/v1/compare_public_claims", "/v1/job_changes", "/v1/check_claim"}
 SCENARIOS = ("open", "closed", "expired", "withdrawn", "rate-limited", "unavailable")
 
 
@@ -19,6 +20,8 @@ def stamp(moment: datetime) -> str:
 
 
 def fixture_server(port: int, scenario: str = "open") -> ThreadingHTTPServer:
+    from domain.claim_identity import CLAIM_PATTERN, claim_fingerprint
+
     if scenario not in SCENARIOS:
         raise ValueError("unknown fixture scenario")
     card = json.loads((EXAMPLES / "catalog-check.json").read_text(encoding="utf-8"))
@@ -28,8 +31,21 @@ def fixture_server(port: int, scenario: str = "open") -> ThreadingHTTPServer:
     if scenario == "expired":
         offset -= timedelta(days=4)
     claims: dict[str, dict[str, str]] = {}
+    public_claims: dict[str, dict[str, str]] = {}
     for item in observations["observations"]:
         claims.setdefault(item["source"], {})[item["field"]] = item["value"]
+        closed = scenario == "closed" and item["field"] == "status"
+        value = "closed" if closed else item["value"]
+        key = claim_fingerprint(
+            card["fingerprint"], item["field"], item["source"], item["kind"],
+            item.get("lineage"), value, "closed" if closed else item["quote"],
+        )
+        checked = datetime.fromisoformat(item["observed_at"]) + offset
+        public_claims[key] = {
+            "field": item["field"], "value": value, "source": item["source"], "kind": item["kind"],
+            "last_checked": stamp(checked),
+            "expires_at": stamp(checked + timedelta(seconds=item["ttl_seconds"])),
+        }
     claims[card["canonical_url"]]["title"] = card["fields"]["title"]
     for source in card["sources"]:
         for field in ("observed_at", "expires_at"):
@@ -40,6 +56,16 @@ def fixture_server(port: int, scenario: str = "open") -> ThreadingHTTPServer:
 
     def reply(path: str, key: str, since: int) -> dict:
         now = stamp(datetime.now(UTC))
+        if path == "/v1/check_claim":
+            fact = public_claims.get(key) if scenario != "withdrawn" else None
+            result = {
+                "synthetic": True, "recognized": fact is not None, "claim_fingerprint": key,
+                "evaluated_at": now, "fingerprint": None, "last_checked": None,
+            }
+            if fact is not None:
+                result.update(fact, fingerprint=card["fingerprint"],
+                              fresh=fact["last_checked"] <= now < fact["expires_at"])
+            return result
         result = deepcopy(card)
         known = key == card["fingerprint"]
         result.update(
@@ -130,7 +156,8 @@ def fixture_server(port: int, scenario: str = "open") -> ThreadingHTTPServer:
                 if not isinstance(body, dict) or body.keys() != expected:
                     raise ValueError
                 lookup, since = body["lookup"], body.get("since_revision", 0)
-                if not isinstance(lookup, str) or not re.fullmatch(r"job_[0-9a-f]{64}", lookup):
+                pattern = CLAIM_PATTERN if self.path == "/v1/check_claim" else r"job_[0-9a-f]{64}"
+                if not isinstance(lookup, str) or not re.fullmatch(pattern, lookup):
                     raise ValueError
                 if type(since) is not int or not 0 <= since <= revision:
                     raise ValueError
@@ -155,4 +182,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    # Keep direct invocation from a source checkout independent of the working directory.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     main()
