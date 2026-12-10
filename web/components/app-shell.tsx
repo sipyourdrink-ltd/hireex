@@ -641,9 +641,8 @@ export function AppShell({
   const locale: Locale = localeFromPath(activePath);
 
   const experience = useExperience();
-  const demoAvailable = useDemoAvailable(
-    user === null && accountStatus === "unavailable" && (demoLanding || !experience.isError),
-  );
+  // Signed-out visitors receive 401 from settings even when demo entry is available.
+  const demoAvailable = useDemoAvailable(user === null && accountStatus === "unavailable");
   const items = useMemo(() => navigationFor(user), [user]);
   const shortcuts = useMemo(() => navigationShortcuts(user), [user]);
   const go = useCallback(

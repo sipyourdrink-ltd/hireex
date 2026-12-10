@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -19,6 +19,7 @@ vi.mock("next/link", () => ({
 import { AppShell } from "@/components/app-shell";
 import Home from "@/components/home";
 import * as demoClient from "@/lib/demo-client";
+import { ExperienceProvider } from "@/lib/use-experience";
 import type { ShellUser } from "@/components/navigation";
 
 const owner: ShellUser = { role: "owner" };
@@ -52,9 +53,11 @@ function posts(fetchMock: FetchMock): number {
 
 function renderShell(props: Partial<React.ComponentProps<typeof AppShell>> = {}) {
   return render(
-    <AppShell locale="en" user={null} accountStatus="unavailable" currentPath="/" {...props}>
-      <p>Shell content</p>
-    </AppShell>,
+    <ExperienceProvider>
+      <AppShell locale="en" user={null} accountStatus="unavailable" currentPath="/" {...props}>
+        <p>Shell content</p>
+      </AppShell>
+    </ExperienceProvider>,
   );
 }
 
@@ -106,9 +109,10 @@ describe("synthetic demo entry", () => {
     ["en", "/jobs"],
     ["ru", "/ru/jobs"],
     ["he", "/he/jobs"],
-  ] as const)("opens the %s sample jobs after an explicit click", async (locale, path) => {
+  ] as const)("opens the %s sample jobs after an explicit click when settings require sign-in", async (locale, path) => {
     const user = userEvent.setup();
     fetchMock.mockImplementation((url, init) => {
+      if (String(url) === "/api/settings") return Promise.resolve(jsonResponse({}, 401));
       if (String(url) === "/api/demo/status") {
         return Promise.resolve(jsonResponse({ available: true }));
       }
@@ -118,6 +122,7 @@ describe("synthetic demo entry", () => {
       return new Promise<Response>(() => undefined);
     });
     renderShell({ locale, currentPath: path });
+    await waitFor(() => expect(screen.getByTestId("account-role")).toHaveAttribute("aria-describedby", "shell-sync-note"));
     const entry = await screen.findByTestId("demo-entry");
     expect(entry).toBeVisible();
     expect(posts(fetchMock)).toBe(0);
@@ -135,15 +140,19 @@ describe("synthetic demo entry", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("test_demo_failure_shows_explicit_error_and_never_falls_back", async () => {
+  it("stays on the entry after a failed session and opens Jobs on an explicit retry", async () => {
     const user = userEvent.setup();
     availableStatus();
     renderShell();
     await screen.findByTestId("demo-entry");
 
+    let attempts = 0;
     fetchMock.mockImplementation((url, init) => {
       if (String(url) === "/api/demo/session" && init?.method === "POST") {
-        return Promise.resolve(jsonResponse({ detail: "Not Found" }, 404));
+        attempts += 1;
+        return Promise.resolve(attempts === 1
+          ? jsonResponse({ detail: "Temporarily unavailable" }, 503)
+          : jsonResponse({ role: "member" }));
       }
       return new Promise<Response>(() => undefined);
     });
@@ -158,10 +167,11 @@ describe("synthetic demo entry", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
     expect(screen.getByTestId("account-role")).toHaveTextContent("Role unavailable");
 
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await waitFor(() => {
-      expect(screen.getByRole("alert")).toBeInTheDocument();
-    });
+    expect(attempts).toBe(1);
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(demoClient.openDemoPage).toHaveBeenCalledWith("/jobs"));
+    expect(attempts).toBe(2);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("test_demo_status_probe_is_read_only_when_unavailable", async () => {
