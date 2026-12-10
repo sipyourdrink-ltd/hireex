@@ -57,6 +57,7 @@ export interface JobDrawerDetails {
   tailoring_hint: string | null;
   /** Adjusted score from the real evaluation, when one exists. */
   score?: number;
+  evaluated_at?: string;
   raw_score?: number | null;
   model_fit?: number | null;
   freshness?: number | null;
@@ -107,6 +108,7 @@ export interface JobCriterion {
 
 export interface JobEvidence {
   id: string;
+  source?: "posting" | "profile";
   label: string;
   quote: string;
   section: string | null;
@@ -404,6 +406,7 @@ export function evaluationToDrawerDetails(
     })),
     evidence: evaluation.evidence.map((item, index) => ({
       id: `ev-${index + 1}`,
+      source: item.source,
       label: jobText(
         locale,
         item.source === "posting"
@@ -415,6 +418,7 @@ export function evaluationToDrawerDetails(
     })),
     tailoring_hint: evaluation.tailoring || null,
     score: evaluation.score,
+    evaluated_at: evaluation.updated_at,
     raw_score: evaluation.raw_score,
     model_fit: evaluation.model_fit,
     freshness: evaluation.freshness,

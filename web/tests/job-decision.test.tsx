@@ -5,7 +5,7 @@ import type { JobCriterion, JobDrawerDetails } from "@/components/job-drawer";
 import { DecisionPanel } from "@/components/job-decision";
 import { jobDecision, relevantRoles } from "@/lib/job-decision";
 import copy from "@/messages/lanes/job-decision.json";
-import { posting, evidence, requirement, conflictingRegion } from "./fixtures/review-jobs";
+import { posting, evidence, requirement, conflictingRegion, employerRegion } from "./fixtures/review-jobs";
 
 const c = copy.en;
 const detail: JobDrawerDetails = { criteria: [], evidence: [{ id: "q", label: "Posting", section: null, quote: "Actual excerpt" }], tailoring_hint: null };
@@ -58,4 +58,32 @@ it("shows the current location conflict and both sources beside an older favorab
     expect(screen.getByRole("link", { name: source.quote })).toHaveAttribute("href", source.source);
   }
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+});
+
+it("shows a single employer restriction and its source when a saved location check says met", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ profile_version: 2, requirements: [], links: [] })));
+  const saved = {
+    ...detail, score: 97, evaluated_at: "2026-11-30T12:00:00Z",
+    criteria: [{ ...criterion("requirement", "Location eligibility"), met: true }],
+    evidence: [{ ...detail.evidence[0], quote: "Remote worldwide" }],
+  };
+  render(<DecisionPanel job={{ ...posting, location: "US only" }} details={saved} locale="en" publicCheck={employerRegion} />);
+  const question = screen.getByTestId("decision-question");
+  expect(question).toHaveTextContent("Does the employer’s hiring region include where you will work?");
+  expect(question).toHaveTextContent("US only");
+  expect(screen.getByRole("link", { name: "US only" })).toHaveAttribute("href", posting.url);
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+});
+
+it("does not reopen a cited employer restriction or treat an expired or copied claim as authoritative", () => {
+  const job = { ...posting, location: "Remote worldwide" };
+  const [source] = employerRegion.sources;
+  const saved = { ...detail, evaluated_at: "2026-11-30T12:00:00Z" };
+  const cited = { ...saved, evidence: [{ ...detail.evidence[0], source: "posting" as const, quote: source.quote }] };
+  expect(jobDecision(job, cited, new Set(), null, employerRegion).question).toBe("review");
+  const profile = { ...saved, evidence: [{ ...detail.evidence[0], source: "profile" as const, quote: source.quote }] };
+  expect(jobDecision(job, profile, new Set(), null, employerRegion).question).toBe("regionEligibility");
+  for (const row of [{ ...source, fresh: false }, { ...source, kind: "syndicated" as const }]) {
+    expect(jobDecision(job, saved, new Set(), null, { ...employerRegion, sources: [row] }).question).toBe("review");
+  }
 });

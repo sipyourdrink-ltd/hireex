@@ -17,7 +17,7 @@ vi.mock("next/link", () => ({
 }));
 
 import Home from "@/components/home";
-import { conflictingRegion } from "./fixtures/review-jobs";
+import { conflictingRegion, employerRegion } from "./fixtures/review-jobs";
 
 type AccountFixture = "owner" | "member" | "missing-role" | "unknown-role" | "error" | "timeout" | "pending";
 
@@ -431,7 +431,10 @@ describe("today dashboard", () => {
     expect(screen.queryByRole("img", { name: /^Score 97 / })).not.toBeInTheDocument();
   });
 
-  it("puts a newly observed source conflict ahead of routine review on Today", async () => {
+  it.each([
+    ["two sources disagree", conflictingRegion, "Where must the employee be based?"],
+    ["one employer limits the region", employerRegion, "Does the employer’s hiring region include where you will work?"],
+  ] as const)("shows the current location question on Today when %s", async (_, card, question) => {
     const item = job({ score: 97, location: "Remote worldwide" });
     installFetch({
       history: () => jsonResponse({ items: [{ id: "latest" }], total: 1, page: 1, page_size: 1 }),
@@ -442,12 +445,12 @@ describe("today dashboard", () => {
           : {}),
       }),
       details: () => jsonResponse({
-        item, evaluation: evaluation({ score: 97 }), public_check: conflictingRegion, previous_id: null, next_id: null,
+        item, evaluation: evaluation({ score: 97 }), public_check: card, previous_id: null, next_id: null,
       }),
     });
     render(<Home locale="en" />);
     const action = await screen.findByTestId("today-action");
-    expect(action).toHaveTextContent("Where must the employee be based?");
+    expect(action).toHaveTextContent(question);
     expect(action).toHaveTextContent("US only");
   });
 

@@ -30,3 +30,9 @@ export const conflictingRegion: PublicJobCard = {
     { field: "hiring_region", quote: "Remote worldwide", source: "https://mirror.example.test/jobs/platform", observed_at: date, kind: "syndicated", fresh: true },
   ],
 };
+
+export const employerRegion: PublicJobCard = {
+  ...conflictingRegion,
+  conflicts: {},
+  sources: conflictingRegion.sources.filter((source) => source.kind === "employer"),
+};

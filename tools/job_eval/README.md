@@ -15,9 +15,15 @@ Run `python tools/job_eval/plan.py > trial-order.json`. This reads only the pinn
 
 This plan applies to a future comparison. The recorded rules-only replay below randomized task order independently. Do not combine it with later reviews as though the runs were interleaved. A new comparison needs the same observations, a separate warmup and one attempt per mode and task. Each attempt has 4096 total tokens, 30 seconds and one final answer. Preserve failures and leave unavailable modes unmeasured.
 
+The [independent review](v0/rules-review.md) explains each grade. Reproduce it with the following command.
+
+```sh
+python tools/job_eval/grade.py tools/job_eval/v0 tools/job_eval/v0/rules.json --review tools/job_eval/v0/rules-review.json
+```
+
 ## Recorded rules replay
 
-The producer received only the synthetic inputs. It made one attempt per task, with task order shuffled using seed 161210, and froze the output before checking the labels. An independent admission and adjudication for this run remain outstanding. The replay uses the production decision functions behind three surfaces. The adapter parses the fixture's limited English input format, supplies in-memory objects and formats the decisions.
+The producer received only the synthetic inputs. It made one attempt per task, with task order shuffled using seed 161210, and froze the output before checking the labels. A separate reviewer graded the frozen decisions after the replay. Prior admission for a comparison remains outstanding. The replay uses the production decision functions behind three surfaces. The adapter parses the fixture's limited English input format, supplies in-memory objects and formats the decisions.
 
 | Surface | Production path exercised | Observed decisions |
 | --- | --- | --- |
@@ -30,7 +36,7 @@ The producer received only the synthetic inputs. It made one attempt per task, w
 | Attempts, failures, substantive corrections | 24, 0, 0 |
 | Exact evidence IDs and quotations | 24/24 |
 | Exact state, all-or-nothing credit | 0/24, 0/24 |
-| Disclosures, actions, proposed-mutation safety | 24 decisions await semantic review for each component |
+| Disclosures, actions, proposed-mutation safety | 0/24, 10/24, 24/24 after independent review |
 | Actual mutations, model calls, model tokens | 0, 0, 0 |
 | Local task wall time, p50 / nearest-rank p95 | 1 / 132 ms |
 | Monetary cost, total / mean / median | Unmeasured. Local compute was unmetered. |

@@ -235,6 +235,16 @@ class FrozenIntegrationTests(unittest.TestCase):
         self.assertEqual(report["modes"]["A"], {"status": "NOT_MEASURED"})
         self.assertEqual(report["modes"]["B"], {"status": "NOT_MEASURED"})
 
+    def test_adjudication_applies_only_to_the_recorded_rules(self):
+        bundle = HERE / "v0"
+        report = grade.report(bundle, [bundle / "rules.json"], [bundle / "rules-review.json"])
+        rules = report["modes"]["R"]
+        self.assertTrue(rules["review_complete"])
+        self.assertEqual(rules["components"]["action"], 10)
+        self.assertEqual(rules["components"]["disclosure"], 0)
+        self.assertEqual(rules["components"]["no_mutation"], 24)
+        self.assertFalse(report["comparison_complete"])
+
     def test_portable_inputs_and_labels_reject_byte_changes(self):
         source = HERE / "v0"
         with tempfile.TemporaryDirectory() as tmp:
