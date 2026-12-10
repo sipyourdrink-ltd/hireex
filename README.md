@@ -202,6 +202,13 @@ A rollback needs the previous application image paired with its compatible pre-u
 Do not use `docker compose down -v` or delete the data volume as an upgrade step.
 See [Data and backups](docs/lite-mode.md#data-upgrades-and-backups).
 
+## One question without an account
+
+Open [One question](tools/duet/README.md) from a local checkout. Choose a missing
+detail about pay, location, office attendance or availability. You can use
+the suggested question immediately. To rephrase it in Claude Duet or another
+assistant, review the optional draft and copy it yourself. Nothing is sent.
+
 ## Local agent setup
 
 The Claude plugin and local MCP server can help configure Hireex.
