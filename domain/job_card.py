@@ -279,6 +279,22 @@ def approved_original_url(raw: str | None) -> str | None:
     return canonical
 
 
+def _structured_salary(item: Any) -> str | None:
+    """Render only the bounds, currency and period supplied by this adapter."""
+    low, high, currency = item.salary_min, item.salary_max, item.salary_currency
+    if not currency or (low is None and high is None):
+        return None
+    if low is None:
+        value = f"up to {currency} {high:,}"
+    elif high is None:
+        value = f"from {currency} {low:,}"
+    elif low == high:
+        value = f"{currency} {low:,}"
+    else:
+        value = f"{currency} {low:,}–{high:,}"
+    return f"{value} per {item.salary_period}" if item.salary_period else value
+
+
 def listing_observations(
     item: Any, *, from_adapter: bool = False, lineage: str | None = None,
 ) -> list[Observation]:
@@ -291,11 +307,14 @@ def listing_observations(
     text = posting_fields_text(item)
     result: list[Observation] = []
 
-    def append(field: FieldName, quote: str, *, authoritative: bool = True) -> None:
-        if not quote or len(quote) > 120 or not quote.isprintable() or "@" in quote:
+    def append(
+        field: FieldName, value: str, *, authoritative: bool = True, structured: bool = False,
+    ) -> None:
+        if not value or len(value) > 120 or not value.isprintable() or "@" in value:
             return
+        quote = f"Structured posting fields: {value}" if structured else value
         row = Observation(
-            field=field, source=url, lineage=lineage or url, quote=quote, value=quote,
+            field=field, source=url, lineage=lineage or url, quote=quote, value=value,
             kind=("employer" if primary and authoritative
                   else "syndicated" if lineage and lineage != url else "listing"),
             observed_at=item.collected_at,
@@ -311,12 +330,18 @@ def listing_observations(
     mode = fields["work_type"]
     if mode.evidence:
         append("work_mode", mode.evidence[0].quote, authoritative=item.work_type == mode.value)
+    if from_adapter and item.work_type and (not mode.evidence or item.work_type != mode.value):
+        append("work_mode", item.work_type, structured=True)
     salary = [piece for name in ("salary_min", "salary_max", "salary_currency")
               for piece in fields[name].evidence]
     if salary and fields["salary_currency"].evidence:
         start, end = min(p.start for p in salary), max(p.end for p in salary)
         period = _PAY_PERIOD.match(text, end)
         append("salary", text[start:period.end() if period else end])
+    elif from_adapter:
+        structured_salary = _structured_salary(item)
+        if structured_salary is not None:
+            append("salary", structured_salary, structured=True)
     for statement in re.split(r"(?<=[.!?])\s+|[\r\n]+", item.description):
         statement = statement.strip()
         if _AUTHORIZATION.search(statement):

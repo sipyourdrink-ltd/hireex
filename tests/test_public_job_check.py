@@ -97,6 +97,44 @@ def test_claim_rechecks_keep_identity_and_other_jobs_or_deleted_claims_do_not_ma
         resolve(job, history, at=at, claim_fingerprint="invalid")
 
 
+def test_structured_ats_terms_survive_without_prose_or_a_known_pay_period():
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from domain.job_card import listing_observations, resolve
+    from domain.sources.ats import LeverAdapter
+    from domain.sources.base import SourceRuntime
+
+    now = datetime(2026, 12, 10, 12, tzinfo=UTC)
+    url = "https://jobs.lever.co/example/role-42"
+    item = LeverAdapter(Mock(spec=SourceRuntime))._posting({
+        "id": "role-42", "text": "Platform Engineer", "hostedUrl": url,
+        "descriptionPlain": "Build and operate reliable services.", "workplaceType": "hybrid",
+        "salaryRange": {"min": 120000, "max": 150000, "currency": "USD",
+                        "interval": "per-year-salary"},
+    }, "example", now)
+    assert item is not None
+    observations = listing_observations(item, from_adapter=True)
+    mirror = replace(item, source="remoteok", url="https://remoteok.com/jobs/example-42",
+                     description="The salary is EUR 100,000 per year.", work_type=None,
+                     salary_min=None, salary_max=None, salary_currency=None, salary_period=None)
+    card = resolve(url, [*observations, *listing_observations(mirror, from_adapter=True)], at=now)
+    salary = "USD 120,000.00–150,000.00 per year"
+    assert card["fields"] == {"work_mode": "hybrid", "salary": salary}
+    assert set(card["conflicts"]["salary"]) == {salary, "EUR 100,000 per year"}
+    for row in observations:
+        assert row.kind == "employer" and row.source == url and row.observed_at == now
+        assert row.quote.startswith("Structured posting field")
+    for low, high, expected in (
+        (item.salary_min, None, "from USD 120,000.00"),
+        (None, item.salary_max, "up to USD 150,000.00"),
+    ):
+        sparse = replace(item, salary_min=low, salary_max=high, salary_period=None)
+        rows = listing_observations(sparse, from_adapter=True)
+        assert resolve(url, rows, at=now)["fields"]["salary"] == expected
+    assert not listing_observations(item)  # Merged historical fields have no source receipt.
+
+
 def test_contract():
     async def scenario():
         now = datetime(2026, 12, 10, 12, tzinfo=UTC)
