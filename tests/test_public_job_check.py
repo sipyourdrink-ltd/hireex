@@ -123,6 +123,24 @@ def test_structured_ats_terms_survive_without_prose_or_a_known_pay_period():
     assert card["fields"] == {"work_mode": "hybrid", "salary": salary}
     assert set(card["conflicts"]["salary"]) == {salary, "EUR 100,000 per year"}
     for description in (
+        "We provide equipment stipends of USD 1,500.",
+        "We cover home-office allowances of USD 1,500.",
+        "We offer a USD 2,000 signing bonus.",
+    ):
+        benefit_only = replace(mirror, description=description)
+        assert not any(r.field == "salary" for r in listing_observations(benefit_only))
+    for description in ("Base salary $120k–$150k/year.", "Base pay USD 120000–150000 annually."):
+        equivalent = replace(mirror, description=description)
+        rows = listing_observations(equivalent, from_adapter=True)
+        assert any(r.field == "salary" and r.value in description for r in rows)
+        checked = resolve(url, [*observations, *rows], at=now)
+        assert checked["fields"]["salary"] == salary
+        assert "salary" not in checked["conflicts"]
+    different_period = replace(item, description="Base salary $120k–$150k a month.")
+    checked = resolve(url, listing_observations(different_period, from_adapter=True), at=now)
+    assert set(checked["conflicts"]["salary"]) == {salary, "$120k–$150k a month"}
+    assert "salary" not in checked["fields"]
+    for description in (
         "Benefits include a USD 2,000 signing bonus.",
         "Signing bonus: USD 2,000.",
         "A USD 2,000 one-time signing bonus is offered.",
@@ -165,6 +183,9 @@ def test_structured_ats_terms_survive_without_prose_or_a_known_pay_period():
         sparse = replace(item, salary_min=low, salary_max=high, salary_period=None)
         rows = listing_observations(sparse, from_adapter=True)
         assert resolve(url, rows, at=now)["fields"]["salary"] == expected
+        quoted = replace(sparse, description=f"Base pay {expected.replace('.00', '')}.")
+        checked = resolve(url, listing_observations(quoted, from_adapter=True), at=now)
+        assert checked["fields"]["salary"] == expected and "salary" not in checked["conflicts"]
     assert not listing_observations(item)  # Merged historical fields have no source receipt.
 
 

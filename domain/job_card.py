@@ -6,6 +6,7 @@ import json
 import re
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from hashlib import sha256
 from typing import Any, Literal, Self
 from urllib.parse import parse_qsl, urlencode, urlsplit
@@ -135,6 +136,27 @@ def observation_fingerprint(job_id: str, row: Observation) -> str:
     )
 
 
+def _claim_values(field: str, rows: list[Observation]) -> set[str]:
+    values = {row.value for row in rows}
+    if field != "salary" or len(values) < 2:
+        return values
+    groups: dict[_SalaryBounds, dict[str | None, str]] = {}
+    other = set()
+    for row in sorted(rows, key=lambda r: (r.kind != "employer",
+                      not r.quote.startswith("Structured posting fields:"), r.value)):
+        terms = _salary_terms(row.value)
+        if terms is None or row.value[terms[0]:terms[1]] != row.value:
+            other.add(row.value)
+            continue
+        _, _, bounds, period = terms
+        groups.setdefault(bounds, {}).setdefault(period, row.value)
+    for periods in groups.values():
+        if len(periods) > 1:
+            periods.pop(None, None)
+        other.update(periods.values())
+    return other
+
+
 def resolve(
     canonical: str,
     observations: list[Observation],
@@ -188,8 +210,10 @@ def resolve(
         })
     for field in QUESTIONS:
         rows = seen[field]
-        primary = {r.value for r in rows if r.kind == "employer" and r.source == url}
-        values = {r.value for r in rows}
+        primary = _claim_values(
+            field, [r for r in rows if r.kind == "employer" and r.source == url],
+        )
+        values = _claim_values(field, rows)
         if len(values) > 1:
             conflicts[field] = sorted(values)
         if len(primary) == 1:
@@ -261,7 +285,15 @@ _AUTHORIZATION = re.compile(
     r"(?:visa|immigration) sponsorship|work (?:permit|visa))\b", re.IGNORECASE,
 )
 _STATUS_LABEL = re.compile(r"^\s*(?:job |posting )?status\s*:\s*(open|closed)\s*[.]?\s*$", re.I)
-_PAY_PERIOD = re.compile(r"(?:[kK])?(?:\s*(?:per\s+|/)\s*(?:year|month|hour|day)\b)?", re.I)
+_PAY_PERIOD = re.compile(
+    r"k?(?:\s*(?:(?:per\s+|/\s*|an?\s+)(year|yr|annum|month|mo|hour|hr|day|week)"
+    r"|(annually|yearly|monthly|hourly|daily|weekly))\b)?", re.I,
+)
+_PERIOD_ALIASES = {"annually": "year", "yearly": "year", "yr": "year", "annum": "year",
+                   "monthly": "month", "mo": "month", "hourly": "hour", "hr": "hour",
+                   "daily": "day", "weekly": "week"}
+_PAY_BOUND = re.compile(r"\b(up to|at most|from|at least|starting at)\s*$", re.I)
+_SalaryBounds = tuple[str, Decimal | None, Decimal | None]
 
 
 def approved_original_url(raw: str | None) -> str | None:
@@ -304,15 +336,39 @@ _PAY_CLAUSES = re.compile(
     re.I,
 )
 _EXTRAS = re.compile(
-    r"\b(?:bonus(?:es)?|stipend|allowance|reimbursement|relocation|one[- ]time)\b", re.I,
+    r"\b(?:bonus(?:es)?|stipends?|allowances?|reimbursements?|relocation|one[- ]time)\b", re.I,
 )
 _BASE_PAY = re.compile(r"\b(?:salary|base pay|pay range|wages?|compensation)\b", re.I)
 
 
-def _salary_excerpts(text: str, item: Any, structured: bool) -> list[str]:
-    """Keep separate pay statements. Money in a benefit is not a salary range."""
+def _salary_terms(clause: str) -> tuple[int, int, _SalaryBounds, str | None] | None:
+    """Read quoted bounds and units without inventing a missing range endpoint or pay period."""
     from domain.posting_fields import _salary_fields
 
+    fields = _salary_fields(clause)
+    pieces = [piece for field in fields.values() for piece in field.evidence]
+    if not pieces:
+        return None
+    start, end = min(p.start for p in pieces), max(p.end for p in pieces)
+    currency = str(fields["salary_currency"].value)
+    low: Decimal | None = Decimal(str(fields["salary_min"].value))
+    high: Decimal | None = Decimal(str(fields["salary_max"].value))
+    bound = _PAY_BOUND.search(clause[:start])
+    if bound and low == high:
+        start = bound.start()
+        if bound[1].lower() in {"up to", "at most"}:
+            low = None
+        else:
+            high = None
+    suffix = _PAY_PERIOD.match(clause, end)
+    unit = (suffix[1] or suffix[2] or "").lower() if suffix else ""
+    return start, suffix.end() if suffix else end, (currency, low, high), _PERIOD_ALIASES.get(
+        unit, unit or None,
+    )
+
+
+def _salary_excerpts(text: str, item: Any, structured: bool) -> list[str]:
+    """Keep separate pay statements. Money in a benefit is not a salary range."""
     excerpts = []
     # Normalize only the connector, preserving character offsets for the source quote.
     marked = _BETWEEN_AMOUNTS.sub(r"\1 - ", text)
@@ -324,23 +380,18 @@ def _salary_excerpts(text: str, item: Any, structured: bool) -> list[str]:
             continue
         if "budget" in clause.lower() and not _BASE_PAY.search(clause):
             continue
-        fields = _salary_fields(clause)
-        pieces = [piece for field in fields.values() for piece in field.evidence]
-        if not pieces or not fields["salary_currency"].evidence:
+        terms = _salary_terms(clause)
+        if terms is None:
             continue
-        start, end = min(p.start for p in pieces), max(p.end for p in pieces)
-        period = _PAY_PERIOD.match(clause, end)
-        unit = re.search(r"\b(year|month|hour|day)\b", period.group() if period else "", re.I)
+        start, end, bounds, period = terms
         if structured:
             # Only an explicit pay claim can dispute a structured salary.
-            if not unit and not _BASE_PAY.search(clause):
+            if not period and not _BASE_PAY.search(clause):
                 continue
-            if (fields["salary_currency"].value == item.salary_currency
-                    and fields["salary_min"].value == item.salary_min
-                    and fields["salary_max"].value == item.salary_max
-                    and (not unit or unit.group().lower() == item.salary_period)):
+            if (bounds == (item.salary_currency, item.salary_min, item.salary_max)
+                    and (not period or period == item.salary_period)):
                 continue
-        excerpts.append(text[left + start:left + (period.end() if period else end)])
+        excerpts.append(text[left + start:left + end])
     return excerpts
 
 

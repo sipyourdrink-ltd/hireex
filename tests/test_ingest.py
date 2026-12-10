@@ -1002,7 +1002,10 @@ async def test_unscoped_ingest_shares_exact_origin_and_keeps_qualified_facts(
         card = resolve(origin, detail.observations, at=source.collected_at)
         assert card["origin_count"] == 2
         assert card["fields"]["hiring_region"] == "US only"
-        assert card["fields"]["salary"] == "EUR 100,000 per year"
+        assert "salary" not in card["fields"]
+        assert set(card["conflicts"]["salary"]) == {
+            "EUR 100,000 per year", "USD 120,000.00–160,000.00 per year",
+        }
         assert card["fields"]["work_authorization"] == "Work authorization is required."
         assert card["conflicts"]["hiring_region"] == ["Remote worldwide", "US only"]
 
