@@ -47,6 +47,7 @@ EXPECTED_TOOLS = {
     "read_settings",
     "choose_sources",
     "start_discovery",
+    "find_jobs_to_review",
     "read_shortlist",
     "read_history",
 }
@@ -403,6 +404,13 @@ async def test_profile_discovery_persistence_shortlist_and_owner_isolation(
     assert second["items"][0]["company"] == "Example Backend"
     assert second["items"][0]["score"] is None  # Other owner's score is invisible.
     assert second["items"][0]["raw_score"] is None
+    brief, failed = await _call(context, "find_jobs_to_review", {})
+    assert not failed, brief
+    assert brief["examined"] == brief["total"] == 3
+    assert [item["id"] for item in brief["items"]] == [
+        item["id"] for item in first["items"] + second["items"]
+    ]
+    assert [item["score"] for item in brief["items"]] == [87.5, 71.25, None]
     repeat, _ = await _call(context, "read_shortlist", {"page_size": 2})
     assert repeat == first
     absent, failed = await _call(context, "read_shortlist", {"page": 3, "page_size": 2})

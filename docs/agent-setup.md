@@ -2,7 +2,7 @@
 
 Source repository: https://github.com/sipyourdrink-ltd/hireex.
 
-Hireex exposes 11 MCP tools for setup, discovery and reading saved results.
+Hireex exposes MCP tools for setup, discovery and reading saved results.
 Use a local client that can start an MCP process. A browser-only assistant on the
 web cannot install or operate the Hireex installation on your computer.
 
@@ -47,7 +47,7 @@ checkout path:
 The executable starts Hireex's own `mcp.__main__` entry point. In that checkout,
 `uv run --frozen hireex-mcp` and `.venv/bin/python -m mcp` use the same entry
 point. The repository-root Claude plugin uses this current HTTP connection
-with its `hireex-setup` skill. An unrelated package named `mcp` is not a substitute.
+with its `hireex-setup` and `job-search` skills. An unrelated package named `mcp` is not a substitute.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -59,6 +59,14 @@ entry point does not read `HIREEX_MCP_OLLAMA_URL`.
 
 Stdio is the default transport. `hireex-mcp --http` exposes the same tools at
 `http://127.0.0.1:8765/mcp`; `--port` changes that loopback port.
+
+## Return to collected roles
+
+For just one tool, add `"args": ["--review-only"]` alongside `"command"`
+in the configuration above. Restart the connection and verify that only
+`find_jobs_to_review` is listed. Disable any separate full-access connection
+if you want this limit across Hireex tools. The bundled plugin still launches
+the full server. See [job review](job-review.md) for examples and limitations.
 
 ## Use the Claude Code source plugin
 
@@ -141,6 +149,7 @@ through another provider.
 | `read_settings` | Actual source metadata and saved selections |
 | `choose_sources` | Updates only the chosen source enable flags |
 | `start_discovery` | Starts or queues a run; returned status is not a promise of completion |
+| `find_jobs_to_review` | Up to three collected roles and one next check, with coverage counts |
 | `read_shortlist` | Bounded pages of stored jobs and existing scores; no source/model call |
 | `read_history` | Bounded pages of the owner's discovery runs |
 
