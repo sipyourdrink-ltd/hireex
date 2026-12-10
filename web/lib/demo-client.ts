@@ -72,3 +72,9 @@ export async function createDemoSession(): Promise<void> {
     clearTimeout(timeoutTimer);
   }
 }
+
+// The static export keeps client state across router.refresh(). Mount a fresh
+// document so Jobs reads the new account even when entry started on Jobs.
+export function openDemoPage(path: string): void {
+  window.location.assign(path);
+}
