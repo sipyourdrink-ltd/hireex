@@ -1,0 +1,72 @@
+name: Release image
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  checks: read
+  packages: write
+
+concurrency:
+  group: release-image-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: Publish ${{ github.event.release.tag_name }} to GHCR
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate the release tag as a Docker tag
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          # Docker tags match [A-Za-z0-9_][A-Za-z0-9._-]{0,127}
+          if ! printf '%s' "$TAG" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$'; then
+            echo "error: release tag '$TAG' is not a safe Docker tag" >&2
+            exit 1
+          fi
+          echo "tag '$TAG' is a safe Docker tag"
+      - name: Check the release tag against the release numbering rule
+        shell: bash
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: git tag --list | python3 scripts/check_version.py --tag "$TAG" --existing-tags -
+      - name: Require green CI on the exact tagged commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -eu
+          SHA=$(git rev-list -n1 "$TAG")
+          echo "tagged commit: $SHA"
+          CHECKS_JSON=$(mktemp)
+          trap 'rm -f "$CHECKS_JSON"' EXIT
+          gh api --paginate --slurp "repos/${{ github.repository }}/commits/${SHA}/check-runs?filter=all&per_page=100" > "$CHECKS_JSON"
+          python3 scripts/check_release_checks.py --sha "$SHA" "$CHECKS_JSON"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: image
+        name: Build and publish AMD64 and ARM64
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ghcr.io/sipyourdrink-ltd/hireex-oss:${{ github.event.release.tag_name }}
+          provenance: true
+          sbom: true
+          cache-from: type=gha,scope=hireex-release
+          cache-to: type=gha,mode=max,scope=hireex-release
+      - name: Record the immutable manifest digest
+        run: echo "ghcr.io/sipyourdrink-ltd/hireex-oss@${{ steps.image.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"

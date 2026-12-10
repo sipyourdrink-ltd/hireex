@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>TechCrunch funding feed (test)</title>
+    <link>https://techcrunch.com/feed/</link>
+    <description>Funding announcements (E2E fixture).</description>
+    <item>
+      <title>FundCo raises $20M Series A to build AI infrastructure</title>
+      <link>https://techcrunch.com/2026/04/20/fundco-series-a/</link>
+      <description>FundCo, an AI infrastructure startup, raised a $20M Series A round led by Acme Ventures.</description>
+      <pubDate>Mon, 20 Apr 2026 12:00:00 +0000</pubDate>
+      <guid>https://techcrunch.com/2026/04/20/fundco-series-a/</guid>
+    </item>
+    <item>
+      <title>LegalTech startup CourtAI raises seed round of $5M</title>
+      <link>https://techcrunch.com/2026/04/21/courtai-seed/</link>
+      <description>CourtAI, a privacy-first legal RAG startup, raised a $5M seed round.</description>
+      <pubDate>Tue, 21 Apr 2026 14:00:00 +0000</pubDate>
+      <guid>https://techcrunch.com/2026/04/21/courtai-seed/</guid>
+    </item>
+    <item>
+      <title>DevToolsCo raises Series B funding for open-core platform</title>
+      <link>https://techcrunch.com/2026/04/22/devtoolsco-series-b/</link>
+      <description>DevToolsCo, an open-core devtools company, raised a $40M Series B.</description>
+      <pubDate>Wed, 22 Apr 2026 09:00:00 +0000</pubDate>
+      <guid>https://techcrunch.com/2026/04/22/devtoolsco-series-b/</guid>
+    </item>
+  </channel>
+</rss>

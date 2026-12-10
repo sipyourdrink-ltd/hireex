@@ -1,0 +1,29 @@
+{
+  "en": {
+    "nav.triage": "Review",
+    "nav.ingest": "Collect",
+    "nav.score": "Match",
+    "nav.agent": "Signals",
+    "nav.insights": "Progress",
+    "nav.operator": "System",
+    "nav.data": "Privacy"
+  },
+  "ru": {
+    "nav.triage": "Проверка",
+    "nav.ingest": "Сбор",
+    "nav.score": "Совпадение",
+    "nav.agent": "Сигналы",
+    "nav.insights": "Прогресс",
+    "nav.operator": "Система",
+    "nav.data": "Приватность"
+  },
+  "he": {
+    "nav.triage": "בדיקה",
+    "nav.ingest": "איסוף",
+    "nav.score": "התאמה",
+    "nav.agent": "אותות",
+    "nav.insights": "התקדמות",
+    "nav.operator": "מערכת",
+    "nav.data": "פרטיות"
+  }
+}

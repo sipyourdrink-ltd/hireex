@@ -1,0 +1,43 @@
+{
+  "profile": {
+    "full_name": "Synthetic Candidate",
+    "headline": "Platform engineer",
+    "role_titles": [
+      "Platform Engineer"
+    ],
+    "locations": [
+      "Remote"
+    ],
+    "skills": [
+      "Python",
+      "PostgreSQL"
+    ],
+    "summary": "Synthetic profile for the private Hireex plugin test."
+  },
+  "postings": [
+    {
+      "source_job_id": "hx02-platform",
+      "title": "Platform Engineer",
+      "company": "Example Platform",
+      "score": 87.5
+    },
+    {
+      "source_job_id": "hx02-agent",
+      "title": "Agent Infrastructure Engineer",
+      "company": "Example Agents",
+      "score": 71.25
+    },
+    {
+      "source_job_id": "hx02-unscored",
+      "title": "Backend Engineer",
+      "company": "Example Backend",
+      "score": null
+    },
+    {
+      "source_job_id": "hx02-blocked",
+      "title": "Platform Engineer",
+      "company": "Blocked Fixture",
+      "score": 99
+    }
+  ]
+}

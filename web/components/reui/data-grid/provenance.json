@@ -1,0 +1,46 @@
+{
+  "upstream": "https://github.com/keenthemes/reui",
+  "commit": "34c839ca20c576c99b1eb16739509431f1e5e1aa",
+  "license": "MIT",
+  "notice": "Copyright (c) 2025 Keenthemes Inc.",
+  "registry": "https://reui.io/r/radix-nova/data-grid.json",
+  "rejected_registry_sha256": "18da995c9bca41eba0855b32e4dd36b3b94bff83570314a598f673a172599eff",
+  "reason": "Registry and its scroll wrapper import Base UI and internal IconPlaceholder; use only pinned official Radix sources.",
+  "dependencies": {
+    "@tanstack/react-table": "9.0.0"
+  },
+  "source_files": [
+    {
+      "path": "registry-reui/bases/radix/reui/data-grid/data-grid.tsx",
+      "sha256": "718d349e005537ee45a65826d6768deedc4479f9f5b9b9afa7e8052509de9be4"
+    },
+    {
+      "path": "registry-reui/bases/radix/reui/data-grid/data-grid-table.tsx",
+      "sha256": "46ac575b6f0b28b4631f2e27c2cf2b5b4f95e7fcf934362b16a4341e8e88e589"
+    },
+    {
+      "path": "registry-reui/bases/radix/reui/data-grid/data-grid-i18n.tsx",
+      "sha256": "bc314f648968ae86a4a2f11a8c2107a1f83f0baea6ed2d6200a58f63e3c1d7b5"
+    },
+    {
+      "path": "registry/bases/radix/ui/spinner.tsx",
+      "sha256": "494f71fd2733709d0e43be44e3353d9df215b370137af0195251cbdfdcc9e17b"
+    },
+    {
+      "path": "LICENSE.md",
+      "sha256": "09592ffefa6512b68dd7aa9031bc50d5d39cfcc9da08288f5eb1f9d236baca66"
+    }
+  ],
+  "adaptations": [
+    "Local aliases; existing Radix Button/Checkbox and Lucide Plus/Loader2",
+    "Native overflow container instead of Base UI scroll wrapper",
+    "Table caption before colgroup and minWidth style",
+    "Narrow row DOM hooks preserve Jobs roving focus and guarded activation",
+    "Semantic row header cell and inclusive row borders",
+    "No spreadsheet, pinning, DnD, inline editing or virtual-library dependency enabled",
+    "Jobs uses existing bounded windowing, server page/sort/filter and selection token contract",
+    "Render-derived provider context replaces upstream render-time ref publication to comply with installed React hooks rules",
+    "44px Radix checkbox hit targets, controlled indeterminate state, numeric alignment and compact padding retained"
+  ],
+  "not_app_license": true
+}

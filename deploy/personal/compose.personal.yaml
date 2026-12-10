@@ -1,0 +1,25 @@
+# Personal installation on a dedicated, single-owner machine.
+# The process inside the image always uses port 8080.
+# Set HIREEX_IMAGE to your locally built image or an approved immutable digest.
+services:
+  hireex:
+    image: "${HIREEX_IMAGE:?Set HIREEX_IMAGE to a reviewed Hireex image}"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:51075:8080"
+    environment:
+      HIREEX_PORT: "8080"
+      HIREEX_ALLOW_REMOTE: "false"
+      HIREEX_LOCAL_SINGLE_USER: "true"
+    volumes:
+      - workspace:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/healthz"]
+      interval: 5s
+      timeout: 4s
+      start_period: 60s
+      retries: 6
+volumes:
+  workspace: {}

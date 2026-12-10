@@ -1,0 +1,30 @@
+Jane Doe — AI / ML Engineer
+
+Summary
+-------
+Senior AI engineer with 7 years shipping LLM products end-to-end.
+Built production RAG pipelines on pgvector + Qdrant, trained LoRA
+adapters for domain-specific chat, and ran evaluation harnesses
+(Promptfoo + Braintrust) across 30+ model iterations.
+
+Core stack
+----------
+- LangGraph, LlamaIndex, Pydantic-AI for agent orchestration
+- OpenAI, Anthropic, OpenRouter, Together.ai, vLLM
+- HuggingFace Transformers, PyTorch, LoRA/QLoRA fine-tuning
+- Pinecone, Qdrant, pgvector, BGE re-ranking
+- Langfuse + Helicone observability
+
+Selected projects
+-----------------
+- LLM customer-support copilot — tool-calling agent with retrieval,
+  served from Modal, evaluated weekly with Braintrust. Reduced escalation
+  rate by 38%.
+- In-house evals platform — DSL on top of Promptfoo, tracks regression
+  across Claude / GPT-4 / Llama-3 snapshots.
+- Multi-tenant RAG: pgvector + Cohere re-ranker, streaming responses
+  via Next.js server actions.
+
+Education
+---------
+MSc Computer Science, Machine Learning track — KTH Stockholm, 2018.

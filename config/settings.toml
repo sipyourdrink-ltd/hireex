@@ -1,0 +1,145 @@
+[database]
+pool_size = 5
+max_overflow = 10
+echo = false
+
+[llm]
+mode = "cloud"
+base_url = "https://openrouter.ai/api/v1"
+model = "inclusionai/ling-2.6-flash:free"
+temperature = 0.1
+top_p = 0.9
+max_tokens = 32000
+reasoning_max_tokens = 1000
+
+[llm.provider]
+order = [
+    "chutes",
+]
+
+[ingestion]
+batch_size = 10
+max_retries = 10
+retry_delay = 5
+sources = [
+    "greenhouse",
+    "lever",
+    "ashby",
+    "remoteok",
+    "wwr",
+]
+min_batch_delay = 3
+max_batch_delay = 8
+default_limit = 10
+
+[scoring]
+batch_size = 8
+concurrent_requests = 8
+timeout = 180
+min_description_length = 50
+
+[prefilter]
+enabled = true
+threshold = 0.45
+use_stoplist = false
+stoplist_path = "config/job_filter.toml"
+timeout = 180
+concurrent = 1
+mode = "cloud"
+local_base_url = "http://127.0.0.1:11434/v1"
+local_model = "phi4:latest"
+base_url = "https://openrouter.ai/api/v1"
+model = "openai/gpt-oss-120b:free"
+fallback_model = "nvidia/nemotron-3-super-120b-a12b:free"
+temperature = 0.1
+max_tokens = 4000
+
+[filters]
+fuzz_threshold = 35
+# Sample title stoplist: case-insensitive substrings that drop a job by its
+# title. Operators edit this list for their own deployment.
+title_blacklist = [
+    "intern",
+    "trainee",
+    "apprentice",
+]
+# Company stoplist ships empty; operators add company names here.
+company_blacklist = []
+
+[api]
+host = "0.0.0.0"
+port = 8000
+debug = true
+
+[keys]
+source = "env"
+json_path = "config/single_key.json"
+
+[agent]
+enabled = false
+mode = "daemon"
+tick_interval_seconds = 900
+
+[agent.llm]
+fallback_chain = [
+    "openai/gpt-oss-120b:free",
+    "inclusionai/ling-2.6-1t:free",
+    "tencent/hy3-preview:free",
+    "nvidia/nemotron-3-super-120b-a12b:free",
+    "z-ai/glm-4.5-air:free",
+]
+
+[agent.budgets]
+tick_wall_seconds = 120
+tick_token_ceiling = 5000
+tick_http_ceiling = 500
+per_domain_qps = 1.0
+global_qps = 20.0
+session_wall_seconds = 3600
+session_token_ceiling = 50000
+session_http_ceiling = 5000
+
+[agent.dedup]
+cosine_threshold = 0.97
+freshness_half_life_days = 30
+closure_phrases = [
+    "no longer accepting",
+    "position filled",
+    "this role has been closed",
+    "job has been filled",
+    "position has been closed",
+]
+
+[agent.scheduler]
+w_base = 10.0
+w_freshness = 1.0
+w_signal_strength = 1.0
+w_hiring_prob = 2.0
+w_yield_decay = 1.0
+w_staleness = 0.5
+w_cost = 1.5
+priority_floor = 0.1
+
+[agent.scheduler.weights]
+w_base = 10.0
+w_freshness = 1.0
+w_signal_strength = 1.0
+w_hiring_prob = 2.0
+w_yield_decay = 1.0
+w_staleness = 0.5
+w_cost = 1.5
+
+[agent.tools]
+tavily_enabled = false
+
+[agent.signals]
+funding_rss = true
+hn_who_hiring = true
+
+[agent.signal_config.funding_rss]
+feeds = [
+    "https://techcrunch.com/feed/",
+]
+
+[agent.signal_config.hn_who_hiring]
+api_base = "https://hn.algolia.com/api/v1"

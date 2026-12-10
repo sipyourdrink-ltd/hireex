@@ -1,0 +1,87 @@
+# Isolated demo composition: a synthetic tenant with its own data, seed, and
+# domain. It shares no volume, network, or container with production.
+#
+# No secret, domain, or image tag is committed here. Every ${...} value comes
+# from a host-side env file (mode 0600). scripts/deploy_hireex.py refuses an
+# env file that carries SMTP, billing, or provider credentials and requires an
+# explicit --apply.
+#
+# Exposure: the demo Caddy listens on loopback only; the existing edge serves
+# the demo hostname over TLS and forwards to 127.0.0.1. The origin itself never
+# terminates TLS, so both networks can coexist on one host without competing for
+# ports 80/443.
+#
+# Seed: HIREEX_DEMO_SEED_DIR is mounted read-only at /demo-seed. Seeding is
+# never automatic (HIREEX_DEMO_RESET_ON_START=false); an operator runs the seed
+# reset explicitly. Demo mode disables provider, billing, and destructive
+# account operations in the application.
+
+name: hireex-demo
+
+services:
+  hireex:
+    image: ${HIREEX_IMAGE:?HIREEX_IMAGE must be a GHCR reference pinned by digest}
+    container_name: hireex-demo
+    restart: unless-stopped
+    environment:
+      HIREEX_PORT: "8080"
+      HIREEX_ALLOW_REMOTE: "true"
+      HIREEX_LOCAL_SINGLE_USER: "false"
+      HIREEX_ALLOWED_HOSTS: ${HIREEX_ALLOWED_HOSTS:?HIREEX_ALLOWED_HOSTS is required}
+      HIREEX_JWT_SECRET: ${HIREEX_JWT_SECRET:?HIREEX_JWT_SECRET is required}
+      HIREEX_DEMO_MODE: "true"
+      HIREEX_DEMO_RESET_ON_START: "false"
+      HIREEX_DEMO_SEED: /demo-seed
+      HIREEX_LOG_LEVEL: ${HIREEX_LOG_LEVEL:-info}
+    ports:
+      - "127.0.0.1:${HIREEX_DEMO_APP_PORT:-18082}:8080"
+    volumes:
+      - hireex-demo-data:/data
+      - type: bind
+        source: ${HIREEX_DEMO_SEED_DIR:?HIREEX_DEMO_SEED_DIR is required}
+        target: /demo-seed
+        read_only: true
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/healthz"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 6
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - internal
+
+  caddy:
+    image: ${HIREEX_CADDY_IMAGE:?HIREEX_CADDY_IMAGE must be a Caddy reference pinned by digest}
+    container_name: hireex-demo-caddy
+    restart: unless-stopped
+    depends_on:
+      hireex:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${HIREEX_DEMO_HTTP_PORT:-18081}:80"
+    environment:
+      HIREEX_SITE_ADDRESS: ${HIREEX_SITE_ADDRESS:?HIREEX_SITE_ADDRESS is required}
+      HIREEX_TLS_EMAIL: ${HIREEX_TLS_EMAIL:?HIREEX_TLS_EMAIL is required}
+      HIREEX_UPSTREAM: hireex:8080
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - internal
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  internal:
+    name: hireex-demo-internal
+
+volumes:
+  hireex-demo-data:
+    name: hireex-demo-data
+  caddy-data:
+    name: hireex-demo-caddy-data
+  caddy-config:
+    name: hireex-demo-caddy-config

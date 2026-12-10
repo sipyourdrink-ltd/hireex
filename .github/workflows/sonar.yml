@@ -1,0 +1,43 @@
+name: SonarCloud
+
+# Free tier path: SonarCloud is free for PUBLIC repos. For this private
+# repo, the workflow is intentionally gated on SONAR_TOKEN being set —
+# the analysis only runs once the operator has either:
+#   (a) flipped the repo to public + created a SonarCloud project, or
+#   (b) decided to pay (NOT desired per operator instruction).
+#
+# Adding SONAR_TOKEN to the repo's secrets unblocks the gate; without
+# the secret the workflow no-ops, no failures.
+# MT-938: auto-triggers commented out — minutes-budget protection.
+# Operator can still kick a SonarCloud scan via ``Run workflow`` on
+# the Actions tab.
+on:
+  workflow_dispatch:
+  # push:
+  #   branches: [main]
+  #   paths-ignore:
+  #     - "deploy/**"
+  #     - "dev/**"
+  #     - "docs/**"
+  #     - "pr/**"
+  #     - "**/*.md"
+  # pull_request:
+  #   branches: [main]
+
+jobs:
+  sonarcloud:
+    name: SonarCloud analysis
+    runs-on: ubuntu-latest
+    if: ${{ vars.SONAR_ENABLED == 'true' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: SonarCloud scan
+        uses: SonarSource/sonarqube-scan-action@v7
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

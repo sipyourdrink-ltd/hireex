@@ -1,0 +1,567 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'"
+  />
+  <title>Hireex · Где запустить</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f5f5ef;
+      color: #182c29;
+      font:
+        16px/1.52 system-ui,
+        sans-serif;
+      overflow-wrap: anywhere;
+    }
+    header,
+    main,
+    footer {
+      max-width: 1080px;
+      margin: auto;
+      padding: 24px 28px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      border-bottom: 1px solid #d3dbd4;
+    }
+    header strong {
+      white-space: nowrap;
+      flex: none;
+      font: 700 29px Georgia;
+      letter-spacing: -1.4px;
+    }
+    header small {
+      font-size: 13px;
+      color: #485d56;
+    }
+    h1 {
+      font:
+        normal clamp(36px, 5.3vw, 62px) / 1.05 Georgia,
+        serif;
+      letter-spacing: -0.035em;
+      max-width: 800px;
+      margin: 10px 0 14px;
+    }
+    h2 {
+      font-size: 21px;
+      line-height: 1.3;
+      margin: 0 0 12px;
+    }
+    h3 {
+      font-size: 17px;
+      margin: 24px 0 8px;
+    }
+    p {
+      margin: 5px 0 15px;
+    }
+    .lead {
+      max-width: 740px;
+      color: #465f57;
+      font-size: 17px;
+      margin-bottom: 30px;
+    }
+    section {
+      background: white;
+      border: 1px solid #d5dfd7;
+      border-radius: 18px;
+      padding: clamp(16px, 3vw, 28px);
+      min-width: 0;
+    }
+    article {
+      display: grid;
+      grid-template-columns: minmax(245px, 0.75fr) minmax(0, 1.45fr);
+      gap: 20px;
+      align-items: start;
+    }
+    label,
+    legend {
+      font-weight: 600;
+      font-size: 14px;
+    }
+    label {
+      display: block;
+      margin: 18px 0 5px;
+    }
+    select,
+    input,
+    button {
+      font: inherit;
+      min-height: 46px;
+      max-width: 100%;
+      border-radius: 9px;
+      border: 1px solid #93a9a1;
+      padding: 9px 12px;
+      background: white;
+      color: inherit;
+    }
+    select,
+    input {
+      width: 100%;
+    }
+    button {
+      cursor: pointer;
+      background: #005d48;
+      color: white;
+      border-color: #005d48;
+      font-weight: 600;
+    }
+    button:hover {
+      background: #003e32;
+    }
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    summary:focus-visible {
+      outline: 3px solid #da8c1b;
+      outline-offset: 3px;
+    }
+    small,
+    .muted,
+    footer {
+      color: #4c615b;
+      font-size: 14px;
+    }
+    small {
+      display: block;
+      margin-top: 6px;
+    }
+    code,
+    pre {
+      font:
+        14px/1.55 ui-monospace,
+        monospace;
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+    }
+    pre {
+      background: #132c29;
+      color: #f4f8ee;
+      border-radius: 11px;
+      padding: 14px;
+      margin: 9px 0 14px;
+    }
+    .badge {
+      display: inline-block;
+      border-radius: 20px;
+      background: #d7f2e3;
+      color: #005a42;
+      padding: 5px 12px;
+      font: 600 13px system-ui;
+      margin-bottom: 12px;
+    }
+    .warn {
+      background: #fff0cf;
+      color: #634606;
+    }
+    .note {
+      background: #f3f5ef;
+      border-radius: 12px;
+      padding: 14px;
+      font-size: 14px;
+      margin: 16px 0;
+    }
+    .bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .bar span {
+      font-size: 14px;
+    }
+    summary {
+      cursor: pointer;
+      font-weight: 600;
+      min-height: 44px;
+      padding: 12px 0;
+    }
+    details {
+      margin-top: 10px;
+      border-top: 1px solid #d5dfd7;
+    }
+    ul,
+    ol {
+      padding-left: 21px;
+    }
+    li {
+      margin-bottom: 8px;
+    }
+    footer {
+      padding-top: 0;
+    }
+    a {
+      color: #005d48;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    @media (max-width: 760px) {
+      article {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      header,
+      main,
+      footer {
+        padding: 16px;
+      }
+      header small {
+        text-align: right;
+        font-size: 12px;
+      }
+      .lead {
+        font-size: 16px;
+        margin-bottom: 16px;
+      }
+      header strong {
+        font-size: 26px;
+      }
+      h1 {
+        margin-top: 6px;
+      }
+      pre {
+        font-size: 13px;
+      }
+    }
+    @media print {
+      article {
+        display: block;
+      }
+      button {
+        display: none;
+      }
+      pre {
+        color: black;
+        background: #eee;
+      }
+    }
+  </style>
+  <header>
+    <strong>Hireex</strong>
+    <small>Личная установка · автономный мастер</small>
+  </header>
+  <main>
+    <h1>Где будет работать Hireex?</h1>
+    <p class="lead">
+      Выберите одну машину для данных и поиска. Мастер соберёт инструкцию и файл Docker Compose. Он
+      работает без сети, ничего не устанавливает и не просит паролей.
+    </p>
+    <article>
+      <section>
+        <h2>Моя конфигурация</h2>
+        <label for="host">Где хранятся вакансии и CV</label>
+        <select id="host">
+          <option value="local">Мой компьютер</option>
+          <option value="vps" selected>Личный VPS</option>
+          <option value="nas">Домашний NAS</option>
+        </select>
+        <label for="view">Откуда открывать</label>
+        <select id="view">
+          <option value="desk">Мой компьютер</option>
+          <option value="mobile">Телефон или планшет</option>
+          <option value="tv">Android TV</option>
+        </select>
+        <label for="port">Порт на сервере</label>
+        <input
+          id="port"
+          inputmode="numeric"
+          type="text"
+          maxlength="12"
+          value="51075"
+          aria-describedby="hint"
+        />
+        <small id="hint">
+          51075 читается как SLOTS. Если занят, выберите другой свободный порт на обеих машинах.
+        </small>
+        <div id="sshbox">
+          <label for="alias">Имя машины в SSH</label>
+          <input id="alias" value="hireex-vps" autocomplete="off" spellcheck="false" maxlength="64" />
+          <small>
+            Уже настроенное имя из SSH config. Пароли, ключи и полные команды сюда не вставляйте.
+          </small>
+        </div>
+        <label for="install">Состояние установки</label>
+        <select id="install">
+          <option value="new">Новая, без прежних данных</option>
+          <option value="old">Уже есть compose.lite.yml</option>
+        </select>
+        <div class="note" id="machine"></div>
+      </section>
+      <section aria-live="polite" id="answer"></section>
+    </article>
+  </main>
+  <footer>
+    Hireex · Только для личной установки. Мастер не открывает внешний доступ. Проверяйте команды до
+    запуска.
+  </footer>
+  <template id="instructions">
+    <span class="badge" id="access"></span>
+    <h2>
+      1. Проверьте условия
+      <span class="where"></span>
+    </h2>
+    <p id="prep"></p>
+    <details id="source">
+      <summary>Получить исходники, если доступ уже есть</summary>
+      <pre id="clone">
+git clone https://github.com/sipyourdrink-ltd/hireex.git hireex-personal-src &amp;&amp;
+cd hireex-personal-src &amp;&amp;
+git rev-parse HEAD</pre
+      >
+    </details>
+    <pre id="pre">
+git rev-parse HEAD
+docker version --format "{{.Server.Version}}"
+docker compose version
+docker system df</pre
+    >
+    <p class="muted">
+      Используйте доверенную машину, Docker Engine 28+ и Compose с поддержкой --wait. Для существующего
+      Lite потребуется !override. Нужны свободный порт, место на диске и сеть Docker. Проверьте активный
+      контекст Docker на выбранной машине.
+    </p>
+    <h3>
+      2. Сохраните
+      <span id="filename"></span>
+      в корне проекта
+      <span class="where"></span>
+    </h3>
+    <div class="bar">
+      <button id="download">Скачать YAML</button>
+      <button id="copy">Копировать шаг 3</button>
+      <span id="message" role="status"></span>
+    </div>
+    <details>
+      <summary>Посмотреть файл Compose</summary>
+      <pre id="yaml"></pre>
+    </details>
+    <h3>
+      3. Выполните
+      <span class="where"></span>
+      в папке проекта
+    </h3>
+    <pre id="start"></pre>
+    <p class="muted">
+      Команды для sh или bash. Если Docker сообщает, что пул адресов исчерпан, согласуйте сеть с
+      администратором. Не удаляйте чужие сети. Для сборки нужен интернет. Дождитесь ready со значением
+      true.
+    </p>
+    <div id="connect">
+      <h3>4. На своём компьютере откройте отдельный терминал</h3>
+      <pre id="ssh"></pre>
+      <button id="copySSH">Копировать команду SSH</button>
+      <p class="muted">
+        Проверьте имя сервера и его ключ. Ваш SSH должен разрешать перенаправление портов. Оставьте
+        терминал открытым. Ctrl+C закроет соединение.
+      </p>
+    </div>
+    <h3>Откройте в браузере</h3>
+    <pre id="url"></pre>
+    <p>
+      Если локальный процесс hireex-mcp работает через HTTP, задайте переменную в настройках клиента.
+    </p>
+    <pre id="api"></pre>
+    <p class="muted">
+      Начните с ручного профиля и одного выбранного источника. Проверьте фактический результат поиска
+      после завершения задания.
+    </p>
+    <details>
+      <summary>Остановка и возврат</summary>
+      <pre id="stop"></pre>
+      <p id="restore"></p>
+    </details>
+  </template>
+  <template id="other-device">
+    <span class="badge warn">Требуется отдельный вход</span>
+    <h2 id="device"></h2>
+    <p>
+      Не открывайте Lite без пароля в локальную сеть или по публичной ссылке. Для входа с другого
+      устройства требуется отдельная установка Hireex с авторизацией.
+    </p>
+    <p>
+      Доступ через Tailscale, Cloudflare Access или ngrok требует отдельной проверки прав владельца и
+      настроек приложения. Мастер не настраивает эти сервисы.
+    </p>
+    <div class="note" id="tv">
+      Для ТВ дополнительно нужны браузер, навигация пультом и защита данных на общем экране. Работа на
+      телевизоре пока не проверена.
+    </div>
+    <p>Для личного подключения по SSH выберите «Мой компьютер» в поле «Откуда открывать».</p>
+  </template>
+  <noscript>
+    Для работы мастера откройте этот файл в браузере с JavaScript или воспользуйтесь README в
+    deploy/personal.
+  </noscript>
+  <!-- The embedded copies make a downloaded page work offline. Keep in sync with the YAML files. -->
+  <!-- prettier-ignore -->
+  <script type="text/plain" id="new-config">
+# Personal installation on a dedicated, single-owner machine.
+# The process inside the image always uses port 8080.
+# Set HIREEX_IMAGE to your locally built image or an approved immutable digest.
+services:
+  hireex:
+    image: "${HIREEX_IMAGE:?Set HIREEX_IMAGE to a reviewed Hireex image}"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:51075:8080"
+    environment:
+      HIREEX_PORT: "8080"
+      HIREEX_ALLOW_REMOTE: "false"
+      HIREEX_LOCAL_SINGLE_USER: "true"
+    volumes:
+      - workspace:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/healthz"]
+      interval: 5s
+      timeout: 4s
+      start_period: 60s
+      retries: 6
+volumes:
+  workspace: {}
+</script>
+  <!-- prettier-ignore -->
+  <script type="text/plain" id="lite-config">
+# Hireex SLOTS. Requires Docker Compose with !override support.
+# docker compose -f compose.lite.yml -f compose.slots.yml up -d --no-build --pull never --wait
+# Set HIREEX_MCP_API_URL=http://127.0.0.1:51075/api in the local HTTP-backed MCP client.
+services:
+  hireex:
+    ports: !override
+      - "127.0.0.1:51075:8080"
+</script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const hosts = {
+      local: [
+        "на компьютере",
+        "Рабочая база хранится на этом компьютере. Другие локальные пользователи и программы могут иметь к ней доступ через приложение.",
+      ],
+      vps: [
+        "на VPS",
+        "Используйте личный VPS без посторонних пользователей и недоверенных сервисов. Модель на вашем ноутбуке автоматически на сервере не появится.",
+      ],
+      nas: [
+        "на NAS",
+        "Проверьте поддержку Docker, архитектуру процессора и наличие постоянного диска. Общий NAS с недоверенными сервисами для Lite не подходит.",
+      ],
+    };
+    const personal = "docker compose -p hireex-personal -f compose.personal.yaml";
+    const existing = "docker compose -f compose.lite.yml -f compose.slots.yml";
+
+    const build = [
+      "rev=$(git rev-parse --verify HEAD)",
+      'export HIREEX_IMAGE="hireex-personal:$rev"',
+      'git archive --format=tar "$rev" | docker build -t "$HIREEX_IMAGE" -',
+    ].join(" &&\n");
+
+    const verifyLite = [
+      "cid=$(docker compose -f compose.lite.yml ps -a -q hireex)",
+      'test -n "$cid"',
+      'current=$(docker inspect --format "{{.Image}}" "$cid")',
+      'target=$(docker image inspect --format "{{.Id}}" hireex:candidate)',
+      'test "$current" = "$target"',
+      'volume=$(docker inspect --format \'{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}\' "$cid")',
+      'test "$volume" = hireex-lite-data',
+    ].join(" &&\n");
+
+    function offerCopy(id, value) {
+      const button = $(id);
+      button.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(value);
+          button.textContent = "Скопировано";
+        } catch {
+          button.textContent = "Выделите текст команды вручную";
+        }
+      };
+    }
+    function download(name, yaml) {
+      const link = document.createElement("a");
+      link.download = name;
+      link.href = URL.createObjectURL(new Blob([yaml], { type: "text/yaml" }));
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+    }
+    function render() {
+      const host = $("host").value,
+        view = $("view").value;
+      const remote = host !== "local",
+        old = $("install").value === "old";
+      const port = $("port").value.trim(),
+        alias = $("alias").value.trim(),
+        out = $("answer");
+      $("sshbox").hidden = !remote || view !== "desk";
+      $("machine").textContent = hosts[host][1];
+      if (view !== "desk") {
+        out.replaceChildren($("other-device").content.cloneNode(true));
+        $("device").textContent = view === "tv" ? "Телевизор как экран" : "Доступ с телефона";
+        $("tv").hidden = view !== "tv";
+        return;
+      }
+      if (!/^[1-9][0-9]{3,4}$/.test(port) || Number(port) < 1024 || Number(port) > 65535) {
+        out.textContent = "Выберите целый порт от 1024 до 65535.";
+        return;
+      }
+      if (remote && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(alias)) {
+        out.textContent = "Введите одно имя SSH без пробелов и параметров.";
+        return;
+      }
+      const file = old ? "compose.slots.yml" : "compose.personal.yaml";
+      const yaml = $(old ? "lite-config" : "new-config")
+        .textContent.trimStart()
+        .replaceAll("51075", port);
+      const compose = old ? existing : personal;
+      const start = [
+        old ? verifyLite : build,
+        compose + " config --quiet",
+        compose + " up -d --no-build --pull never --wait",
+        "curl -fsS http://127.0.0.1:" + port + "/api/healthz",
+      ].join(" &&\n");
+      out.replaceChildren($("instructions").content.cloneNode(true));
+      $("access").textContent = remote ? "Личный доступ по SSH" : "На этом компьютере";
+      for (const node of out.querySelectorAll(".where")) node.textContent = hosts[host][0];
+      $("prep").textContent = old
+        ? "Только для исходного compose.lite.yml с томом hireex-lite-data и тем же образом hireex:candidate. Сделайте резервную копию. Используйте ту же папку, переменные окружения и проект. Применение перезапускает сервис. Если проверки не прошли, не продолжайте вручную. Для install.sh этот вариант не подходит."
+        : "Понадобится доступ к репозиторию. Проверьте выбранный коммит. Сборка возьмёт файлы из HEAD без локальных правок. Убедитесь, что проект hireex-personal и его том ещё не используются. Данные прежней установки автоматически не переносятся.";
+      if (old) $("source").remove();
+      $("filename").textContent = file;
+      $("yaml").textContent = yaml;
+      $("download").onclick = () => download(file, yaml);
+      $("start").textContent = start;
+      offerCopy("copy", start);
+      if (remote) {
+        const ssh =
+          "ssh -N -T -o ExitOnForwardFailure=yes -L 127.0.0.1:" +
+          port +
+          ":127.0.0.1:" +
+          port +
+          " " +
+          alias;
+        $("ssh").textContent = ssh;
+        offerCopy("copySSH", ssh);
+      } else $("connect").remove();
+      $("url").textContent = "http://localhost:" + port + "/ru";
+      $("api").textContent = "HIREEX_MCP_API_URL=http://127.0.0.1:" + port + "/api";
+      $("stop").textContent = compose + " stop";
+      $("restore").textContent =
+        "Выполните в том же терминале сервера. Команда stop сохраняет том. " +
+        (old
+          ? "Для возврата к прежнему порту используйте исходный compose.lite.yml с тем же образом и восстановите прежнюю настройку MCP."
+          : "После нового входа заново задайте HIREEX_IMAGE для того же коммита. Сохраните имя проекта и номер порта.");
+    }
+    for (const id of ["host", "view", "port", "alias", "install"])
+      $(id).addEventListener("input", render);
+    render();
+  </script>
+</html>

@@ -1,0 +1,7 @@
+# Hireex SLOTS. Requires Docker Compose with !override support.
+# docker compose -f compose.lite.yml -f compose.slots.yml up -d --no-build --pull never --wait
+# Set HIREEX_MCP_API_URL=http://127.0.0.1:51075/api in the local HTTP-backed MCP client.
+services:
+  hireex:
+    ports: !override
+      - "127.0.0.1:51075:8080"

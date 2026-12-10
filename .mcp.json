@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "hireex": {
+      "command": "uv",
+      "args": ["run", "--frozen", "--project", "${CLAUDE_PLUGIN_ROOT}", "hireex-mcp"]
+    }
+  }
+}

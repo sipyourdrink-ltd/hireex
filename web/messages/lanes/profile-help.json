@@ -1,0 +1,38 @@
+{
+  "en": {
+    "title": "No CV yet?",
+    "start": "You can paste plain text above. Start with a role, a project and a result.",
+    "design": "Choose a layout in RegularCV",
+    "email": "A clean download requires an email address.",
+    "notes": "Find details in notes and PDFs with Andantino",
+    "mac": "Test build for Mac.",
+    "privacy": "Optional links open in a new tab. Hireex won’t send your CV.",
+    "about": "About Hireex",
+    "credit": "Early versions of Hireex were built with Bernstein.",
+    "external": "Opens in a new tab"
+  },
+  "ru": {
+    "title": "Нет готового резюме?",
+    "start": "Вставьте обычный текст в поле выше. Начните с должности, проекта и результата.",
+    "design": "Выбрать оформление в RegularCV",
+    "email": "Для скачивания без водяного знака понадобится почта.",
+    "notes": "Найти цифры в заметках и PDF с Andantino",
+    "mac": "Тестовая версия для Mac.",
+    "privacy": "Ссылки откроются в новой вкладке. Hireex не передаёт резюме. Переходить по ссылкам необязательно.",
+    "about": "О Hireex",
+    "credit": "Первые версии Hireex создавались с помощью Bernstein.",
+    "external": "Откроется в новой вкладке"
+  },
+  "he": {
+    "title": "אין עדיין קורות חיים?",
+    "start": "אפשר להדביק טקסט רגיל בשדה למעלה. כדאי להתחיל בתפקיד, בפרויקט ובתוצאה.",
+    "design": "בחירת עיצוב ב־RegularCV",
+    "email": "להורדה ללא סימן מים נדרשת כתובת דוא״ל.",
+    "notes": "חיפוש נתונים בהערות ובקובצי PDF עם Andantino",
+    "mac": "גרסת ניסיון ל־Mac.",
+    "privacy": "הקישורים אופציונליים ונפתחים בכרטיסייה חדשה. Hireex לא שולח את קורות החיים.",
+    "about": "על Hireex",
+    "credit": "הגרסאות הראשונות של Hireex נבנו בעזרת Bernstein.",
+    "external": "נפתח בכרטיסייה חדשה"
+  }
+}

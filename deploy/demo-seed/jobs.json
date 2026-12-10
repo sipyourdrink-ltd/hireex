@@ -1,0 +1,50 @@
+[
+  {
+    "synthetic": true,
+    "source": "demo-seed",
+    "source_job_id": "synthetic-ai-systems",
+    "url": "https://boards.example.test/demo/synthetic-ai-systems",
+    "title": "AI Systems Engineer (Synthetic Demo)",
+    "company": "Northstar Example",
+    "location": "Remote - Synthetic",
+    "work_type": "remote",
+    "description": "Synthetic public posting for the Hireex demo. Build reliable agent workflows, structured extraction, evaluation and observable backend services using Python and TypeScript.",
+    "attribution": "Synthetic demo feed",
+    "posted_at": "2026-12-08T09:00:00Z",
+    "collected_at": "2026-12-09T09:00:00Z",
+    "first_seen_at": "2026-12-09T09:00:00Z",
+    "last_seen_at": "2026-12-09T09:00:00Z"
+  },
+  {
+    "synthetic": true,
+    "source": "demo-seed",
+    "source_job_id": "synthetic-backend-platform",
+    "url": "https://boards.example.test/demo/synthetic-backend-platform",
+    "title": "Backend Platform Engineer (Synthetic Demo)",
+    "company": "Fjord Example",
+    "location": "Haifa - Synthetic",
+    "work_type": "hybrid",
+    "description": "Synthetic public posting for the Hireex demo. Design typed APIs, PostgreSQL data models and reliable background work with explicit failure handling.",
+    "attribution": "Synthetic demo feed",
+    "posted_at": "2026-12-06T09:00:00Z",
+    "collected_at": "2026-12-09T09:00:00Z",
+    "first_seen_at": "2026-12-09T09:00:00Z",
+    "last_seen_at": "2026-12-09T09:00:00Z"
+  },
+  {
+    "synthetic": true,
+    "source": "demo-seed",
+    "source_job_id": "synthetic-frontend-product",
+    "url": "https://boards.example.test/demo/synthetic-frontend-product",
+    "title": "Frontend Product Engineer (Synthetic Demo)",
+    "company": "Atlas Example",
+    "location": "Europe - Synthetic",
+    "work_type": "remote",
+    "description": "Synthetic public posting for the Hireex demo. Create accessible React workflows, clear information design and responsive interfaces with careful keyboard support.",
+    "attribution": "Synthetic demo feed",
+    "posted_at": "2026-12-04T09:00:00Z",
+    "collected_at": "2026-12-09T09:00:00Z",
+    "first_seen_at": "2026-12-09T09:00:00Z",
+    "last_seen_at": "2026-12-09T09:00:00Z"
+  }
+]

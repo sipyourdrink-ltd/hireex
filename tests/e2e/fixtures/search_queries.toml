@@ -1,0 +1,18 @@
+# Trimmed search-queries TOML for the A-18 e2e suite.
+# The boot decomposition probe reads ladders.tier1_direct_hit etc.; we
+# only ship the minimum to drive a deterministic boot.
+
+[ladders.tier1_direct_hit]
+sampling = "all"
+keywords = [
+  "Forward Deployed Engineer",
+  "Agent Engineer",
+  "Applied AI Engineer",
+]
+
+[ladders.tier2_proximal]
+sampling = "round_robin"
+keywords = [
+  "AI Platform Engineer",
+  "ML Platform Engineer",
+]

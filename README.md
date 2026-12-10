@@ -1,0 +1,188 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hireex-header-dark.svg">
+  <img src="docs/assets/hireex-header-light.svg" width="820" alt="Hireex: A local workspace for your job search.">
+</picture>
+
+# Hireex
+
+**A local workspace for your job search.**
+
+For people who want to collect vacancies, compare them with their profile, and keep applications and notes in one place.
+You choose the AI model, or leave AI off. Your installation holds your data.
+
+**License:** non-profit, with custom terms: the [Hireex Job Seeker License 1.0](LICENSE). Free of charge for job seekers. Source-available, not open source.
+
+**Set up with an agent:** give Claude Code (or another local coding agent) this repository's link and ask it to set up Hireex.
+It follows the [hireex-setup skill](skills/hireex-setup/SKILL.md) and [Assisted setup](docs/agent-setup.md).
+
+**Start here:** [build from source with Docker](#start-with-docker).
+**First useful result:** collect one job and save it. AI setup can wait.
+
+## Start with Docker
+
+For a new installation, you need Git and Docker with Compose.
+Already running Hireex? Read [Upgrade and rollback](#upgrade-and-rollback) first.
+
+```sh
+git clone https://github.com/sipyourdrink-ltd/hireex.git
+cd hireex
+docker compose -f compose.lite.yml up --build -d
+```
+
+Open **[localhost:8080](http://localhost:8080)**.
+The app becomes ready after its database migrations and web assets are checked.
+[Health status](http://localhost:8080/api/healthz) reports readiness.
+
+This builds the image locally. A published container image is not required.
+The supplied Compose file binds to `127.0.0.1` and keeps data in the `hireex-lite-data` volume.
+The default local mode has no login: keep that port private to this computer.
+
+## Your first search
+
+1. Add or edit your profile. If you import a CV, review the extracted fields before saving.
+2. Enable **one source** in Settings. Employer boards need their published board identifier; a feed such as RemoteOK does not.
+3. Run a search, open a result, and save it. Keep Auto off until this manual path works.
+
+Opening the original posting does not mark it as applied.
+Use the explicit application status when you take that step.
+See [Your first useful result](docs/getting-started.md) for the full walkthrough.
+
+### Prepare a CV file (optional)
+
+You can prepare a CV in [RegularCV](https://regularcv.com/) using **Plain CV**.
+Use its emailed single-use link to download the clean HTML. Open that file locally
+and choose **Print → Save as PDF** with A4 paper, no margins and background graphics
+enabled. Check that the PDF contains all your text, then upload it in Hireex and
+review the extracted profile before saving.
+
+Looking for a specific result from an earlier project? [Andantino](https://getandantino.com/)
+can search your notes and PDFs on a Mac. Both tools are optional. You can paste
+plain text in Hireex without creating an account elsewhere.
+
+### Review a reply
+
+Open an application in **Jobs**, choose **Review a reply**, and paste the latest
+message. The browser checks the text for common phrases in English, Russian and
+Hebrew. No mailbox connection or AI setup is required. Check the company and role
+before confirming a proposed status. The message stays in the browser.
+
+## What you can do
+
+| Task | Available now |
+| --- | --- |
+| Review jobs | Cards, list or table; search, filters, saved views and a job-detail drawer |
+| Track applications | Saved, applied, interview, offer, rejected and skipped states; notes, history, archive and undo |
+| Compare with your profile | Model-generated evidence and criteria, with a deterministic score; review the original posting before acting |
+| Run discovery | Manual runs, pause/stop/resume, deduplication and optional schedules |
+| Stay informed | In-app notifications, preferences, statistics and optional configured email delivery |
+| Work in your language | English, Russian and Hebrew interfaces |
+
+### Recent changes
+
+- **Local models:** Apple Foundation Models readiness and a Docker companion; four suggested Ollama models alongside installed and custom choices.
+- **Matching:** the current v2 score separates positive dimensions, penalty, risk, friction and age. Required, preferred and unknown terms stay distinct. [See the calculation and examples](docs/score-explained.md).
+- **Setup:** the wizard uses your saved model. Remote CV reading requires an explicit action and consent for that request; Continue and Skip save the step without reading the CV.
+
+## Choose sources
+
+All sources start **off**.
+The registry includes Greenhouse, Lever, Ashby, RemoteOK, SmartRecruiters, Workable, Rippling, Airtable and the bundled Jobicy adapter.
+
+- Airtable accepts public-view CSV or REST access with your own token.
+- Jobicy needs no key and enforces a shared refresh interval; an early retry is shown as deferred.
+- LinkedIn is listed as unavailable until an approved read API integration exists. No LinkedIn scraper is included.
+
+Source availability, required board fields and refusals are shown in the app.
+Optional adapters are admitted through a reviewed version/hash allowlist; dropping in arbitrary Python files does not install a source.
+See [Sources and admission](docs/source-extension-contract.md).
+
+## Choose a model when you need matching
+
+Save the selection in **Settings → AI and models**, then use **Test model**.
+Saving a key configures a provider; it does not prove that the selected model works.
+
+| Choice | What it needs |
+| --- | --- |
+| AI off | No provider account; model-based extraction and matching stay off |
+| Ollama | A reachable local/private Ollama server; choose an installed model, a suggested model or a custom ID |
+| Apple Foundation Models | A compatible Mac with Apple Intelligence ready; Docker needs the separately configured Mac companion |
+| OpenRouter | Your own API key and selected model |
+| Hugging Face | Your token and an exact model with a named upstream provider |
+| Cloudflare Workers AI | Your account ID, token and supported model |
+| Compatible API | An explicit OpenAI-compatible or Anthropic-compatible endpoint, model and credentials |
+
+Ollama downloads require confirmation and do not save or change the active provider.
+Addresses are resolved from the Hireex server: `localhost` inside Docker means the container.
+Local inference does not need a cloud AI key; model downloads and enabled job sources can still use the internet.
+Remote providers may charge your account. Hireex does not silently switch providers or models on failure.
+
+See [Local models](docs/local-models.md), [Apple setup](native/apple-foundation/README.md), and [Provider contracts](docs/provider-evaluation.md).
+Build and synthetic tests do not prove live provider access or Apple Silicon inference.
+
+## Your data
+
+- The default installation stores profiles, jobs, notes and settings on the machine running Hireex.
+- Uploaded CV file bytes are not persisted. Extracted onboarding drafts expire after 24 hours.
+- A remote model receives the text needed for its request. Remote CV extraction requires explicit confirmation.
+- Model API keys stay in private per-user settings and are not returned in API views or exports.
+- Privacy controls provide a redacted export and typed-confirmation deletion of your own data.
+- Shared job postings remain after account-data deletion; records the app cannot remove are reported as retained.
+- The project does not collect a central copy of your CV or profile. Existing fit feedback stays in your installation.
+
+Read the [Privacy policy](docs/legal/privacy.md) and [Terms](docs/legal/terms.md).
+
+## Upgrade and rollback
+
+1. Record the current source revision and image ID.
+2. Stop Hireex and make a consistent backup of the complete `hireex-lite-data` volume, including its generated secrets.
+3. Verify that the backup can be restored before updating the source and rebuilding.
+4. Keep the original backup and image until the upgraded installation passes readiness and your data checks.
+
+Startup applies database migrations. **Changing back to an older image does not undo them.**
+A rollback needs the previous application image paired with its compatible pre-upgrade data backup, restored into a separate volume.
+Do not use `docker compose down -v` or delete the data volume as an upgrade step.
+See [Data and backups](docs/lite-mode.md#data-upgrades-and-backups).
+
+## Local agent setup
+
+The Claude plugin and local MCP server can help configure Hireex.
+A browser-only assistant cannot reach your computer's `localhost`; use a connected local client.
+
+The 11 local MCP tools cover setup and model controls, source selection, discovery, `read_shortlist` and `read_history`.
+For connection instructions and the setup prompt, see [Assisted setup](docs/agent-setup.md).
+
+## Deployment limits
+
+- Source builds are the installation path above. Public image availability and a live deployment require separate verification.
+- Email delivery needs explicit SMTP configuration; a green test does not establish real mail delivery.
+- Synthetic demo mode has isolated one-hour identities, session reuse, expiry cleanup and a global 1,000-identity cap. Public demo deployment is a separate step.
+- Remote multi-user hosting requires authenticated mode and operator configuration. Do not expose the passwordless local mode.
+- There is no billing: no plans, checkout or payment details. Model calls run on your own provider key or a local model.
+- Scores help you review jobs; they do not guarantee suitability or an offer.
+
+## Development and deeper documentation
+
+Python 3.12/FastAPI, PostgreSQL 17 with pgvector, Redis, and a Next.js static export.
+The local Docker image runs these services together and serves the UI and API from the same application.
+
+- [CI checks](.github/workflows/ci.yml) — backend, frontend, migrations, provenance and native adapter validation
+- [Image checks](.github/workflows/image.yml) — AMD64/ARM64 builds and smoke tests, without registry publication
+- [Score explanation](docs/score-explained.md) — inputs, calculation and interpretation
+- [Release plan](docs/release-plan.md) — release and deployment gates
+
+## License
+
+Hireex is source-available under a non-profit license with custom terms, the [Hireex Job Seeker License 1.0](LICENSE).
+
+- Free for your own job search.
+- Free to change and extend, including with your own plugins.
+- Free to run for other people, as long as the service stays free of charge, asks for no payment details, and collects no marketing or analytics data.
+- Commercial use is not permitted. For that reason this is not an open-source license.
+
+[The license in plain words](docs/license-summary.md) · [Maintainer commitment](COMMITMENT.md) · [Use of the name](TRADEMARKS.md)
+
+## Built with
+
+[![built with Bernstein](docs/assets/built-with-bernstein.svg)](https://bernstein.run/)
+
+The team used Bernstein to build early versions of Hireex. It is optional for development.
