@@ -1,7 +1,7 @@
 """Stateless MCP requests for the one-tool review stdio process only.
 
 The 2026-07-28 discovery and per-request metadata rules are documented at
-https://modelcontextprotocol.io/specification/2026-07-28/server/discovery and
+https://modelcontextprotocol.io/specification/2026-07-28/server/discover and
 https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning.
 Legacy clients use the existing handshake. No protocol state crosses requests.
 """

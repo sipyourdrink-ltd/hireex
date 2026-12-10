@@ -127,6 +127,31 @@ def test_only_allowlisted_data_is_visible_with_unicode_preserved() -> None:
 
 
 @pytest.mark.parametrize(
+    ("source", "credit", "expected"),
+    [
+        ("greenhouse", "Greenhouse board Example", "Greenhouse board Example"),
+        ("ashby", "Ashby board acme.example", "Ashby board acme.example"),
+        ("lever", "Lever board private-board", "Lever"),
+        ("greenhouse", "Greenhouse board Example/private", "Greenhouse"),
+        ("airtable", "Airtable shared view private-identifier", "Airtable shared view"),
+        ("airtable", "Airtable shared view CSV", "Airtable shared view CSV"),
+        ("jobicy", "private import note", "Jobicy"),
+        ("custom", "https://private.example/credit", "custom"),
+    ],
+)
+def test_review_credits_public_board_details_without_forwarding_private_source_text(
+    source: str, credit: str, expected: str
+) -> None:
+    row = job(
+        company="example", source=source, attribution=credit,
+        url="https://jobs.example.test/acme.example/123",
+    )
+    result = build_search_brief(page(row))
+    assert result["items"][0]["attribution"] == expected
+    assert "private" not in json.dumps(result)
+
+
+@pytest.mark.parametrize(
     "url",
     [
         "javascript:private",

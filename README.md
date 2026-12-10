@@ -214,7 +214,8 @@ assistant, review the optional draft and copy it yourself. Nothing is sent.
 The Claude plugin and local MCP server can help configure Hireex.
 A browser-only assistant cannot reach your computer's `localhost`; use a connected local client.
 
-The 11 local MCP tools cover setup and model controls, source selection, discovery, `read_shortlist` and `read_history`.
+The local MCP server supports setup, model controls, source selection, discovery and job review.
+Use `tools/list` to see which tools this connection exposes.
 For connection instructions and the setup prompt, see [Assisted setup](docs/agent-setup.md).
 
 ## Deployment limits
