@@ -7,11 +7,12 @@ import { Button } from "@/components/ui/button";
 import type { JobDrawerDetails } from "@/components/job-drawer";
 import { readEvidence, type EvidenceSnapshot } from "@/lib/job-evidence";
 import { jobDecision, relevantRoles } from "@/lib/job-decision";
-import { listJobs, type JobFilter, type JobPostingDTO } from "@/lib/jobs-api";
+import { listJobs, type JobFilter, type JobPostingDTO, type PublicJobCard } from "@/lib/jobs-api";
 import copy from "@/messages/lanes/job-decision.json";
 
-export function DecisionPanel({ job, details, locale, originalFilter }: {
+export function DecisionPanel({ job, details, locale, originalFilter, publicCheck }: {
   job: JobPostingDTO; details: JobDrawerDetails | null; locale: Locale; originalFilter?: JobFilter;
+  publicCheck?: PublicJobCard | null;
 }) {
   const labels = copy[locale];
   const [waived, setWaived] = useState<Set<string>>(new Set());
@@ -28,7 +29,8 @@ export function DecisionPanel({ job, details, locale, originalFilter }: {
     }).catch(() => undefined);
     return () => controller.abort();
   }, [job.id]);
-  const decision = jobDecision(job, details, waived, linked);
+  const decision = jobDecision(job, details, waived, linked, publicCheck);
+  const sourceRows = publicCheck?.sources.filter((row) => row.fresh && row.field === decision.sourceField) ?? [];
   const criteria = details?.criteria ?? [];
   const requirements = criteria.filter((c) => c.kind === "requirement");
   const preferences = criteria.filter((c) => c.kind === "preference");
@@ -71,7 +73,12 @@ export function DecisionPanel({ job, details, locale, originalFilter }: {
           {job.location && <p><bdi>{job.location}</bdi></p>}
         </dd></div>
         <div><dt className="font-medium">{labels.evidenceAxis}</dt><dd className={itemStyle}>
-          {quote.length ? quote.map((e) => <p key={e.id}><bdi>{e.label}</bdi> · <q dir="auto">{e.quote}</q></p>) : labels.unknown}
+          {sourceRows.map((row, i) => (
+            <p key={i}><a className="underline" href={row.source} target="_blank" rel="noreferrer"><bdi>{row.quote}</bdi></a>
+              {" · "}<bdi>{new URL(row.source).hostname}</bdi></p>
+          ))}
+          {quote.map((e) => <p key={e.id}><bdi>{e.label}</bdi> · <q dir="auto">{e.quote}</q></p>)}
+          {!sourceRows.length && !quote.length && !linked?.links.length && labels.unknown}
           {linked?.links.map((link) => <p key={link.id}><bdi>{link.source_label}</bdi> · <q dir="auto">{link.excerpt}</q> · {link.review_reasons.length ? labels.checkAgain : link.verification_status === "verified" ? labels.verified : labels.unverified}</p>)}
           <a className="underline" href={job.url} target="_blank" rel="noreferrer">{labels.source}</a>
         </dd></div>

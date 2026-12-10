@@ -96,6 +96,7 @@ export function chooseToday(
 export function alreadyDone(memory: TodayMemory, plan: TodayPlan, now: number) {
   if (!memory.doneAt || memory.doneRun !== plan.runId) return false;
   if (new Date(memory.doneAt).toDateString() !== new Date(now).toDateString()) return false;
+  if (memory.done?.startsWith("search/") && memory.done !== plan.key) return false;
   return !memory.reply || memory.reply.at <= memory.doneAt;
 }
 

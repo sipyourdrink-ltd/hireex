@@ -5,7 +5,7 @@ import type { JobCriterion, JobDrawerDetails } from "@/components/job-drawer";
 import { DecisionPanel } from "@/components/job-decision";
 import { jobDecision, relevantRoles } from "@/lib/job-decision";
 import copy from "@/messages/lanes/job-decision.json";
-import { posting, evidence, requirement } from "./fixtures/review-jobs";
+import { posting, evidence, requirement, conflictingRegion } from "./fixtures/review-jobs";
 
 const c = copy.en;
 const detail: JobDrawerDetails = { criteria: [], evidence: [{ id: "q", label: "Posting", section: null, quote: "Actual excerpt" }], tailoring_hint: null };
@@ -46,4 +46,16 @@ it("keeps adjacent roles opt-in and filters out irrelevant same-level roles", ()
   const unrelated = { ...posting, id: "sales", title: "Senior Sales Manager", keywords: ["CRM"] };
   expect(relevantRoles(posting,[posting,near,adjacent,unrelated],"platform")).toEqual([near]);
   expect(relevantRoles(posting,[posting,near,adjacent,unrelated],"platform",true)).toEqual([near,adjacent]);
+});
+
+it("shows the current location conflict and both sources beside an older favorable score", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ profile_version: 2, requirements: [], links: [] })));
+  render(<DecisionPanel job={posting} details={{ ...detail, score: 97 }} locale="en" publicCheck={conflictingRegion} />);
+  const question = screen.getByTestId("decision-question");
+  expect(question).toHaveTextContent(c.location);
+  expect(question).toHaveTextContent("US only");
+  for (const source of conflictingRegion.sources) {
+    expect(screen.getByRole("link", { name: source.quote })).toHaveAttribute("href", source.source);
+  }
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
 });

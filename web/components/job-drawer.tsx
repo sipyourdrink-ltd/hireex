@@ -874,7 +874,7 @@ export function JobDrawer({
 
               </TabsContent>
               <TabsContent value="match" className="space-y-6">
-                <DecisionPanel key={job.id} job={job} details={details} locale={locale} originalFilter={originalFilter} />
+                <DecisionPanel key={job.id} job={job} details={details} locale={locale} originalFilter={originalFilter} publicCheck={publicCheck} />
                 <section className="jobs-why" aria-label={copy.explanation}>
                   <div>
                     <ScoreBadge locale={locale} score={displayScore} />
