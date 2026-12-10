@@ -12,10 +12,41 @@ You choose the AI model, or leave AI off. Your installation holds your data.
 
 **License:** non-profit, with custom terms: the [Hireex Job Seeker License 1.0](LICENSE). Free of charge for job seekers. Source-available, not open source.
 
-**Set up with an agent:** give Claude Code (or another local coding agent) this repository's link and ask it to set up Hireex.
-It follows the [hireex-setup skill](skills/hireex-setup/SKILL.md) and [Assisted setup](docs/agent-setup.md).
+## Set up with Claude Code
 
-**Start here:** [build from source with Docker](#start-with-docker).
+Open Claude Code (or another local coding agent) on your computer, paste this, and answer its questions:
+
+```text
+Set up Hireex for me from https://github.com/sipyourdrink-ltd/hireex and use it to find me a good job.
+
+Read the repository's README.md, docs/agent-setup.md and skills/hireex-setup/SKILL.md first and follow them; they are the source of truth, so where this prompt and they differ, they win.
+
+1. Install. Check that Git and Docker with Compose work on this computer. Clone the repo, start it with `docker compose -f compose.lite.yml up --build -d`, and wait until http://localhost:8080/api/healthz reports ready. If Docker is missing, tell me what to install and stop.
+2. Connect. Connect the local "hireex" MCP server over HTTP as docs/agent-setup.md describes, so you can work with the running app.
+3. Set it up with me. Ask one question at a time, with options where you can:
+   - AI and budget: run hardware_check and recommend_model, then offer a local model this machine can run, my own provider key (name the provider and that it bills my account), or no AI. Download a model only after I say yes.
+   - My CV: I will paste it or give a file path. Show me the extracted profile and save it only after I approve. Send my CV to a remote provider only after I allow that one request.
+   - Sources and preferences: show the available job sources and ask which to enable, plus the roles, location, remote and salary I want.
+4. Search. Start discovery after I agree, and check read_history until the run has finished.
+5. Show results. From read_shortlist, show me the 5 best matches as a table: title, company, location, score, link, and one line on why each fits my CV. Then tell me how to open them at http://localhost:8080.
+
+End with exactly three parts: (1) the shortlist table; (2) what you set up: AI choice, sources, preferences; (3) anything that failed, is pending or was skipped.
+
+Report real tool results only; never invent jobs, scores or steps. Keep my keys and CV text out of logs. Done when Hireex runs at http://localhost:8080 with my profile saved, a finished search, and the shortlist table in this chat.
+```
+
+The agent follows the [hireex-setup skill](skills/hireex-setup/SKILL.md) and [Assisted setup](docs/agent-setup.md).
+A browser-only chat cannot reach your computer, so use a local client.
+
+## One-line install
+
+With Docker running, this pulls the released image and starts Hireex at [localhost:8080](http://localhost:8080):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/sipyourdrink-ltd/hireex/main/install.sh | sh
+```
+
+Prefer to build from source? See [Start with Docker](#start-with-docker).
 **First useful result:** collect one job and save it. AI setup can wait.
 
 ## Start with Docker
