@@ -24,6 +24,7 @@ from app.db import session_scope
 from app.requirement_evidence import EvidenceContext, EvidenceStore
 from app.tables.discovery import RunNotFound
 from app.tables.identity import User
+from domain.job_card import CLAIM_PATTERN
 from domain.job_query import (
     DEFAULT_SORT,
     JobDetail,
@@ -172,12 +173,14 @@ async def visible_job_detail(
     response: Response,
     user: User = Depends(identity),
     filter: JobFilter = Depends(job_filter),
+    claim_fingerprint: str | None = Query(default=None, pattern=CLAIM_PATTERN),
 ) -> JobDetail:
     response.headers["Cache-Control"] = "no-store"
     effective = await _effective_filter(request, user, filter)
     async with session_scope(user_id=user.id) as session:
         detail = await query_job_detail(
-            session, user_id=user.id, filter=effective, job_id=job_id
+            session, user_id=user.id, filter=effective, job_id=job_id,
+            claim_fingerprint=claim_fingerprint,
         )
     if detail is None:
         raise HTTPException(status_code=404, detail="Job not found")

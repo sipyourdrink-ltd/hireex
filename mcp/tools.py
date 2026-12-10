@@ -1095,7 +1095,9 @@ async def _check_job(context: McpContext, args: JobCheck) -> dict[str, Any]:
             from domain.job_query import JobItem
 
             if context.client is not None:
-                doc = await _app_call(context.client.card_item(str(args.posting_id)))
+                doc = await _app_call(
+                    context.client.card_item(str(args.posting_id), args.claim_fingerprint)
+                )
                 public_card = doc.get("public_check") or {}
                 item = JobItem.model_validate(doc.get("item"))
                 history = [Observation.model_validate(o) for o in doc.get("observations", [])]
@@ -1117,6 +1119,7 @@ async def _check_job(context: McpContext, args: JobCheck) -> dict[str, Any]:
                     detail = await query_job_detail(
                         session, user_id=user.id, job_id=args.posting_id,
                         filter=filters.with_blocked(settings.blocked_companies),
+                        claim_fingerprint=args.claim_fingerprint,
                     )
                 if detail is None:
                     raise ToolError("not_found", "saved job unavailable")

@@ -122,6 +122,20 @@ class JobCheck(BaseModel):
         return self
 
 
+def job_fingerprint(canonical_url: str) -> str:
+    """Identify an already normalized public vacancy URL."""
+    return "job_" + sha256(canonical_url.encode()).hexdigest()
+
+
+def observation_fingerprint(job_id: str, row: Observation) -> str:
+    """Reobserving the same statement updates its dates without changing its identity."""
+    identity = (
+        job_id, row.field, row.source, row.kind, row.lineage or row.source, row.value, row.quote,
+    )
+    encoded = json.dumps(identity, ensure_ascii=False, separators=(",", ":")).encode()
+    return "claim_" + sha256(encoded).hexdigest()
+
+
 def resolve(
     canonical: str,
     observations: list[Observation],
@@ -131,7 +145,7 @@ def resolve(
 ) -> dict[str, Any]:
     """Evaluate at a fixed time. A copied statement is not a second primary."""
     url = public_link(canonical)
-    job_id = "job_" + sha256(url.encode()).hexdigest()
+    job_id = job_fingerprint(url)
     if claim_fingerprint is not None and not re.fullmatch(CLAIM_PATTERN, claim_fingerprint):
         raise ValueError("expected a public claim fingerprint")
     if at.tzinfo is None:
@@ -166,15 +180,9 @@ def resolve(
         else:
             freshness = "current"
             seen[row.field].append(row)
-        # A repeated observation updates the dates of the same public claim.
-        identity = (
-            job_id, row.field, row.source, row.kind, row.lineage or row.source,
-            row.value, row.quote,
-        )
-        encoded = json.dumps(identity, ensure_ascii=False, separators=(",", ":")).encode()
         audit.append({
             **row.model_dump(mode="json"),
-            "claim_fingerprint": "claim_" + sha256(encoded).hexdigest(),
+            "claim_fingerprint": observation_fingerprint(job_id, row),
             "fresh": freshness == "current",
             "freshness": freshness,
             "expires_at": until.isoformat(),

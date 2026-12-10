@@ -42,7 +42,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.tables.discovery import DiscoveryRunRow, RunEventRow, RunNotFound, RunPostingRow
 from app.tables.jobs import JobDuplicateLinkRow, JobPostingRow, UserJobStateRow
 from app.tables.scoring import JobScoreRow
-from domain.job_card import Observation, listing_observations, public_link, resolve
+from domain.job_card import (
+    Observation,
+    job_fingerprint,
+    listing_observations,
+    observation_fingerprint,
+    public_link,
+    resolve,
+)
 from domain.jobs import JobAction, WorkType
 from domain.run_state import RunStatus
 
@@ -898,7 +905,12 @@ async def _evaluation(session: AsyncSession, user_id: UUID, job_id: UUID) -> Job
 
 
 async def query_job_detail(
-    session: AsyncSession, *, user_id: UUID, filter: JobFilter, job_id: UUID
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    filter: JobFilter,
+    job_id: UUID,
+    claim_fingerprint: str | None = None,
 ) -> JobDetail | None:
     row = (
         await session.execute(_detail_target_statement(user_id, filter, job_id))
@@ -947,27 +959,40 @@ async def query_job_detail(
     # Keep every claim tied at the latest time for its field and source.
     # A busy feed must never crowd the original employer out of the result.
     as_of = datetime.now(UTC)
-    history = await session.scalars(
+    job_key = job_fingerprint(canonical) if claim_fingerprint and canonical else None
+    history = await session.stream(
         text("""
-            SELECT observation FROM (
+            SELECT observation, (observed_at <= :as_of AND pos = 1) AS latest FROM (
                 SELECT observation, observed_at, digest, posting_id,
                        dense_rank() OVER (
-                           PARTITION BY observation->>'field', observation->>'source'
+                           PARTITION BY observation->>'field', observation->>'source',
+                                        (observed_at <= :as_of)
                            ORDER BY observed_at DESC
                        ) AS pos
                 FROM posting_observations
-                WHERE user_id = :owner AND observed_at <= :as_of
+                WHERE user_id = :owner AND (observed_at <= :as_of OR :lookup_history)
                   AND (posting_id = :job OR canonical_url = :canonical)
             ) AS claims
-            WHERE pos = 1
+            WHERE pos = 1 OR :lookup_history
             ORDER BY observed_at DESC, digest, posting_id
         """),
-        {"owner": user_id, "job": job_id, "canonical": canonical, "as_of": as_of},
+        {
+            "owner": user_id, "job": job_id, "canonical": canonical, "as_of": as_of,
+            "lookup_history": job_key is not None,
+        },
     )
-    observations = [Observation.model_validate(raw) for raw in history]
+    observations: list[Observation] = []
+    async for raw, latest in history:
+        observation = Observation.model_validate(raw)
+        if latest or (
+            job_key is not None
+            and observation_fingerprint(job_key, observation) == claim_fingerprint
+        ):
+            observations.append(observation)
     try:
         card = resolve(
-            canonical or item.url, observations or listing_observations(item), at=as_of
+            canonical or item.url, observations or listing_observations(item), at=as_of,
+            claim_fingerprint=claim_fingerprint,
         )
     except (ValueError, OverflowError):
         card = None  # Legacy postings may use an unshareable URL.

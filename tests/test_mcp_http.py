@@ -764,6 +764,59 @@ async def test_app_errors_never_echo_response_secrets() -> None:
         await client.close()
 
 
+async def test_saved_claim_reopened_role_preserves_owner_history_in_both_transports(
+    http_app: Any, tmp_path: Path
+) -> None:
+    from dataclasses import replace
+    from datetime import UTC, datetime, timedelta
+
+    from app.services.ingest import IngestRun, IngestService
+    from test_discovery import _new_user
+    from test_ingest import _raw
+    from test_mcp import _context
+
+    owner = http_app.state.test_owner_id
+    other = await _new_user()
+    service = IngestService(http_app.state.settings_store)
+    start = datetime.now(UTC) - timedelta(hours=4)
+    closed = _raw(
+        source="lever", url="https://jobs.lever.co/test/history",
+        description="Status: closed", collected_at=start,
+    )
+    posting = (await service.ingest(owner, [closed], IngestRun(start))).postings[0].posting_id
+    http = _context_for(http_app)
+    direct = _context(tmp_path / "users")
+    target = {"posting_id": str(posting)}
+    try:
+        original = await tools.call_tool(http, "check_job", target)
+        key = next(
+            row["claim_fingerprint"] for row in original["sources"] if row["field"] == "status"
+        )
+        updates = [(1, other, "Status: closed"), (2, owner, "Status: closed"),
+                   (3, owner, "Status: open")]
+        for hours, user, description in updates:
+            observed = start + timedelta(hours=hours)
+            snapshot = replace(closed, description=description, collected_at=observed)
+            await service.ingest(user, [snapshot], IngestRun(observed))
+        for context in (direct, http):
+            current = await tools.call_tool(context, "check_job", target)
+            assert current["status"] == "open"
+            assert [r["value"] for r in current["sources"] if r["field"] == "status"] == ["open"]
+            historic = await tools.call_tool(
+                context, "check_job", {**target, "claim_fingerprint": key}
+            )
+            assert historic["recognized"] and historic["resolved_value"] == "open"
+            assert historic["last_checked"] == (start + timedelta(hours=2)).isoformat()
+            assert [r["freshness"] for r in historic["sources"]] == ["superseded", "superseded"]
+            assert {r["claim_fingerprint"] for r in historic["sources"]} == {key}
+            missing = await tools.call_tool(context, "check_job", {
+                **target, "claim_fingerprint": "claim_" + "f" * 64,
+            })
+            assert not missing["recognized"] and missing["sources"] == []
+    finally:
+        await http.client.close()
+
+
 async def test_run_shortlist_parity_retries_and_owner_isolation(
     http_app: Any, identity_database: str, tmp_path: Path
 ) -> None:

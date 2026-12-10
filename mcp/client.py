@@ -237,10 +237,15 @@ class HireexApiClient:
 
     # -- model config ---------------------------------------------------- #
 
-    async def card_item(self, posting_id: str) -> dict[str, Any]:
+    async def card_item(
+        self, posting_id: str, claim_fingerprint: str | None = None
+    ) -> dict[str, Any]:
         from uuid import UUID
 
-        return await self._document("GET", f"/jobs/{UUID(posting_id)}?archived=false")
+        params = {"archived": "false"}
+        if claim_fingerprint is not None:
+            params["claim_fingerprint"] = claim_fingerprint
+        return await self._document("GET", f"/jobs/{UUID(posting_id)}?{urlencode(params)}")
 
     async def llm_settings(self) -> dict[str, Any]:
         return await self._document("GET", "/llm/settings")
