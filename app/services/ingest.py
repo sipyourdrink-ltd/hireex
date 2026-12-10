@@ -11,6 +11,7 @@ per-source reason is reported.
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from collections.abc import Sequence
@@ -27,7 +28,7 @@ from app.settings_store import SettingsStore, WorkspacePreferences
 from app.tables.discovery import RunPostingRow
 from app.tables.jobs import link_duplicate, upsert_posting
 from domain.dedup import SemanticMatcher, SemanticOutcome, cosine_similarity
-from domain.job_card import Observation, listing_observations
+from domain.job_card import Observation, approved_original_url, listing_observations, public_link
 from domain.jobs import JobPosting, dedup_key, normalize_posting
 from domain.sources.base import RawPosting, SourceFailureInfo
 
@@ -193,6 +194,7 @@ class IngestService:
         invalid = 0
 
         normalized: list[JobPosting] = []
+        origins: list[tuple[str | None, str | None]] = []
         for raw in postings:
             if not isinstance(raw, RawPosting):
                 invalid += 1
@@ -200,6 +202,11 @@ class IngestService:
                 continue
             try:
                 normalized.append(_normalize(raw, run))
+                try:
+                    lineage = public_link(raw.source_lineage) if raw.source_lineage else None
+                except ValueError:
+                    lineage = None
+                origins.append((approved_original_url(raw.original_url), lineage))
             except (TypeError, ValueError):
                 invalid += 1
                 failures.append(IngestFailure(_safe_source(raw.source), "invalid posting"))
@@ -233,28 +240,41 @@ class IngestService:
                         )
                     )
 
-        source_observations: dict[UUID, list[Observation]] = {}
         accepted: dict[str, IngestedPosting] = {}
         prior: list[tuple[str, UUID, tuple[float, ...]]] = []
         exact_duplicates = 0
         linked = 0
 
         async with session_scope(user_id=user_id) as session:
-            for posting, vector in zip(normalized, vectors, strict=True):
+            for posting, vector, origin in zip(normalized, vectors, origins, strict=True):
+                original, lineage = origin
                 key = dedup_key(posting)
                 snapshots: list[Observation] = []
-                if run.discovery_run_id is not None:
-                    try:
-                        snapshots = listing_observations(posting)
-                    except (ValueError, OverflowError):
-                        # A non-shareable reference must not drop the vacancy itself.
-                        snapshots = []
+                try:
+                    snapshots = listing_observations(posting, from_adapter=True, lineage=lineage)
+                except (ValueError, OverflowError):
+                    # A non-shareable reference must not drop the vacancy itself.
+                    snapshots = []
                 row = await upsert_posting(session, posting)
                 if snapshots:
-                    collected = source_observations.setdefault(row.id, [])
-                    for observation in snapshots:
-                        if len(collected) < 32 and observation not in collected:
-                            collected.append(observation)
+                    await session.execute(
+                        text("""
+                            INSERT INTO posting_observations
+                                (user_id, posting_id, digest, canonical_url,
+                                 observed_at, observation)
+                            SELECT :owner, :job,
+                                   encode(sha256(convert_to(obs::text,'UTF8')), 'hex'),
+                                   :canonical, (obs->>'observed_at')::timestamptz, obs
+                            FROM jsonb_array_elements(CAST(:batch AS jsonb)) AS obs
+                            ON CONFLICT DO NOTHING
+                        """),
+                        {
+                            "owner": user_id,
+                            "job": row.id,
+                            "canonical": original or snapshots[0].source,
+                            "batch": json.dumps([obs.model_dump(mode="json") for obs in snapshots]),
+                        },
+                    )
                 if key in accepted:
                     exact_duplicates += 1
 
@@ -306,33 +326,12 @@ class IngestService:
 
             if run.discovery_run_id is not None and accepted:
                 # The membership and the canonical upserts commit or roll back together.
-                # Keep the first membership timestamp and merge evidence across flushes.
-                # The row lock serializes writers. Exact retries are no-ops.
                 await session.execute(
-                    insert(RunPostingRow).on_conflict_do_update(
-                        index_elements=["user_id", "run_id", "posting_id"],
-                        set_={"observations": text("""
-                            (SELECT coalesce(jsonb_agg(obs ORDER BY rank), '[]'::jsonb)
-                             FROM (
-                               SELECT item AS obs, min(ord) AS rank
-                               FROM jsonb_array_elements(
-                                   discovery_run_postings.observations || excluded.observations
-                               ) WITH ORDINALITY AS combined(item, ord)
-                               GROUP BY item ORDER BY min(ord) LIMIT 32
-                             ) AS distinct_obs)
-                        """)},
-                        where=text(
-                            "NOT (discovery_run_postings.observations @> excluded.observations)"
-                        ),
-                    ),
+                    insert(RunPostingRow).on_conflict_do_nothing(),
                     [
                         dict(
                             user_id=user_id,
                             run_id=run.discovery_run_id,
-                            observations=[
-                                entry.model_dump(mode="json")
-                                for entry in source_observations.get(item.posting_id, [])
-                            ],
                             posting_id=item.posting_id,
                             observed_at=run.observed_at,
                         )

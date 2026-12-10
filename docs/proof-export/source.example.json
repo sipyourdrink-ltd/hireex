@@ -1,4 +1,5 @@
 {
+  "version": 1,
   "profile_id": "sample-a",
   "role": {"id": "sre-17", "title": "Site Reliability Engineer / מהנדסת אמינות"},
   "fields": {

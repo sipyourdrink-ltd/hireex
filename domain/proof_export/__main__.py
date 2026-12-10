@@ -66,6 +66,11 @@ def parser() -> argparse.ArgumentParser:
         command.add_argument("--format", choices=FORMATS, required=True)
         if action == "export":
             command.add_argument("--confirm", required=True, help="Digest from the preview")
+            command.add_argument(
+                "--output",
+                type=Path,
+                help="Create a new owner-only local file after confirmation; fails if it exists",
+            )
     for action in ("receipt", "withdraw", "delete", "answer"):
         commands.add_parser(action).add_argument("grant")
     for action in ("preview-answer", "accept-answer"):
@@ -106,14 +111,16 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.buffer.flush()
             sys.stderr.buffer.write(serialized(receipt))
         elif args.command in ("show", "export"):
-            sys.stdout.buffer.write(
-                store.output(
-                    args.grant,
-                    load(args.source),
-                    args.format,
-                    confirm=getattr(args, "confirm", None),
-                )
+            destination = getattr(args, "output", None)
+            payload = store.output(
+                args.grant,
+                load(args.source),
+                args.format,
+                confirm=getattr(args, "confirm", None),
+                destination=destination,
             )
+            if destination is None:
+                sys.stdout.buffer.write(payload)
         elif args.command in ("receipt", "answer"):
             result = (
                 store.receipt(args.grant) if args.command == "receipt" else store.answer(args.grant)
@@ -131,6 +138,9 @@ def main(argv: list[str] | None = None) -> int:
             )
             sys.stdout.buffer.write(serialized(answer))
             return 3 if answer["status"] == "quarantined" else 0
+    except FileExistsError:
+        print("Output already exists. Choose a new filename.", file=sys.stderr)
+        return 2
     except (OSError, sqlite3.Error) as exc:
         print(f"Local file or receipt operation failed ({type(exc).__name__})", file=sys.stderr)
         return 2

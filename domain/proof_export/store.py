@@ -8,6 +8,7 @@ import json
 import os
 import sqlite3
 import stat
+import tempfile
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
@@ -61,6 +62,26 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def source_version(source: dict[str, Any]) -> int | None:
+    if "version" not in source:
+        return None
+    version = source["version"]
+    if type(version) is not int or version < 0:
+        raise ValueError("Source version must be a nonnegative integer")
+    return version
+
+
+def publish_local(destination: Path, payload: bytes) -> None:
+    """Publish complete, owner-only bytes without ever replacing an existing file."""
+    # The temporary file and destination share a filesystem. Linking it publishes
+    # the complete contents atomically; an existing file or symlink wins the race.
+    with tempfile.NamedTemporaryFile(dir=destination.parent) as staged:
+        staged.write(payload)
+        staged.flush()
+        os.fsync(staged.fileno())
+        os.link(staged.name, destination)
+
+
 class Store:
     def __init__(self, directory: Path, profile: str):
         self.profile = identifier(profile)
@@ -109,6 +130,8 @@ class Store:
     ) -> dict[str, bytes]:
         if scope["version"] != VERSION:
             raise ValueError("Packet version changed; create a new preview")
+        if scope.get("source_version") != source_version(source):
+            raise ValueError("Source version changed; create a new preview")
         consent = Consent.model_validate(scope["consent"])
         packet = project(
             source,
@@ -146,6 +169,7 @@ class Store:
             "grant": grant_id,
             "profile": self.profile,
             "version": VERSION,
+            "source_version": source_version(source),
             "role_id": identifier(obj(source.get("role")).get("id")),
             "selected": sorted(selected),
             "consent": consent.model_dump(),
@@ -168,6 +192,7 @@ class Store:
         fmt: str,
         *,
         confirm: str | None = None,
+        destination: Path | None = None,
         now: datetime | None = None,
     ) -> bytes:
         with self.transaction() as db:
@@ -189,6 +214,8 @@ class Store:
                 raise
             if fmt not in outputs:
                 raise ValueError("This format is unavailable for the grant")
+            if destination is not None and confirm is None:
+                raise ValueError("Confirm the preview before writing a file")
             if confirm is not None:
                 if not hmac.compare_digest(row["digest"].encode(), confirm.encode()):
                     raise ValueError("Confirmation does not match the preview")
@@ -196,6 +223,8 @@ class Store:
                     "UPDATE grants SET state='approved',approved=COALESCE(approved,?) WHERE id=?",
                     (timestamp(now), grant_id),
                 )
+                if destination is not None:
+                    publish_local(destination, outputs[fmt])
             return outputs[fmt]
 
     def receipt(self, grant_id: str) -> dict[str, Any]:

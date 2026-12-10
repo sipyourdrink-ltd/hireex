@@ -23,6 +23,14 @@ it.each(["empty","automation_disabled","stalled","partial","failed","unavailable
   const plan = chooseToday(readToday("owner"), now, { ...run, state }, []);
   expect(plan).toMatchObject({ kind: "search", job: null, reason: state, href: "/discovery?run_id=current" });
 });
+it("preserves a saved reply and due follow-up when history is unavailable", () => {
+  remindOn("owner", posting.id, "2026-12-09");
+  rememberReply("owner", "actual-reply");
+  const memory = readToday("owner");
+  expect(chooseToday(memory, now, "unavailable", [])).toMatchObject({ kind: "reply", job: "actual-reply" });
+  expect(chooseToday({ ...memory, reply: null }, now, "unavailable", [])).toMatchObject({ kind: "followup", job: posting.id });
+  expect(chooseToday(readToday("other"), now, null, [])).toBeNull();
+});
 it("remembers completion without a run, reopens for a newer reply and expires on the next day", () => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
   rememberReply("owner", "actual");

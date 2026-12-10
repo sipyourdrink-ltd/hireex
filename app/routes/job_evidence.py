@@ -18,7 +18,7 @@ from app.requirement_evidence import (
     LinkUpdate,
     UnknownLink,
 )
-from app.routes.jobs import jobs_detail
+from app.routes.jobs import visible_job_detail
 from app.tables.identity import User
 from domain.job_query import JobDetail
 
@@ -29,7 +29,7 @@ async def _job_evidence(
     job_id: UUID,
     request: Request,
     response: Response,
-    detail: JobDetail = Depends(jobs_detail),
+    detail: JobDetail = Depends(visible_job_detail),
     user: User = Depends(identity),
 ) -> tuple[EvidenceStore, EvidenceContext]:
     """Use the same posting visibility and authenticated identity as the job drawer."""

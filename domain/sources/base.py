@@ -252,6 +252,10 @@ class RawPosting:
     attribution: str
     posted_at: datetime | None
     collected_at: datetime
+    # A mirror may publish the original job URL alongside its own listing.
+    original_url: str | None = None
+    # A separately attributed upstream source for the wording, if the feed declares one.
+    source_lineage: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

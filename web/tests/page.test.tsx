@@ -153,6 +153,7 @@ type FetchOptions = {
   account?: AccountFixture;
   onboarding?: () => Response | Promise<Response>;
   profile?: () => Response | Promise<Response>;
+  history?: () => Response | Promise<Response>;
   jobs?: (call: number, input: RequestInfo | URL) => Response | Promise<Response>;
   stats?: () => Response | Promise<Response>;
   details?: (id: string) => Response | Promise<Response>;
@@ -201,7 +202,7 @@ function installFetch(options: FetchOptions = {}) {
         : Promise.resolve(jsonResponse({ results: [], errors: [] }));
     }
     if (url.includes("/api/discovery/runs?")) {
-      return Promise.resolve(jsonResponse({ items: [], total: 0, page: 1, page_size: 1 }));
+      return options.history ? options.history() : Promise.resolve(jsonResponse({ items: [], total: 0, page: 1, page_size: 1 }));
     }
     if (url.includes("/api/jobs?")) {
       const call = fetchMock.mock.calls.filter(
@@ -403,6 +404,40 @@ describe("today dashboard", () => {
     );
     expect(screen.queryAllByTestId("match-card")).toHaveLength(0);
     expect(screen.queryByTestId("sample-job")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["HTTP error", () => jsonResponse({}, 503)],
+    ["network error", () => Promise.reject(new TypeError("offline"))],
+    ["invalid JSON", () => new Response("{")],
+    ["missing history", () => jsonResponse({})],
+    ["inconsistent count", () => jsonResponse({ items: [], total: 1, page: 1, page_size: 1 })],
+    ["missing run ID", () => jsonResponse({ items: [{ id: " " }], total: 1, page: 1, page_size: 1 })],
+  ] as const)("keeps saved scores out of Today when run history has a %s", async (_, history) => {
+    const oldJob = job({ title: "Previously saved role", score: 97 });
+    installFetch({
+      history,
+      jobs: () => jsonResponse({ ...emptyPage, items: [oldJob], total: 1 }),
+      stats: () => jsonResponse({ total: 1, scored: 1 }),
+    });
+    render(<Home locale="en" />);
+    expect(await screen.findByTestId("today-action")).toHaveTextContent("Search history is unavailable");
+    expect(screen.getByRole("link", { name: "Check the search" })).toHaveAttribute("href", "/discovery");
+    expect(screen.queryByText(oldJob.title)).not.toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: /^Score 97 / })).not.toBeInTheDocument();
+  });
+
+  it("keeps a known run selected when the jobs endpoint returns unscoped saved scores", async () => {
+    const oldJob = job({ title: "Previously saved role", score: 97 });
+    installFetch({
+      history: () => jsonResponse({ items: [{ id: "latest" }], total: 1, page: 1, page_size: 1 }),
+      jobs: () => jsonResponse({ ...emptyPage, items: [oldJob], total: 1 }),
+      stats: () => jsonResponse({ total: 1, scored: 1 }),
+    });
+    render(<Home locale="en" />);
+    expect(await screen.findByTestId("today-action")).toHaveTextContent("Results for this run are unavailable");
+    expect(screen.getByRole("link", { name: "Check the search" })).toHaveAttribute("href", "/discovery?run_id=latest");
+    expect(screen.queryByText(oldJob.title)).not.toBeInTheDocument();
   });
 
   it("test_live_jobs_render_three_match_cards_with_tone_and_reason", async () => {

@@ -23,7 +23,7 @@ to see the expired state. Neither example contacts an employer.
 
 The tool evaluates at the current time, so this fictional vacancy will go stale.
 The plugin must be installed and running. For a saved job, pass its posting_id
-instead of canonical_url. That path uses the owner's open jobs and excludes
+instead of canonical_url. That path uses the owner's open or bookmarked jobs and excludes
 blocked and archived entries. A listing is an observation, not confirmation of
 hiring eligibility. No ranking, change of application state or message follows.
 
@@ -42,3 +42,10 @@ CV, a candidate identifier, an access link or personal notes. Check the result
 before sharing. It includes excerpts exactly as supplied. Only recognized job
 identity parameters survive in a URL. This local evidence report includes quotes
 and is distinct from the public catalog snapshot accepted by the web viewer.
+
+
+The job drawer’s Evidence tab uses the same resolver as the local tool. Expand a
+field to read its source quotes, dates, and current or expired status. Ingestion
+keeps each owner's observations before merging duplicate postings. When a mirror
+explicitly links to a recognized employer board, both listings share its job
+identity. Ordinary office locations stay unconfirmed as hiring regions.

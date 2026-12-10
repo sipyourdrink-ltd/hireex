@@ -316,8 +316,20 @@ describe("discovery runs", () => {
     first.unmount();
     render(createElement(DiscoveryPage, { locale: "en" }));
     await screen.findByText(/Previously saved score 97/);
+    expect(await within(screen.getByTestId("discovery-log-status")).findByText("Completed")).toBeInTheDocument();
     expect(calls.filter((call) => call.url.includes("/api/jobs?")).every((call) =>
       new URL(call.url, "http://localhost").searchParams.has("run_id"))).toBe(true);
+  });
+
+  it.each([
+    ["completed", "completed_at"],
+    ["failed", "stopped_at"],
+  ] as const)("ends the %s timeline at the persisted timestamp", async (status, field) => {
+    const ended = "2026-12-08T08:07:00Z";
+    installFetch({ runs: [{ ...runView({ status }), [field]: ended }] });
+    render(createElement(DiscoveryPage, { locale: "en" }));
+    const current = await screen.findByTestId("discovery-current");
+    await waitFor(() => expect(current.querySelector(`time[datetime="${ended}"]`)).toBeInTheDocument());
   });
 
   it("test_loads_the_real_run_with_usage_against_its_own_limits", async () => {

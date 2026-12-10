@@ -36,13 +36,13 @@ from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import and_, func, or_, select, true
+from sqlalchemy import and_, func, or_, select, text, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.tables.discovery import DiscoveryRunRow, RunEventRow, RunNotFound, RunPostingRow
 from app.tables.jobs import JobDuplicateLinkRow, JobPostingRow, UserJobStateRow
 from app.tables.scoring import JobScoreRow
-from domain.job_card import Observation
+from domain.job_card import Observation, listing_observations, public_link, resolve
 from domain.jobs import JobAction, WorkType
 from domain.run_state import RunStatus
 
@@ -309,6 +309,7 @@ class JobDetail(BaseModel):
     previous_id: UUID | None
     next_id: UUID | None
     observations: list[Observation] = Field(default_factory=list)
+    public_check: dict[str, Any] | None = None
     evaluation: JobEvaluation | None = None
 
 
@@ -929,21 +930,38 @@ async def query_job_detail(
         await session.execute(_neighbor_statement(user_id, filter, row, "next"))
     ).scalar_one_or_none()
 
-    # Keep a small, deterministic history and never mix another owner's snapshots.
+    item = _item(row)
+    try:
+        canonical: str | None = public_link(item.url)
+    except ValueError:
+        canonical = None
+    related = (await session.scalars(
+        text("SELECT DISTINCT canonical_url FROM posting_observations "
+             "WHERE user_id = :owner AND posting_id = :job LIMIT 2"),
+        {"owner": user_id, "job": job_id},
+    )).all()
+    if len(related) == 1:
+        canonical = str(related[0])
+    # Match only an exact source posting ID or canonical job URL. A similar title
+    # alone cannot establish that a mirror refers to the same role.
     history = await session.scalars(
-        select(RunPostingRow.observations)
-        .where(RunPostingRow.user_id == user_id, RunPostingRow.posting_id == job_id)
-        .order_by(RunPostingRow.observed_at.desc(), RunPostingRow.run_id.desc())
-        .limit(8)
+        text("""
+            SELECT observation FROM posting_observations
+            WHERE user_id = :owner AND (posting_id = :job OR canonical_url = :canonical)
+            ORDER BY observed_at DESC, digest, posting_id LIMIT 32
+        """),
+        {"owner": user_id, "job": job_id, "canonical": canonical},
     )
-    observations: list[Observation] = []
-    for batch in history:
-        for raw in batch:
-            entry = Observation.model_validate(raw)
-            if len(observations) < 32 and entry not in observations:
-                observations.append(entry)
+    observations = [Observation.model_validate(raw) for raw in history]
+    try:
+        card = resolve(
+            canonical or item.url, observations or listing_observations(item), at=datetime.now(UTC)
+        )
+    except (ValueError, OverflowError):
+        card = None  # Legacy postings may use an unshareable URL.
     return JobDetail(
-        item=_item(row),
+        item=item,
+        public_check=card,
         previous_id=previous_id,
         next_id=next_id,
         observations=observations,

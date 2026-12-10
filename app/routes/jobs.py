@@ -21,6 +21,7 @@ from pydantic import ValidationError
 
 from app.auth import identity
 from app.db import session_scope
+from app.requirement_evidence import EvidenceContext, EvidenceStore
 from app.tables.discovery import RunNotFound
 from app.tables.identity import User
 from domain.job_query import (
@@ -165,8 +166,7 @@ async def jobs_list(
             raise HTTPException(status_code=404, detail="run_not_found") from None
 
 
-@router.get("/api/jobs/{job_id}", response_model=JobDetail)
-async def jobs_detail(
+async def visible_job_detail(
     job_id: UUID,
     request: Request,
     response: Response,
@@ -182,3 +182,18 @@ async def jobs_detail(
     if detail is None:
         raise HTTPException(status_code=404, detail="Job not found")
     return detail
+
+
+@router.get("/api/jobs/{job_id}", response_model=JobDetail)
+async def jobs_detail(
+    request: Request,
+    detail: JobDetail = Depends(visible_job_detail),
+    user: User = Depends(identity),
+) -> JobDetail:
+    if detail.evaluation is None:
+        return detail
+    profiles = request.app.state.profile_store
+    snapshot = await profiles.get(user.id)
+    store = EvidenceStore(profiles.data_dir, user.id, detail.item.id)
+    context = EvidenceContext.from_detail(detail, snapshot.profile, snapshot.version)
+    return context.with_criterion_evidence(detail, store.read())

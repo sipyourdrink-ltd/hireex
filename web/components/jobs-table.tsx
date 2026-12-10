@@ -69,6 +69,7 @@ export type JobsViewPreferences = {
 };
 
 export interface JobsTableProps {
+  publicCheck?: import("@/lib/jobs-api").PublicJobCard | null;
   ownerId?: string;
   locale: Locale;
   jobs: JobPostingDTO[];
@@ -100,6 +101,7 @@ export interface JobsTableProps {
   scoreBusy?: boolean;
   profileReadiness?: ProfileReadiness;
   onProfileRetry?: () => void;
+  onEvidenceChanged?: () => void;
   scoreError?: string | null;
   workbench?: {
     reasons: boolean;
@@ -1497,6 +1499,7 @@ export function JobsTable(props: JobsTableProps) {
         open={drawerVisible}
         job={drawerVisible ? drawerJob : null}
         details={drawerDetails}
+        publicCheck={props.publicCheck}
         busy={drawerBusy}
         previousJobId={previousJobId}
         nextJobId={nextJobId}
@@ -1507,6 +1510,7 @@ export function JobsTable(props: JobsTableProps) {
         scoreBusy={scoreBusy}
         profileReadiness={profileReadiness}
         onProfileRetry={onProfileRetry}
+        onEvidenceChanged={props.onEvidenceChanged}
         scoreError={scoreError}
       />
     </div>

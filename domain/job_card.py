@@ -83,6 +83,12 @@ class Observation(BaseModel):
             raise ValueError("public single-line excerpts only")
         if self.value.casefold() not in self.quote.casefold():
             raise ValueError("claim must appear in the supplied excerpt")
+        if (self.field in {"hiring_region", "work_authorization", "work_mode"}
+                and self.quote.casefold() != self.value.casefold()
+                and (not re.search(rf"(?<!\w){re.escape(self.value)}(?!\w)", self.quote, re.I)
+                     or re.search(r"\b(?:not|no|except|excluding|outside|cannot)\b",
+                                  self.quote, re.I))):
+            raise ValueError("retain the complete qualified public statement")
         if self.field == "status" and self.quote.strip().casefold() != self.value.casefold():
             raise ValueError("use the explicit status label")
         if self.field == "status" and self.value.lower() not in {"open", "closed"}:
@@ -125,9 +131,10 @@ def resolve(
     conflicts: dict[str, list[str]] = {}
     seen: dict[str, list[Observation]] = defaultdict(list)
     audit: list[dict[str, Any]] = []
-    distinct: dict[tuple[str, str, datetime, str], Observation] = {}
+    distinct: dict[tuple[str, str, str, str, datetime, str], Observation] = {}
     for row in observations:
-        key = (row.field, row.source, row.observed_at, row.value)
+        key = (row.field, row.source, row.kind, row.lineage or row.source,
+               row.observed_at, row.value)
         if key in distinct and distinct[key] != row:
             raise ValueError("ambiguous duplicate")
         distinct[key] = row
@@ -178,42 +185,92 @@ def resolve(
     }
 
 
-def listing_observations(item: Any) -> list[Observation]:
-    """Ground saved metadata in the same excerpts as the posting viewer."""
-    from domain.posting_fields import extract_fields
+_BOARD_HOSTS = {
+    "greenhouse": {"boards.greenhouse.io", "job-boards.greenhouse.io",
+                   "job-boards.eu.greenhouse.io"},
+    "lever": {"jobs.lever.co", "jobs.eu.lever.co"},
+    "ashby": {"jobs.ashbyhq.com"},
+    "workable": {"apply.workable.com"},
+    "smartrecruiters": {"jobs.smartrecruiters.com"},
+    "rippling": {"ats.rippling.com"},
+}
+_SCOPE = re.compile(
+    r"\b(?:remote(?:ly)?[ ,:–—-]+worldwide|worldwide remote|"
+    r"(?:US|USA|United States|Canada|UK|EU|Europe|Israel)[ -]+only)\b",
+    re.IGNORECASE,
+)
+_AUTHORIZATION = re.compile(
+    r"\b(?:work authori[sz]ation|authori[sz]ed to work|right to work|"
+    r"(?:visa|immigration) sponsorship|work (?:permit|visa))\b", re.IGNORECASE,
+)
+_STATUS_LABEL = re.compile(r"^\s*(?:job |posting )?status\s*:\s*(open|closed)\s*[.]?\s*$", re.I)
+_PAY_PERIOD = re.compile(r"(?:[kK])?(?:\s*(?:per\s+|/)\s*(?:year|month|hour|day)\b)?", re.I)
 
+
+def approved_original_url(raw: str | None) -> str | None:
+    """Accept a mirror's explicit link to a specific job on a known employer board."""
+    if not raw:
+        return None
+    try:
+        canonical = public_link(raw)
+    except ValueError:
+        return None
+    parts = urlsplit(canonical)
+    if (not any(parts.hostname in hosts for hosts in _BOARD_HOSTS.values())
+            or len(parts.path.strip("/").split("/")) < 2):
+        return None
+    return canonical
+
+
+def listing_observations(
+    item: Any, *, from_adapter: bool = False, lineage: str | None = None,
+) -> list[Observation]:
+    """Retain literal source statements before canonical metadata is merged."""
+    from domain.posting_fields import extract_fields, posting_fields_text
+
+    url = public_link(item.url)
+    primary = from_adapter and urlsplit(url).hostname in _BOARD_HOSTS.get(item.source, set())
     fields = extract_fields(item)
-    result = []
-    mapping: dict[str, FieldName] = {
-        "role_location": "hiring_region",
-        "work_type": "work_mode",
-        "salary_min": "salary",
-    }
-    for name, field in mapping.items():
-        entry = fields[name]
-        if not entry.evidence or entry.value is None:
-            continue
-        quote = entry.evidence[0].quote
-        value = quote if field == "salary" else str(entry.value)
-        if (
-            len(value) > 120
-            or len(quote) > 320
-            or "@" in quote
-            or value.casefold() not in quote.casefold()
-            or not quote.isprintable()
-        ):
-            continue
-        result.append(
-            Observation(
-                field=field,
-                source=item.url,
-                kind="listing",
-                quote=quote,
-                value=value,
-                observed_at=item.last_seen_at,
-            )
+    text = posting_fields_text(item)
+    result: list[Observation] = []
+
+    def append(field: FieldName, quote: str, *, authoritative: bool = True) -> None:
+        if not quote or len(quote) > 120 or not quote.isprintable() or "@" in quote:
+            return
+        row = Observation(
+            field=field, source=url, lineage=lineage or url, quote=quote, value=quote,
+            kind=("employer" if primary and authoritative
+                  else "syndicated" if lineage and lineage != url else "listing"),
+            observed_at=item.collected_at,
         )
+        if row not in result:
+            result.append(row)
+
+    location = fields["role_location"]
+    if location.evidence:
+        place = location.evidence[0].quote
+        # A location or company headquarters alone does not define hiring eligibility.
+        append("hiring_region", place, authoritative=bool(_SCOPE.fullmatch(place)))
+    mode = fields["work_type"]
+    if mode.evidence:
+        append("work_mode", mode.evidence[0].quote, authoritative=item.work_type == mode.value)
+    salary = [piece for name in ("salary_min", "salary_max", "salary_currency")
+              for piece in fields[name].evidence]
+    if salary and fields["salary_currency"].evidence:
+        start, end = min(p.start for p in salary), max(p.end for p in salary)
+        period = _PAY_PERIOD.match(text, end)
+        append("salary", text[start:period.end() if period else end])
+    for statement in re.split(r"(?<=[.!?])\s+|[\r\n]+", item.description):
+        statement = statement.strip()
+        if _AUTHORIZATION.search(statement):
+            append("work_authorization", statement)
+        if _SCOPE.fullmatch(statement.rstrip(".")):
+            append("hiring_region", statement.rstrip("."))
+        status = _STATUS_LABEL.fullmatch(statement)
+        if status:
+            append("status", status.group(1))
     return result
+
 
 
 def main() -> int:

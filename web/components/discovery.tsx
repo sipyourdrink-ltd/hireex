@@ -314,7 +314,7 @@ function parseRun(value: unknown): RunView | null {
     created_at: value.created_at,
     updated_at: value.updated_at,
     started_at: optionalString(value.started_at),
-    finished_at: optionalString(value.finished_at),
+    finished_at: optionalString(value.completed_at) ?? optionalString(value.stopped_at) ?? optionalString(value.finished_at),
     heartbeat_at: optionalString(value.heartbeat_at),
   };
 }
@@ -420,7 +420,7 @@ function parseEvents(value: unknown): RunEventsView | null {
   const events: EventView[] = [];
   for (const entry of value.events) {
     const event = parseEvent(entry);
-    if (!event) {
+    if (!event || event.run_id !== run.id) {
       return null;
     }
     events.push(event);
@@ -1072,7 +1072,7 @@ export default function DiscoveryPage({
           { signal: controller.signal },
         );
         const view = parseEvents(body);
-        if (!view) {
+        if (!view || view.run.id !== logRunId) {
           throw new Error("malformed events response");
         }
         if (cancelled) {
@@ -1082,7 +1082,10 @@ export default function DiscoveryPage({
         if (view.events.length > 0) {
           setEvents((previous) => [...previous, ...view.events]);
         }
-        setLogRun((previous) => (previous?.id === view.run.id ? view.run : previous));
+        setLogRun((previous) =>
+          previous?.id === view.run.id && Date.parse(previous.updated_at) > Date.parse(view.run.updated_at)
+            ? previous : view.run,
+        );
         setLogState("live");
         if (isTerminal(view.run.status)) {
           return;

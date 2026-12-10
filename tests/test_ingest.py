@@ -325,7 +325,7 @@ async def test_ingest_migration_restores_nullable_work_type_and_links(
         return revision, nullable, tables, link_is_definer
 
     revision, nullable, tables, definer = await state()
-    assert revision == "0022_public_observations"
+    assert revision == "0023_posting_observations"
     assert nullable == "YES"
     assert "job_duplicate_links" in tables
     assert definer is True
@@ -339,7 +339,7 @@ async def test_ingest_migration_restores_nullable_work_type_and_links(
 
     await asyncio.to_thread(_upgrade, url)
     revision, nullable, tables, definer = await state()
-    assert revision == "0022_public_observations"
+    assert revision == "0023_posting_observations"
     assert nullable == "YES"
     assert "job_duplicate_links" in tables
     assert definer is True
@@ -558,7 +558,7 @@ async def test_null_work_type_downgrade_fails_honestly_then_recovers(
     async with session_scope() as session:
         revision = await session.scalar(text("SELECT version_num FROM alembic_version"))
         links = await session.scalar(text("SELECT count(*) FROM job_duplicate_links"))
-    assert revision == "0022_public_observations"
+    assert revision == "0023_posting_observations"
     assert links == 1
 
     async with session_scope() as session:
@@ -576,7 +576,7 @@ async def test_null_work_type_downgrade_fails_honestly_then_recovers(
     async with session_scope() as session:
         assert (
             await session.scalar(text("SELECT version_num FROM alembic_version"))
-        ) == "0022_public_observations"
+        ) == "0023_posting_observations"
     async with _app_role_session(jobs_database, user_id) as session:
         assert await session.scalar(
             text("SELECT public.link_job_duplicate(:a, :b, 0.995)"),
@@ -971,3 +971,37 @@ async def test_public_observations_keep_conflicts_by_owner(
             session, user_id=other, job_id=job, filter=JobFilter()
         )
         assert other_detail is not None and not other_detail.observations
+
+
+async def test_unscoped_ingest_shares_exact_origin_and_keeps_qualified_facts(
+    jobs_database: str, tmp_path: Path
+) -> None:
+    from dataclasses import replace
+
+    from domain.job_card import resolve
+    from domain.job_query import JobFilter, query_job_detail
+
+    owner = await _create_user()
+    service = IngestService(SettingsStore(tmp_path / "owners"))
+    origin = "https://jobs.lever.co/acme/role-100"
+    source = _raw(
+        source="lever", url=origin, location="US only",
+        description="Work authorization is required. Salary is EUR 100,000 per year.",
+    )
+    mirror = replace(source, source="remoteok", url="https://remoteok.com/jobs/acme-100",
+                     original_url=origin + "?utm_source=feed", location="Remote worldwide",
+                     source_lineage="https://feed.example.org/job-100")
+    copy = replace(mirror, source="jobicy", url="https://jobicy.com/jobs/acme-100")
+    result = await service.ingest(owner, [source, mirror, copy], IngestRun(NOW))
+    for item in result.postings:
+        async with session_scope(user_id=owner) as session:
+            detail = await query_job_detail(
+                session, user_id=owner, filter=JobFilter(), job_id=item.posting_id,
+            )
+        assert detail and detail.public_check and detail.public_check["canonical_url"] == origin
+        card = resolve(origin, detail.observations, at=source.collected_at)
+        assert card["origin_count"] == 2
+        assert card["fields"]["hiring_region"] == "US only"
+        assert card["fields"]["salary"] == "EUR 100,000 per year"
+        assert card["fields"]["work_authorization"] == "Work authorization is required."
+        assert card["conflicts"]["hiring_region"] == ["Remote worldwide", "US only"]

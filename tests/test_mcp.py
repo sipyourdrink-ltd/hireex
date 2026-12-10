@@ -402,6 +402,17 @@ async def test_profile_discovery_persistence_shortlist_and_owner_isolation(
     assert not failed, card
     assert card["status"] == "unknown" and "profile" not in card
     assert str(owner_id) not in json.dumps(card)
+    async with session_scope(user_id=owner_id) as session:
+        saved = UserJobStateRow(
+            user_id=owner_id, posting_id=ids["hx02-platform"], action="saved", archived=False
+        )
+        session.add(saved)
+    bookmarked, failed = await _call(
+        context, "check_job", {"posting_id": str(ids["hx02-platform"])}
+    )
+    assert not failed and bookmarked["fingerprint"] == card["fingerprint"]
+    async with session_scope(user_id=owner_id) as session:
+        await session.delete(await session.merge(saved))
     hidden, failed = await _call(context, "check_job", {"posting_id": str(other_id)})
     assert failed and hidden["error"] == "not_found"
     assert first["items"][0]["action"] == "open"  # Other owner's pivot is invisible.
@@ -505,3 +516,27 @@ async def test_public_job_observations(tmp_path: Path) -> None:
     ]:
         result, failed = await _call(context, "check_job", bad)
         assert failed and "do-not-echo" not in json.dumps(result)
+
+
+
+def test_check_reopening_and_qualified_claims() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from pydantic import ValidationError
+
+    from domain.job_card import Observation, resolve
+
+    url = "https://jobs.lever.co/acme/synthetic-role"
+    now = datetime.now(UTC)
+    def status(value: str, at: datetime) -> Observation:
+        return Observation(
+            source=url, kind="employer", field="status", value=value, quote=value, observed_at=at,
+        )
+    closed = status("closed", now)
+    reopened = status("open", now + timedelta(hours=1))
+    assert resolve(url, [reopened, closed], at=now)["status"] == "closed"
+    assert resolve(url, [closed, reopened], at=reopened.observed_at)["status"] == "open"
+    assert resolve(url, [reopened], at=now + timedelta(days=2))["status"] == "unknown"
+    with pytest.raises(ValidationError):
+        Observation(source=url, kind="employer", field="hiring_region", value="US",
+                    quote="Outside the US only", observed_at=now)

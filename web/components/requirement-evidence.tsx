@@ -8,7 +8,9 @@ import { EvidenceError, readEvidence, removeEvidence, writeEvidence, type Eviden
 import copy from "@/messages/lanes/requirement-evidence.json";
 
 type Edit = { requirement: Requirement; existing?: EvidenceLink; input: EvidenceInput; reviewed: boolean };
-export function RequirementEvidence({ job, locale }: { job: string; locale: Locale }) {
+export function RequirementEvidence({ job, locale, onChanged, focusRequirement }: {
+  job: string; locale: Locale; onChanged?: () => void; focusRequirement?: string | null;
+}) {
   const c = copy[locale];
   const [data, setData] = useState<EvidenceSnapshot | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
@@ -30,6 +32,16 @@ export function RequirementEvidence({ job, locale }: { job: string; locale: Loca
     }).catch(() => { if (!controller.signal.aborted) setNotice("error"); });
     return () => controller.abort();
   }, [job, version]);
+  const focusedRequest = useRef<string | null>(null);
+  useEffect(() => {
+    if (data && focusRequirement && focusedRequest.current !== focusRequirement) {
+      const heading = document.getElementById(`evidence-requirement-${focusRequirement}`);
+      if (heading) {
+        heading.focus();
+        focusedRequest.current = focusRequirement;
+      }
+    }
+  }, [data, focusRequirement]);
   const editing = edit !== null;
   useEffect(() => { if (editing) field.current?.focus(); }, [editing]);
   function restore() {
@@ -59,6 +71,7 @@ export function RequirementEvidence({ job, locale }: { job: string; locale: Loca
     setBusy(true); setNotice(null);
     try {
       await action();
+      onChanged?.();
       if (!mounted.current) return;
       setEdit(null); setRemoveId(null); setNotice(outcome); setVersion((v) => v + 1); restore();
     } catch (e) {
@@ -107,7 +120,7 @@ export function RequirementEvidence({ job, locale }: { job: string; locale: Loca
     {data?.requirements.map((req) => {
       const links = data.links.filter((item) => item.requirement_id === req.id);
       return <article key={req.id} className="space-y-2 border-b pb-3">
-        <h4 className="font-medium"><bdi>{req.label}</bdi></h4>
+        <h4 id={`evidence-requirement-${req.id}`} tabIndex={-1} className="font-medium"><bdi>{req.label}</bdi></h4>
         {!links.length && <p>{c.unknown}</p>}
         {links.map((link) => linkView(link, req))}
         <Button variant="outline" disabled={busy} onClick={() => start(req)}>{c.add} · <bdi>{req.label}</bdi></Button>

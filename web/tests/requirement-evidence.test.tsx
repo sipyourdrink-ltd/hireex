@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { JobDrawer, evaluationToDrawerDetails } from "@/components/job-drawer";
+import type { JobEvaluation } from "@/lib/jobs-api";
 import { RequirementEvidence } from "@/components/requirement-evidence";
 import type { EvidenceInput, EvidenceLink } from "@/lib/job-evidence";
 import copy from "@/messages/lanes/requirement-evidence.json";
@@ -68,4 +70,22 @@ it("preserves the draft on revision conflict and displays detached old evidence 
   expect(screen.getByTestId("requirement-evidence")).toHaveTextContent(c.requirement_removed);
   expect(JSON.parse(String(requests[0].body))).toMatchObject({expected_revision:1,reviewed:true});
   expect(requests).toHaveLength(1);
+});
+
+it("opens the exact requirement from Match when the detail contains current evidence IDs", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    profile_version: 2, requirements: [requirement], links: [{ ...evidence, review_reasons: [] }],
+  })));
+  const evaluation: JobEvaluation = {
+    posting_id: posting.id, profile_version: 2, score: 70, raw_score: 70, model_fit: 70, freshness: 70,
+    criteria: [{ name: requirement.label, met: true, note: "", requirement_id: requirement.id, evidence_ids: [evidence.id] }],
+    evidence: [], missing_requirements: [], reasoning: "", tailoring: "", model: "test", provider: "local", updated_at: "2026-12-07",
+  };
+  render(<JobDrawer job={posting} details={evaluationToDrawerDetails("en", evaluation)} locale="en" initialTab="match"
+    previousJobId={null} nextJobId={null} onOpenJobChange={vi.fn()} onRowAction={vi.fn()} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: /Show all/ }));
+  await user.click(screen.getByRole("button", { name: "Evidence (1)" }));
+  expect(await screen.findByText(evidence.source_label)).toBeVisible();
+  expect(screen.getByRole("heading", { name: requirement.label })).toHaveFocus();
 });

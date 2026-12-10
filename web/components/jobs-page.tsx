@@ -921,6 +921,10 @@ export function JobsWorkbench({
       }
       const result = await scoreJob(jobId, { signal: request.signal });
       if (request.signal.aborted) return;
+      // Local citations belong to the detail read, outside the model's scoring payload.
+      const saved = await getJobDetail(jobId, effectiveFilter, { signal: request.signal }).catch(() => null);
+      if (request.signal.aborted) return;
+      const evaluation = saved?.evaluation?.updated_at === result.updated_at ? saved.evaluation : result;
       // Only the server's own result updates the view; a failure never does.
       setDetailState((previous) =>
         previous?.id === jobId
@@ -933,7 +937,7 @@ export function JobsWorkbench({
                   score: result.score,
                   raw_score: result.raw_score,
                 },
-                evaluation: result,
+                evaluation,
               },
             }
           : previous,
@@ -1257,10 +1261,12 @@ export function JobsWorkbench({
               drawerBusy={detailBusy}
               drawerOpen={Boolean(openJobId)}
               drawerDetails={drawerDetails}
+              publicCheck={detail?.public_check}
               onScore={runScore}
               scoreBusy={scoreBusy}
               profileReadiness={profileGate}
               onProfileRetry={retryProfile}
+              onEvidenceChanged={() => setReloadToken((value) => value + 1)}
               scoreError={scoreError}
               previousJobId={detail?.previous_id ?? null}
               nextJobId={detail?.next_id ?? null}

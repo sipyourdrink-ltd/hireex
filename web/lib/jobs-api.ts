@@ -53,6 +53,8 @@ export type JobPostingDTO = {
 /** One model criterion as the backend persists it. */
 export type ScoreCriterionDTO = {
   name: string;
+  requirement_id?: string | null;
+  evidence_ids?: string[];
   met: boolean | null;
   kind?: "requirement" | "preference" | null;
   note: string;
@@ -129,7 +131,17 @@ export type BulkScoreResult = {
   errors: BulkScoreFailure[];
 };
 
+export type PublicJobCard = {
+  status: "open" | "closed" | "unknown";
+  last_checked: string | null;
+  fields: Record<string, string>;
+  conflicts: Record<string, string[]>;
+  sources: { field: string; quote: string; source: string; observed_at: string;
+    kind: "employer" | "listing" | "syndicated"; fresh: boolean }[];
+};
+
 export type JobDetailDTO = {
+  public_check?: PublicJobCard | null;
   item: JobPostingDTO;
   previous_id: string | null;
   next_id: string | null;
@@ -325,6 +337,9 @@ function isScoreCriterion(value: unknown): value is ScoreCriterionDTO {
     isRecord(value) &&
     typeof value.name === "string" &&
     value.name.length > 0 &&
+    (value.requirement_id == null || typeof value.requirement_id === "string") &&
+    (value.evidence_ids === undefined || (Array.isArray(value.evidence_ids) &&
+      value.evidence_ids.every((id) => typeof id === "string"))) &&
     (value.met === null || typeof value.met === "boolean") &&
     (value.kind === undefined || value.kind === null ||
       value.kind === "requirement" || value.kind === "preference") &&
@@ -529,6 +544,19 @@ function parseBulkScoreResponse(body: unknown, requestedIds: readonly string[]):
   return { results, errors: body.errors as BulkScoreFailure[] };
 }
 
+function isPublicJobCard(card: unknown): card is PublicJobCard {
+  return isRecord(card) && ["open", "closed", "unknown"].includes(String(card.status))
+    && (card.last_checked === null || typeof card.last_checked === "string")
+    && isRecord(card.fields) && Object.values(card.fields).every((v) => typeof v === "string")
+    && isRecord(card.conflicts) && Object.values(card.conflicts).every((vs) =>
+      Array.isArray(vs) && vs.every((v) => typeof v === "string"))
+    && Array.isArray(card.sources) && card.sources.every((s) =>
+      isRecord(s) && typeof s.field === "string" && typeof s.quote === "string"
+      && typeof s.source === "string" && URL.canParse(s.source) && new URL(s.source).protocol === "https:"
+      && typeof s.observed_at === "string" && typeof s.fresh === "boolean"
+      && ["employer", "listing", "syndicated"].includes(String(s.kind)));
+}
+
 function parseDetail(body: unknown): JobDetailDTO {
   if (
     !isRecord(body) ||
@@ -544,6 +572,7 @@ function parseDetail(body: unknown): JobDetailDTO {
       : parseJobEvaluation(body.evaluation);
   return {
     item: body.item,
+    ...(isPublicJobCard(body.public_check) ? { public_check: body.public_check } : {}),
     previous_id: body.previous_id as string | null,
     next_id: body.next_id as string | null,
     evaluation,

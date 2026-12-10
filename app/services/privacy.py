@@ -97,6 +97,7 @@ _USER_TABLES: tuple[tuple[str, str], ...] = (
     ("agent_probes", "user_id"),
     ("agent_queries", "user_id"),
     ("watched_companies", "user_id"),
+    ("posting_observations", "user_id"),
     ("run_events", "user_id"),
     ("discovery_runs", "user_id"),
     ("user_job_events", "user_id"),

@@ -39,6 +39,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useExperience } from "@/lib/use-experience";
 import { RequirementEvidence } from "@/components/requirement-evidence";
+import { PublicJobEvidence } from "@/components/public-job-evidence";
 import { DecisionPanel } from "@/components/job-decision";
 import type { JobFilter } from "@/lib/job-filters";
 import drawerCopy from "@/messages/lanes/drawer.json";
@@ -91,6 +92,7 @@ export interface ScoreV2Details {
 export type ScoreEvidence = JobEvidence;
 
 export interface JobCriterion {
+  requirement_id?: string | null;
   kind?: "requirement" | "preference" | null;
   key: string;
   label: string;
@@ -111,6 +113,7 @@ export interface JobEvidence {
 }
 
 export interface JobDrawerProps {
+  publicCheck?: import("@/lib/jobs-api").PublicJobCard | null;
   ownerId?: string;
   originalFilter?: JobFilter;
   locale: Locale;
@@ -132,6 +135,7 @@ export interface JobDrawerProps {
   scoreBusy?: boolean;
   profileReadiness?: ProfileReadiness;
   onProfileRetry?: () => void;
+  onEvidenceChanged?: () => void;
   /** Resolved, honest failure text from the scoring endpoint. */
   scoreError?: string | null;
   initialTab?: "summary" | "match";
@@ -394,7 +398,8 @@ export function evaluationToDrawerDetails(
       label: criterion.name,
       kind: criterion.kind,
       met: criterion.met,
-      evidence_ids: [],
+      requirement_id: criterion.requirement_id,
+      evidence_ids: criterion.evidence_ids ?? [],
       note: criterion.note,
     })),
     evidence: evaluation.evidence.map((item, index) => ({
@@ -459,6 +464,7 @@ export function scoreErrorText(locale: Locale, error: unknown): string {
 }
 
 export function JobDrawer({
+  publicCheck,
   locale,
   originalFilter,
   ownerId,
@@ -476,11 +482,14 @@ export function JobDrawer({
   scoreBusy = false,
   profileReadiness = "loading",
   onProfileRetry,
+  onEvidenceChanged,
   scoreError = null,
   initialTab = "summary",
   onEditNote,
   feedback,
 }: JobDrawerProps) {
+  const evidenceTab = React.useRef<HTMLButtonElement>(null);
+  const [evidenceTarget, setEvidenceTarget] = React.useState<string | null>(null);
   const desktop = useDesktopViewport();
   const { mode: experienceMode } = useExperience();
   const showShortcuts = experienceMode === "power";
@@ -713,7 +722,7 @@ export function JobDrawer({
                 className="mx-6 mt-3 w-[calc(100%-3rem)] shrink-0"
               >
                 {(["summary", "match", "posting", "evidence"] as const).map((tab) => (
-                  <TabsTrigger key={tab} value={tab} className="min-h-11 sm:min-h-8">
+                  <TabsTrigger key={tab} value={tab} ref={tab === "evidence" ? evidenceTab : undefined} className="min-h-11 sm:min-h-8">
                     {drawerText(`drawer.tabs.${tab}`)}
                   </TabsTrigger>
                 ))}
@@ -890,6 +899,11 @@ export function JobDrawer({
                   <SectionLabel>{jobText(locale, JOB_MESSAGE_KEYS.drawerCriteria)}</SectionLabel>
                   <ScoreBreakdown
                     criteria={details.criteria}
+                    onViewEvidence={(id) => {
+                      setEvidenceTarget(id);
+                      evidenceTab.current?.click();
+                      evidenceTab.current?.focus();
+                    }}
                     v2={details.v2 ?? null}
                     evidence={details.evidence}
                     locale={locale}
@@ -985,7 +999,9 @@ export function JobDrawer({
               </TabsContent>
 
               <TabsContent value="evidence" className="space-y-6">
-                <RequirementEvidence key={job.id} job={job.id} locale={locale} />
+                {publicCheck && <PublicJobEvidence card={publicCheck} locale={locale} />}
+                <RequirementEvidence key={JSON.stringify([ownerId, job.id])} job={job.id} locale={locale}
+                  onChanged={onEvidenceChanged} focusRequirement={evidenceTarget} />
                 {details && details.evidence.length > 0 && (
                   <section aria-label={drawerText("drawer.scoreEvidence")}>
                     <SectionLabel>{drawerText("drawer.scoreEvidence")}</SectionLabel>

@@ -21,16 +21,16 @@ The preview writes the exact bytes of each available representation to your term
 ```sh
 GRANT='paste grant ID here'
 DIGEST='paste digest here'
-proof show "$GRANT" "$SOURCE" --format html > local-preview.html
-proof export "$GRANT" "$SOURCE" --format html --confirm "$DIGEST" > proof-summary.html
-proof export "$GRANT" "$SOURCE" --format json --confirm "$DIGEST" > proof.json
-proof export "$GRANT" "$SOURCE" --format email --confirm "$DIGEST" > email.txt
+proof show "$GRANT" "$SOURCE" --format html
+proof export "$GRANT" "$SOURCE" --format html --confirm "$DIGEST" --output proof-summary.html
+proof export "$GRANT" "$SOURCE" --format json --confirm "$DIGEST" --output proof.json
+proof export "$GRANT" "$SOURCE" --format email --confirm "$DIGEST" --output email.txt
 proof receipt "$GRANT"
 ```
 
-Open the HTML locally to read or print the one-page summary. The same summary supplies the plain email body. Every exported byte matches the corresponding preview. Redirection creates a file in your shell, so use fresh destination names and check the exit status before sharing. All delivery is manual.
+Open the HTML locally to read or print the one-page summary. The same summary supplies the plain email body. Every exported byte matches the corresponding preview. `--output` creates an owner-only file after confirmation and refuses to overwrite an existing destination. Omitting it writes to standard output. All delivery is manual.
 
-With no `--field` arguments the packet contains only its role, consent and version information. Internal field IDs stay in the local receipt. Changing the selection, recipient, purpose or expiry requires a new preview and digest. Changes to selected content, role or evidence freshness invalidate the old preview when checked. A change to an unselected note leaves the preview usable.
+With no `--field` arguments the packet contains only its role, consent and packet version information. Internal field IDs stay in the local receipt. Changing the selection, recipient, purpose or expiry requires a new preview and digest. Changes to selected content, role or evidence freshness invalidate the old preview when checked. Set the source's optional integer `version` to bind consent to a particular revision, even if its visible bytes stay the same. With the same source version, changing an unselected note leaves the preview usable.
 
 ```sh
 proof withdraw "$GRANT"
@@ -58,7 +58,7 @@ The draft public contract and a complete synthetic packet are available alongsid
 Select a question and name that field with `--ask` during the preview. Supported topics are `location`, `compensation_overlap`, `credentials`, `acceptable_proof` and `timeline`.
 
 ```sh
-proof export "$GRANT" "$SOURCE" --format request --confirm "$DIGEST" > question.txt
+proof export "$GRANT" "$SOURCE" --format request --confirm "$DIGEST" --output question.txt
 ```
 
 Send the request manually. It includes the role, recipient, purpose, expiry, one question and a JSON object the recipient can return by email or file without an account. The reviewer chooses `yes`, `no` or `unknown` and can add a source and the date they answered. Save just their returned JSON object as `reply.json`, or paste the object on standard input using `-` in place of the filename.

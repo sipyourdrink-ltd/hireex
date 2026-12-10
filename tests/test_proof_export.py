@@ -118,6 +118,30 @@ class ProofExportTests(unittest.TestCase):
             outputs["json"],
         )
 
+    def test_output_file_is_exclusive_and_requires_current_consent(self):
+        receipt, blobs = self.preview()
+        grant = receipt["grant"]
+        target = self.root / "proof.html"
+        options = {"now": NOW, "destination": target}
+        for token in (None, "wrong"):
+            with self.assertRaises(ValueError):
+                self.store.output(grant, self.source, "html", confirm=token, **options)
+            self.assertFalse(target.exists())
+        target.write_bytes(b"already here")
+        with self.assertRaises(FileExistsError):
+            self.store.output(grant, self.source, "html", confirm=receipt["digest"], **options)
+        self.assertEqual(target.read_bytes(), b"already here")
+        self.assertEqual(self.store.receipt(grant)["state"], "preview")
+        target.unlink()
+        self.store.output(grant, self.source, "html", confirm=receipt["digest"], **options)
+        self.assertEqual(target.read_bytes(), blobs["html"])
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.store.receipt(grant)["state"], "approved")
+        self.store.withdraw(grant)
+        with self.assertRaises(ValueError):
+            self.store.output(grant, self.source, "html", confirm=receipt["digest"], **options)
+        self.assertEqual(target.read_bytes(), blobs["html"])
+
     def test_bad_input_fails_closed(self):
         for fields, ask in [
             (["notes"], None),
@@ -203,6 +227,22 @@ class ProofExportTests(unittest.TestCase):
                 self.store.output(
                     receipt["grant"], source, "json", confirm=receipt["digest"], now=NOW
                 )
+
+    def test_source_revision_changes_invalidate_identical_selected_content(self):
+        receipt, _ = self.preview()
+        for version in (2, 1):
+            self.source["version"] = version
+            with self.assertRaises(ValueError):
+                self.store.output(
+                    receipt["grant"], self.source, "json", confirm=receipt["digest"], now=NOW
+                )
+        for invalid in (None, True, -1, "2"):
+            self.source["version"] = invalid
+            with self.assertRaisesRegex(ValueError, "nonnegative integer"):
+                self.preview()
+        del self.source["version"]
+        legacy, _ = self.preview()
+        self.store.output(legacy["grant"], self.source, "json", confirm=legacy["digest"], now=NOW)
 
     def test_evidence_age_crossing_and_profile_isolation(self):
         self.source["fields"]["work-sample"]["valid_through"] = NOW.date().isoformat()
@@ -367,6 +407,23 @@ class ProofExportTests(unittest.TestCase):
             ).stdout
             self.assertIn(f"--- {fmt} ({len(shown)} bytes) ---\n".encode() + shown, raw.stdout)
             self.assertEqual(shown, output)
+        target = self.root / "packet.json"
+        export_file = (
+            "export",
+            grant,
+            str(source_path),
+            "--format",
+            "json",
+            "--confirm",
+            digest,
+            "--output",
+            str(target),
+        )
+        self.assertEqual(run(*export_file).stdout, b"")
+        self.assertEqual(
+            target.read_bytes(), run("show", grant, str(source_path), "--format", "json").stdout
+        )
+        self.assertIn(b"already exists", run(*export_file, expected=2).stderr)
         body = json.loads(run("show", grant, str(source_path), "--format", "json").stdout)
         reply = json.dumps(
             {

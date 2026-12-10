@@ -104,6 +104,10 @@ def _normalized(text: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", text).split())
 
 
+def _requirement_id(job_id: UUID, label: str) -> UUID:
+    return uuid5(job_id, _normalized(label).casefold())
+
+
 def requirements_for(detail: JobDetail) -> dict[UUID, Requirement]:
     """Use actual posting text offline and supplement it with any existing evaluation."""
     labels = extract_fields(detail.item)[REQUIREMENTS_FIELD].value
@@ -124,7 +128,7 @@ def requirements_for(detail: JobDetail) -> dict[UUID, Requirement]:
     for raw in candidates:
         label = _normalized(raw)
         if label:
-            identifier = uuid5(detail.item.id, label.casefold())
+            identifier = _requirement_id(detail.item.id, label)
             grouped[identifier] = min(label, grouped.get(identifier, label))
     return {
         identifier: Requirement(
@@ -195,6 +199,30 @@ class EvidenceContext:
             profile_version=self.profile_version,
             requirements=list(requirements.values()),
             links=links,
+        )
+
+    def with_criterion_evidence(self, detail: JobDetail, stored: list[StoredLink]) -> JobDetail:
+        evaluation = detail.evaluation
+        if evaluation is None:
+            return detail
+        current: dict[UUID, list[str]] = {}
+        if evaluation.profile_version == self.profile_version:
+            for link in stored:
+                if not self.link(link).review_reasons:
+                    current.setdefault(link.requirement_id, []).append(str(link.id))
+        criteria = []
+        for criterion in evaluation.criteria:
+            name = criterion.get("name")
+            key = _requirement_id(detail.item.id, name) if isinstance(name, str) else None
+            criteria.append(
+                {
+                    **criterion,
+                    "requirement_id": str(key) if key else None,
+                    "evidence_ids": current.get(key, []) if key else [],
+                }
+            )
+        return detail.model_copy(
+            update={"evaluation": evaluation.model_copy(update={"criteria": criteria})}
         )
 
 

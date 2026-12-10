@@ -58,9 +58,11 @@ export type TodayPlan = {
   key: string; kind: "reply" | "question" | "followup" | "review" | "search";
   href: string; job: string | null; reason: string; subject: string | null; runId: string | null;
 };
+export type TodayRun = { id: string; state: string } | null | "unavailable";
 export function chooseToday(
-  memory: TodayMemory, now: number, run: { id: string; state: string } | null, candidates: Candidate[],
+  memory: TodayMemory, now: number, history: TodayRun, candidates: Candidate[],
 ): TodayPlan | null {
+  const run = history === "unavailable" ? null : history;
   const id = run?.id ?? null;
   function forJob(kind: TodayPlan["kind"], job: string, reason: string, key: string, subject: string | null = null): TodayPlan {
     const detail = kind === "question" || kind === "review" ? "&detail=match" : "";
@@ -77,6 +79,10 @@ export function chooseToday(
   if (due) return forJob("followup", due.job, "due", `followup/${due.job}/${due.at}`);
   if (run && candidates[0]) {
     return forJob("review", candidates[0].job.id, "observed", `review/${run.id}/${candidates[0].job.id}`, candidates[0].job.title);
+  }
+  if (history === "unavailable") {
+    return { key: "search/history-unavailable", kind: "search", job: null, subject: null,
+      reason: "historyUnavailable", runId: null, href: "/discovery" };
   }
   if (!run) {
     if (!memory.done || memory.doneRun !== null || !memory.doneAt ||

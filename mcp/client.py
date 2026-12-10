@@ -240,7 +240,7 @@ class HireexApiClient:
     async def card_item(self, posting_id: str) -> dict[str, Any]:
         from uuid import UUID
 
-        return await self._document("GET", f"/jobs/{UUID(posting_id)}?action=open&archived=false")
+        return await self._document("GET", f"/jobs/{UUID(posting_id)}?archived=false")
 
     async def llm_settings(self) -> dict[str, Any]:
         return await self._document("GET", "/llm/settings")

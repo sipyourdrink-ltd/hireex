@@ -21,7 +21,8 @@ from app.persistence import UnsafeDataPath
 from app.profile_store import ProfileSnapshot
 from app.requirement_evidence import EvidenceContext, EvidenceStore, LinkDraft
 from app.routes.job_evidence import router
-from app.routes.jobs import jobs_detail
+from app.routes.jobs import router as jobs_router
+from app.routes.jobs import visible_job_detail
 from app.tables.jobs import upsert_posting
 from domain.job_query import JobDetail, JobEvaluation, JobItem
 from domain.jobs import JobPosting, normalize_posting
@@ -112,9 +113,10 @@ def api(tmp_path: Path):
 
     application = FastAPI()
     application.include_router(router)
+    application.include_router(jobs_router)
     application.state.profile_store = Profiles()
     application.dependency_overrides[identity] = lambda: SimpleNamespace(id=state.user_id)
-    application.dependency_overrides[jobs_detail] = authorized_detail
+    application.dependency_overrides[visible_job_detail] = authorized_detail
     with TestClient(application) as client:
         yield client, state, f"/api/jobs/{posting}/evidence"
 
@@ -241,6 +243,35 @@ def test_scored_reordering_and_duplicate_labels_keep_explicit_identity(api):
     assert current["Python"]["id"] == initial["Python"]["id"]
     assert current["Python"]["evidence_ids"] == [link["id"]]
     assert current["Incident response"]["evidence_ids"] == []
+
+
+def test_match_drawer_only_uses_current_scoped_links(api):
+    client, state, url = api
+    state.detail = detail_for(state.posting, "", ("Python", "Incident response"))
+    page = client.get(url).json()
+    python = next(item for item in page["requirements"] if item["label"] == "Python")
+    link = client.post(url, json=draft(python)).json()
+
+    def criteria():
+        response = client.get(url.removesuffix("/evidence"))
+        assert response.is_success
+        return {row["name"]: row for row in response.json()["evaluation"]["criteria"]}
+
+    state.detail = detail_for(state.posting, "", ("Incident response", "Python"))
+    rows = criteria()
+    assert rows["Python"]["requirement_id"] == python["id"]
+    assert rows["Python"]["evidence_ids"] == [link["id"]]
+    assert rows["Incident response"]["evidence_ids"] == []
+    first_owner = state.user_id
+    state.user_id = state.second
+    state.profiles[state.second] = state.profiles[first_owner]
+    assert not criteria()["Python"]["evidence_ids"]
+    state.user_id = first_owner
+    state.detail = detail_for(state.posting, "", ("PYTHON",))
+    assert not criteria()["PYTHON"]["evidence_ids"]
+    state.detail = detail_for(state.posting, "", ("Python",))
+    state.profiles[first_owner] = ProfileSnapshot(profile=CandidateProfile(), version=2)
+    assert not criteria()["Python"]["evidence_ids"]
 
 
 def test_parallel_adds_and_safe_local_paths(tmp_path):
