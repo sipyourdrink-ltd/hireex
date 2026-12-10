@@ -49,6 +49,28 @@ curl -fsSL https://raw.githubusercontent.com/sipyourdrink-ltd/hireex/main/instal
 Prefer to build from source? See [Start with Docker](#start-with-docker).
 **First useful result:** collect one job and save it. AI setup can wait.
 
+## Screens
+
+These come from a local install with synthetic postings and a synthetic profile. No real person's search is shown.
+
+**Jobs.** Every collected posting, with source, fit and status.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/hireex-jobs-dark.png">
+  <img src="docs/assets/screenshots/hireex-jobs-light.png" width="820" alt="The Hireex Jobs view: a table of synthetic postings with role, company, source, location, posting date, fit score and status columns, plus search, filters and the Review, Saved, Applied and Archived tabs.">
+</picture>
+
+**Match.** One posting scored against your profile by the model you chose. The panel shows a fit score, a missing hard requirement and a tailoring hint.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/hireex-job-match-dark.png">
+  <img src="docs/assets/screenshots/hireex-job-match-light.png" width="820" alt="The job panel for a synthetic Staff Engineer posting: a fit score of 66 marked maybe, skills match and recency figures, a missing hard requirement, a tailoring hint, and Save, Mark applied and Skip actions.">
+</picture>
+
+**Agent and AI settings.** The pipeline from discovery to review, and the model choice: a local Ollama model, your own provider key, or no AI.
+
+<img src="docs/assets/screenshots/hireex-agent-light.png" width="405" alt="The Agent overview: pipeline steps Discover, Collect, Match and Review with counts for collected, scored and open postings."> <img src="docs/assets/screenshots/hireex-settings-ai-light.png" width="405" alt="AI and Models settings: the Local (Ollama) provider, the local model address and an installed 7B model selected for scoring.">
+
 ## Start with Docker
 
 For a new installation, you need Git and Docker with Compose.
