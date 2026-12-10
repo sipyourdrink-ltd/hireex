@@ -22,7 +22,7 @@ import {
 import { getJobDetail } from "@/lib/jobs-api";
 import { jobsLabels, displayJobScore } from "@/lib/jobs-refinement";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import type { JobAction, JobPostingDTO, JobSelection, JobSort, SortDirection } from "@/lib/jobs-api";
+import type { JobAction, JobPostingDTO, JobSelection, JobSort, ReviewedJobState, SortDirection } from "@/lib/jobs-api";
 import { ActiveFilterChips, clearAllFilterParams, type JobsFilterControls } from "@/components/active-filter-chips";
 import { DupBadge } from "@/components/dup-badge";
 import {
@@ -69,6 +69,8 @@ export type JobsViewPreferences = {
 };
 
 export interface JobsTableProps {
+  publicCheck?: import("@/lib/jobs-api").PublicJobCard | null;
+  ownerId?: string;
   locale: Locale;
   jobs: JobPostingDTO[];
   total: number;
@@ -82,7 +84,7 @@ export interface JobsTableProps {
   allMatchingToken: string | null;
   onRequestAllMatching: () => void;
   onClearAllMatching: () => void;
-  onRowAction: (action: JobAction, job: JobPostingDTO) => void;
+  onRowAction: (action: JobAction, job: JobPostingDTO, expected?: ReviewedJobState) => void;
   onBulkAction: (action: JobAction, selection: JobSelection) => void;
   preferences: JobsViewPreferences;
   onPreferencesChange: (next: JobsViewPreferences) => void;
@@ -99,6 +101,7 @@ export interface JobsTableProps {
   scoreBusy?: boolean;
   profileReadiness?: ProfileReadiness;
   onProfileRetry?: () => void;
+  onEvidenceChanged?: () => void;
   scoreError?: string | null;
   workbench?: {
     reasons: boolean;
@@ -1486,6 +1489,8 @@ export function JobsTable(props: JobsTableProps) {
         <div ref={rootRef} tabIndex={-1}>{content}</div>
       </TooltipProvider>
       <JobDrawer
+        originalFilter={props.workbench?.filter}
+        ownerId={props.ownerId}
         locale={locale}
         returnFocus={returnFocusRef}
         initialTab={searchParams?.get("detail") === "match" ? "match" : "summary"}
@@ -1494,6 +1499,7 @@ export function JobsTable(props: JobsTableProps) {
         open={drawerVisible}
         job={drawerVisible ? drawerJob : null}
         details={drawerDetails}
+        publicCheck={props.publicCheck}
         busy={drawerBusy}
         previousJobId={previousJobId}
         nextJobId={nextJobId}
@@ -1504,6 +1510,7 @@ export function JobsTable(props: JobsTableProps) {
         scoreBusy={scoreBusy}
         profileReadiness={profileReadiness}
         onProfileRetry={onProfileRetry}
+        onEvidenceChanged={props.onEvidenceChanged}
         scoreError={scoreError}
       />
     </div>

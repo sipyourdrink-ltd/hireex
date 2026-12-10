@@ -24,6 +24,7 @@ from sqlalchemy.pool import NullPool
 from app.db import session_scope, upgrade_head
 from app.services.scoring import score_posting
 from app.tables.scoring import JobScoreRow
+from domain.job_query import JobFilter, query_job_detail
 from domain.llm import LlmSettingsPatch, LlmSettingsStore
 from domain.profile import CandidateProfile
 from domain.scoring import (
@@ -217,6 +218,20 @@ async def test_v2_score_uses_real_posting_age(
     assert row.tier == expected.tier
     assert row.recommendation == expected.recommendation
 
+    async with session_scope(user_id=user_id) as session:
+        detail = await query_job_detail(
+            session, user_id=user_id, filter=JobFilter(), job_id=posting_id
+        )
+    assert detail is not None and detail.evaluation is not None
+    saved = detail.evaluation
+    assert saved.formula_version == 2
+    assert saved.score == pytest.approx(result.score)
+    assert saved.assessment == pytest.approx(_fresh_assessment())
+    assert saved.haircut_multiplier == pytest.approx(1.0)
+    assert saved.age_multiplier == pytest.approx(expected.age_multiplier)
+    assert saved.tier == expected.tier
+    assert saved.recommendation == expected.recommendation
+
 
 @pytest.mark.parametrize(
     "provider", ["openai_compatible", "anthropic_compatible"]
@@ -326,6 +341,14 @@ async def test_v2_row_not_reused_for_v1_request(
     row = await _row(user_id, posting_id)
     assert row is not None
     assert int(row.formula_version) == 1
+    async with session_scope(user_id=user_id) as session:
+        detail = await query_job_detail(
+            session, user_id=user_id, filter=JobFilter(), job_id=posting_id
+        )
+    assert detail is not None and detail.evaluation is not None
+    assert detail.evaluation.formula_version == 1
+    assert detail.evaluation.assessment == {}
+    assert detail.evaluation.score == pytest.approx(v1.score)
     assert row.tier is None
     assert row.recommendation is None
     assert row.assessment == {}
@@ -409,7 +432,7 @@ async def test_migration_0015_additive_upgrade_downgrade(
             revision = await connection.scalar(
                 text("SELECT version_num FROM alembic_version")
             )
-            assert revision == "0020_drop_billing"
+            assert revision == "0023_posting_observations"
             info = {
                 row[0]: (row[1], row[2])
                 for row in (
@@ -440,7 +463,7 @@ async def test_migration_0015_additive_upgrade_downgrade(
             revision = await connection.scalar(
                 text("SELECT version_num FROM alembic_version")
             )
-            assert revision == "0020_drop_billing"
+            assert revision == "0023_posting_observations"
     finally:
         await engine.dispose()
 

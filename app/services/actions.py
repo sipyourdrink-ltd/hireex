@@ -17,11 +17,11 @@ from __future__ import annotations
 
 import unicodedata
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import AwareDatetime, BaseModel, ConfigDict
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -107,6 +107,7 @@ _ENSURE_STATE_SQL = text(
     VALUES
         (:user_id, :posting_id, 'open', false, now())
     ON CONFLICT (user_id, posting_id) DO NOTHING
+    RETURNING true
     """
 )
 
@@ -117,6 +118,18 @@ class UnknownJob(LookupError):
     def __init__(self, posting_id: UUID) -> None:
         super().__init__(f"job {posting_id} does not exist")
         self.posting_id = posting_id
+
+
+class ReviewedState(BaseModel):
+    """A nullable revision distinguishes an unseen pivot from an existing application."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    updated_at: AwareDatetime | None
+    expires_at: AwareDatetime
+
+
+class ReviewConflict(RuntimeError):
+    """The explicitly reviewed revision or its confirmation window no longer applies."""
 
 
 class JobState(BaseModel):
@@ -263,14 +276,22 @@ async def _apply(
     reason: str | None = None,
     replace_note: bool = False,
     replace_reason: bool = False,
+    expected: ReviewedState | None = None,
 ) -> ActionResult:
     # A default pivot makes the following row lock stable: two concurrent first
     # actions both target an existing row, so the second waits and reads the
     # first committed state instead of a false "open". The insert is not audited.
-    await session.execute(
+    inserted = await session.execute(
         _ENSURE_STATE_SQL, {"user_id": user_id, "posting_id": posting_id}
     )
     previous = await _read_state(session, user_id, posting_id, lock=True)
+    if expected is not None:
+        # The INSERT and FOR UPDATE serialize concurrent first writes and subsequent edits.
+        revision = None if inserted.scalar_one_or_none() else previous.updated_at
+        if datetime.now(UTC) >= expected.expires_at:
+            raise ReviewConflict("review_expired")
+        if revision != expected.updated_at:
+            raise ReviewConflict("review_record_changed")
     if replace_reason or reason is not None:
         next_reason = reason
     elif action is not None and action != previous.action:
@@ -298,6 +319,7 @@ async def record_action(
     posting_id: UUID,
     action: Action,
     reason: str | None = None,
+    expected: ReviewedState | None = None,
 ) -> ActionResult:
     if not await _posting_exists(session, posting_id):
         raise UnknownJob(posting_id)
@@ -307,6 +329,7 @@ async def record_action(
         posting_id,
         action=ACTION_STATES[action],
         reason=reason,
+        expected=expected,
     )
 
 

@@ -30,18 +30,28 @@ from __future__ import annotations
 
 import unicodedata
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, text, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.tables.discovery import DiscoveryRunRow, RunEventRow, RunNotFound, RunPostingRow
 from app.tables.jobs import JobDuplicateLinkRow, JobPostingRow, UserJobStateRow
 from app.tables.scoring import JobScoreRow
+from domain.job_card import (
+    Observation,
+    job_fingerprint,
+    listing_observations,
+    observation_fingerprint,
+    public_link,
+    resolve,
+)
 from domain.jobs import JobAction, WorkType
+from domain.run_state import RunStatus
 
 JobSort = Literal["recent", "posted", "adjusted", "raw"]
 SortDirection = Literal["asc", "desc"]
@@ -60,6 +70,7 @@ _JOBS = JobPostingRow.__table__
 _STATES = UserJobStateRow.__table__
 _DUPLICATES = JobDuplicateLinkRow.__table__
 _SCORES = JobScoreRow.__table__
+_MEMBERS = RunPostingRow.__table__
 
 
 def _is_control(character: str) -> bool:
@@ -228,10 +239,44 @@ class JobItem(BaseModel):
     archived: bool
     score: float | None
     raw_score: float | None
+    score_origin: Literal["unscored", "saved", "reused"] = "unscored"
+    score_updated_at: datetime | None = None
+    run_observed_at: datetime | None = None
     duplicate: DuplicateInfo | None
 
 
+RunResultState = Literal[
+    "automation_disabled",
+    "queued",
+    "active",
+    "stalled",
+    "partial",
+    "paused",
+    "failed",
+    "stopped_by_user",
+    "limit_reached",
+    "empty",
+    "ok",
+    "untracked",
+]
+
+
+class RunResults(BaseModel):
+    id: UUID
+    status: RunStatus
+    state: RunResultState
+    automation_enabled: bool
+    membership_tracked: bool
+    observed_count: int
+    has_failures: bool
+    heartbeat_at: datetime | None
+    lease_expires_at: datetime | None
+
+
 class JobPage(BaseModel):
+    state: RunResultState
+    scope: Literal["saved", "run"] = "saved"
+    run: RunResults | None = None
     items: list[JobItem]
     total: int
     page: int
@@ -257,6 +302,12 @@ class JobEvaluation(BaseModel):
     model: str
     provider: str
     profile_version: int
+    formula_version: int = 1
+    assessment: dict[str, float] = Field(default_factory=dict)
+    haircut_multiplier: float | None = None
+    age_multiplier: float | None = None
+    tier: str | None = None
+    recommendation: str | None = None
     updated_at: datetime
 
 
@@ -264,6 +315,8 @@ class JobDetail(BaseModel):
     item: JobItem
     previous_id: UUID | None
     next_id: UUID | None
+    observations: list[Observation] = Field(default_factory=list)
+    public_check: dict[str, Any] | None = None
     evaluation: JobEvaluation | None = None
 
 
@@ -314,8 +367,8 @@ def _archived_expression() -> Any:
     return func.coalesce(_STATES.c.archived, False)
 
 
-def _from_clause(user_id: UUID) -> Any:
-    return (
+def _from_clause(user_id: UUID, run_id: UUID | None = None) -> Any:
+    joined = (
         _JOBS.outerjoin(
             _STATES,
             and_(_STATES.c.posting_id == _JOBS.c.id, _STATES.c.user_id == user_id),
@@ -326,6 +379,16 @@ def _from_clause(user_id: UUID) -> Any:
         )
         .outerjoin(_DUPLICATES, _DUPLICATES.c.posting_id == _JOBS.c.id)
     )
+    if run_id is not None:
+        joined = joined.join(
+            _MEMBERS,
+            and_(
+                _MEMBERS.c.user_id == user_id,
+                _MEMBERS.c.run_id == run_id,
+                _MEMBERS.c.posting_id == _JOBS.c.id,
+            ),
+        )
+    return joined
 
 
 def _conditions(filter: JobFilter) -> list[Any]:
@@ -428,6 +491,7 @@ def _item_columns() -> list[Any]:
         _archived_expression().label("archived"),
         _score_expression().label("score"),
         _raw_score_expression().label("raw_score"),
+        _SCORES.c.updated_at.label("score_updated_at"),
         _DUPLICATES.c.duplicate_of,
         _DUPLICATES.c.similarity,
     ]
@@ -442,6 +506,11 @@ def _item(row: Any) -> JobItem:
         )
     score = row["score"]
     raw_score = row["raw_score"]
+    score_updated = row["score_updated_at"]
+    observed = row.get("observed_at")
+    origin: Literal["unscored", "saved", "reused"] = "unscored"
+    if score is not None:
+        origin = "reused" if observed is not None and score_updated <= observed else "saved"
     return JobItem(
         id=row["id"],
         url=row["url"],
@@ -466,29 +535,143 @@ def _item(row: Any) -> JobItem:
         archived=bool(row["archived"]),
         score=None if score is None else float(score),
         raw_score=None if raw_score is None else float(raw_score),
+        score_origin=origin,
+        score_updated_at=score_updated,
+        run_observed_at=observed,
         duplicate=duplicate,
     )
 
 
-def _list_statement(user_id: UUID, filter: JobFilter) -> Any:
+def _list_statement(user_id: UUID, filter: JobFilter, run_id: UUID | None = None) -> Any:
     conditions = _conditions(filter)
     return (
         select(*_item_columns())
-        .select_from(_from_clause(user_id))
+        .select_from(_from_clause(user_id, run_id))
         .where(*conditions)
         .order_by(*_order_by(filter))
     )
 
 
-def _count_statement(user_id: UUID, filter: JobFilter, extra: Sequence[Any] = ()) -> Any:
+def _count_statement(
+    user_id: UUID, filter: JobFilter, extra: Sequence[Any] = (), *, run_id: UUID | None = None
+) -> Any:
     return (
         select(func.count())
-        .select_from(_from_clause(user_id))
+        .select_from(_from_clause(user_id, run_id))
         .where(*_conditions(filter), *extra)
     )
 
 
-async def query_jobs(session: AsyncSession, *, user_id: UUID, filter: JobFilter) -> JobPage:
+def _run_results(row: Any, automation_enabled: bool) -> RunResults:
+    run = row[DiscoveryRunRow]
+    count = row["observed_count"]
+    failures = row["has_failures"] or run.status == "failed"
+    state = run.status
+    if run.status == "queued" and not automation_enabled:
+        state = "automation_disabled"
+    elif (
+        run.status == "active"
+        and run.lease_expires_at
+        and run.lease_expires_at <= datetime.now(UTC)
+    ):
+        state = "stalled"
+    elif not run.membership_tracked and run.status == "completed":
+        state = "untracked"
+    elif run.status == "completed" and failures:
+        state = "partial" if count else "failed"
+    elif run.status == "completed":
+        state = "ok" if count else "empty"
+    elif (count or failures) and run.status in {
+        "active",
+        "paused",
+        "stopped_by_user",
+        "limit_reached",
+    }:
+        state = "partial"
+    return RunResults(
+        id=run.id,
+        status=run.status,
+        state=state,
+        automation_enabled=automation_enabled,
+        membership_tracked=run.membership_tracked,
+        observed_count=count,
+        has_failures=failures,
+        heartbeat_at=run.heartbeat_at,
+        lease_expires_at=run.lease_expires_at,
+    )
+
+
+async def _run_jobs(
+    session: AsyncSession, user_id: UUID, filter: JobFilter, run_id: UUID, automation_enabled: bool
+) -> JobPage:
+    # One MVCC snapshot for run status, evidence, count and page, including empty pages.
+    page = (
+        _list_statement(user_id, filter, run_id)
+        .add_columns(
+            _MEMBERS.c.observed_at,
+            func.row_number().over(order_by=_order_by(filter)).label("position"),
+        )
+        .limit(filter.page_size)
+        .offset(filter.offset)
+        .subquery()
+    )
+    observed = (
+        select(func.count())
+        .select_from(_MEMBERS)
+        .where(_MEMBERS.c.user_id == user_id, _MEMBERS.c.run_id == run_id)
+    )
+    failures = (
+        select(RunEventRow.id)
+        .where(
+            RunEventRow.user_id == user_id,
+            RunEventRow.run_id == run_id,
+            or_(
+                func.jsonb_array_length(RunEventRow.details["failures"]) > 0,
+                RunEventRow.details["invalid"].as_integer() > 0,
+            ),
+        )
+        .exists()
+    )
+    statement = (
+        select(
+            DiscoveryRunRow,
+            page,
+            observed.scalar_subquery().label("observed_count"),
+            failures.label("has_failures"),
+            _count_statement(user_id, filter, run_id=run_id).scalar_subquery().label("total"),
+        )
+        .select_from(DiscoveryRunRow)
+        .outerjoin(page, true())
+        .where(DiscoveryRunRow.user_id == user_id, DiscoveryRunRow.id == run_id)
+        .order_by(page.c.position)
+    )
+    rows = (await session.execute(statement)).mappings().all()
+    if not rows:
+        raise RunNotFound(run_id)
+    total = rows[0]["total"]
+    run = _run_results(rows[0], automation_enabled)
+    return JobPage(
+        state=run.state,
+        scope="run",
+        run=run,
+        items=[_item(row) for row in rows if row["id"] is not None],
+        total=total,
+        page=filter.page,
+        page_size=filter.page_size,
+        has_next=filter.page * filter.page_size < total,
+    )
+
+
+async def query_jobs(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    filter: JobFilter,
+    run_id: UUID | None = None,
+    automation_enabled: bool = False,
+) -> JobPage:
+    if run_id is not None:
+        return await _run_jobs(session, user_id, filter, run_id, automation_enabled)
     total = int((await session.execute(_count_statement(user_id, filter))).scalar_one())
     rows = (
         await session.execute(
@@ -498,6 +681,7 @@ async def query_jobs(session: AsyncSession, *, user_id: UUID, filter: JobFilter)
         )
     ).mappings().all()
     return JobPage(
+        state="ok" if rows else "empty",
         items=[_item(row) for row in rows],
         total=total,
         page=filter.page,
@@ -685,6 +869,12 @@ async def _evaluation(session: AsyncSession, user_id: UUID, job_id: UUID) -> Job
                 _SCORES.c.provider,
                 _SCORES.c.profile_version,
                 _SCORES.c.updated_at,
+                _SCORES.c.formula_version,
+                _SCORES.c.assessment,
+                _SCORES.c.haircut_multiplier,
+                _SCORES.c.age_multiplier,
+                _SCORES.c.tier,
+                _SCORES.c.recommendation,
             ).where(_SCORES.c.user_id == user_id, _SCORES.c.posting_id == job_id)
         )
     ).mappings().one_or_none()
@@ -705,11 +895,22 @@ async def _evaluation(session: AsyncSession, user_id: UUID, job_id: UUID) -> Job
         provider=row["provider"],
         profile_version=int(row["profile_version"]),
         updated_at=row["updated_at"],
+        formula_version=row["formula_version"],
+        assessment=row["assessment"] or {},
+        haircut_multiplier=row["haircut_multiplier"],
+        age_multiplier=row["age_multiplier"],
+        tier=row["tier"],
+        recommendation=row["recommendation"],
     )
 
 
 async def query_job_detail(
-    session: AsyncSession, *, user_id: UUID, filter: JobFilter, job_id: UUID
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    filter: JobFilter,
+    job_id: UUID,
+    claim_fingerprint: str | None = None,
 ) -> JobDetail | None:
     row = (
         await session.execute(_detail_target_statement(user_id, filter, job_id))
@@ -741,10 +942,66 @@ async def query_job_detail(
         await session.execute(_neighbor_statement(user_id, filter, row, "next"))
     ).scalar_one_or_none()
 
+    item = _item(row)
+    try:
+        canonical: str | None = public_link(item.url)
+    except ValueError:
+        canonical = None
+    related = (await session.scalars(
+        text("SELECT DISTINCT canonical_url FROM posting_observations "
+             "WHERE user_id = :owner AND posting_id = :job LIMIT 2"),
+        {"owner": user_id, "job": job_id},
+    )).all()
+    if len(related) == 1:
+        canonical = str(related[0])
+    # Match only an exact source posting ID or canonical job URL. A similar title
+    # alone cannot establish that a mirror refers to the same role.
+    # Keep every claim tied at the latest time for its field and source.
+    # A busy feed must never crowd the original employer out of the result.
+    as_of = datetime.now(UTC)
+    job_key = job_fingerprint(canonical) if claim_fingerprint and canonical else None
+    history = await session.stream(
+        text("""
+            SELECT observation, (observed_at <= :as_of AND pos = 1) AS latest FROM (
+                SELECT observation, observed_at, digest, posting_id,
+                       dense_rank() OVER (
+                           PARTITION BY observation->>'field', observation->>'source',
+                                        (observed_at <= :as_of)
+                           ORDER BY observed_at DESC
+                       ) AS pos
+                FROM posting_observations
+                WHERE user_id = :owner AND (observed_at <= :as_of OR :lookup_history)
+                  AND (posting_id = :job OR canonical_url = :canonical)
+            ) AS claims
+            WHERE pos = 1 OR :lookup_history
+            ORDER BY observed_at DESC, digest, posting_id
+        """),
+        {
+            "owner": user_id, "job": job_id, "canonical": canonical, "as_of": as_of,
+            "lookup_history": job_key is not None,
+        },
+    )
+    observations: list[Observation] = []
+    async for raw, latest in history:
+        observation = Observation.model_validate(raw)
+        if latest or (
+            job_key is not None
+            and observation_fingerprint(job_key, observation) == claim_fingerprint
+        ):
+            observations.append(observation)
+    try:
+        card = resolve(
+            canonical or item.url, observations or listing_observations(item), at=as_of,
+            claim_fingerprint=claim_fingerprint,
+        )
+    except (ValueError, OverflowError):
+        card = None  # Legacy postings may use an unshareable URL.
     return JobDetail(
-        item=_item(row),
+        item=item,
+        public_check=card,
         previous_id=previous_id,
         next_id=next_id,
+        observations=observations,
         evaluation=await _evaluation(session, user_id, job_id),
     )
 

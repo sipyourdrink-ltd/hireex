@@ -866,7 +866,7 @@ describe("jobs table, cards and drawer equivalence", () => {
     await user.click(within(drawer).getByRole("tab", { name: "Match" }));
     const missing = drawer.querySelectorAll('[data-missing="true"]');
     expect(missing.length).toBe(1);
-    expect(within(drawer).getByText("Remote in EU timezones")).toBeInTheDocument();
+    expect(within(within(drawer).getByTestId("score-breakdown")).getByText("Remote in EU timezones")).toBeInTheDocument();
 
     rerenderTable(view, {
       openJobId: "j-staff-platform",
@@ -1312,7 +1312,7 @@ describe("jobs mobile affordances", () => {
     await userEvent.click(within(drawer).getByRole("tab", { name: "Summary" }));
     expect(within(drawer).getByTestId("drawer-evaluation").textContent).toMatch(/87/);
     await userEvent.click(within(drawer).getByRole("tab", { name: "Match" }));
-    const missing = within(drawer).getByText("Remote in EU timezones").closest("[data-missing]");
+    const missing = within(within(drawer).getByTestId("score-breakdown")).getByText("Remote in EU timezones").closest("[data-missing]");
     expect(missing).toHaveAttribute("data-missing", "true");
   });
 });
@@ -1612,7 +1612,7 @@ describe("jobs spec regressions", () => {
     });
     const drawer = await screen.findByRole("dialog");
     await user.click(within(drawer).getByRole("tab", { name: "Match" }));
-    const missing = within(drawer)
+    const missing = within(within(drawer).getByTestId("score-breakdown"))
       .getByText("Remote in EU timezones")
       .closest('[data-testid="drawer-criterion"]');
     expect(missing).toHaveAttribute("data-missing", "true");

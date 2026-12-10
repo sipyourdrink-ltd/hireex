@@ -762,3 +762,217 @@ async def test_app_errors_never_echo_response_secrets() -> None:
         assert "synthetic-secret-value" not in str(caught.value)
     finally:
         await client.close()
+
+
+async def test_saved_claim_reopened_role_preserves_owner_history_in_both_transports(
+    http_app: Any, tmp_path: Path
+) -> None:
+    from dataclasses import replace
+    from datetime import UTC, datetime, timedelta
+
+    from app.services.ingest import IngestRun, IngestService
+    from test_discovery import _new_user
+    from test_ingest import _raw
+    from test_mcp import _context
+
+    owner = http_app.state.test_owner_id
+    other = await _new_user()
+    service = IngestService(http_app.state.settings_store)
+    start = datetime.now(UTC) - timedelta(hours=4)
+    closed = _raw(
+        source="lever", url="https://jobs.lever.co/test/history",
+        description="Status: closed", collected_at=start,
+    )
+    posting = (await service.ingest(owner, [closed], IngestRun(start))).postings[0].posting_id
+    http = _context_for(http_app)
+    direct = _context(tmp_path / "users")
+    target = {"posting_id": str(posting)}
+    try:
+        original = await tools.call_tool(http, "check_job", target)
+        key = next(
+            row["claim_fingerprint"] for row in original["sources"] if row["field"] == "status"
+        )
+        updates = [(1, other, "Status: closed"), (2, owner, "Status: closed"),
+                   (3, owner, "Status: open")]
+        for hours, user, description in updates:
+            observed = start + timedelta(hours=hours)
+            snapshot = replace(closed, description=description, collected_at=observed)
+            await service.ingest(user, [snapshot], IngestRun(observed))
+        for context in (direct, http):
+            current = await tools.call_tool(context, "check_job", target)
+            assert current["status"] == "open"
+            assert [r["value"] for r in current["sources"] if r["field"] == "status"] == ["open"]
+            historic = await tools.call_tool(
+                context, "check_job", {**target, "claim_fingerprint": key}
+            )
+            assert historic["recognized"] and historic["resolved_value"] == "open"
+            assert historic["last_checked"] == (start + timedelta(hours=2)).isoformat()
+            assert [r["freshness"] for r in historic["sources"]] == ["superseded", "superseded"]
+            assert {r["claim_fingerprint"] for r in historic["sources"]} == {key}
+            missing = await tools.call_tool(context, "check_job", {
+                **target, "claim_fingerprint": "claim_" + "f" * 64,
+            })
+            assert not missing["recognized"] and missing["sources"] == []
+    finally:
+        await http.client.close()
+
+
+async def test_run_shortlist_parity_retries_and_owner_isolation(
+    http_app: Any, identity_database: str, tmp_path: Path
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from plugins.hireex.tests.support import score
+    from sqlalchemy import select
+    from sqlalchemy.exc import IntegrityError
+
+    from app.db import close_database, configure_database
+    from app.services.discovery import DiscoveryService
+    from app.services.ingest import IngestRun, IngestService
+    from app.tables.discovery import RunPostingRow, activate_run, fail_run
+    from app.tables.jobs import JobPostingRow
+    from domain.sources import SourceFailure
+    from test_discovery import FakeClock, FakeRegistry, _new_user, _raw
+    from test_mcp import _context
+
+    owner = http_app.state.test_owner_id
+    other = await _new_user()
+    await close_database()
+    configure_database(identity_database, runtime_role="hireex_app")
+    store = http_app.state.settings_store
+    await store.update(owner, SettingsPatch(sources={"remoteok": True}))
+    registry = FakeRegistry(FakeClock())
+    discovery = DiscoveryService(store, registry_factory=lambda _: registry, ingest_batch=1)
+    http = _context_for(http_app)
+
+    async def read(run_id: UUID | None = None, **params: Any) -> dict[str, Any]:
+        if run_id:
+            params["run_id"] = str(run_id)
+        # A fresh MCP context has no memory of the discovery execution.
+        direct = await tools.call_tool(_context(tmp_path / "users"), "read_shortlist", params)
+        via_http = await tools.call_tool(http, "read_shortlist", params)
+        assert direct == via_http
+        return direct
+
+    try:
+        old = _raw("older-97", "remoteok")
+        recurring = _raw("seen-again", "remoteok")
+        registry.plan[("remoteok", None)] = [old, recurring]
+        earlier = await discovery.start(owner, mode="lite")
+        outcome = await discovery.execute(owner, earlier.id)
+        role_args = {"posting_id": str(outcome.posting_ids[0])}
+        direct_card = await tools.call_tool(_context(tmp_path / "users"), "check_job", role_args)
+        api_card = await tools.call_tool(http, "check_job", role_args)
+        assert direct_card["sources"] == api_card["sources"]
+        assert direct_card["fingerprint"] == api_card["fingerprint"]
+        assert api_card["status"] == "unknown" and "user_id" not in json.dumps(api_card)
+        await score(owner, outcome.posting_ids[0], 97)
+        await score(owner, outcome.posting_ids[1], 61)
+        assert (await read())["scope"] == "saved"
+
+        current = await discovery.start(owner, mode="lite")
+        disabled = await read(current.id)
+        assert disabled["state"] == "automation_disabled" and disabled["items"] == []
+        await store.update(owner, SettingsPatch(auto_pipeline=True))
+        queued = await read(current.id)
+        assert (queued["state"], queued["total"], queued["items"]) == ("queued", 0, [])
+        registry.plan[("remoteok", None)] = []
+        await discovery.execute(owner, current.id)
+        empty = await read(current.id)
+        assert empty["state"] == "empty" and empty["run"]["observed_count"] == 0
+        assert (await read())["items"][0]["score"] == 97
+
+        partial = await discovery.start(owner, mode="lite")
+        fresh = _raw("new", "remoteok")
+        registry.plan[("remoteok", None)] = [
+            recurring,
+            fresh,
+            recurring,
+            SourceFailure("remoteok", "temporary failure"),
+        ]
+        await discovery.execute(owner, partial.id)
+        # Replaying an ingestion batch after commit converges on the same membership.
+        await IngestService(store).ingest(
+            owner, [recurring, fresh], IngestRun(datetime.now(UTC), discovery_run_id=partial.id)
+        )
+        first = await read(partial.id, page_size=1)
+        assert (first["state"], first["total"], first["run"]["observed_count"]) == ("partial", 2, 2)
+        assert first["has_next"] and first["run"]["has_failures"]
+        assert (first["items"][0]["score"], first["items"][0]["score_origin"]) == (61, "reused")
+        assert first["items"][0]["score_updated_at"]
+        second = await read(partial.id, page_size=1, page=2)
+        assert second["items"][0]["score_origin"] == "unscored" and not second["has_next"]
+        filtered = await read(partial.id, q="older-97")
+        assert filtered["total"] == 0 and filtered["state"] == "partial"
+
+        foreign = await discovery.start(other, mode="lite")
+        for context in (http, _context(tmp_path / "users")):
+            with pytest.raises(ToolError) as caught:
+                await tools.call_tool(context, "read_shortlist", {"run_id": str(foreign.id)})
+            assert caught.value.code == "run_not_found"
+        # A mismatched run is rejected by the composite FK, rolling back the canonical upsert.
+        with pytest.raises(IntegrityError):
+            await IngestService(store).ingest(
+                owner,
+                [_raw("foreign-write", "remoteok")],
+                IngestRun(datetime.now(UTC), discovery_run_id=foreign.id),
+            )
+        async with session_scope(user_id=owner) as session:
+            assert not await session.scalar(
+                select(JobPostingRow.id).where(
+                    JobPostingRow.source_job_id == "discovery-foreign-write"
+                )
+            )
+        async with session_scope(user_id=other) as session:
+            assert not await session.scalar(select(RunPostingRow.posting_id))
+
+        stalled = await discovery.start(owner, mode="lite")
+        past = datetime.now(UTC) - timedelta(minutes=10)
+        async with session_scope(user_id=owner) as session:
+            await activate_run(session, owner, stalled.id, now=past, lease_seconds=5)
+        stale = await read(stalled.id)
+        assert stale["state"] == "stalled" and stale["run"]["heartbeat_at"]
+        async with session_scope(user_id=owner) as session:
+            await fail_run(session, owner, stalled.id, reason="worker failed")
+        assert (await read(stalled.id))["state"] == "failed"
+        assert (await read(earlier.id))["items"][0]["score"] == 97
+        api = await http.client.request("GET", f"/jobs?run_id={current.id}")
+        assert (api["state"], api["scope"], api["run"]) == ("empty", "run", empty["run"])
+    finally:
+        await http.client.close()
+
+
+@pytest.mark.parametrize("wrong_scope", [True, False])
+async def test_selected_run_rejects_unscoped_or_mislabeled_server_pages(wrong_scope: bool) -> None:
+    requested = "11111111-1111-1111-1111-111111111111"
+    other = "22222222-2222-2222-2222-222222222222"
+    response = {
+        "items": [{"id": "prior", "score": 97}],
+        "total": 1,
+        "page": 1,
+        "page_size": 10,
+        "scope": "saved" if wrong_scope else "run",
+        "run": {
+            "id": requested if wrong_scope else other,
+            "status": "queued",
+            "state": "queued",
+            "observed_count": 0,
+            "has_failures": False,
+            "automation_enabled": True,
+            "membership_tracked": True,
+            "heartbeat_at": None,
+            "lease_expires_at": None,
+        },
+    }
+    client = HireexApiClient(
+        "http://localhost",
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=response)),
+    )
+    try:
+        with pytest.raises(ToolError) as caught:
+            await tools.call_tool(
+                McpContext(client=client), "read_shortlist", {"run_id": requested}
+            )
+        assert caught.value.code == "results_unavailable"
+    finally:
+        await client.close()

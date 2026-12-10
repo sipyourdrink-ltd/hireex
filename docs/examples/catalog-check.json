@@ -1,0 +1,62 @@
+{
+  "recognized": true,
+  "synthetic": true,
+  "canonical_url": "https://careers.example.com/jobs/platform-42",
+  "fingerprint": "job_5ffdfe9f822c07fadfbf9581a2a9f1cf500ae2fdb630ba0f939c369571c63e48",
+  "catalog_revision": 2,
+  "job_revision": 2,
+  "evaluated_at": "2026-12-10T12:00:00Z",
+  "status": "open",
+  "fields": {
+    "hiring_region": "US",
+    "work_mode": "remote",
+    "title": "Platform Engineer"
+  },
+  "provenance": {
+    "status": [
+      "https://careers.example.com/jobs/platform-42"
+    ],
+    "hiring_region": [
+      "https://careers.example.com/jobs/platform-42"
+    ],
+    "work_mode": [
+      "https://careers.example.com/jobs/platform-42"
+    ],
+    "title": [
+      "https://careers.example.com/jobs/platform-42"
+    ]
+  },
+  "conflicts": {
+    "hiring_region": [
+      "US",
+      "worldwide"
+    ]
+  },
+  "next_expiry": "2026-12-12T08:00:00Z",
+  "sources": [
+    {
+      "url": "https://board-a.example.com/jobs/42",
+      "kind": "syndicated",
+      "lineage": "https://feed.example.com/jobs/42",
+      "observed_at": "2026-12-09T08:00:00Z",
+      "expires_at": "2026-12-12T08:00:00Z",
+      "fresh": true
+    },
+    {
+      "url": "https://board-b.example.com/roles/42",
+      "kind": "syndicated",
+      "lineage": "https://feed.example.com/jobs/42",
+      "observed_at": "2026-12-09T09:00:00Z",
+      "expires_at": "2026-12-12T09:00:00Z",
+      "fresh": true
+    },
+    {
+      "url": "https://careers.example.com/jobs/platform-42",
+      "kind": "employer",
+      "lineage": "https://careers.example.com/jobs/platform-42",
+      "observed_at": "2026-12-10T09:00:00Z",
+      "expires_at": "2026-12-12T09:00:00Z",
+      "fresh": true
+    }
+  ]
+}

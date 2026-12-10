@@ -29,7 +29,9 @@ from app.services.actions import (
     Action,
     BulkItem,
     JobState,
+    ReviewedState,
     bulk_record_action,
+    record_action,
     restore_job_state,
 )
 from app.settings_store import UserSettings
@@ -211,9 +213,19 @@ async def apply_ids(
     reason: str | None,
     secret: str,
     now: datetime | None = None,
+    expected: ReviewedState | None = None,
 ) -> SelectionActionResult:
     """Apply one action to explicit ids through the Task 17 bulk path."""
 
+    if expected is not None:
+        if len(ids) != 1:
+            raise SelectionFilterError("A reviewed action requires exactly one posting")
+        response = await record_action(
+            session, user_id=user_id, posting_id=ids[0], action=action, reason=reason,
+            expected=expected,
+        )
+        item = BulkItem(posting_id=ids[0], **response.model_dump())
+        return _result([item], secret=secret, user_id=user_id, action=action, now=now)
     outcome = await bulk_record_action(
         session,
         user_id=user_id,

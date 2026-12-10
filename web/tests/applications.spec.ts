@@ -496,7 +496,8 @@ describe("applications history, aliases, notes and saved views", () => {
     );
     const noteInput = screen.getByLabelText("Private note");
     await waitFor(() => expect(noteInput).toBeEnabled());
-    await user.type(noteInput, "Met at the synthetic meetup");
+    await user.click(noteInput);
+    await user.paste("Met at the synthetic meetup");
     await user.click(screen.getByRole("button", { name: "Save note" }));
     await waitFor(() => {
       const put = api.calls.find(
@@ -545,7 +546,8 @@ describe("applications history, aliases, notes and saved views", () => {
 
     // A filter change survives the same view: search narrows the action slice
     // while the status stays locked.
-    await user.type(screen.getByRole("searchbox"), "engineer");
+    await user.click(screen.getByRole("searchbox"));
+    await user.paste("engineer");
     await user.click(screen.getByRole("button", { name: "Search" }));
     await waitFor(() => expect(routerMock.replace).toHaveBeenCalled());
     const searchHref = routerMock.replace.mock.calls.at(-1);
@@ -569,7 +571,8 @@ describe("applications history, aliases, notes and saved views", () => {
     // Named saved view: the agreed per-user backend boundary persists views
     // through SettingsStore, so a reload must read the saved name and query
     // back from GET /api/saved-views rather than local storage.
-    await user.type(screen.getByLabelText("View name"), "Applied engineer");
+    await user.click(screen.getByLabelText("View name"));
+    await user.paste("Applied engineer");
     await user.click(screen.getByRole("button", { name: "Save view" }));
     await waitFor(() => {
       const post = api.calls.find(

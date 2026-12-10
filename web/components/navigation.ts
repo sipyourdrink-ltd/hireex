@@ -19,6 +19,7 @@ export { SHELL_STORAGE_KEYS } from "@/lib/shell-storage";
 export type Role = "owner" | "member";
 
 export type ShellUser = {
+  id?: string;
   role: Role;
 };
 

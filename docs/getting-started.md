@@ -191,3 +191,10 @@ transactional execution across multiple application replicas.
 For release and operator work, use the
 [documentation map](README.md). Public deployment has a different authentication
 and acceptance contract from a local single-user workspace.
+
+## Check a role or prepare selected evidence
+
+For a vacancy with conflicting requirements, try the [offline job check](job-check.md).
+It can compare sources without sending a profile. To prepare material for one
+reviewer, [preview and export selected evidence](proof-export/README.md).
+Keep the review separate from sending the file.

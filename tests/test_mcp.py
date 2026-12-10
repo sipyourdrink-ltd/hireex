@@ -50,6 +50,7 @@ EXPECTED_TOOLS = {
     "find_jobs_to_review",
     "read_shortlist",
     "read_history",
+    "check_job",
 }
 
 
@@ -398,6 +399,23 @@ async def test_profile_discovery_persistence_shortlist_and_owner_isolation(
         "Example Platform", "Example Agents"
     ]
     assert [item["score"] for item in first["items"]] == [87.5, 71.25]
+    card, failed = await _call(context, "check_job", {"posting_id": str(ids["hx02-platform"])})
+    assert not failed, card
+    assert card["status"] == "unknown" and "profile" not in card
+    assert str(owner_id) not in json.dumps(card)
+    async with session_scope(user_id=owner_id) as session:
+        saved = UserJobStateRow(
+            user_id=owner_id, posting_id=ids["hx02-platform"], action="saved", archived=False
+        )
+        session.add(saved)
+    bookmarked, failed = await _call(
+        context, "check_job", {"posting_id": str(ids["hx02-platform"])}
+    )
+    assert not failed and bookmarked["fingerprint"] == card["fingerprint"]
+    async with session_scope(user_id=owner_id) as session:
+        await session.delete(await session.merge(saved))
+    hidden, failed = await _call(context, "check_job", {"posting_id": str(other_id)})
+    assert failed and hidden["error"] == "not_found"
     assert first["items"][0]["action"] == "open"  # Other owner's pivot is invisible.
     second, failed = await _call(context, "read_shortlist", {"page": 2, "page_size": 2})
     assert not failed and second["next_page"] is None and not second["has_next"]
@@ -425,3 +443,119 @@ async def test_profile_discovery_persistence_shortlist_and_owner_isolation(
     assert "Synthetic Candidate" not in serialized
     assert "description" not in first["items"][0] and "user_id" not in history["items"][0]
     assert await context.discovery.get_run(owner_id, foreign_run.id) is None
+
+
+async def test_empty_discovery_run_excludes_saved_scores(
+    identity_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner = await _owner_id()
+    context = _context(tmp_path)
+    engine = DiscoveryService(context.settings_store, registry_factory=lambda _: FixtureRegistry())
+    context.discovery = engine
+    feed = document()
+    monkeypatch.setattr("plugins.hireex.tests.support.document", lambda: feed)
+    _, failed = await _call(context, "choose_sources", {"sources": {"remoteok": True}})
+    assert not failed
+
+    previous = await engine.start(owner, mode="lite")
+    prior = await engine.execute(owner, previous.id)
+    assert prior.run.status == "completed" and prior.accepted == 4
+    await fixture_scores(owner)
+
+    feed["postings"].clear()
+    current = await engine.start(owner, mode="lite")
+    empty = await engine.execute(owner, current.id)
+    assert current.id != previous.id and empty.run.status == "completed"
+    assert empty.requests_made == 1 and empty.posting_ids == () and not empty.failures
+    saved, failed = await _call(context, "read_shortlist", {})
+    assert not failed and any(item["score"] == 87.5 for item in saved["items"])
+
+    scoped, failed = await _call(context, "read_shortlist", {"run_id": str(current.id)})
+    assert not failed, scoped
+    assert (scoped["state"], scoped["total"], scoped["items"]) == ("empty", 0, [])
+    earlier, failed = await _call(context, "read_shortlist", {"run_id": str(previous.id)})
+    assert not failed and any(item["score"] == 87.5 for item in earlier["items"])
+
+
+async def test_public_job_observations(tmp_path: Path) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    context = _context(tmp_path)
+    url = "https://careers.example.com/jobs/platform-42"
+    now = datetime.now(UTC)
+    employer = {
+        "source": url, "kind": "employer", "field": "hiring_region",
+        "value": "US", "quote": "US only", "observed_at": now.isoformat(),
+    }
+    feed = {
+        **employer, "source": "https://board-a.example.com/jobs/42",
+        "kind": "syndicated", "lineage": "https://feed.example.com/jobs/42",
+        "value": "worldwide", "quote": "Remote worldwide",
+    }
+    mirror = {**feed, "source": "https://board-b.example.com/roles/42"}
+    args = {"canonical_url": url + "?tracking=removed#removed"}
+    card, failed = await _call(context, "check_job", {
+        **args, "observations": [feed, employer, mirror, feed],
+    })
+    assert not failed, card
+    assert card["fields"] == {"hiring_region": "US"}
+    assert card["conflicts"] == {"hiring_region": ["US", "worldwide"]}
+    assert card["canonical_url"] == url and "removed" not in json.dumps(card)
+    assert card["origin_count"] == 2 and len(card["sources"]) == 3
+    assert card["fingerprint"] == (
+        "job_5ffdfe9f822c07fadfbf9581a2a9f1cf500ae2fdb630ba0f939c369571c63e48"
+    )
+    key = next(row["claim_fingerprint"] for row in card["sources"] if row["kind"] == "employer")
+    one, failed = await _call(McpContext(), "check_job", {
+        **args, "observations": [feed, employer, mirror], "claim_fingerprint": key,
+    })
+    assert not failed and one["recognized"] and one["resolved_value"] == "US"
+    assert [row["source"] for row in one["sources"]] == [url]
+    assert one["conflicts"] == card["conflicts"]
+    missing, failed = await _call(McpContext(), "check_job", {
+        "canonical_url": url + "2", "observations": [employer], "claim_fingerprint": key,
+    })
+    assert not failed and not missing["recognized"] and missing["sources"] == []
+    for observed in [now - timedelta(days=2), now + timedelta(days=2)]:
+        stale, failed = await _call(context, "check_job", {
+            **args, "observations": [
+                {**employer, "observed_at": observed.isoformat()}, feed, mirror,
+            ],
+        })
+        assert not failed and not stale["fields"] and stale["origin_count"] == 1
+    empty, failed = await _call(context, "check_job", args)
+    assert not failed and empty["status"] == "unknown" and empty["last_checked"] is None
+    for bad in [
+        {**args, "profile": "do-not-echo"},
+        {**args, "observations": [{**employer, "quote": "do-not-echo"}]},
+        {**args, "observations": [employer] * 33},
+        {**args, "observations": [{**feed, "lineage": None}]},
+        {"canonical_url": "https://do-not-echo@careers.example.com"},
+        {**args, "posting_id": "00000000-0000-0000-0000-000000000000"},
+    ]:
+        result, failed = await _call(context, "check_job", bad)
+        assert failed and "do-not-echo" not in json.dumps(result)
+
+
+
+def test_check_reopening_and_qualified_claims() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from pydantic import ValidationError
+
+    from domain.job_card import Observation, resolve
+
+    url = "https://jobs.lever.co/acme/synthetic-role"
+    now = datetime.now(UTC)
+    def status(value: str, at: datetime) -> Observation:
+        return Observation(
+            source=url, kind="employer", field="status", value=value, quote=value, observed_at=at,
+        )
+    closed = status("closed", now)
+    reopened = status("open", now + timedelta(hours=1))
+    assert resolve(url, [reopened, closed], at=now)["status"] == "closed"
+    assert resolve(url, [closed, reopened], at=reopened.observed_at)["status"] == "open"
+    assert resolve(url, [reopened], at=now + timedelta(days=2))["status"] == "unknown"
+    with pytest.raises(ValidationError):
+        Observation(source=url, kind="employer", field="hiring_region", value="US",
+                    quote="Outside the US only", observed_at=now)

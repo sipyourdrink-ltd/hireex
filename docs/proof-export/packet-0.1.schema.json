@@ -1,0 +1,269 @@
+{
+  "$defs": {
+    "Consent": {
+      "additionalProperties": false,
+      "properties": {
+        "expires_at": {
+          "format": "date-time",
+          "title": "Expires At",
+          "type": "string"
+        },
+        "purpose": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Purpose",
+          "type": "string"
+        },
+        "recipient": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Recipient",
+          "type": "string"
+        }
+      },
+      "required": [
+        "recipient",
+        "purpose",
+        "expires_at"
+      ],
+      "title": "Consent",
+      "type": "object"
+    },
+    "Constraint": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "value": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "title": "Constraint",
+      "type": "object"
+    },
+    "Evidence": {
+      "additionalProperties": false,
+      "properties": {
+        "as_of": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "title": "As Of",
+          "type": "string"
+        },
+        "basis": {
+          "enum": [
+            "verified",
+            "self_reported"
+          ],
+          "title": "Basis",
+          "type": "string"
+        },
+        "freshness": {
+          "enum": [
+            "dated",
+            "current",
+            "stale"
+          ],
+          "title": "Freshness",
+          "type": "string"
+        },
+        "requirement": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Requirement",
+          "type": "string"
+        },
+        "source_kind": {
+          "enum": [
+            "work_sample",
+            "credential",
+            "reference",
+            "public_record",
+            "user_attestation"
+          ],
+          "title": "Source Kind",
+          "type": "string"
+        },
+        "summary": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Summary",
+          "type": "string"
+        },
+        "valid_through": {
+          "anyOf": [
+            {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Valid Through"
+        }
+      },
+      "required": [
+        "requirement",
+        "summary",
+        "source_kind",
+        "basis",
+        "as_of",
+        "valid_through",
+        "freshness"
+      ],
+      "title": "Evidence",
+      "type": "object"
+    },
+    "Question": {
+      "additionalProperties": false,
+      "properties": {
+        "question": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Question",
+          "type": "string"
+        },
+        "topic": {
+          "enum": [
+            "location",
+            "compensation_overlap",
+            "credentials",
+            "acceptable_proof",
+            "timeline"
+          ],
+          "title": "Topic",
+          "type": "string"
+        }
+      },
+      "required": [
+        "topic",
+        "question"
+      ],
+      "title": "Question",
+      "type": "object"
+    },
+    "Request": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "question": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Question",
+          "type": "string"
+        },
+        "topic": {
+          "enum": [
+            "location",
+            "compensation_overlap",
+            "credentials",
+            "acceptable_proof",
+            "timeline"
+          ],
+          "title": "Topic",
+          "type": "string"
+        }
+      },
+      "required": [
+        "topic",
+        "question",
+        "id"
+      ],
+      "title": "Request",
+      "type": "object"
+    },
+    "Role": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title"
+      ],
+      "title": "Role",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "candidate_constraints": {
+      "items": {
+        "$ref": "#/$defs/Constraint"
+      },
+      "title": "Candidate Constraints",
+      "type": "array"
+    },
+    "consent": {
+      "$ref": "#/$defs/Consent"
+    },
+    "evidence": {
+      "items": {
+        "$ref": "#/$defs/Evidence"
+      },
+      "title": "Evidence",
+      "type": "array"
+    },
+    "request": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Request"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "role": {
+      "$ref": "#/$defs/Role"
+    },
+    "schema_version": {
+      "const": "0.1-draft",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "unknowns": {
+      "items": {
+        "$ref": "#/$defs/Question"
+      },
+      "title": "Unknowns",
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema_version",
+    "role",
+    "candidate_constraints",
+    "evidence",
+    "unknowns",
+    "consent",
+    "request"
+  ],
+  "title": "Packet",
+  "type": "object"
+}

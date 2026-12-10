@@ -126,7 +126,12 @@ async def test_cached_plugin_real_stdio_workflow_and_restart(
             "find_jobs_to_review",
             "read_shortlist",
             "read_history",
+            "check_job",
         }
+        example = json.loads((ROOT / "docs/examples/job-check.json").read_text())
+        checked = await _call(process, "check_job", example)
+        assert checked["canonical_url"] == example["canonical_url"]
+        assert len(checked["sources"]) == 9
         assert (await _call(process, "status"))["database"] == "ok"
         assert (await _call(process, "read_settings"))["enabled_sources"] == []
         assert (await _call(process, "read_shortlist"))["state"] == "empty"

@@ -16,6 +16,9 @@ The plugin supplies one `job-search` skill and a local stdio MCP server with
   saved adjusted scores first, unscored jobs last, deterministic ordering.
 - `read_history`: the owner's discovery runs, newest first.
 
+For a standalone vacancy check, use [check_job](../../docs/job-check.md).
+It also accepts pasted public observations without loading a profile.
+
 Both readers accept `page` (1–10000) and `page_size` (1–50, default 10).
 Shortlist also accepts an optional literal text query `q` of at most 200
 characters. Unexpected arguments, including user ids, paths, URLs and
