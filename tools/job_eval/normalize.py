@@ -3,11 +3,17 @@
 import re
 from copy import deepcopy
 
-VERSION = "job-decision-state/0.2-proposal"
+VERSION = "job-decision-state/0.3-proposal"
+_PLACE = r"(?-i:(?:[A-Z][a-z]+(?:[ -][A-Z][a-z]+)?|[A-Z]{2}))"
+_CITY_PREFIX = r"(?i:(?:the )?city of )"
+_LOCATION = rf"(?:{_CITY_PREFIX})?{_PLACE}"
+_CITIES = {"Accra", "Berlin", "Cape Town", "Dublin", "Lima", "New York", "Oslo", "Tokyo"}
+_AMOUNT = r"(?:[0-9]{1,12}|[0-9]{1,3}(?:,[0-9]{3}){1,3})"
+_PAY_BAND = rf"({_AMOUNT})(?:[-–] ?({_AMOUNT}))?"
 FIELDS = {
-    "work_mode": r"(?:remote|on-site|hybrid)(?: only| in [A-Z]{2})?",
-    "salary": r"[A-Z]{3} [0-9]+(?:,[0-9]{3})*(?:[-–] ?[0-9]+(?:,[0-9]{3})*)?/(?:month|year|hour)",
-    "work_authorization": r"(?:no sponsorship|sponsorship (?:available|unavailable|required))",
+    "work_mode": rf"(?:fully remote|(?:remote|on-site|hybrid)(?: only| in {_LOCATION})?)",
+    "salary": rf"(?:[A-Z]{{3}} {_PAY_BAND}|{_PAY_BAND} fictional units)/(?:month|year|hour)",
+    "work_authorization": r"no sponsorship|sponsorship (?:available|offered|unavailable|required)",
 }
 QUESTIONS = {
     "hiring_region": "Which countries can you hire from for this role?",
@@ -15,6 +21,62 @@ QUESTIONS = {
     "salary": "What is the budgeted range, currency and pay period?",
     "work_authorization": "What work authorization does this role require?",
 }
+
+
+def _salary_interval(value):
+    amount, _, period = value.lower().rpartition("/")
+    if period not in {"hour", "month", "year"}:
+        return None
+    if amount.endswith(" fictional units"):
+        unit = "fictional units"
+        band = amount.removesuffix(" fictional units")
+    else:
+        unit, _, band = amount.partition(" ")
+        if unit not in {"eur", "gbp", "ils", "usd"}:
+            return None
+    match = re.fullmatch(_PAY_BAND, band)
+    if not match:
+        return None
+    start, end = match.groups()
+    low = int(start.replace(",", ""))
+    high = int((end or start).replace(",", ""))
+    if high < low:
+        return None
+    return (unit, period), low, high
+
+
+def _onsite_place(value):
+    office = re.fullmatch(rf"(?i:on-site in) ({_CITY_PREFIX})?({_PLACE})", value)
+    if not office:
+        return False
+    city_prefix, place = office.groups()
+    # Title case alone also matches times such as "December".
+    return bool(city_prefix) or place in _CITIES or place.endswith((" City", " Town", " Bay"))
+
+
+def posting_values_incompatible(field: str, left: str, right: str) -> bool:
+    """Return true only for posting values this proposal can show are incompatible."""
+    pair = {left.lower(), right.lower()}
+    if field == "work_mode":
+        if pair & {"on-site", "on-site only"}:
+            return bool(pair & {"remote", "remote only", "fully remote"})
+        return bool(pair & {"remote only", "fully remote"}) and any(
+            map(_onsite_place, (left, right))
+        )
+    if field == "work_authorization":
+        return bool(
+            pair & {"sponsorship available", "sponsorship offered"}
+            and pair & {"no sponsorship", "sponsorship unavailable"}
+        )
+    if field == "salary":
+        first = _salary_interval(left)
+        second = _salary_interval(right)
+        if first is None or second is None:
+            return False
+        unit_a, low_a, high_a = first
+        unit_b, low_b, high_b = second
+        return unit_a == unit_b and (high_a < low_b or high_b < low_a)
+    return False
 
 
 def posting(state, claims, quotes, action):
@@ -52,7 +114,9 @@ def posting(state, claims, quotes, action):
         return "READY_FOR_REVIEW"
     if state in {"conflict", "CLARIFY_CONFLICT"} and len(values) == 2:
         left, right = sorted(values)
-        if left.casefold() == right.casefold() or action not in {"Review.", QUESTIONS[field]}:
+        if action not in {"Review.", QUESTIONS[field]} or not posting_values_incompatible(
+            field, left, right
+        ):
             return None
         for x, y in ((left, right), (right, left)):
             conflict = f"Sources disagree on {field}: {x} / {y}."

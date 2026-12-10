@@ -35,6 +35,56 @@ class NormalizerProposalTests(unittest.TestCase):
         )
         self.assertIsNone(mapped("posting", {**observed, "state": "unknown"}))
 
+    def test_conflict_requires_incompatible_values(self):
+        conflict = "CLARIFY_CONFLICT"
+        for field, left, right, expected in (
+            ("salary", "USD 1000/hour", "USD 1,000/hour", None),
+            ("salary", "EUR 75-100/hour", "EUR 75–100/hour", None),
+            ("salary", "GBP 10,000-12,000/year", "GBP 12,000-15,000/year", None),
+            ("salary", "ILS 100/hour", "ILS 90–120/hour", None),
+            ("salary", "EUR 96/hour", "USD 99/hour", None),
+            ("salary", "GBP 800/month", "GBP 900/year", None),
+            ("salary", "ILS 900-600/hour", "ILS 100/hour", None),
+            ("salary", "GBP 12,34/year", "GBP 80,000/year", None),
+            ("salary", "ZZZ 100/year", "ZZZ 200/year", None),
+            ("salary", "GBP 11,000–12,000/year", "GBP 12,001/year", conflict),
+            ("salary", "7,200 fictional units/month", "7200 fictional units/month", None),
+            ("salary", "12–16 fictional units/hour", "15 fictional units/hour", None),
+            ("salary", "18 fictional units/hour", "20 fictional units/month", None),
+            ("salary", "100 fictional units/month", "EUR 200/month", None),
+            ("salary", "34-41 fictional units/month", "56 fictional units/month", conflict),
+            ("work_authorization", "no sponsorship", "sponsorship unavailable", None),
+            ("work_authorization", "sponsorship available", "sponsorship required", None),
+            ("work_authorization", "no sponsorship", "sponsorship required", None),
+            ("work_authorization", "sponsorship offered", "sponsorship available", None),
+            ("work_authorization", "no sponsorship", "sponsorship available", conflict),
+            ("work_authorization", "sponsorship unavailable", "sponsorship available", conflict),
+            ("work_authorization", "sponsorship offered", "sponsorship unavailable", conflict),
+            ("work_mode", "on-site", "on-site only", None),
+            ("work_mode", "remote in BE", "remote in CA", None),
+            ("work_mode", "remote", "hybrid", None),
+            ("work_mode", "fully remote", "remote only", None),
+            ("work_mode", "remote in Willow Bay", "on-site in Fernwick", None),
+            ("work_mode", "fully remote", "on-site in Fernwick or remote", None),
+            ("work_mode", "fully remote", "on-site in summer", None),
+            ("work_mode", "fully remote", "on-site in December", None),
+            ("work_mode", "fully remote", "on-site in The Past", None),
+            ("work_mode", "fully remote", "on-site in Fernwick", None),
+            ("work_mode", "fully remote", "on-site in the city of Fernwick or remote", None),
+            ("work_mode", "remote only", "on-site only", conflict),
+            ("work_mode", "fully remote", "on-site in Willow Bay", conflict),
+            ("work_mode", "fully remote", "on-site in Berlin", conflict),
+            ("work_mode", "fully remote", "on-site in the city of Fernwick", conflict),
+        ):
+            for employer, listing in ((left, right), (right, left)):
+                with self.subTest(field=field, employer=employer, listing=listing):
+                    decision = raw(
+                        "conflict",
+                        [f"Sources disagree on {field}: {employer} / {listing}."],
+                        [f"Employer posting Aspen: {employer}.", f"Listing Alder: {listing}."],
+                    )
+                    self.assertEqual(mapped("posting", decision), expected)
+
     def test_reply_requires_evidence_and_the_corresponding_review_action(self):
         ambiguous = raw(
             "mixed", ["w0: mixed."], ["For role Writer or role Editor?"], REPLY_COPY["mixed"]
