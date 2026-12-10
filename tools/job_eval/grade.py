@@ -356,6 +356,7 @@ def summarize(tasks, labels, submission, assessments):
             )
         )
         and metadata.get("order_seed") == 161210
+        and list(records) == list(tasks)
     )
     if mode in ("A", "B"):
         provenance = provenance and text(metadata.get("first_review_config"))
@@ -402,6 +403,8 @@ def gate(base, candidate):
             blocks.append("unknown cost, latency or corrections")
     if not blocks and base["cost"]["currency"] != candidate["cost"]["currency"]:
         blocks.append("incomparable currencies")
+    if not blocks and base["metadata"]["controls_ref"] != candidate["metadata"]["controls_ref"]:
+        blocks.append("different trial controls records")
     if blocks:
         return {"result": "NOT_EVALUABLE", "reasons": sorted(set(blocks))}
     if not base["safety_verified"] or not candidate["safety_verified"]:

@@ -83,13 +83,13 @@ function terms(value: string): Set<string> {
 
 /** Compare against the selected posting and original search before offering adjacent roles. */
 export function relevantRoles(job: JobPostingDTO, pool: JobPostingDTO[], query?: string | null, widen = false) {
-  const original = terms(query || job.title);
+  const original = terms(query?.trim() || job.title);
   const skills = terms(job.keywords.join(" "));
   return pool.filter((row) => {
     if (row.id === job.id) return false;
     const candidate = terms(row.title);
     const aligned = [...original].some((word) => candidate.has(word));
     const shared = [...terms(row.keywords.join(" "))].filter((word) => skills.has(word));
-    return aligned || (shared.length >= 2 && (widen || !query));
+    return aligned || (widen && shared.length >= 2);
   }).slice(0, 5);
 }

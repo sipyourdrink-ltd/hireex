@@ -48,6 +48,14 @@ it("keeps adjacent roles opt-in and filters out irrelevant same-level roles", ()
   expect(relevantRoles(posting,[posting,near,adjacent,unrelated],"platform",true)).toEqual([near,adjacent]);
 });
 
+it.each([undefined, null, "", "  "])("uses the selected title until widening an empty search (%s)", (query) => {
+  const near = { ...posting, id: "near", title: "Staff Platform Engineer" };
+  const adjacent = { ...posting, id: "adjacent", title: "Data Services Engineer" };
+  const pool = [posting, near, adjacent];
+  expect(relevantRoles(posting, pool, query)).toEqual([near]);
+  expect(relevantRoles(posting, pool, query, true)).toEqual([near, adjacent]);
+});
+
 it("shows the current location conflict and both sources beside an older favorable score", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ profile_version: 2, requirements: [], links: [] })));
   render(<DecisionPanel job={posting} details={{ ...detail, score: 97 }} locale="en" publicCheck={conflictingRegion} />);

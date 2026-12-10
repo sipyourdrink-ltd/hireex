@@ -247,7 +247,7 @@ def render(packet: Packet) -> dict[str, bytes]:
     email = [*header]
     style = (
         "body{font:1rem/1.4 system-ui,sans-serif;max-width:50rem;margin:2rem auto;"
-        "padding:0 1rem;color:#202020}h1,h2,p{margin:.4em 0}ul{padding-inline-start:1.3em}"
+        "padding:0 1rem;color:#202020}h1,h2,p{margin:.4em 0}ul{padding-inline:1.3em}"
         "main{overflow-wrap:anywhere}li{margin:.25em 0}@page{size:auto;margin:12mm}"
         "@media print{body{margin:0;padding:0;font:10pt/1.25 sans-serif;max-width:none}"
         "h1{font-size:16pt}h2{font-size:12pt}li{break-inside:avoid}h2{break-after:avoid}}"

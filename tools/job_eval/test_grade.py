@@ -97,6 +97,7 @@ class GradingTests(unittest.TestCase):
             kind="recorded",
             n=24,
             correct=10,
+            metadata={"controls_ref": "prospective-trial-1"},
             provenance_complete=True,
             budgets_verified=True,
             review_complete=True,
@@ -124,6 +125,34 @@ class GradingTests(unittest.TestCase):
         self.assertEqual(
             grade.gate(base, {**better, "kind": "specimen"})["result"], "NOT_EVALUABLE"
         )
+        separate_trial = {**better, "metadata": {"controls_ref": "prospective-trial-2"}}
+        self.assertEqual(
+            grade.gate(base, separate_trial),
+            {"result": "NOT_EVALUABLE", "reasons": ["different trial controls records"]},
+        )
+
+    def test_only_planned_task_order_supplies_comparison_provenance(self):
+        ids = ("z", "a")
+        tasks = {key: {**self.task, "id": key} for key in ids}
+        labels = {key: {**self.label, "id": key} for key in ids}
+        attempts = [{**self.row, "id": key} for key in ids]
+        submission = {
+            **SPECIMEN,
+            "kind": "recorded",
+            "attempts": attempts,
+            "metadata": {
+                **SPECIMEN["metadata"],
+                "admission_ref": "rules-admission",
+                "controls_ref": "prospective-trial-1",
+                "warmup_ref": "disjoint-warmup",
+                "order_seed": 161210,
+            },
+        }
+        self.assertTrue(grade.summarize(tasks, labels, submission, {})["provenance_complete"])
+        attempts.reverse()
+        report = grade.summarize(tasks, labels, submission, {})
+        self.assertFalse(report["provenance_complete"])
+        self.assertEqual(report["correct"], 2)
 
     def test_observed_zero_is_distinct_from_unknown(self):
         submission = {**SPECIMEN, "attempts": [self.row]}

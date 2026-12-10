@@ -68,3 +68,7 @@ field to read its source quotes, dates, and current or expired status. Ingestion
 keeps each owner's observations before merging duplicate postings. When a mirror
 explicitly links to a recognized employer board, both listings share its job
 identity. Ordinary office locations stay unconfirmed as hiring regions.
+
+Some ATS feeds publish pay and work mode in structured fields. A source marked
+`Structured posting fields` displays the adapter’s values. A single salary bound
+keeps its direction, and an omitted pay period stays unknown.

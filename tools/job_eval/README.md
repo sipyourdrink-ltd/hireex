@@ -15,6 +15,8 @@ Run `python tools/job_eval/plan.py > trial-order.json`. This reads only the pinn
 
 This plan applies to a future comparison. The recorded rules-only replay below randomized task order independently. Do not combine it with later reviews as though the runs were interleaved. A new comparison needs the same observations, a separate warmup and one attempt per mode and task. Each attempt has 4096 total tokens, 30 seconds and one final answer. Preserve failures and leave unavailable modes unmeasured.
 
+Keep each mode's attempts in execution order, including timeouts. The grader checks their IDs against the task order in the frozen inputs. Every mode in the same trial uses the same `controls_ref` to identify the operator's record of that execution, including the actual order of modes within each task. Admission and warmup records can be specific to each mode.
+
 The [independent review](v0/rules-review.md) explains each grade. Reproduce it with the following command.
 
 ```sh

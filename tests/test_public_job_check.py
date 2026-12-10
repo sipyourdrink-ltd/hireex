@@ -97,6 +97,98 @@ def test_claim_rechecks_keep_identity_and_other_jobs_or_deleted_claims_do_not_ma
         resolve(job, history, at=at, claim_fingerprint="invalid")
 
 
+def test_structured_ats_terms_survive_without_prose_or_a_known_pay_period():
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from domain.job_card import listing_observations, resolve
+    from domain.sources.ats import LeverAdapter
+    from domain.sources.base import SourceRuntime
+
+    now = datetime(2026, 12, 10, 12, tzinfo=UTC)
+    url = "https://jobs.lever.co/example/role-42"
+    item = LeverAdapter(Mock(spec=SourceRuntime))._posting({
+        "id": "role-42", "text": "Platform Engineer", "hostedUrl": url,
+        "descriptionPlain": "Build and operate reliable services.", "workplaceType": "hybrid",
+        "salaryRange": {"min": 120000, "max": 150000, "currency": "USD",
+                        "interval": "per-year-salary"},
+    }, "example", now)
+    assert item is not None
+    observations = listing_observations(item, from_adapter=True)
+    mirror = replace(item, source="remoteok", url="https://remoteok.com/jobs/example-42",
+                     description="The salary is EUR 100,000 per year.", work_type=None,
+                     salary_min=None, salary_max=None, salary_currency=None, salary_period=None)
+    card = resolve(url, [*observations, *listing_observations(mirror, from_adapter=True)], at=now)
+    salary = "USD 120,000.00–150,000.00 per year"
+    assert card["fields"] == {"work_mode": "hybrid", "salary": salary}
+    assert set(card["conflicts"]["salary"]) == {salary, "EUR 100,000 per year"}
+    for description in (
+        "We provide equipment stipends of USD 1,500.",
+        "We cover home-office allowances of USD 1,500.",
+        "We offer a USD 2,000 signing bonus.",
+    ):
+        benefit_only = replace(mirror, description=description)
+        assert not any(r.field == "salary" for r in listing_observations(benefit_only))
+    for description in ("Base salary $120k–$150k/year.", "Base pay USD 120000–150000 annually."):
+        equivalent = replace(mirror, description=description)
+        rows = listing_observations(equivalent, from_adapter=True)
+        assert any(r.field == "salary" and r.value in description for r in rows)
+        checked = resolve(url, [*observations, *rows], at=now)
+        assert checked["fields"]["salary"] == salary
+        assert "salary" not in checked["conflicts"]
+    different_period = replace(item, description="Base salary $120k–$150k a month.")
+    checked = resolve(url, listing_observations(different_period, from_adapter=True), at=now)
+    assert set(checked["conflicts"]["salary"]) == {salary, "$120k–$150k a month"}
+    assert "salary" not in checked["fields"]
+    for description in (
+        "Benefits include a USD 2,000 signing bonus.",
+        "Signing bonus: USD 2,000.",
+        "A USD 2,000 one-time signing bonus is offered.",
+        "Salary USD 120,000–150,000 per year plus USD 2,000 signing bonus.",
+        "The training budget is USD 4,000.",
+        "Base salary is between USD 120,000 and USD 150,000 per year.",
+        "Base salary is between USD 120,000 and 150,000 per year.",
+        "Salary budget: USD 120,000–150,000 per year.",
+        "Base pay USD 120,000–150,000 per year.",
+    ):
+        mixed = replace(item, description=description)
+        rows = listing_observations(mixed, from_adapter=True)
+        checked = resolve(url, rows, at=now)
+        assert checked["fields"]["salary"] == salary
+        assert "salary" not in checked["conflicts"]
+    for description in (
+        "Base salary EUR 115,000 per year.",
+        "The salary budget for this role is EUR 115,000 per year.",
+        "Signing bonus: USD 2,000. Base salary EUR 115,000 per year.",
+        "Signing bonus: USD 2,000 and base salary EUR 115,000 per year.",
+        "Base salary EUR 115,000 per year, plus a USD 2,000 bonus.",
+    ):
+        conflicting = replace(item, description=description)
+        rows = listing_observations(conflicting, from_adapter=True)
+        checked = resolve(url, rows, at=now)
+        assert set(checked["conflicts"]["salary"]) == {salary, "EUR 115,000 per year"}
+        assert "salary" not in checked["fields"]
+    between = "EUR 115,000 and 135,000 per year"
+    rows = listing_observations(
+        replace(item, description="Salary is between " + between + "."), from_adapter=True,
+    )
+    assert set(resolve(url, rows, at=now)["conflicts"]["salary"]) == {salary, between}
+    for row in observations:
+        assert row.kind == "employer" and row.source == url and row.observed_at == now
+        assert row.quote.startswith("Structured posting field")
+    for low, high, expected in (
+        (item.salary_min, None, "from USD 120,000.00"),
+        (None, item.salary_max, "up to USD 150,000.00"),
+    ):
+        sparse = replace(item, salary_min=low, salary_max=high, salary_period=None)
+        rows = listing_observations(sparse, from_adapter=True)
+        assert resolve(url, rows, at=now)["fields"]["salary"] == expected
+        quoted = replace(sparse, description=f"Base pay {expected.replace('.00', '')}.")
+        checked = resolve(url, listing_observations(quoted, from_adapter=True), at=now)
+        assert checked["fields"]["salary"] == expected and "salary" not in checked["conflicts"]
+    assert not listing_observations(item)  # Merged historical fields have no source receipt.
+
+
 def test_contract():
     async def scenario():
         now = datetime(2026, 12, 10, 12, tzinfo=UTC)
