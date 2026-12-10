@@ -277,6 +277,12 @@ class EvidenceStore:
                     raise UnknownLink
                 if previous.revision != draft.expected_revision:
                     raise EvidenceConflict("link_changed")
+                if not draft.reviewed and (
+                    previous.profile_version != draft.profile_version
+                    or previous.requirement_id != draft.requirement_id
+                    or previous.requirement_version != draft.requirement_version
+                ):
+                    raise EvidenceConflict("review_required")
                 source_changed = previous.model_dump(include=_SOURCE_FIELDS) != draft.model_dump(
                     include=_SOURCE_FIELDS
                 )

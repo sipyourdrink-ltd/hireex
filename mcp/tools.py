@@ -1127,7 +1127,7 @@ async def _check_job(context: McpContext, args: JobCheck) -> dict[str, Any]:
             canonical = public_card.get("canonical_url") or item.url
             from domain.job_card import listing_observations
 
-            observations.extend(history[:32] if history else listing_observations(item))
+            observations.extend(history or listing_observations(item))
         if not canonical:
             raise ToolError("invalid_params", "missing role")
         return resolve(canonical, observations, at=datetime.now(UTC))

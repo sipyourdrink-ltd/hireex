@@ -38,6 +38,11 @@ const mixed = {
   ru: "PRIVATE_EXAMPLE. Мы решили продолжить с другими кандидатами на Platform Engineer. Отклик на Data Engineer ещё на рассмотрении.",
   he: "PRIVATE_EXAMPLE. החלטנו להתקדם עם מועמדים אחרים לתפקיד Platform Engineer. המועמדות לתפקיד Data Engineer עדיין בבדיקה.",
 };
+const terse = {
+  en: "We decided to move forward with other candidates for Platform Engineer. Data Engineer is still under review.",
+  ru: "Мы решили продолжить с другими кандидатами на Platform Engineer. Data Engineer ещё на рассмотрении.",
+  he: "החלטנו להתקדם עם מועמדים אחרים לתפקיד Platform Engineer. Data Engineer עדיין בבדיקה.",
+};
 const forward = {
   en: "Thanks for the update.\n--- Forwarded message ---\n",
   ru: "Спасибо за письмо.\n--- Пересылаемое сообщение ---\n",
@@ -67,6 +72,13 @@ function choose(locale: Locale) {
 
 describe.each(locales)("ambiguous reply in %s", locale => {
   const text = copy[locale];
+  it("keeps a terse status for the other role separate from the rejection", () => {
+    expect(reviewReply(terse[locale], a.action)).toEqual({ kind: "mixed" });
+    expect(mixedReplySignals(terse[locale])).toEqual([
+      { action: "rejected", evidence: expect.stringContaining(titles.b) },
+      { action: "under_review", evidence: expect.stringContaining(titles.a) },
+    ]);
+  });
   it("explains both latest-message signals and leaves the role and outcome unselected", async () => {
     const onConfirm = vi.fn();
     render(<ReplySuggestion locale={locale} job={a} onConfirm={onConfirm} />);

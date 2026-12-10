@@ -55,6 +55,10 @@ def public_link(value: str) -> str:
             if key in params or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", val):
                 raise ValueError("ambiguous posting identity")
             params[key] = val
+        elif key.casefold().startswith("utm_") or key.casefold() in {"gh_src", "tracking"}:
+            continue
+        else:
+            raise ValueError("ambiguous posting identity")
     suffix = "?" + urlencode(sorted(params.items())) if params else ""
     return f"https://{host}{raw.path}{suffix}"
 

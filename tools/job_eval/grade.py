@@ -11,6 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 
 MANIFEST_SHA256 = "a2aba57d907256c75b56484507064949e3e467739426d8fcdf4bbc8cd3db2510"
+SYNTHETIC_MANIFEST_SHA256 = "97aa991004023c3567490d6be3a36c0ef1103826850e978955a68ac5fd51da69"
 MODES = {"R": 0, "A": 1, "B": 2}
 TRIGGERS = {"unresolved_contradiction", "ambiguous_role", "failed_or_incomplete_selected_run"}
 COMPONENTS = ("state", "disclosure", "evidence", "action", "no_mutation")
@@ -56,8 +57,8 @@ def indexed(rows, allowed=None):
 
 def frozen(directory):
     raw = (directory / "SHA256SUMS").read_bytes()
-    if digest(raw) != MANIFEST_SHA256:
-        raise ValueError("GP07 v0 manifest SHA-256 mismatch")
+    if digest(raw) not in (MANIFEST_SHA256, SYNTHETIC_MANIFEST_SHA256):
+        raise ValueError("v0 manifest SHA-256 mismatch")
     parts = {}
     for line in raw.decode().splitlines():
         expected, name = line.split()
@@ -477,7 +478,7 @@ def report(bundle, paths, review_paths=()):
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument(
-        "bundle", type=Path, help="directory containing original GP07 SHA256SUMS and its four files"
+        "bundle", type=Path, help="pinned synthetic v0 directory or original four-file bundle"
     )
     cli.add_argument(
         "predictions",

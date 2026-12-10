@@ -155,12 +155,9 @@ class GradingTests(unittest.TestCase):
                 grade.frozen(directory)
 
 
-@unittest.skipUnless(
-    os.environ.get("GP07_BUNDLE"), "set GP07_BUNDLE to the original frozen directory"
-)
 class FrozenIntegrationTests(unittest.TestCase):
     def test_frozen_specimen_and_no_runs(self):
-        bundle = Path(os.environ["GP07_BUNDLE"])
+        bundle = Path(os.environ.get("GP07_BUNDLE", HERE / "v0"))
         report = grade.report(bundle, [HERE / "specimen.json"])
         self.assertEqual(report["modes"]["R"]["correct"], 1)
         self.assertEqual(report["modes"]["R"]["n"], 24)
@@ -170,7 +167,7 @@ class FrozenIntegrationTests(unittest.TestCase):
         self.assertEqual(grade.report(bundle, [])["modes"]["R"], {"status": "NOT_MEASURED"})
 
     def test_changed_predictions_invalidate_review(self):
-        bundle = Path(os.environ["GP07_BUNDLE"])
+        bundle = Path(os.environ.get("GP07_BUNDLE", HERE / "v0"))
         with tempfile.TemporaryDirectory() as tmp:
             review = Path(tmp) / "review.json"
             review.write_text(
@@ -185,6 +182,34 @@ class FrozenIntegrationTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "does not bind"):
                 grade.report(bundle, [HERE / "specimen.json"], [review])
+
+    def test_recorded_rules_preserve_denominator_resources_and_unreviewed_components(self):
+        bundle = HERE / "v0"
+        report = grade.report(bundle, [bundle / "rules.json"])
+        rules = report["modes"]["R"]
+        self.assertEqual(
+            rules["prediction_sha256"],
+            "6368e35f2aa104e7a9f927103c51f853e80020982b234194af0f63c17c9cf170",
+        )
+        self.assertEqual((rules["n"], rules["components"]["evidence"]), (24, 24))
+        self.assertIsNone(rules["cost"])
+        self.assertFalse(rules["provenance_complete"])
+        self.assertFalse(rules["review_complete"])
+        self.assertFalse(report["comparison_complete"])
+        self.assertEqual(report["modes"]["A"], {"status": "NOT_MEASURED"})
+        self.assertEqual(report["modes"]["B"], {"status": "NOT_MEASURED"})
+
+    def test_portable_inputs_and_labels_reject_byte_changes(self):
+        source = HERE / "v0"
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            for corrupt in ("inputs.json", "labels.json"):
+                with self.subTest(corrupt=corrupt):
+                    for name in ("SHA256SUMS", "inputs.json", "labels.json"):
+                        data = (source / name).read_bytes()
+                        (directory / name).write_bytes(data + (b" " if name == corrupt else b""))
+                    with self.assertRaisesRegex(ValueError, f"frozen file mismatch: {corrupt}"):
+                        grade.frozen(directory)
 
 
 if __name__ == "__main__":

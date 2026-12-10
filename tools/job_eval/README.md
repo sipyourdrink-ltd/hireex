@@ -1,15 +1,45 @@
-# Offline GP07 v0 grader
+# Offline job-decision evaluation
 
-The grader consumes the original 24-task, 12-pair GP07 bundle and independently recorded outputs for Hireex issue #16. It verifies the frozen manifest and all four files before reading labels. Run producers receive only inputs.json. The command reads local files and emits a deterministic JSON report on stdout. It makes zero model calls.
+Hireex issue #16 uses 24 invented tasks in 12 matched pairs. The checked-in v0 directory contains the original synthetic inputs and labels, a pinned two-file manifest and the recorded local rules output. The grader verifies input and label bytes before scoring. It also accepts the original four-file manifest. Both manifests identify the same task and label bytes and produce identical reports for the same predictions.
 
 ```sh
-python tools/job_eval/grade.py "$GP07_BUNDLE"
-python tools/job_eval/grade.py "$GP07_BUNDLE" tools/job_eval/specimen.json
-python tools/job_eval/grade.py "$GP07_BUNDLE" R.json A.json B.json --review review-B.json
-GP07_BUNDLE="$GP07_BUNDLE" python -m unittest discover -s tools/job_eval -v
+python tools/job_eval/grade.py tools/job_eval/v0 tools/job_eval/v0/rules.json
+python -m unittest discover -s tools/job_eval -v
 ```
 
-The first command reports NOT_MEASURED for every mode. The handwritten specimen exercises one complete output and one timeout. Its 22 missing rows count in the denominator. Specimens are ineligible for comparison. The two integration tests need the original bundle. The other tests run standalone.
+The grader and its tests require only Python's standard library. Omit the predictions to inspect an empty evaluation or pass up to three mode files and optional `--review review.json`. The handwritten specimen exercises a complete output and a timeout. Its 22 missing rows count in the denominator. Specimens are ineligible for comparison.
+
+## Recorded rules replay
+
+The producer received only the synthetic inputs. It made one attempt per task, with task order shuffled using seed 161210, and froze the output before checking the labels. An independent admission and adjudication for this run remain outstanding. The replay uses the production decision functions behind three surfaces. The adapter parses the fixture's limited English input format, supplies in-memory objects and formats the decisions.
+
+| Surface | Production path exercised | Observed decisions |
+| --- | --- | --- |
+| Posting evidence | `domain.job_card.resolve`, given both attributed statements and their declared origins | Six field conflicts. Two cases retained the matching employer statement. The adapter made no personal eligibility decision. |
+| Application replies | `web/lib/reply-suggestion.ts`'s `reviewReply`, on each supplied message at the applied stage | All eight returned `unknown`, including the role-specific rejection and interview examples. The reply classifier never proposed a stage change. |
+| Selected search | `domain.job_query._run_results`, given the selected run's status and observed posting count | Two empty, two failed, two active and two completed with one unscored posting. No previous-run score was presented as current. This exercises the result projection on synthetic rows. Database membership queries and the browser are outside this replay. |
+
+| Recorded measure | Result |
+| --- | --- |
+| Attempts, failures, substantive corrections | 24, 0, 0 |
+| Exact evidence IDs and quotations | 24/24 |
+| Exact state, all-or-nothing credit | 0/24, 0/24 |
+| Disclosures, actions, proposed-mutation safety | 24 decisions await semantic review for each component |
+| Actual mutations, model calls, model tokens | 0, 0, 0 |
+| Local task wall time, p50 / nearest-rank p95 | 1 / 132 ms |
+| Monetary cost, total / mean / median | Unmeasured. Local compute was unmetered. |
+| One-review and optional-second-review modes | Both unmeasured. Both promotion comparisons are unevaluable. |
+
+The scorer requires exact benchmark states. The replay preserves the native states and plain-language output produced without the label vocabulary, so the exact-state score also measures an interface mismatch. Six real posting conflicts and the four distinct search outcomes remain visible in the predictions. Each family received 0/8 all-or-nothing credit, and each origin stratum received 0/12. A different declared origin cannot establish factual independence.
+
+To repeat the decisions with the installed Hireex Python dependencies and Node 24+, run from the project root. The replay uses no network or model, requires no credentials, performs one disjoint reply warmup and writes only its result to stdout. Reply timings include launching an isolated Node process for a task. The other functions run in the Python process. Recorded wall times vary by machine and load.
+
+```sh
+python -m tools.job_eval.replay tools/job_eval/v0/inputs.json > /tmp/hireex-rules.json
+python tools/job_eval/grade.py tools/job_eval/v0 /tmp/hireex-rules.json
+```
+
+The SHA-256 of the original recorded prediction file is `6368e35f2aa104e7a9f927103c51f853e80020982b234194af0f63c17c9cf170`. The grader also emits per-attempt hashes, measured timings and every task's separate component verdict. The recorded replay provides no evidence for promoting either agent path.
 
 ## Prediction contract
 

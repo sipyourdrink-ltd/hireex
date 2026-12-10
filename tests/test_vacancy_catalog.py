@@ -96,3 +96,14 @@ def test_no_change_does_not_extend_ttl() -> None:
     assert result["history"]["result"]["changes"] == []
     assert result["current"]["state"] == "stale"
     client.close()
+
+
+def test_posting_identity_drops_only_known_tracking_parameters() -> None:
+    from domain.job_card import public_link
+
+    base = "https://jobs.example.org/careers"
+    assert public_link(base + "?jobId=1") != public_link(base + "?jobId=2")
+    assert public_link(base + "?gh_src=ref&jobId=1&utm_source=feed") == base + "?jobId=1"
+    for params in ("job=123", "jobId=1&jobId=2", "role=456&jobId=1"):
+        with pytest.raises(ValueError, match="ambiguous posting identity"):
+            public_link(base + "?" + params)
