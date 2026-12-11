@@ -759,13 +759,14 @@ describe("settings workbench search, deep links, validation and reset", () => {
 
     await user.click(await screen.findByRole("tab", { name: "Sources" }));
     const paste = await screen.findByLabelText(
-      "Paste CSV from Airtable shared view (no key needed)",
+      "Paste Airtable CSV (no key needed) or your shared view URL (requires API access)",
     );
+    expect(paste).toHaveValue("");
     await user.type(
       paste,
       "8/12/2026,Engineering,Designer,Acme,design,https://acme.example/1",
     );
-    await user.click(screen.getByRole("button", { name: "Import CSV" }));
+    await user.click(screen.getByRole("button", { name: "Import from Airtable" }));
 
     await waitFor(() =>
       expect(screen.getByTestId("airtable-csv-result")).toHaveTextContent(

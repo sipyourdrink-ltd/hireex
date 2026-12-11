@@ -59,7 +59,8 @@ class AdapterEntry:
     The board kind is declared, never inferred from the name: an entry with
     ``slug_pattern`` takes board slugs, an entry with ``feed_boards`` takes
     feed values, and an entry with neither takes a bare request (the RemoteOK
-    shape). The two are mutually exclusive.
+    shape). The two are mutually exclusive. With ``requires_feed``, discovery
+    must have a feed from the current user's settings before it can run.
     """
 
     name: str
@@ -71,6 +72,7 @@ class AdapterEntry:
     factory: Callable[[Any], Any] | None = None
     unavailable_reason: str | None = None
     feed_boards: bool = False
+    requires_feed: bool = False
 
     @property
     def available(self) -> bool:
@@ -103,6 +105,8 @@ def _validate(entry: object) -> AdapterEntry:
         raise ValueError(f"adapter {entry.name} description is too long")
     if entry.factory is None and not entry.unavailable_reason:
         raise ValueError(f"adapter {entry.name} needs a reason when it is unavailable")
+    if entry.requires_feed and not entry.feed_boards:
+        raise ValueError(f"adapter {entry.name} requires feed boards")
     if entry.feed_boards and entry.slug_pattern is not None:
         raise ValueError(
             f"adapter {entry.name} cannot take both feed boards and a slug pattern"
@@ -291,14 +295,15 @@ def _register_builtins() -> None:
             name="airtable",
             label="Airtable shared view",
             description=(
-                "An owner-curated Airtable job list read through the API; "
-                "requires AIRTABLE_API_KEY."
+                "Paste an authorized CSV or provide your own shared view URL. "
+                "Live access requires AIRTABLE_API_KEY."
             ),
             base_url="https://api.airtable.com",
             slug_pattern=None,
             enabled_by_default=False,
             factory=_lazy("domain.sources.airtable", "AirtableAdapter"),
             feed_boards=True,
+            requires_feed=True,
         ),
     ):
         _store(entry, replace=False)

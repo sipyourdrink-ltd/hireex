@@ -134,11 +134,10 @@ async def ingest_airtable_csv(
     payload: AirtableCsvRequest,
     user: User = Depends(identity),
 ) -> IngestRunView:
-    """Ingest a CSV the owner downloaded from a public Airtable shared view.
+    """Import a pasted CSV or an explicitly supplied Airtable shared view URL.
 
-    The paste is parsed locally with strict CSV rules; no API key, network
-    request or registry run is involved. Persistence and deduplication go
-    through the same ingest service as ``/api/ingest/run``.
+    CSV parsing stays local. Only the URL path uses the configured REST
+    client. Both paths use the usual ingest service for deduplication.
     """
 
     require_not_demo(request)

@@ -1,6 +1,6 @@
 """Airtable shared-view CSV import without an API key.
 
-The Goozali export has no header row, so the adapter reads its columns by
+The sample export has no header row, so the adapter reads its columns by
 position. These tests use synthetic copies of that shape and a fake ingest
 service; no network or Airtable API is involved.
 """
@@ -30,33 +30,33 @@ from test_identity_db import identity_database as identity_database
 from test_identity_db import postgres_database as postgres_database
 from test_job_persistence import jobs_database as jobs_database
 
-GOOZALI_HEADERLESS = (
-    "8/12/2026,Business Development,Head of Growth & Partnerships,"
-    "BlackEdge Labs,internet,Security,Software Development,"
-    "https://blackedge.co.il/careers/jobs/head-of-growth-partnerships/\n"
+HEADERLESS_CSV = (
+    "5/12/2026,Engineering,Platform Engineer,"
+    "Example Robotics,automation,Tools,Platform,"
+    "https://robotics.example/jobs/platform/\n"
 )
 
 
-def test_from_csv_maps_the_goozali_shared_view_columns() -> None:
-    postings = AirtableAdapter.from_csv(GOOZALI_HEADERLESS)
+def test_from_csv_maps_headerless_shared_view_columns() -> None:
+    postings = AirtableAdapter.from_csv(HEADERLESS_CSV)
 
     assert len(postings) == 1
     posting = postings[0]
     assert posting.source == "airtable"
     assert posting.attribution == "Airtable shared view CSV"
-    assert posting.title == "Head of Growth & Partnerships"
-    assert posting.company == "BlackEdge Labs"
+    assert posting.title == "Platform Engineer"
+    assert posting.company == "Example Robotics"
     assert posting.url == (
-        "https://blackedge.co.il/careers/jobs/head-of-growth-partnerships/"
+        "https://robotics.example/jobs/platform/"
     )
-    assert posting.keywords == ("internet", "Security", "Software Development")
+    assert posting.keywords == ("automation", "Tools", "Platform")
     assert posting.location is None
     assert posting.work_type is None
     assert posting.salary_min is None
     assert posting.salary_currency is None
-    assert "Head of Growth & Partnerships" in posting.description
-    assert "internet, Security, Software Development" in posting.description
-    assert posting.posted_at == datetime(2026, 12, 8, tzinfo=UTC)
+    assert "Platform Engineer" in posting.description
+    assert "automation, Tools, Platform" in posting.description
+    assert posting.posted_at == datetime(2026, 12, 5, tzinfo=UTC)
     expected_id = hashlib.sha256(posting.url.encode("utf-8")).hexdigest()[:16]
     assert posting.source_job_id == expected_id
 
@@ -97,14 +97,14 @@ def test_from_csv_skips_rows_without_title_or_valid_url() -> None:
 
 def test_from_csv_date_is_day_first_and_custom_source_and_attribution() -> None:
     postings = AirtableAdapter.from_csv(
-        GOOZALI_HEADERLESS, source="airtable-csv", attribution="Owner paste"
+        HEADERLESS_CSV, source="airtable-csv", attribution="Owner paste"
     )
 
     assert postings[0].source == "airtable-csv"
     assert postings[0].attribution == "Owner paste"
-    assert postings[0].posted_at == datetime(2026, 12, 8, tzinfo=UTC)
+    assert postings[0].posted_at == datetime(2026, 12, 5, tzinfo=UTC)
     assert postings[0].posted_at.month == 12
-    assert postings[0].posted_at.day == 8
+    assert postings[0].posted_at.day == 5
 
 
 def test_from_csv_returns_nothing_for_an_empty_document() -> None:
@@ -278,7 +278,7 @@ async def test_airtable_csv_route_feeds_postings_through_ingest_service(
     user_id = await _create_user()
     app = _app(jobs_database, tmp_path)
     csv_text = (
-        GOOZALI_HEADERLESS
+        HEADERLESS_CSV
         + "9/12/2026,Design,Product Designer,Acme,design,https://acme.example/jobs/2\n"
     )
 
@@ -305,7 +305,7 @@ async def test_airtable_csv_route_feeds_postings_through_ingest_service(
     call = _FakeIngestService.calls[0]
     assert call["user_id"] == user_id
     assert [posting.title for posting in call["postings"]] == [
-        "Head of Growth & Partnerships",
+        "Platform Engineer",
         "Product Designer",
     ]
     assert call["run"].observed_at.tzinfo is not None
@@ -389,8 +389,9 @@ async def test_airtable_csv_route_rejects_nonempty_csv_with_zero_valid_postings(
     assert _FakeIngestService.calls == []
 
 
-AIrtable_URL = (
-    "https://airtable.com/appwewqLk7iUY4azc/shrQBuWjXd0YgPqV6/tblnk93ouV3B2ce9b"
+SYNTHETIC_VIEW = (
+    "https://airtable.com/app00000000000001/shr00000000000002/tbl00000000000003"
+    "?layout=grid&viewControls=on"
 )
 
 
@@ -470,7 +471,7 @@ async def test_ingest_url_route_success_merges_truthfully(
         headers={"x-test-user": str(user_id)},
     ) as client:
         response = await client.post(
-            "/api/ingest/airtable-csv", json={"csv": AIrtable_URL}
+            "/api/ingest/airtable-csv", json={"csv": SYNTHETIC_VIEW}
         )
 
     assert response.status_code == 200, response.text
@@ -536,7 +537,7 @@ async def test_ingest_url_route_key_missing_or_upstream_failure_is_502(
         headers={"x-test-user": str(user_id)},
     ) as client:
         response = await client.post(
-            "/api/ingest/airtable-csv", json={"csv": AIrtable_URL}
+            "/api/ingest/airtable-csv", json={"csv": SYNTHETIC_VIEW}
         )
 
     assert response.status_code == 502, response.text
@@ -563,7 +564,7 @@ async def test_ingest_url_route_zero_postings_is_502(
         headers={"x-test-user": str(user_id)},
     ) as client:
         response = await client.post(
-            "/api/ingest/airtable-csv", json={"csv": AIrtable_URL}
+            "/api/ingest/airtable-csv", json={"csv": SYNTHETIC_VIEW}
         )
 
     assert response.status_code == 502, response.text
