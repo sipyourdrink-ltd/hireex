@@ -27,6 +27,7 @@ COPY web/app ./app
 COPY web/components ./components
 COPY web/lib ./lib
 COPY web/messages ./messages
+COPY web/public ./public
 COPY web/scripts ./scripts
 # Legal drafts are read from the repository root at build time.
 COPY docs/legal /docs/legal

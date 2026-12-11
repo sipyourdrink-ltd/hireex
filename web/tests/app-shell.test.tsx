@@ -920,6 +920,28 @@ describe("espresso palette and build footer", () => {
     expect(link).toHaveAttribute("rel", expect.stringContaining("noopener"));
   });
 
+  it("footer collapses to GH without losing the accessible build identity", async () => {
+    vi.useFakeTimers();
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(new Response(JSON.stringify({
+        status: "ready", ready: true,
+        build: { version: "0.3.2", sha: "abcdef1234567890abcdef1234567890abcdef1234" },
+        checks: { migrations: true, database: true, static: true, static_required: true, demo_seed: true },
+      }), { status: 200, headers: { "content-type": "application/json" } })),
+    );
+    renderShell();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const link = screen.getByTestId("shell-build-footer");
+    const buildLabel = "GH · 0.3.2 · abcdef1";
+
+    fireEvent.click(screen.getByRole("button", { name: "Collapse navigation" }));
+    expect(link.textContent).toBe("GH");
+    expect(link).toHaveAttribute("aria-label", buildLabel);
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand navigation" }));
+    expect(link.textContent).toBe(buildLabel);
+  });
+
   it("footer dev fallback uses dev sha without faking a version", async () => {
     vi.useFakeTimers();
     fetchMock.mockImplementation(() =>
