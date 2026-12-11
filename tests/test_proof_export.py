@@ -272,26 +272,130 @@ class ProofExportTests(unittest.TestCase):
                 now=NOW + timedelta(days=1),
             )
 
+    def test_reply_requires_the_current_role_and_approved_question(self):
+        grant, reply = self.approved()
+        revision = self.store.receipt(grant)["role_revision"]
+        wrong_question = copy.deepcopy(self.source)
+        wrong_question["fields"]["budget"]["question"] = "Is this a different role?"
+        for current in (
+            None,
+            {**self.source, "version": 2},
+            {**self.source, "version": True},
+            {**self.source, "profile_id": "sample-b"},
+            {**self.source, "role": {**self.source["role"], "id": "other"}},
+            {**self.source, "role": {**self.source["role"], "title": "New position"}},
+            {**self.source, "role": {**self.source["role"], "location": "London"}},
+            wrong_question,
+        ):
+            with self.subTest(current=current):
+                result = self.store.reply(grant, reply, RECIPIENT, source=current, now=NOW)
+                self.assertEqual(result["status"], "quarantined")
+                self.assertIsNone(self.store.answer(grant))
+        wrong = dict(reply, revision="sha256:" + "0" * 64)
+        result = self.store.reply(grant, wrong, RECIPIENT, source=self.source, now=NOW)
+        self.assertEqual(result["status"], "quarantined")
+        self.source["fields"]["notes"]["value"] = "Unselected note changed"
+        current = dict(reply, revision=revision)
+        preview = self.store.reply(grant, current, RECIPIENT, source=self.source, now=NOW)
+        self.assertEqual(preview["status"], "preview")
+        self.assertNotIn(PRIVATE, json.dumps(preview))
+
+    def test_reply_cannot_skip_source_check_even_on_an_accepted_duplicate(self):
+        grant, reply = self.approved()
+        missing = self.store.reply(grant, reply, RECIPIENT, now=NOW)
+        self.assertEqual(missing["status"], "quarantined")
+        preview = self.store.reply(grant, reply, RECIPIENT, source=self.source, now=NOW)
+        self.store.reply(
+            grant, reply, RECIPIENT, source=self.source, now=NOW, confirm=preview["digest"]
+        )
+        self.source["version"] += 1
+        stale = self.store.reply(grant, reply, RECIPIENT, source=self.source, now=NOW)
+        self.assertEqual(stale["status"], "quarantined")
+        self.assertEqual(self.store.answer(grant), reply)
+
+    def test_unversioned_reply_is_quarantined_even_if_both_versions_are_absent(self):
+        del self.source["version"]
+        grant, reply = self.approved()
+        result = self.store.reply(grant, reply, RECIPIENT, source=self.source, now=NOW)
+        self.assertEqual(result["status"], "quarantined")
+        self.assertIsNone(self.store.answer(grant))
+
+    def test_partial_answer_remains_unknown(self):
+        grant, reply = self.approved()
+        del reply["answer"]
+        for partial in (reply, dict(reply, answer="")):
+            preview = self.store.reply(grant, partial, RECIPIENT, source=self.source, now=NOW)
+            self.assertEqual(preview["reply"]["answer"], "unknown")
+            self.assertFalse(preview["employer_confirmed"])
+            self.assertIsNone(self.store.answer(grant))
+
+    def test_claimed_authority_does_not_verify_itself(self):
+        grant, reply = self.approved()
+        reply.update(authority="human", intent="open_to_talk")
+        args = dict(source=self.source, now=NOW)
+        preview = self.store.reply(grant, reply, RECIPIENT, **args)
+        self.assertFalse(preview["employer_confirmed"])
+        self.assertFalse(preview["invitation"])
+        for field in ("employer_confirmed", "conversation", "verified_authority"):
+            with self.assertRaises(ValueError):
+                self.store.reply(grant, {**reply, field: True}, RECIPIENT, **args)
+        result = self.store.reply(grant, reply, RECIPIENT, confirm=preview["digest"], **args)
+        self.assertFalse(result["employer_confirmed"])
+        self.assertFalse(result["invitation"])
+
+    def test_locally_checked_invitation_is_not_a_conversation(self):
+        grant, reply = self.approved()
+        reply.update(authority="delegated", intent="open_to_talk")
+        args = dict(source=self.source, now=NOW)
+        self.source["verified_authority"] = {
+            "request_id": "different",
+            "recipient": RECIPIENT,
+            "authority": "delegated",
+        }
+        before = self.store.reply(grant, reply, RECIPIENT, **args)
+        self.assertFalse(before["employer_confirmed"])
+        self.source["verified_authority"]["request_id"] = reply["request_id"]
+        with self.assertRaises(ValueError):
+            self.store.reply(grant, reply, RECIPIENT, confirm=before["digest"], **args)
+        preview = self.store.reply(grant, reply, RECIPIENT, **args)
+        result = self.store.reply(grant, reply, RECIPIENT, confirm=preview["digest"], **args)
+        self.assertTrue(result["employer_confirmed"])
+        self.assertTrue(result["invitation"])
+        self.assertFalse(result["conversation"])
+
     def test_review_preview_accept_duplicate_conflict_and_withdrawal(self):
         grant, reply = self.approved()
         for choice in ("no", "unknown", "yes"):
             reply["answer"] = choice
-            pending = self.store.reply(grant, reply, RECIPIENT, now=NOW)
+            pending = self.store.reply(grant, reply, RECIPIENT, source=self.source, now=NOW)
             self.assertEqual(pending["reply"]["answer"], choice)
             self.assertIsNone(self.store.answer(grant))
         with self.assertRaises(ValueError):
             self.store.reply(
-                grant, {**reply, "answer": "no"}, RECIPIENT, confirm=pending["digest"], now=NOW
+                grant,
+                {**reply, "answer": "no"},
+                RECIPIENT,
+                source=self.source,
+                confirm=pending["digest"],
+                now=NOW,
             )
-        result = self.store.reply(grant, reply, RECIPIENT, confirm=pending["digest"], now=NOW)
+        result = self.store.reply(
+            grant, reply, RECIPIENT, source=self.source, confirm=pending["digest"], now=NOW
+        )
         self.assertEqual(result["status"], "accepted")
         self.assertEqual(self.store.answer(grant), reply)
-        self.assertEqual(self.store.reply(grant, reply, RECIPIENT, now=NOW)["status"], "duplicate")
-        conflict = self.store.reply(grant, {**reply, "answer": "no"}, RECIPIENT, now=NOW)
+        self.assertEqual(
+            self.store.reply(grant, reply, RECIPIENT, source=self.source, now=NOW)["status"],
+            "duplicate",
+        )
+        conflict = self.store.reply(
+            grant, {**reply, "answer": "no"}, RECIPIENT, source=self.source, now=NOW
+        )
         self.assertEqual(conflict["reason"], "conflicting_answer")
         self.store.withdraw(grant)
         self.assertEqual(
-            self.store.reply(grant, reply, RECIPIENT, now=NOW)["reason"], "inactive_request"
+            self.store.reply(grant, reply, RECIPIENT, source=self.source, now=NOW)["reason"],
+            "inactive_request",
         )
         with self.assertRaises(ValueError):
             self.store.output(grant, self.source, "email", confirm="wrong", now=NOW)
@@ -302,6 +406,7 @@ class ProofExportTests(unittest.TestCase):
 
     def test_forwarded_wrong_role_wrong_request_stale_and_expired_answers(self):
         grant, reply = self.approved()
+        first_source = copy.deepcopy(self.source)
         self.source["role"]["id"] = "sre-18"
         grant_two, _ = self.approved()
         cases = [
@@ -313,16 +418,18 @@ class ProofExportTests(unittest.TestCase):
             (grant, reply, RECIPIENT, EXPIRY),
         ]
         for grant_id, incoming, sender, moment in cases:
+            current = self.source if grant_id == grant_two else first_source
             for _ in range(2):
-                outcome = self.store.reply(grant_id, incoming, sender, now=moment)
+                outcome = self.store.reply(grant_id, incoming, sender, source=current, now=moment)
                 self.assertEqual(outcome["status"], "quarantined")
+                self.assertNotEqual(outcome["reason"], "unconfirmed_role_revision")
         self.assertEqual(self.store.receipt(grant)["quarantined_replies"], 5)
         self.assertEqual(self.store.receipt(grant_two)["quarantined_replies"], 1)
         self.assertIsNone(self.store.answer(grant))
         self.assertIsNone(self.store.answer(grant_two))
         for bad in ({"answer": "maybe"}, {"source": {"raw": PRIVATE}}, {"date": "2030-02-30"}):
             with self.assertRaises(ValueError):
-                self.store.reply(grant, {**reply, **bad}, RECIPIENT, now=NOW)
+                self.store.reply(grant, {**reply, **bad}, RECIPIENT, source=first_source, now=NOW)
 
     def test_published_schema_examples_and_request_topics(self):
         schema = json.loads((DOCS / "packet-0.1.schema.json").read_text())
@@ -433,21 +540,30 @@ class ProofExportTests(unittest.TestCase):
                 "answer": "unknown",
             }
         ).encode()
-        pending = json.loads(
-            run("preview-answer", grant, "-", "--from", RECIPIENT, data=reply).stdout
-        )
+        args = (grant, "-", "--from", RECIPIENT, "--source", str(source_path))
+        run("preview-answer", grant, "-", "--from", RECIPIENT, data=reply, expected=2)
+        pending = json.loads(run("preview-answer", *args, data=reply).stdout)
+        source_path.write_text(json.dumps({**self.source, "version": 2}))
+        stale = run("accept-answer", *args, "--confirm", pending["digest"], data=reply, expected=3)
+        self.assertEqual(json.loads(stale.stdout)["status"], "quarantined")
+        self.assertIsNone(json.loads(run("answer", grant).stdout))
+        run("preview-answer", *args, data=reply, expected=3)
+        source_path.write_text(json.dumps(self.source))
+        run("accept-answer", *args, "--confirm", pending["digest"], data=reply, expected=2)
+        pending = json.loads(run("preview-answer", *args, data=reply).stdout)
+        run("accept-answer", *args, "--confirm", pending["digest"], data=reply)
+        self.assertEqual(json.loads(run("answer", grant).stdout)["answer"], "unknown")
         run(
-            "accept-answer",
+            "preview-answer",
             grant,
             "-",
             "--from",
-            RECIPIENT,
-            "--confirm",
-            pending["digest"],
+            "other",
+            "--source",
+            str(source_path),
             data=reply,
+            expected=3,
         )
-        self.assertEqual(json.loads(run("answer", grant).stdout)["answer"], "unknown")
-        run("preview-answer", grant, "-", "--from", "other", data=reply, expected=3)
         malformed = run(
             "preview",
             "-",

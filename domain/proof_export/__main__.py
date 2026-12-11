@@ -83,6 +83,11 @@ def parser() -> argparse.ArgumentParser:
             required=True,
             help="Actual correspondent identifier, independently checked by you",
         )
+        command.add_argument(
+            "--source",
+            required=True,
+            help="Current versioned local proof source JSON for this request",
+        )
         if action == "accept-answer":
             command.add_argument("--confirm", required=True, help="Digest from preview-answer")
     return root
@@ -134,7 +139,11 @@ def main(argv: list[str] | None = None) -> int:
             print("Local grant closed. Delivered copies remain with their recipients.")
         else:
             answer = store.reply(
-                args.grant, load(args.reply), args.sender, confirm=getattr(args, "confirm", None)
+                args.grant,
+                load(args.reply),
+                args.sender,
+                source=load(args.source),
+                confirm=getattr(args, "confirm", None),
             )
             sys.stdout.buffer.write(serialized(answer))
             return 3 if answer["status"] == "quarantined" else 0
