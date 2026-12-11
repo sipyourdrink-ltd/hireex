@@ -45,7 +45,7 @@ from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 from fastapi import Cookie, Depends, Header, HTTPException, Request, status
-from jose import JWTError, jwt
+import jwt
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
@@ -318,12 +318,13 @@ async def get_current_user(
             token,
             cfg.jwt_secret,
             algorithms=["HS256"],
+            leeway=cfg.jwt_leeway_seconds,
             options={
                 "verify_aud": False,  # GoTrue sets aud="authenticated"
-                "leeway": cfg.jwt_leeway_seconds,
+                "verify_iat": False,  # python-jose never rejected a future iat
             },
         )
-    except JWTError as exc:
+    except jwt.PyJWTError as exc:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
             "Invalid session.",

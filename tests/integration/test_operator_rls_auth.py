@@ -26,7 +26,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from jose import jwt
+import jwt
 import pytest
 from sqlalchemy import text
 from sqlalchemy.engine import make_url

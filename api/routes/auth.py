@@ -124,7 +124,7 @@ from fastapi import (
 )
 from fastapi.responses import RedirectResponse
 import httpx
-from jose import JWTError, jwt
+import jwt
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -1476,12 +1476,12 @@ async def _callback_post_inner(
     # falling back to the 3600 s default cookie age is safe — the user
     # gets a session whose cookie outlives the token's actual ``exp`` only
     # in the misconfig case the next ``/auth/session`` probe will surface.
-    with contextlib.suppress(JWTError):
+    with contextlib.suppress(jwt.PyJWTError):
         claims = jwt.decode(
             access_token,
             cfg.jwt_secret,
             algorithms=["HS256"],
-            options={"verify_aud": False},
+            options={"verify_aud": False, "verify_iat": False},
         )
         exp_ts = int(claims.get("exp") or 0)
         if exp_ts > 0:
@@ -1664,9 +1664,13 @@ async def logout(
                 token,
                 cfg.jwt_secret,
                 algorithms=["HS256"],
-                options={"verify_exp": False, "verify_aud": False},
+                options={
+                    "verify_exp": False,
+                    "verify_aud": False,
+                    "verify_iat": False,
+                },
             )
-        except JWTError as exc:
+        except jwt.PyJWTError as exc:
             # Surface a single audit line so an operator can spot
             # cookie-probe / junk-token traffic post-incident.
             logger.info("logout.bad_token err=%s", exc)
