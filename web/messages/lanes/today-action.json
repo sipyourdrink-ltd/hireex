@@ -49,7 +49,8 @@
     "preview": "Preview all searches",
     "previewCount": "Open roles across all searches · {count}",
     "previewFailed": "Preview unavailable. Your search is unchanged.",
-    "allOpen": "View open roles"
+    "allOpen": "View open roles",
+    "noOpen": "None of the roles in your latest search are still marked open."
   },
   "ru": {
     "title": "Одно следующее действие",
@@ -101,7 +102,8 @@
     "preview": "Показать количество",
     "previewCount": "Открытые вакансии по всем поискам · {count}",
     "previewFailed": "Предпросмотр недоступен. Поиск не изменился.",
-    "allOpen": "Смотреть открытые вакансии"
+    "allOpen": "Смотреть открытые вакансии",
+    "noOpen": "В последнем поиске не осталось вакансий со статусом «Открыта»."
   },
   "he": {
     "title": "הפעולה הבאה",
@@ -153,6 +155,7 @@
     "preview": "תצוגה מקדימה",
     "previewCount": "משרות פתוחות בכל החיפושים · {count}",
     "previewFailed": "התצוגה המקדימה לא זמינה. החיפוש לא השתנה.",
-    "allOpen": "הצגת המשרות הפתוחות"
+    "allOpen": "הצגת המשרות הפתוחות",
+    "noOpen": "אין עוד משרות שמסומנות כפתוחות בחיפוש האחרון."
   }
 }

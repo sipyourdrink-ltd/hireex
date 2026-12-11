@@ -74,10 +74,16 @@ export type TodayPlan = {
   key: string; kind: "reply" | "question" | "followup" | "review" | "search";
   href: string; job: string | null; reason: string; subject: string | null; runId: string | null;
 };
-export type TodayRun = { id: string; state: string } | null | "unavailable";
+export type TodayRun = { id: string; state: string; total?: number } | null | "unavailable";
 // Retain one explicit stopping point. Rebuild links locally instead of saving URLs or posting text.
 export function pauseToday(owner: string | undefined, { key, kind, job, runId }: TodayPlan) {
   return updateToday(owner, memory => ({ ...memory, draft: { key, kind, job, runId } }));
+}
+
+// A search can finish while paused. Its current status belongs to the same draft.
+export function matchesDraft(draft: Draft | null, plan: TodayPlan) {
+  return draft?.key === plan.key || (draft?.kind === "search" && plan.kind === "search" &&
+    draft.runId !== null && draft.runId === plan.runId);
 }
 
 export function chooseToday(
@@ -85,7 +91,7 @@ export function chooseToday(
 ): TodayPlan | null {
   const latest = currentPlan(memory, now, history, candidates);
   const draft = memory.draft;
-  if (!draft || latest?.kind === "reply" || latest?.key === draft.key) return latest;
+  if (!draft || latest?.kind === "reply" || (latest && matchesDraft(draft, latest))) return latest;
   const detail = draft.kind === "question" || draft.kind === "review" ? "&detail=match" : "";
   const href = draft.job ? `/jobs?job=${encodeURIComponent(draft.job)}${detail}`
     : draft.runId ? `/discovery?run_id=${encodeURIComponent(draft.runId)}` : "/discovery";
@@ -123,11 +129,12 @@ function currentPlan(
     return { key: memory.done, kind: "search", job: null, subject: null, reason: "empty", runId: null, href: "/jobs" };
   }
   return { key: `search/${run.id}/${run.state}`, kind: "search", job: null, subject: null,
-    reason: run.state, runId: id, href: `/discovery?run_id=${encodeURIComponent(run.id)}` };
+    reason: run.state === "ok" && run.total === 0 ? "noOpen" : run.state,
+    runId: id, href: `/discovery?run_id=${encodeURIComponent(run.id)}` };
 }
 
 export function alreadyDone(memory: TodayMemory, plan: TodayPlan, now: number) {
-  if (memory.draft?.key === plan.key) return false;
+  if (matchesDraft(memory.draft, plan)) return false;
   if (!memory.doneAt || memory.doneRun !== plan.runId) return false;
   if (new Date(memory.doneAt).toDateString() !== new Date(now).toDateString()) return false;
   if (memory.done?.startsWith("search/") && memory.done !== plan.key) return false;
@@ -137,7 +144,7 @@ export function alreadyDone(memory: TodayMemory, plan: TodayPlan, now: number) {
 export function finishToday(owner: string | undefined, plan: TodayPlan) {
   return updateToday(owner, (memory) => ({
     ...memory,
-    draft: memory.draft?.key === plan.key ? null : memory.draft,
+    draft: matchesDraft(memory.draft, plan) ? null : memory.draft,
     done: plan.key, doneAt: Date.now(), doneRun: plan.runId,
     reply: plan.kind === "reply" && memory.reply?.job === plan.job ? null : memory.reply,
     reminders: plan.kind === "followup" ? memory.reminders.filter((item) => item.job !== plan.job) : memory.reminders,

@@ -9,7 +9,7 @@ import { readEvidence } from "@/lib/job-evidence";
 import { getJobDetail, listJobs, listRunJobs } from "@/lib/jobs-api";
 import { evaluationToDrawerDetails } from "@/components/job-drawer";
 import { jobDecision } from "@/lib/job-decision";
-import { alreadyDone, chooseToday, finishToday, pauseToday, readToday, updateToday, type TodayPlan, type TodayRun } from "@/lib/today-action";
+import { alreadyDone, chooseToday, finishToday, matchesDraft, pauseToday, readToday, updateToday, type TodayPlan, type TodayRun } from "@/lib/today-action";
 import copy from "@/messages/lanes/today-action.json";
 import questionCopy from "@/messages/lanes/job-decision.json";
 
@@ -52,7 +52,7 @@ export function useTodayAction(enabled: boolean, owner: string | undefined, loca
         selected = id === null ? null : { id, state: "unavailable" };
         if (id !== null) {
           const results = await listRunJobs(id, 1, { signal: controller.signal });
-          selected = results.run;
+          selected = { ...results.run, total: results.total };
           candidates = await Promise.all(results.items.slice(0, 3).map(async (job) => {
             const [detail, evidence] = await Promise.all([
               getJobDetail(job.id, {}, { signal: controller.signal }).catch(() => null),
@@ -126,8 +126,8 @@ function ActionSession({ snapshot, locale, onOpen, onDone }: CardProps) {
   const [failed, setFailed] = useState(false);
   const estimate = plan.kind === "reply" ? 3 : 5;
   const fits = minutes === null || minutes >= estimate;
-  const resuming = memory.draft?.key === plan.key;
-  const empty = plan.kind === "search" && plan.reason === "empty" && !!plan.runId;
+  const resuming = matchesDraft(memory.draft, plan);
+  const empty = plan.kind === "search" && (plan.reason === "empty" || plan.reason === "noOpen") && !!plan.runId;
   const longer = !resuming && !empty && (minutes === null || minutes >= 15);
   const text = copy[locale];
   const question = questionCopy[locale];

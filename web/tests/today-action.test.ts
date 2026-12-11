@@ -171,3 +171,23 @@ it("ignores an invalid local budget and malformed draft", () => {
   expect(readToday("owner")).toMatchObject({ minutes: null, draft: null });
   expect(chooseToday(readToday("owner"), now, null, [])).toBeNull();
 });
+
+it("offers a preview when a completed run has observations but no open roles", () => {
+  const observed = { id: "current", state: "ok", total: 0 };
+  card(chooseToday(readToday("owner"), now, observed, [])!);
+  expect(screen.getByText(copy.en.scope)).toBeVisible();
+  expect(screen.queryByText(copy.en.empty)).toBeNull();
+  expect(screen.getByRole("button", { name: copy.en.preview })).toBeEnabled();
+});
+
+it("rechecks the same paused search and clears its draft even after the run state changed", () => {
+  const first = card(chooseToday(readToday("owner"), now, { ...run, state: "queued" }, [])!);
+  fireEvent.click(screen.getByRole("button", { name: copy.en.stop }));
+  first.unmount();
+  const plan = chooseToday(readToday("owner"), now + 14 * 86400000, { ...run, state: "empty" }, [])!;
+  expect(plan.reason).toBe("empty");
+  card(plan, "en", true);
+  expect(screen.getByRole("button", { name: copy.en.preview })).toBeVisible();
+  finishToday("owner", plan);
+  expect(readToday("owner").draft).toBeNull();
+});
