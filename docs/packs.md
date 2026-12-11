@@ -54,3 +54,33 @@ attribution using its regular ingest rules and retains existing job notes and
 status. The command counts refused, expired and other failed reads. Source
 refusals, robots rules, request limits and per-host delays still apply.
 A partial result or an absent posting in a rolling feed may be inconclusive.
+
+## Subscribe to an index (experimental)
+
+In **Settings → Sources → Pack subscription**, enter your publisher's HTTPS
+index URL and the region and role-family labels to follow. Spell the labels
+as the publisher does. Capitalization does not affect matching. You can run
+**Update now** or set an interval in hours. A fresh install has no subscription
+and makes no pack requests. The index and pack hosts can see your IP address
+and which files you request.
+
+The first verified update pins the publisher's Ed25519 public key. Compare the
+key displayed in Settings with the public key obtained from the publisher
+through a trusted channel. An invalid signature, mismatched pack, or changed
+key pauses the subscription before import. If a host cannot be reached, the
+last successful update remains visible. To follow a replacement key after
+independently verifying it, remove the subscription and configure it again.
+
+Each verified update replaces the list of boards supplied by the subscription.
+Boards present before subscription remain in Settings. Removing a subscription
+stops updates and offers to keep its imports. If you choose to remove them,
+boards added by the subscription are removed from Settings. Jobs collected
+only by the subscription without a status or notes are moved to your Archive.
+
+An index is a signed JSON object with `format` set to `hireex-pack-index/0`,
+the same `publisher` object as a pack, and `packs`, an array of entries. Each
+entry has `scope`, `created`, `url`, `size` in bytes, and lowercase `sha256`
+of the exact bytes served at `url`. The index and the packs use the same
+signing key. Add the hex signature as `signature` after signing the canonical
+JSON of the other fields using the same serialization as packs. Serve the
+documents over public HTTPS on port 443 without redirects or compression.

@@ -149,6 +149,19 @@ async def import_jobs(
     *,
     registry_factory: Callable[[], SourceRegistry] = _registry,
 ) -> JobImportCounts:
+    fetched, counts = await fetch_job_postings(entries, registry_factory=registry_factory)
+    if fetched:
+        outcome = await IngestService(store).ingest(user, fetched, IngestRun(datetime.now(UTC)))
+        counts.accepted_jobs = outcome.accepted
+        counts.failed_jobs += outcome.invalid
+    return counts
+
+
+async def fetch_job_postings(
+    entries: list[JobEntry],
+    *,
+    registry_factory: Callable[[], SourceRegistry] = _registry,
+) -> tuple[list[RawPosting], JobImportCounts]:
     expected: dict[FetchRequest, set[str]] = defaultdict(set)
     for entry in entries:
         request = job_request(entry)
@@ -157,7 +170,7 @@ async def import_jobs(
 
     counts = JobImportCounts()
     if not expected:
-        return counts
+        return [], counts
     fetched: list[RawPosting] = []
     async with registry_factory() as registry:
         for request, targets in expected.items():
@@ -184,8 +197,4 @@ async def import_jobs(
                 else:
                     counts.expired_jobs += len(targets)
 
-    if fetched:
-        outcome = await IngestService(store).ingest(user, fetched, IngestRun(datetime.now(UTC)))
-        counts.accepted_jobs = outcome.accepted
-        counts.failed_jobs += outcome.invalid
-    return counts
+    return fetched, counts

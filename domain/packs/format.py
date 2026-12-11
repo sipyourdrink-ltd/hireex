@@ -164,28 +164,45 @@ def read_pack(path: Path) -> Pack:
         if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
             raise PackError("Choose a regular pack file.")
         data = handle.read(MAX_BYTES + 1)
+    return read_pack_bytes(data)
+
+
+def read_document(data: bytes) -> dict[str, Any]:
     if len(data) > MAX_BYTES:
         raise PackError("Pack exceeds 1 MB.")
     try:
         raw = json.loads(
             data.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_invalid_constant
         )
-        pack = Pack.model_validate(raw)
-    except (UnicodeError, json.JSONDecodeError, RecursionError):
+    except PackError:
+        raise
+    except (ValueError, RecursionError):
         raise PackError("Pack is not valid UTF-8 JSON.") from None
-    except ValidationError:
+    if not isinstance(raw, dict):
         raise PackError("Pack has an unknown field or an invalid field value.") from None
+    return raw
 
-    public = bytes.fromhex(pack.publisher.public_key)
-    if _key_id(public) != pack.publisher.key_id:
+
+def verify_document(raw: dict[str, Any], publisher: Publisher, signature: str) -> None:
+    public = bytes.fromhex(publisher.public_key)
+    if _key_id(public) != publisher.key_id:
         raise PackError("Publisher key ID does not match its public key.")
     unsigned = {name: value for name, value in raw.items() if name != "signature"}
     try:
         Ed25519PublicKey.from_public_bytes(public).verify(
-            bytes.fromhex(pack.signature), canonical(unsigned)
+            bytes.fromhex(signature), canonical(unsigned)
         )
-    except (InvalidSignature, UnicodeError):
+    except (InvalidSignature, UnicodeError, RecursionError):
         raise PackError("Pack signature does not match the publisher key.") from None
+
+
+def read_pack_bytes(data: bytes) -> Pack:
+    raw = read_document(data)
+    try:
+        pack = Pack.model_validate(raw)
+    except ValidationError:
+        raise PackError("Pack has an unknown field or an invalid field value.") from None
+    verify_document(raw, pack.publisher, pack.signature)
     return pack
 
 

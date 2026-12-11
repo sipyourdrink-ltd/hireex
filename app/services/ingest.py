@@ -15,18 +15,20 @@ import json
 import re
 import unicodedata
 from collections.abc import Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from html.parser import HTMLParser
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session_scope
 from app.settings_store import SettingsStore, WorkspacePreferences
 from app.tables.discovery import RunPostingRow
-from app.tables.jobs import link_duplicate, upsert_posting
+from app.tables.jobs import JobPostingRow, link_duplicate, upsert_posting
 from domain.dedup import SemanticMatcher, SemanticOutcome, cosine_similarity
 from domain.job_card import Observation, approved_original_url, listing_observations, public_link
 from domain.jobs import JobPosting, dedup_key, normalize_posting
@@ -123,6 +125,7 @@ class IngestedPosting:
     posting_id: UUID
     visible: bool
     semantic: SemanticOutcome
+    newly_collected: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +181,8 @@ class IngestService:
         user_id: UUID,
         postings: Sequence[RawPosting],
         run: IngestRun,
+        *,
+        transaction: AsyncSession | None = None,
     ) -> IngestResult:
         if not isinstance(user_id, UUID):
             raise ValueError("user id must be a UUID")
@@ -220,9 +225,7 @@ class IngestService:
                     vectors[index] = await self.semantic.embed(posting)
                 except Exception:
                     failures.append(
-                        IngestFailure(
-                            _safe_source(posting.source), "semantic matcher unavailable"
-                        )
+                        IngestFailure(_safe_source(posting.source), "semantic matcher unavailable")
                     )
 
         dimension = next(
@@ -245,7 +248,21 @@ class IngestService:
         exact_duplicates = 0
         linked = 0
 
-        async with session_scope(user_id=user_id) as session:
+        scope = (
+            nullcontext(transaction) if transaction is not None else session_scope(user_id=user_id)
+        )
+        async with scope as session:
+            known_keys: set[str] = set()
+            if transaction is not None and normalized:
+                known_keys = set(
+                    await session.scalars(
+                        select(JobPostingRow.dedup_key).where(
+                            JobPostingRow.dedup_key.in_(
+                                {dedup_key(posting) for posting in normalized}
+                            )
+                        )
+                    )
+                )
             for posting, vector, origin in zip(normalized, vectors, origins, strict=True):
                 original, lineage = origin
                 key = dedup_key(posting)
@@ -320,6 +337,7 @@ class IngestService:
                     posting_id=row.id,
                     visible=not preferences.blocks(posting.company),
                     semantic=outcome,
+                    newly_collected=transaction is not None and key not in known_keys,
                 )
                 if vector is not None and outcome.outcome != "unavailable":
                     prior.append((key, row.id, vector))

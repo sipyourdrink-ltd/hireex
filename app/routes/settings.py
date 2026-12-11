@@ -11,10 +11,12 @@ from __future__ import annotations
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, StrictBool, ValidationError
 
 from app.auth import identity
 from app.demo import require_not_demo
+from app.pack_subscription import PackSubscriptionConfig, PackSubscriptionStatus
+from app.services.pack_subscriptions import PackSubscriptions
 from app.settings_store import SettingsPatch, SettingsStore, UserSettings
 from app.tables.identity import User
 from domain.sources.registry import list_adapters
@@ -63,7 +65,9 @@ def _invalid_settings(error: ValidationError) -> HTTPException:
     )
 
 
-@router.get("/api/settings", response_model=UserSettings)
+@router.get(
+    "/api/settings", response_model=UserSettings, response_model_exclude={"pack_subscription"}
+)
 async def read_settings(
     request: Request,
     response: Response,
@@ -73,7 +77,9 @@ async def read_settings(
     return await _store(request).get(user.id)
 
 
-@router.put("/api/settings", response_model=UserSettings)
+@router.put(
+    "/api/settings", response_model=UserSettings, response_model_exclude={"pack_subscription"}
+)
 async def write_settings(
     patch: SettingsPatch,
     request: Request,
@@ -112,3 +118,60 @@ async def list_sources(
         )
         for entry in list_adapters()
     ]
+
+
+def _subscriptions(request: Request) -> PackSubscriptions:
+    service: PackSubscriptions = request.app.state.pack_subscriptions
+    return service
+
+
+class RemovePackSubscription(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    keep_imported: StrictBool
+
+
+@router.get("/api/settings/pack-subscription", response_model=PackSubscriptionStatus | None)
+async def read_pack_subscription(
+    request: Request,
+    response: Response,
+    user: User = Depends(identity),
+) -> PackSubscriptionStatus | None:
+    require_not_demo(request)
+    response.headers["Cache-Control"] = "no-store"
+    return await _subscriptions(request).get(user.id)
+
+
+@router.put("/api/settings/pack-subscription", response_model=PackSubscriptionStatus)
+async def configure_pack_subscription(
+    config: PackSubscriptionConfig,
+    request: Request,
+    response: Response,
+    user: User = Depends(identity),
+) -> PackSubscriptionStatus:
+    require_not_demo(request)
+    response.headers["Cache-Control"] = "no-store"
+    return await _subscriptions(request).configure(user.id, config)
+
+
+@router.post(
+    "/api/settings/pack-subscription/refresh", response_model=PackSubscriptionStatus | None
+)
+async def refresh_pack_subscription(
+    request: Request,
+    response: Response,
+    user: User = Depends(identity),
+) -> PackSubscriptionStatus | None:
+    require_not_demo(request)
+    response.headers["Cache-Control"] = "no-store"
+    return await _subscriptions(request).refresh(user.id)
+
+
+@router.delete("/api/settings/pack-subscription", status_code=204)
+async def remove_pack_subscription(
+    selection: RemovePackSubscription,
+    request: Request,
+    user: User = Depends(identity),
+) -> Response:
+    require_not_demo(request)
+    await _subscriptions(request).remove(user.id, keep_imported=selection.keep_imported)
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})

@@ -11,6 +11,7 @@ import { AppShell } from "@/components/app-shell";
 import { ProjectCredit } from "@/components/profile-help";
 import { AppleModelStatus, localAiCopy, OllamaModelFields } from "@/components/local-ai-settings";
 import { ExperienceSwitch } from "@/components/experience-switch";
+import { PackSubscriptionPanel } from "@/components/pack-subscription";
 import { experienceCopy } from "@/lib/experience";
 import { useExperience } from "@/lib/use-experience";
 import { Badge } from "@/components/ui/badge";
@@ -2254,6 +2255,18 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                   </div>
                 </CardFooter>
               </Card>
+              <PackSubscriptionPanel locale={locale} onImportsChanged={() => {
+                if (!settings || !sources) return;
+                const before = JSON.stringify(toBoardForm(settings, sources));
+                void request("/api/settings", {}).then(({ response, body }) => {
+                  const next = response.ok ? parseSettings(body) : null;
+                  if (!next) return;
+                  setSettings(next);
+                  setBoardForm((drafts) => JSON.stringify(drafts) === before
+                    ? toBoardForm(next, sources) : drafts);
+                  setSourceForm((flags) => pendingSources.current ? flags : { ...flags, ...next.sources });
+                }).catch(() => { /* A later Settings reload reads the latest boards. */ });
+              }} />
             </TabsContent>
 
             <TabsContent value="preferences" className="pt-4">
