@@ -924,4 +924,11 @@ describe("design tokens", () => {
     }
   });
 
+  it("keeps the active tab readable in Espresso dark", () => {
+    expect(css).toContain('.dark[data-palette="espresso"] .jobs-view-switch [role="tab"]:is([aria-selected="true"], :hover)');
+    expect(css).toContain("color: var(--foreground)");
+    const foreground = new Map([["foreground", "#dfd0b8"], ["background", "#222831"]]);
+    expect(pairRatio("foreground", "background", foreground)).toBeGreaterThan(4.5);
+  });
+
 });

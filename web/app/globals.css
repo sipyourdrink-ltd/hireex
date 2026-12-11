@@ -336,6 +336,10 @@
   --syd-accent-text: #dfd0b8;
 }
 
+.dark[data-palette="espresso"] .jobs-view-switch [role="tab"]:is([aria-selected="true"], :hover) {
+  color: var(--foreground);
+}
+
 [data-density="comfortable"] {
   --control-height: 40px;
   --tap-target: 40px;
