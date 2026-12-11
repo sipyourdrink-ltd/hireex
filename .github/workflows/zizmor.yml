@@ -28,6 +28,12 @@ permissions:
 jobs:
   zizmor:
     name: zizmor static analysis
+    # A pull request from a fork gets a read-only token, so the SARIF upload
+    # would fail and mark the contributor's PR red. Those changes are scanned
+    # on the push to main after merge instead.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

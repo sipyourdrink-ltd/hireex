@@ -1209,14 +1209,18 @@ div[data-slot="dialog-overlay"].drawer-overlay {
     display: block;
     padding: var(--space-2) var(--space-3);
     border-block-start: 1px solid var(--sidebar-border);
-    color: var(--muted-foreground);
+    /* The footer sits on the sidebar, so it uses the sidebar's own text colour: --muted-foreground is
+       tuned for the page and is near-invisible on the dark Espresso sidebar in the light scheme. */
+    color: var(--sidebar-foreground);
+    opacity: 0.8;
     font-size: 0.75rem;
     text-decoration: none;
     font-variant-numeric: tabular-nums;
   }
 
   .shell-build-footer:hover {
-    color: var(--foreground);
+    color: var(--sidebar-foreground);
+    opacity: 1;
     text-decoration: underline;
     text-underline-offset: 4px;
   }
