@@ -932,7 +932,7 @@ describe("espresso palette and build footer", () => {
     renderShell();
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     const link = screen.getByRole("link", { name: /GH · 0\.1\.0 · dev/ });
-    expect(link).toHaveAttribute("href", "https://github.com/sipyourdrink-ltd/hireex/tree/dev");
+    expect(link).toHaveAttribute("href", "https://github.com/sipyourdrink-ltd/hireex");
   });
 
   it("Dockerfile and CI forward the full SHA", () => {
