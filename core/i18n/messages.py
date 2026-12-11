@@ -186,5 +186,5 @@ def t(lang: str, key: str, **vars: Any) -> str:
     try:
         return str(template).format(**vars)
     except (KeyError, IndexError, ValueError) as exc:
-        log.warning("i18n format error for %s/%s: %s", locale, key, exc)
+        log.warning("i18n format error: %s", type(exc).__name__)
         return str(template)

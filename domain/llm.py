@@ -160,6 +160,11 @@ MAX_TIMEOUT_SECONDS = 300.0
 MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 MAX_MESSAGES = 64
 MAX_MESSAGE_CHARS = 200_000
+_LOCAL_REQUEST_PATHS = {
+    ("POST", "/api/chat"): "/api/chat",
+    ("GET", "/api/tags"): "/api/tags",
+    ("POST", "/api/pull"): "/api/pull",
+}
 
 FILE_NAME = "llm.json"
 _METADATA_ADDRESSES = frozenset(
@@ -329,6 +334,7 @@ def _local_destination(host: str, port: int, resolver: Resolver | None) -> list[
             raise ModelConfigurationError("local model host could not be resolved") from None
     if not addresses:
         raise ModelConfigurationError("local model host could not be resolved")
+    validated: list[str] = []
     for raw in addresses:
         try:
             address = ipaddress.ip_address(raw.split("%")[0])
@@ -340,7 +346,8 @@ def _local_destination(host: str, port: int, resolver: Resolver | None) -> list[
             raise ModelConfigurationError(
                 "local model host must resolve only to loopback or private addresses"
             )
-    return addresses
+        validated.append(str(address))
+    return validated
 
 
 def _split_local_base(value: object) -> tuple[str, str, int]:
@@ -653,9 +660,12 @@ class LocalModelClient:
     async def _request(
         self, method: str, path: str, payload: dict[str, Any] | None = None
     ) -> httpx.Response:
+        fixed_path = _LOCAL_REQUEST_PATHS.get((method, path))
+        if fixed_path is None:
+            raise ModelConfigurationError("unsupported local model operation")
         scheme, host, port = _split_local_base(self._base_url)
         address = _local_destination(host, port, self._resolver)[0]
-        url = f"{scheme}://{_format_host(address)}:{port}{path}"
+        url = httpx.URL(scheme=scheme, host=address, port=port, path=fixed_path)
         headers = {"Host": f"{_format_host(host)}:{port}"}
         client = httpx.AsyncClient(
             transport=self._transport,

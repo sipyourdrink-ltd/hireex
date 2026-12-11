@@ -174,6 +174,10 @@ python_files = [
     "test_llm_named_providers.py",
     "test_llm_model_cache.py",
     "test_llm_settings_concurrency.py",
+    "test_net_contracts.py",
+    "test_routes_contracts.py",
+    "test_runtime_contracts.py",
+    "test_service_log_contracts.py",
 ]
 
 [tool.ruff]

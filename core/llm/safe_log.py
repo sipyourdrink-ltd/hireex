@@ -114,7 +114,10 @@ def recipient_log_ref(address: str | None) -> str:
         The reference string; ``to_domain=-`` when there is no domain.
     """
     _, sep, domain = (address or "").strip().lower().rpartition("@")
-    return f"to_domain={domain if sep and domain else '-'} to_h={hash_email(address)}"
+    # Only emit a bounded, single-line domain. This is a log format,
+    # not a validation policy for addresses accepted by the mail service.
+    label = re.fullmatch(r"[a-z0-9.-]{1,253}", domain) if sep else None
+    return f"to_domain={label.group() if label else '-'} to_h={hash_email(address)}"
 
 
 __all__ = ["hash_email", "recipient_log_ref", "redact"]

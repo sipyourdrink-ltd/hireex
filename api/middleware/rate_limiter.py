@@ -129,7 +129,7 @@ def _trusted_proxy_cidrs() -> list[ipaddress.IPv4Network | ipaddress.IPv6Network
         try:
             parsed.append(ipaddress.ip_network(cidr, strict=False))
         except ValueError:
-            logger.warning("auth.trust.bad_cidr cidr=%r", cidr)
+            logger.warning("auth.trust.bad_cidr")
     return parsed
 
 

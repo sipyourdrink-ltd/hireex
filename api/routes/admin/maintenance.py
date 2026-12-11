@@ -43,6 +43,7 @@ from core.admin import write_audit
 from core.admin.email_client import post_resend
 from core.config import Settings, get_settings
 from core.db.models import User
+from core.llm.safe_log import hash_email
 
 logger = logging.getLogger(__name__)
 
@@ -183,9 +184,9 @@ async def test_send(
     )
     await session.commit()
     logger.info(
-        "admin.maintenance.test_send actor_id=%s to=%s status=%s ok=%s",
+        "admin.maintenance.test_send actor_id=%s to_h=%s status=%s ok=%s",
         actor.id,
-        payload.to,
+        hash_email(str(payload.to)),
         result.status_code,
         result.ok,
     )

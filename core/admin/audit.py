@@ -82,11 +82,7 @@ async def write_audit(
     """
     if not actor_email:
         actor_email = _UNKNOWN_ACTOR
-        logger.warning(
-            "admin_audit.legacy_call action=%s target=%s — no actor_email",
-            action,
-            target,
-        )
+        logger.warning("admin_audit.legacy_call — no actor_email")
     body = json.dumps(payload or {})
     try:
         await session.execute(
@@ -104,12 +100,10 @@ async def write_audit(
                 payload=body,
             ),
         )
-    except Exception:
-        logger.exception(
-            "admin_audit.write_failed action=%s target=%s required=%s",
-            action,
-            target,
-            required,
+    except Exception as exc:
+        # A database traceback may include the entire row and its bound values.
+        logger.error(
+            "admin_audit.write_failed required=%s error_type=%s", required, type(exc).__name__
         )
         if required:
             # MT-137: destructive routes propagate the failure so the

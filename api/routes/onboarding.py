@@ -524,14 +524,11 @@ async def finalize(
         )
 
     log.info(
-        "onboarding_finalize first_run_id=%s scope=%s mode=%s locale=%s "
-        "welcome_subject=%r shortlist_subject=%r",
+        "onboarding_finalize first_run_id=%s "
+        "welcome_ready=%s shortlist_ready=%s",
         first_run_id,
-        body.location_scope,
-        body.work_mode,
-        locale,
-        welcome_subject,
-        shortlist_subject,
+        bool(welcome_subject),
+        bool(shortlist_subject),
     )
     return FinalizeResponse(
         first_run_id=first_run_id,

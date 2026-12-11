@@ -50,26 +50,30 @@ _SLUG_TO_PATH: dict[str, Path] = {
 
 # Russian translation root mirrors the English structure under
 # ``docs/ru``. The directory tree there is a 1:1 shadow of the slugs in
-# :data:`_SLUG_TO_PATH`, so deriving the RU path from the slug (rather
-# than carrying a parallel allowlist) keeps the two surfaces from
+# :data:`_SLUG_TO_PATH`, so deriving the RU path from each registered
+# source path (rather than the requested slug) keeps the two surfaces from
 # drifting silently when a new doc lands. Pre-MT-949 this root pointed
 # at ``dev/runbooks/ru``, but ``dev/`` is in ``.dockerignore`` so RU
 # files never shipped to prod — the admin UI permanently displayed
 # "Russian translation not yet available" regardless of what the
 # repository carried.
 _RU_ROOT = (_HERE / ".." / ".." / ".." / "docs" / "ru").resolve()
+_SLUG_TO_RU_PATH: dict[str, Path] = {
+    slug: _RU_ROOT / path.relative_to(_DOCS_ROOT)
+    for slug, path in _SLUG_TO_PATH.items()
+}
 
 
 def _ru_path(slug: str) -> Path:
     """Return the expected RU translation path for a known *slug*.
 
-    The slug already encodes the directory layout (e.g.
-    ``guides/local-db`` → ``ru/guides/local-db.md``). Callers must
+    Paths come only from the static document registry, including nested
+    entries such as ``guides/local-db``. Callers must
     ``Path.exists()`` the result before reading — slugs without a RU
     sibling are valid; the API surfaces ``content_md_ru = None`` and the
     UI renders the ``translation_pending`` banner.
     """
-    return _RU_ROOT / f"{slug}.md"
+    return _SLUG_TO_RU_PATH[slug]
 
 
 def _extract_title(content: str, slug: str) -> str:

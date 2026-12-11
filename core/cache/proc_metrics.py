@@ -136,7 +136,7 @@ async def reset(
             # never ages out mid-session.
             await client.expire(ck, _PER_USER_TTL_SECONDS)
     except Exception as exc:  # metrics are best-effort
-        logger.debug("proc_metrics.reset(%s) failed: %s", name, exc)
+        logger.debug("proc_metrics.reset failed: %s", type(exc).__name__)
 
 
 def reset_sync(
@@ -158,7 +158,7 @@ def reset_sync(
         try:
             asyncio.run(reset(name, started_at=started_at, user_id=user_id))
         except Exception as exc:  # best-effort
-            logger.debug("proc_metrics.reset_sync(%s) failed: %s", name, exc)
+            logger.debug("proc_metrics.reset_sync failed: %s", type(exc).__name__)
         return
     # Schedule as a background task on the running loop. We don't await —
     # ``ProcManager.start`` runs on the API event loop and must return the
@@ -333,7 +333,7 @@ async def snapshot(
             -1,
         )
     except Exception as exc:  # metrics are best-effort
-        logger.debug("proc_metrics.snapshot(%s) failed: %s", name, exc)
+        logger.debug("proc_metrics.snapshot failed: %s", type(exc).__name__)
         return _empty_snapshot(name)
 
     # Redis may return bytes keys depending on client config; normalise.

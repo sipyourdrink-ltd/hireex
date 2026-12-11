@@ -313,11 +313,7 @@ async def _handle_event(
     """Dispatch one Resend event to the right side-effect."""
     email = _email_from_payload(data)
     if not email:
-        logger.info(
-            "resend.webhook.no_email type=%s event_id=%s",
-            event_type,
-            event_id,
-        )
+        logger.info("resend.webhook.no_email")
         return
 
     if event_type == "email.bounced":
@@ -346,7 +342,7 @@ async def _handle_event(
     elif event_type == "email.delivered":
         await _record_delivered(session, email=email)
     else:
-        logger.info("resend.webhook.ignored type=%s", event_type)
+        logger.info("resend.webhook.ignored")
 
 
 @router.post("/resend", status_code=status.HTTP_200_OK)

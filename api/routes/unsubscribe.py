@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.dependencies import get_db
 from core.admin.unsubscribe_token import verify_unsubscribe_token
 from core.config import Settings, get_settings
+from core.llm.safe_log import hash_email
 
 logger = logging.getLogger(__name__)
 
@@ -95,9 +96,9 @@ async def _do_unsubscribe(
     email = _verify_or_400(token, settings)
     try:
         await _store_suppression(session, email=email, token=token)
-    except Exception as exc:
-        logger.warning("unsubscribe.store_failed err=%s", exc)
-    logger.info("unsubscribe.processed email_h=%s", email[:3] + "…")
+    except Exception:
+        logger.warning("unsubscribe.store_failed")
+    logger.info("unsubscribe.processed email_h=%s", hash_email(email))
     return email
 
 

@@ -54,6 +54,78 @@ DEFAULT_ARGS: dict[ProcName, list[str]] = {
 }
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
+# Only the managed subcommands' declared CLI options may reach the child.
+# Keep aliases together; values are attached to these fixed option names so
+# their contents cannot be interpreted as another option by the CLI parser.
+_VALUE_OPTIONS = {
+    name: {alias: aliases[0] for aliases in options for alias in aliases}
+    for name, options in {
+        "ingest": (
+            ("--location", "-l"), ("--source", "-s"), ("--limit",),
+            ("--time", "-t"), ("--prefilter-threshold",), ("--user-id",),
+        ),
+        "score": (
+            ("--batch-size", "-b"), ("--min-score",), ("--max-concurrent", "-c"),
+            ("--timeout",), ("--keys", "-k"), ("--delete-below",), ("--user-id",),
+        ),
+        "verify": (("--batch-size", "-b"), ("--max-concurrent", "-c"), ("--interval",)),
+    }.items()
+}
+_FLAG_OPTIONS = {
+    name: {flag: flag for flag in flags}
+    for name, flags in {
+        "ingest": (
+            "--fetch-details", "--no-fetch-details", "--prefilter", "--no-prefilter",
+            "--dry-run", "--endless", "--reset-checkpoint", "--help",
+        ),
+        "score": ("--debug", "--legacy", "--endless", "--rescore-all", "--one-pass", "--help"),
+        "verify": ("--dry-run", "--endless", "--help"),
+    }.items()
+}
+
+
+def _validated_args(name: ProcName, args: list[str]) -> list[str]:
+    """Rebuild argv from fixed options while retaining CLI values and aliases."""
+    if len(args) > 64 or any(not isinstance(arg, str) or "\0" in arg for arg in args):
+        raise ValueError("invalid process arguments")
+    values, flags = _VALUE_OPTIONS[name], _FLAG_OPTIONS[name]
+    normalized: list[str] = []
+    positional: list[str] = []
+    positional_only = False
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        index += 1
+        if positional_only:
+            positional.append(arg)
+            continue
+        if arg == "--":
+            positional_only = True
+            continue
+        if arg in flags:
+            normalized.append(flags[arg])
+            continue
+        option, separator, value = arg.partition("=")
+        if not separator and not arg.startswith("--") and arg[:2] in values:
+            option, value = arg[:2], arg[2:]
+            separator = "=" if value else ""
+        if option in values:
+            if not separator:
+                if index == len(args):
+                    raise ValueError(f"missing value for {option}")
+                value = args[index]
+                index += 1
+            normalized.append(f"{values[option]}={value}")
+        elif arg.startswith("-") and arg != "-":
+            raise ValueError("unsupported process option")
+        else:
+            positional.append(arg)
+    if positional:
+        if name != "ingest" or len(positional) != 1:
+            raise ValueError("unexpected positional process arguments")
+        normalized.extend(["--", positional[0]])
+    return normalized
+
 
 @dataclass
 class LogLine:
@@ -140,11 +212,12 @@ class ProcManager:
         with slot.lock:
             if slot.popen is not None and slot.popen.poll() is None:
                 raise RuntimeError(f"{name} already running (pid={slot.popen.pid})")
+            requested_args = list(args or DEFAULT_ARGS[slot.name])
             argv = [
                 sys.executable,
                 str(self._root / "__main__.py"),
-                name,
-                *(args or DEFAULT_ARGS[name]),
+                slot.name,
+                *_validated_args(slot.name, requested_args),
             ]
             # ``start_new_session=True`` isolates the child into its own
             # process group so:
@@ -172,7 +245,7 @@ class ProcManager:
             slot.started_at = time.time()
             slot.exit_code = None
             slot.paused = False
-            slot.args = list(args or DEFAULT_ARGS[name])
+            slot.args = requested_args
             slot.lines.clear()
             # T-505: wipe the session-scope metrics hash + latency list so
             # the first /procs/<name>/metrics poll after start reports
