@@ -540,7 +540,7 @@ Copyright (C) 2016-present the asyncpg authors and contributors.
 Used by: beautifulsoup4 4.15.0
 
 `````text
------ AUTHORS -----
+----- beautifulsoup4-4.15.0.dist-info/licenses/AUTHORS -----
 
 Behold, mortal, the origins of Beautiful Soup...
 ================================================
@@ -592,7 +592,7 @@ found ways to break Beautiful Soup:
  Turner, Greg Edwards, Kevin J Kalupson, Nikos Kouremenos, Artur de
  Sousa Rocha, Yichun Wei, Per Vognsen
 
------ LICENSE -----
+----- beautifulsoup4-4.15.0.dist-info/licenses/LICENSE -----
 
 Beautiful Soup is made available under the MIT license:
 
@@ -1172,7 +1172,7 @@ OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 Used by: greenlet 3.5.6
 
 `````text
------ LICENSE -----
+----- greenlet-3.5.6.dist-info/licenses/LICENSE -----
 
 The following files are derived from Stackless Python and are subject to the
 same license as Stackless Python:
@@ -1205,7 +1205,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
------ LICENSE.PSF -----
+----- greenlet-3.5.6.dist-info/licenses/LICENSE.PSF -----
 
 PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2
 --------------------------------------------
@@ -1324,6 +1324,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 Used by: httptools 0.9.0
 
 `````text
+----- httptools-0.9.0.dist-info/licenses/LICENSE -----
+
 The MIT License
 
 Copyright (c) 2015 MagicStack Inc.  http://magic.io
@@ -1345,6 +1347,53 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+----- httptools-0.9.0.dist-info/licenses/vendor/http-parser/LICENSE-MIT -----
+
+Copyright Joyent, Inc. and other Node contributors.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to
+deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.
+
+----- httptools-0.9.0.dist-info/licenses/vendor/llhttp/LICENSE -----
+
+MIT License
+
+Copyright © 2018 Fedor Indutny
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the
+following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+USE OR OTHER DEALINGS IN THE SOFTWARE.
 `````
 
 #### Text PY-21
@@ -1444,7 +1493,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 Used by: lxml 6.2.1
 
 `````text
------ LICENSE.txt -----
+----- lxml-6.2.1.dist-info/licenses/LICENSE.txt -----
 
 BSD 3-Clause License
 
@@ -1478,7 +1527,7 @@ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
------ LICENSES.txt -----
+----- lxml-6.2.1.dist-info/licenses/LICENSES.txt -----
 
 lxml is copyright Infrae and distributed under the BSD license (see
 doc/licenses/BSD.txt), with the following exceptions:
@@ -1640,7 +1689,7 @@ SOFTWARE.
 Used by: markdown-it-py 4.3.0
 
 `````text
------ LICENSE -----
+----- markdown_it_py-4.3.0.dist-info/licenses/LICENSE -----
 
 MIT License
 
@@ -1664,7 +1713,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
------ LICENSE.markdown-it -----
+----- markdown_it_py-4.3.0.dist-info/licenses/LICENSE.markdown-it -----
 
 Copyright (c) 2014 Vitaly Puzrin, Alex Kocharin.
 
@@ -2019,7 +2068,7 @@ THE SOFTWARE.
 Used by: prometheus_client 0.26.0
 
 `````text
------ LICENSE -----
+----- prometheus_client-0.26.0.dist-info/licenses/LICENSE -----
 
                                  Apache License
                            Version 2.0, January 2004
@@ -2223,7 +2272,7 @@ Used by: prometheus_client 0.26.0
    See the License for the specific language governing permissions and
    limitations under the License.
 
------ NOTICE -----
+----- prometheus_client-0.26.0.dist-info/licenses/NOTICE -----
 
 Prometheus instrumentation library for Python applications
 Copyright 2015 The Prometheus Authors
@@ -2385,7 +2434,7 @@ SOFTWARE.
 Used by: Pygments 2.21.0
 
 `````text
------ AUTHORS -----
+----- pygments-2.21.0.dist-info/licenses/AUTHORS -----
 
 Pygments is written and maintained by Georg Brandl <georg@python.org>.
 
@@ -2684,7 +2733,7 @@ Other contributors, listed alphabetically, are:
 
 Many thanks for all contributions!
 
------ LICENSE -----
+----- pygments-2.21.0.dist-info/licenses/LICENSE -----
 
 Copyright (c) 2006-2022 by the respective authors (see AUTHORS file).
 All rights reserved.
@@ -2718,7 +2767,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 Used by: PyJWT 2.15.1
 
 `````text
------ AUTHORS.rst -----
+----- pyjwt-2.15.1.dist-info/licenses/AUTHORS.rst -----
 
 Authors
 =======
@@ -2728,7 +2777,7 @@ Originally written and maintained by `Jeff Lindsay <https://github.com/progrium>
 
 A full list of contributors can be found on GitHub’s `overview <https://github.com/jpadilla/pyjwt/graphs/contributors>`_.
 
------ LICENSE -----
+----- pyjwt-2.15.1.dist-info/licenses/LICENSE -----
 
 The MIT License (MIT)
 
@@ -2794,7 +2843,7 @@ POSSIBILITY OF SUCH DAMAGE.
 Used by: python-dateutil 4.0.0
 
 `````text
------ AUTHORS.md -----
+----- python_dateutil-4.0.0.dist-info/licenses/AUTHORS.md -----
 
 This is a (possibly incomplete) list of all the contributors to python-dateutil,
 initially generated from the git author metadata. The details of their specific
@@ -2939,7 +2988,7 @@ switch, and thus all their contributions are dual-licensed.
 
 Unless someone has deliberately given permission to publish their e-mail, I have masked the domain names. If you are not on this list and believe you should be, or you *are* on this list and your information is inaccurate, please e-mail the current maintainer or the mailing list (dateutil@python.org) with your name, e-mail (if desired) and GitHub (if desired / applicable), as you would like them displayed. Additionally, please indicate if you are willing to dual license your old contributions under Apache 2.0.
 
------ LICENSE -----
+----- python_dateutil-4.0.0.dist-info/licenses/LICENSE -----
 
 Copyright 2017- Paul Ganssle <paul@ganssle.io>
 Copyright 2017- dateutil contributors (see AUTHORS file)
@@ -3269,7 +3318,7 @@ SOFTWARE.
 Used by: SQLAlchemy 2.1.10
 
 `````text
------ AUTHORS -----
+----- sqlalchemy-2.1.10.dist-info/licenses/AUTHORS -----
 
 SQLAlchemy was created by Michael Bayer.
 
@@ -3302,7 +3351,7 @@ Major contributing authors include:
 - Ville Skytta
 - Rodrigo Menezes
 
------ LICENSE -----
+----- sqlalchemy-2.1.10.dist-info/licenses/LICENSE -----
 
 Copyright 2005-2026 SQLAlchemy authors and contributors <see AUTHORS file>.
 
@@ -3428,7 +3477,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 Used by: structlog 26.1.0
 
 `````text
------ LICENSE-APACHE -----
+----- structlog-26.1.0.dist-info/licenses/LICENSE-APACHE -----
 
                                  Apache License
                            Version 2.0, January 2004
@@ -3607,7 +3656,7 @@ Used by: structlog 26.1.0
 
    END OF TERMS AND CONDITIONS
 
------ LICENSE-MIT -----
+----- structlog-26.1.0.dist-info/licenses/LICENSE-MIT -----
 
 The MIT License (MIT)
 
@@ -3631,7 +3680,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
------ NOTICE -----
+----- structlog-26.1.0.dist-info/licenses/NOTICE -----
 
 structlog
 Copyright 2013 Hynek Schlawack and the structlog contributors
@@ -3670,6 +3719,8 @@ SOFTWARE.
 Used by: typer 0.29.3
 
 `````text
+----- typer-0.29.3.dist-info/licenses/LICENSE -----
+
 The MIT License (MIT)
 
 Copyright (c) 2019 Sebastián Ramírez
@@ -3691,6 +3742,37 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+----- typer/_click/LICENSE.txt -----
+
+Copyright 2014 Pallets
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+1.  Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+2.  Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in the
+    documentation and/or other materials provided with the distribution.
+
+3.  Neither the name of the copyright holder nor the names of its
+    contributors may be used to endorse or promote products derived from
+    this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
+TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 `````
 
 #### Text PY-58
@@ -4012,7 +4094,7 @@ PERFORMANCE OF THIS SOFTWARE.
 Used by: tzdata 2026.6
 
 `````text
------ LICENSE -----
+----- tzdata-2026.6.dist-info/licenses/LICENSE -----
 
 Apache Software License 2.0
 
@@ -4031,7 +4113,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
------ LICENSE_APACHE -----
+----- tzdata-2026.6.dist-info/licenses/licenses/LICENSE_APACHE -----
 
                                  Apache License
                            Version 2.0, January 2004
@@ -4301,7 +4383,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 Used by: uvloop 0.23.0
 
 `````text
------ LICENSE-APACHE -----
+----- uvloop-0.23.0.dist-info/licenses/LICENSE-APACHE -----
 
 Copyright (C) 2016-present the uvloop authors and contributors.
 
@@ -4507,7 +4589,7 @@ Copyright (C) 2016-present the uvloop authors and contributors.
    See the License for the specific language governing permissions and
    limitations under the License.
 
------ LICENSE-MIT -----
+----- uvloop-0.23.0.dist-info/licenses/LICENSE-MIT -----
 
 The MIT License
 

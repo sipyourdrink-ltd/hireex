@@ -18,6 +18,7 @@ Sections 1, 2 and 4 (shadcn/ui, Lucide, Node packages) are kept byte for byte.
 from __future__ import annotations
 
 import argparse
+import csv
 import email.parser
 import pathlib
 import re
@@ -31,7 +32,12 @@ PLATFORM = "x86_64-manylinux_2_28"
 PYTHON = "3.12"
 START = "## 3. Python dependencies\n"
 END = "## 4. Node dependencies"
-LICENCE_FILE = re.compile(r"^(licen[cs]e|copying|notice)", re.I)
+# LICENSE, LICENCE.txt, LICENSE-MIT, COPYING, NOTICE.md; not modules such as license.py.
+LICENCE_FILE = re.compile(
+    r"^(?!.*\.(py|pyc|pyi|pyx|pxd|so|pyd|dll|dylib|js|mjs|ts|json|html|css)$)"
+    r"(licen[cs]es?|copying|notice)([-._][a-z0-9]+)*$",
+    re.I,
+)
 
 
 def norm(name: str) -> str:
@@ -109,23 +115,48 @@ def homepage(meta) -> str:
     return urls[0][1] if urls else "UNKNOWN"
 
 
+def licence_files(dist_info: pathlib.Path) -> list[pathlib.Path]:
+    """Every licence file a distribution installs.
+
+    That is anything under a ``licenses`` directory of the dist-info at any
+    depth (PEP 639; vendored code often sits in ``licenses/vendor/<name>/``),
+    a licence-named file at the top of the dist-info, and a licence-named file
+    the distribution installs elsewhere according to its RECORD (code vendored
+    inside the package directory, such as ``typer/_click/LICENSE.txt``).
+    """
+    dist_info = dist_info.resolve()
+    root = dist_info.parent
+    found = set()
+    for p in dist_info.rglob("*"):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(dist_info).parts
+        if "licenses" in rel[:-1] or (len(rel) == 1 and LICENCE_FILE.match(p.name)):
+            found.add(p)
+    record = dist_info / "RECORD"
+    if record.is_file():
+        for row in csv.reader(record.read_text(encoding="utf-8").splitlines()):
+            if not row or not row[0]:
+                continue
+            p = (root / row[0]).resolve()
+            if (
+                LICENCE_FILE.match(p.name)
+                and p.is_file()
+                and root in p.parents
+                and dist_info not in p.parents
+            ):
+                found.add(p)
+    return sorted(found, key=lambda p: p.relative_to(root).as_posix())
+
+
 def licence_text(dist_info: pathlib.Path) -> str:
-    files = sorted(
-        p
-        for p in dist_info.rglob("*")
-        if p.is_file()
-        and (
-            p.parent.name == "licenses"
-            or p.parent.parent.name == "licenses"
-            or (p.parent == dist_info and LICENCE_FILE.match(p.name))
-        )
-    )
+    root = dist_info.parent.resolve()
     parts = []
-    for p in files:
+    for p in licence_files(dist_info):
         body = p.read_text(encoding="utf-8", errors="replace").strip("\n")
         body = "\n".join(line.rstrip() for line in body.splitlines())
         if body.strip():
-            parts.append((p.name, body))
+            parts.append((p.resolve().relative_to(root).as_posix(), body))
     if len(parts) == 1:
         return parts[0][1]
     return "\n\n".join(f"----- {name} -----\n\n{body}" for name, body in parts)
