@@ -14,12 +14,15 @@ from core.llm.safe_log import hash_email, recipient_log_ref
 from app.services import discovery
 
 
-def test_recipient_reference_preserves_only_a_plain_domain():
+def test_recipient_reference_uses_only_digests():
     address = "Test User@Example.Org"
-    assert recipient_log_ref(address) == f"to_domain=example.org to_h={hash_email(address)}"
+    domain_h = hash_email("example.org")
+    assert recipient_log_ref(address) == f"to_domain_h={domain_h} to_h={hash_email(address)}"
+    assert recipient_log_ref("another@EXAMPLE.ORG").startswith(f"to_domain_h={domain_h} ")
+    assert "example.org" not in recipient_log_ref(address).lower()
     for suffix in ("private invalid", "private\nvalue", "private\rvalue", "private\u2028value"):
         malformed = "user@" + suffix
-        assert recipient_log_ref(malformed) == f"to_domain=- to_h={hash_email(malformed)}"
+        assert recipient_log_ref(malformed) == f"to_domain_h=- to_h={hash_email(malformed)}"
 
 
 async def test_mail_diagnostics_keep_correlation_but_omit_message_data(caplog):
@@ -30,6 +33,7 @@ async def test_mail_diagnostics_keep_correlation_but_omit_message_data(caplog):
     )
     assert result.error == "api_key_missing"
     assert recipient_log_ref(address) in caplog.text
+    assert "example.org" not in caplog.text
     assert "personal subject" not in caplog.text
     assert address not in caplog.text
     outcome = await email_client.enqueue_email_outcome(
