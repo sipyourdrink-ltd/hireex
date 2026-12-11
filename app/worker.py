@@ -10,10 +10,10 @@ Real queued execution is fail-closed. The optional ``eligible`` predicate
 mirrors the production :class:`AutomationRunner`'s ``auto_pipeline`` gate: the
 production background path is ``AutomationRunner`` (wired in the app lifespan),
 and this worker only executes when a caller injects that predicate explicitly.
-When ``eligible`` is ``None`` the worker performs no discovery work at all: it
-claims nothing, fetches nothing and returns a safe no-op instead of treating
-every queued run as eligible. The explicit predicate used by production is
-unchanged.
+When ``eligible`` is ``None`` the worker only reclaims expired leases, without
+fetching or executing work. It claims nothing and returns a safe no-op instead
+of treating every queued run as eligible. The explicit predicate used by
+production is unchanged.
 """
 
 from __future__ import annotations
@@ -57,10 +57,10 @@ class DiscoveryWorker:
         into unattended execution for users with ``auto_pipeline=false``.
         """
 
+        await self.discovery.recover_orphans(user_id=user_id, now=self.clock())
         if self.eligible is None:
             logger.warning("discovery worker skipped: no eligible predicate configured")
             return None
-        await self.discovery.recover_orphans(user_id=user_id, now=self.clock())
         run = await self.discovery.claim_queued(
             user_id=user_id, now=self.clock(), eligible=self.eligible
         )
