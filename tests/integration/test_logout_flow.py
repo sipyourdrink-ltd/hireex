@@ -28,7 +28,7 @@ from uuid import uuid4
 
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
-from jose import jwt
+import jwt
 import pytest
 import pytest_asyncio
 from sqlalchemy import String

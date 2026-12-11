@@ -124,7 +124,8 @@ from fastapi import (
 )
 from fastapi.responses import RedirectResponse
 import httpx
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError as JWTError
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -1482,6 +1483,7 @@ async def _callback_post_inner(
             cfg.jwt_secret,
             algorithms=["HS256"],
             options={"verify_aud": False},
+            leeway=cfg.jwt_leeway_seconds,
         )
         exp_ts = int(claims.get("exp") or 0)
         if exp_ts > 0:
@@ -1665,6 +1667,9 @@ async def logout(
                 cfg.jwt_secret,
                 algorithms=["HS256"],
                 options={"verify_exp": False, "verify_aud": False},
+                # PyJWT rejects an iat in the future; allow the same clock
+                # skew as get_current_user so a revoke is never skipped.
+                leeway=cfg.jwt_leeway_seconds,
             )
         except JWTError as exc:
             # Surface a single audit line so an operator can spot
