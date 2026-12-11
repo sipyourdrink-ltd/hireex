@@ -117,7 +117,7 @@ def build_metadata() -> dict[str, str]:
     try:
         version = importlib.metadata.version("hireex")
     except importlib.metadata.PackageNotFoundError:
-        version = "0.1.0"
+        version = "dev"
     sha = os.environ.get("HIREEX_BUILD_SHA", "").strip() or "dev"
     return {"version": version, "sha": sha}
 

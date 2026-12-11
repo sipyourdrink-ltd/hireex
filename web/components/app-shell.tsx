@@ -675,7 +675,7 @@ function Navigation({
 }
 
 
-function BuildFooter({ locale }: { locale: Locale }) {
+function BuildFooter({ locale, collapsed = false }: { locale: Locale; collapsed?: boolean }) {
   const build = useSyncExternalStore(
     (listener) => {
       buildListeners.add(listener);
@@ -687,10 +687,13 @@ function BuildFooter({ locale }: { locale: Locale }) {
 
   if (!build) return null;
   const short = build.sha === "dev" ? "dev" : build.sha.slice(0, 7);
-  const href = `https://github.com/sipyourdrink-ltd/hireex/tree/${build.sha}`;
+  const href = build.sha === "dev"
+    ? "https://github.com/sipyourdrink-ltd/hireex"
+    : `https://github.com/sipyourdrink-ltd/hireex/tree/${build.sha}`;
+  const label = `GH · ${build.version} · ${short}`;
   return (
-    <a data-testid="shell-build-footer" className="shell-build-footer" href={href} target="_blank" rel="noopener noreferrer" title={t(locale, "shell.build")}>
-      GH · {build.version} · {short}
+    <a data-testid="shell-build-footer" className="shell-build-footer" href={href} target="_blank" rel="noopener noreferrer" aria-label={label} title={`${t(locale, "shell.build")}: ${label}`}>
+      {collapsed ? "GH" : label}
     </a>
   );
 }
@@ -1123,7 +1126,7 @@ export function AppShell({
               railCollapsed={collapsed}
             />
           </div>
-          <BuildFooter locale={locale} />
+          <BuildFooter locale={locale} collapsed={collapsed} />
         </aside>
 
         <main id="main-content" tabIndex={-1} className="shell-main">

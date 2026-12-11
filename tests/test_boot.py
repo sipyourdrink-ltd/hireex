@@ -522,6 +522,17 @@ def test_health_build_metadata_dev_fallback() -> None:
     assert meta["version"] == _installed_version()
 
 
+def test_health_build_metadata_missing_package_is_dev(monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib.metadata
+
+    def missing_package(name: str) -> str:
+        assert name == "hireex"
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(importlib.metadata, "version", missing_package)
+    assert _build_meta()["version"] == "dev"
+
+
 def test_health_build_metadata_uses_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HIREEX_BUILD_SHA", "a" * 40)
     assert _build_meta()["sha"] == "a" * 40
