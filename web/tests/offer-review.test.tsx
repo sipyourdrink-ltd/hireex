@@ -1,0 +1,105 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { OfferReview } from "@/components/applications";
+import {
+  compareOffers,
+  monthlyGross,
+  outcomeSummary,
+  readOfferReview,
+  STORAGE_KEY,
+  type OfferReviewState,
+} from "@/lib/offer-review";
+
+const base: OfferReviewState = {
+  offers: [
+    { id: "a", label: "Offer A", amount: 480000, currency: "ILS", period: "year" },
+    { id: "b", label: "Offer B", amount: 42000, currency: "ILS", period: "month" },
+  ],
+  heldThreadIds: ["employer:role"],
+  autoAcknowledgementIds: [],
+  activeMinutes: 60,
+};
+
+afterEach(() => {
+  localStorage.clear();
+  vi.unstubAllGlobals();
+});
+
+describe("offer comparison", () => {
+  it("normalizes confirmed annual gross base over twelve months", () => {
+    expect(monthlyGross(base.offers[0])).toBe(40000);
+    expect(monthlyGross(base.offers[1])).toBe(42000);
+  });
+
+  it("marks mixed currencies incomparable and preserves input order", () => {
+    const offers = [base.offers[0], { ...base.offers[1], currency: "USD" }];
+    expect(compareOffers(offers)).toEqual({
+      status: "mixed_currencies",
+      rows: [
+        { id: "a", monthly: 40000 },
+        { id: "b", monthly: 42000 },
+      ],
+    });
+  });
+});
+
+describe("private outcome worksheet", () => {
+  it("counts one held conversation per employer-role thread and ignores acknowledgements", () => {
+    expect(outcomeSummary({
+      ...base,
+      heldThreadIds: ["employer:role", "employer:role", "other:role"],
+      autoAcknowledgementIds: ["employer:auto"],
+      activeMinutes: 60,
+    })).toEqual({ heldConversations: 2, conversationsPerHour: 2, reason: null });
+  });
+
+  it("does not calculate a ratio when active time is zero", () => {
+    expect(outcomeSummary({ ...base, activeMinutes: 0 })).toEqual({
+      heldConversations: 1,
+      conversationsPerHour: null,
+      reason: "zero_time",
+    });
+  });
+});
+
+it("saves locally, makes no network request, and deletes data while explaining exports", () => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const first = render(<OfferReview locale="en" />);
+  fireEvent.change(screen.getByLabelText("Offer A gross base"), { target: { value: "480000" } });
+  fireEvent.change(screen.getByLabelText("Offer B gross base"), { target: { value: "42000" } });
+  fireEvent.change(screen.getByLabelText("Offer B period"), { target: { value: "month" } });
+  fireEvent.change(screen.getByLabelText("Held employer-role threads"), { target: { value: "employer:role" } });
+  fireEvent.change(screen.getByLabelText("Auto-acknowledgements"), { target: { value: "employer:auto" } });
+  fireEvent.change(screen.getByLabelText("Active minutes"), { target: { value: "60" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save locally" }));
+  expect(readOfferReview(localStorage)).toEqual({
+    ...base,
+    autoAcknowledgementIds: ["employer:auto"],
+  });
+  expect(fetch).not.toHaveBeenCalled();
+  expect(screen.getByTestId("offer-monthly-a")).toHaveTextContent("40000");
+  expect(screen.getByTestId("offer-monthly-b")).toHaveTextContent("42000");
+
+  first.unmount();
+  render(<OfferReview locale="en" />);
+  expect(screen.getByLabelText("Offer A gross base")).toHaveValue(480000);
+  fireEvent.click(screen.getByRole("button", { name: "Delete local worksheet" }));
+  expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+  expect(readOfferReview(localStorage)).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "Local worksheet deleted. Exported copies are not affected.",
+  );
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("shows a mixed-currency warning instead of a ranking", () => {
+  render(<OfferReview locale="en" />);
+  fireEvent.change(screen.getByLabelText("Offer A gross base"), { target: { value: "480000" } });
+  fireEvent.change(screen.getByLabelText("Offer B gross base"), { target: { value: "42000" } });
+  fireEvent.change(screen.getByLabelText("Offer B currency"), { target: { value: "USD" } });
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Mixed currencies: comparison is not ranked.",
+  );
+});

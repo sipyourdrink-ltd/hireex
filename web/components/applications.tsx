@@ -1,10 +1,20 @@
 "use client";
 
 import { usePathname, useSearchParams } from "next/navigation";
+import { useState } from "react";
 
 import { JobsWorkbench, type JobView } from "@/components/jobs-page";
 import { jobText } from "@/components/job-drawer";
-import { localePath, stripLocalePrefix, type Locale } from "@/i18n";
+import { localePath, stripLocalePrefix, type Locale, type MessageKey } from "@/i18n";
+import {
+  compareOffers,
+  deleteOfferReview,
+  emptyOfferReview,
+  outcomeSummary,
+  readOfferReview,
+  writeOfferReview,
+  type OfferInput,
+} from "@/lib/offer-review";
 
 /**
  * The former card-based Applications surface is now the status/history filter
@@ -153,6 +163,124 @@ const STATUS_TO_VIEW: Record<ApplicationStatus, JobView> = {
   archived: "archived",
 };
 
+function offerText(
+  locale: Locale,
+  key: MessageKey,
+  values: Record<string, string | number> = {},
+): string {
+  return jobText(locale, key, values);
+}
+
+export function OfferReview({ locale }: { locale: Locale }) {
+  const [state, setState] = useState(() =>
+    typeof window === "undefined" ? emptyOfferReview() : readOfferReview(localStorage) ?? emptyOfferReview(),
+  );
+  const [notice, setNotice] = useState<"saved" | "deleted" | null>(null);
+  const comparison = compareOffers(state.offers);
+  const summary = outcomeSummary(state);
+  const input = "min-h-11 rounded-md border border-border bg-background px-3 py-2";
+
+  function updateOffer(index: number, change: Partial<OfferInput>) {
+    setNotice(null);
+    setState((current) => ({
+      ...current,
+      offers: current.offers.map((offer, at) => at === index ? { ...offer, ...change } : offer),
+    }));
+  }
+
+  function save() {
+    writeOfferReview(localStorage, state);
+    setNotice("saved");
+  }
+
+  function remove() {
+    deleteOfferReview(localStorage);
+    setState(emptyOfferReview());
+    setNotice("deleted");
+  }
+
+  return (
+    <section aria-label={offerText(locale, "offerReview.title")} className="space-y-5 rounded-xl border p-5">
+      <div>
+        <h2>{offerText(locale, "offerReview.title")}</h2>
+        <p>{offerText(locale, "offerReview.lede")}</p>
+      </div>
+      <div className="grid gap-4 md:grid-cols-2">
+        {state.offers.map((offer, index) => {
+          const suffix = index === 0 ? "A" : "B";
+          const monthly = comparison.rows[index].monthly;
+          return (
+            <fieldset key={offer.id} className="space-y-3 rounded-xl border p-4">
+              <legend className="px-1 font-medium">{offer.label}</legend>
+              <label className="block space-y-1">
+                <span>{offerText(locale, `offerReview.amount${suffix}` as MessageKey)}</span>
+                <input className={input} type="number" min="0" step="any" value={offer.amount ?? ""}
+                  onChange={(event) => updateOffer(index, {
+                    amount: event.target.value === "" ? null : Number(event.target.value),
+                  })} />
+              </label>
+              <label className="block space-y-1">
+                <span>{offerText(locale, `offerReview.currency${suffix}` as MessageKey)}</span>
+                <input className={input} value={offer.currency} maxLength={3}
+                  onChange={(event) => updateOffer(index, { currency: event.target.value.toUpperCase() })} />
+              </label>
+              <label className="block space-y-1">
+                <span>{offerText(locale, `offerReview.period${suffix}` as MessageKey)}</span>
+                <select className={input} value={offer.period}
+                  onChange={(event) => updateOffer(index, { period: event.target.value as OfferInput["period"] })}>
+                  <option value="year">{offerText(locale, "offerReview.year")}</option>
+                  <option value="month">{offerText(locale, "offerReview.month")}</option>
+                </select>
+              </label>
+              {monthly !== null && (
+                <p data-testid={`offer-monthly-${offer.id}`}>
+                  {offerText(locale, "offerReview.monthly")}: {monthly} {offer.currency}
+                </p>
+              )}
+            </fieldset>
+          );
+        })}
+      </div>
+      {comparison.status === "mixed_currencies" && (
+        <p role="alert">{offerText(locale, "offerReview.mixed")}</p>
+      )}
+      <div className="grid gap-4 md:grid-cols-3">
+        <label className="block space-y-1">
+          <span>{offerText(locale, "offerReview.held")}</span>
+          <input className={input} value={state.heldThreadIds.join(", ")}
+            onChange={(event) => setState({ ...state,
+              heldThreadIds: event.target.value.split(",").map((id) => id.trim()).filter(Boolean) })} />
+        </label>
+        <label className="block space-y-1">
+          <span>{offerText(locale, "offerReview.auto")}</span>
+          <input className={input} value={state.autoAcknowledgementIds.join(", ")}
+            onChange={(event) => setState({ ...state,
+              autoAcknowledgementIds: event.target.value.split(",").map((id) => id.trim()).filter(Boolean) })} />
+        </label>
+        <label className="block space-y-1">
+          <span>{offerText(locale, "offerReview.minutes")}</span>
+          <input className={input} type="number" min="0" value={state.activeMinutes}
+            onChange={(event) => setState({ ...state, activeMinutes: Number(event.target.value) })} />
+        </label>
+      </div>
+      {state.heldThreadIds.length > 0 && (
+        <p>
+          {offerText(locale, "offerReview.heldCount", { count: summary.heldConversations })}
+          {summary.conversationsPerHour !== null && ` · ${summary.conversationsPerHour}/h`}
+        </p>
+      )}
+      {state.heldThreadIds.length > 0 && summary.reason === "zero_time" && (
+        <p>{offerText(locale, "offerReview.zeroTime")}</p>
+      )}
+      <div className="flex flex-wrap gap-3">
+        <button className={input} type="button" onClick={save}>{offerText(locale, "offerReview.save")}</button>
+        <button className={input} type="button" onClick={remove}>{offerText(locale, "offerReview.delete")}</button>
+      </div>
+      {notice && <p role="status">{offerText(locale, `offerReview.${notice}` as MessageKey)}</p>}
+    </section>
+  );
+}
+
 export function Applications({
   locale,
   status,
@@ -166,7 +294,9 @@ export function Applications({
       initialView={STATUS_TO_VIEW[resolved]}
       rootPath="/jobs"
       pageSize={pageSize}
-    />
+    >
+      {resolved === "offer" && <OfferReview locale={locale} />}
+    </JobsWorkbench>
   );
 }
 
