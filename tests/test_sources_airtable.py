@@ -21,15 +21,18 @@ import pytest
 from domain.sources import FetchRequest, RequestBudget, SourceFailure, build_registry
 from domain.sources.airtable import (
     API_KEY_ENV,
-    DEFAULT_SHARED_VIEW_URL,
     parse_shared_view_url,
 )
 
 CONTACT = "ops@hireex.example"
-IMAGE_VIEW = "https://airtable.com/appwewqLk7iUY4azc/shr00000000000000/tbl00000000000000"
+SYNTHETIC_VIEW = (
+    "https://airtable.com/app00000000000001/shr00000000000002/tbl00000000000003"
+    "?layout=grid&viewControls=on"
+)
+IMAGE_VIEW = "https://airtable.com/app00000000000001/shr00000000000000/tbl00000000000000"
 JOBS_URL = (
-    "https://api.airtable.com/v0/appwewqLk7iUY4azc/tblnk93ouV3B2ce9b"
-    "?view=shrQBuWjXd0YgPqV6&pageSize=2"
+    "https://api.airtable.com/v0/app00000000000001/tbl00000000000003"
+    "?view=shr00000000000002&pageSize=2"
 )
 
 
@@ -97,17 +100,17 @@ def _no_ambient_airtable_settings(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_shared_view_url_derives_base_view_and_table() -> None:
-    assert parse_shared_view_url(DEFAULT_SHARED_VIEW_URL) == (
-        "appwewqLk7iUY4azc",
-        "shrQBuWjXd0YgPqV6",
-        "tblnk93ouV3B2ce9b",
+    assert parse_shared_view_url(SYNTHETIC_VIEW) == (
+        "app00000000000001",
+        "shr00000000000002",
+        "tbl00000000000003",
     )
     for bad in (
         "",
-        "http://airtable.com/appwewqLk7iUY4azc/shrQBuWjXd0YgPqV6/tblnk93ouV3B2ce9b",
-        "https://evil.example/appwewqLk7iUY4azc/shrQBuWjXd0YgPqV6/tblnk93ouV3B2ce9b",
-        "https://airtable.com/appwewqLk7iUY4azc/tblnk93ouV3B2ce9b",
-        "https://airtable.com/appwewqLk7iUY4azc/shrQBuWjXd0YgPqV6",
+        "http://airtable.com/app00000000000001/shr00000000000002/tbl00000000000003",
+        "https://evil.example/app00000000000001/shr00000000000002/tbl00000000000003",
+        "https://airtable.com/app00000000000001/tbl00000000000003",
+        "https://airtable.com/app00000000000001/shr00000000000002",
     ):
         with pytest.raises(ValueError, match="airtable"):
             parse_shared_view_url(bad)
@@ -126,6 +129,23 @@ async def test_fetch_without_api_key_fails_offline_with_zero_network_calls() -> 
     assert "API key" in message
     assert "AIRTABLE_API_KEY" in message
     assert "https://airtable.com/create/tokens" in message
+    assert web.requests == []
+
+
+@pytest.mark.parametrize("feed", [None, "", "   "])
+async def test_missing_view_never_contacts_airtable(
+    monkeypatch: pytest.MonkeyPatch, feed: str | None,
+) -> None:
+    monkeypatch.setenv(API_KEY_ENV, "pat_test_key")
+    if feed is not None:
+        monkeypatch.setenv("AIRTABLE_SHARED_VIEW_URL", SYNTHETIC_VIEW)
+    web = FakeWeb()
+    registry = make_registry(web, FakeClock())
+
+    with pytest.raises(SourceFailure, match="shared view URL"):
+        async for _ in registry.stream(FetchRequest(source="airtable", feed=feed)):
+            pass
+
     assert web.requests == []
 
 
@@ -175,14 +195,14 @@ async def test_api_records_normalize_to_raw_postings(
                 record(
                     "rec-good",
                     **{
-                        "Date": "8/12/2026",
-                        "Business Development": "Outbound",
-                        "job title": "Head of Growth & Partnerships",
-                        "company name": "BlackEdge Labs",
-                        "tags/industries": ["internet", "Security", "Software Development"],
+                        "Date": "5/12/2026",
+                        "Engineering": "Outbound",
+                        "job title": "Platform Engineer",
+                        "company name": "Example Robotics",
+                        "tags/industries": ["automation", "Tools", "Platform"],
                         "posting URL": (
-                            "https://blackedge.co.il/careers/jobs/"
-                            "head-of-growth-partnerships/"
+                            "https://robotics.example/jobs/"
+                            "platform/"
                         ),
                     },
                 ),
@@ -206,41 +226,42 @@ async def test_api_records_normalize_to_raw_postings(
     clock = FakeClock()
     registry = make_registry(web, clock)
 
-    report = await registry.collect([FetchRequest(source="airtable")])
+    report = await registry.collect([FetchRequest(source="airtable", feed=SYNTHETIC_VIEW)])
 
     assert report.failures == ()
     assert len(report.postings) == 1
     posting = report.postings[0]
     assert posting.source == "airtable"
     assert posting.source_job_id == "rec-good"
-    assert posting.title == "Head of Growth & Partnerships"
-    assert posting.company == "BlackEdge Labs"
+    assert posting.title == "Platform Engineer"
+    assert posting.company == "Example Robotics"
     assert posting.url == (
-        "https://blackedge.co.il/careers/jobs/head-of-growth-partnerships/"
+        "https://robotics.example/jobs/platform/"
     )
     assert posting.location is None
     assert posting.work_type is None
     assert posting.salary_min is None
-    assert posting.keywords == ("internet", "Security", "Software Development")
-    assert "Head of Growth & Partnerships" in posting.description
-    assert "internet, Security, Software Development" in posting.description
-    assert posting.posted_at == datetime(2026, 12, 8, tzinfo=UTC)
+    assert posting.keywords == ("automation", "Tools", "Platform")
+    assert "Platform Engineer" in posting.description
+    assert "automation, Tools, Platform" in posting.description
+    assert posting.posted_at == datetime(2026, 12, 5, tzinfo=UTC)
     assert posting.collected_at == clock.wall()
-    assert posting.attribution == "Airtable shared view shrQBuWjXd0YgPqV6"
+    assert posting.attribution == "Airtable shared view"
 
     request = next(
-        item for item in web.requests if "tblnk93ouV3B2ce9b" in str(item.url)
+        item for item in web.requests if "tbl00000000000003" in str(item.url)
     )
     assert request.headers["authorization"] == "Bearer pat_test_key"
     assert request.headers["user-agent"] == f"Hireex/0.1 (contact: {CONTACT})"
 
 
-async def test_owner_supplied_view_url_overrides_the_default(
+async def test_explicit_feed_takes_priority_over_operator_view(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv(API_KEY_ENV, "pat_test_key")
+    monkeypatch.setenv("AIRTABLE_SHARED_VIEW_URL", SYNTHETIC_VIEW)
     url = (
-        "https://api.airtable.com/v0/appwewqLk7iUY4azc/tbl00000000000000"
+        "https://api.airtable.com/v0/app00000000000001/tbl00000000000000"
         "?view=shr00000000000000&pageSize=2"
     )
     web = FakeWeb()
@@ -270,6 +291,7 @@ async def test_api_records_with_lone_surrogates_are_skipped(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv(API_KEY_ENV, "pat_test_key")
+    monkeypatch.setenv("AIRTABLE_SHARED_VIEW_URL", SYNTHETIC_VIEW)
     web = FakeWeb()
     surrogate = "\ud800"
     web.route(
@@ -360,7 +382,7 @@ async def test_keyed_records_preserve_ipv6_brackets_in_posting_url(
     )
     registry = make_registry(web, FakeClock())
 
-    report = await registry.collect([FetchRequest(source="airtable")])
+    report = await registry.collect([FetchRequest(source="airtable", feed=SYNTHETIC_VIEW)])
 
     assert report.failures == ()
     assert len(report.postings) == 1

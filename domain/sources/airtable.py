@@ -43,9 +43,6 @@ from domain.sources.base import (
     web_url,
 )
 
-DEFAULT_SHARED_VIEW_URL = (
-    "https://airtable.com/appwewqLk7iUY4azc/shrQBuWjXd0YgPqV6/tblnk93ouV3B2ce9b"
-)
 API_KEY_ENV = "AIRTABLE_API_KEY"
 SHARED_VIEW_URL_ENV = "AIRTABLE_SHARED_VIEW_URL"
 API_BASE = "https://api.airtable.com/v0"
@@ -361,7 +358,11 @@ class AirtableAdapter:
                 "personal access token with the data.records:read scope "
                 f"(create one at {TOKEN_URL})",
             )
-        view_url = request.feed or self._shared_view_url or DEFAULT_SHARED_VIEW_URL
+        view_url = request.feed if request.feed is not None else self._shared_view_url
+        if not view_url or not view_url.strip():
+            raise SourceFailure(
+                self.source, "airtable shared view URL is required. Supply your own view."
+            )
         try:
             base_id, view_id, table_id = parse_shared_view_url(view_url)
         except ValueError:
@@ -391,7 +392,7 @@ class AirtableAdapter:
             if not isinstance(records, list):
                 raise SourceFailure(self.source, "returned an unexpected payload")
             for record in records:
-                posting = self._posting(record, view_id, collected_at)
+                posting = self._posting(record, collected_at)
                 if posting is not None:
                     yield posting
             offset = text_field(payload.get("offset"))
@@ -401,7 +402,7 @@ class AirtableAdapter:
                 raise SourceFailure(self.source, "pagination limit reached")
 
     def _posting(
-        self, record: object, view_id: str, collected_at: datetime
+        self, record: object, collected_at: datetime
     ) -> RawPosting | None:
         if not isinstance(record, Mapping):
             return None
@@ -444,7 +445,7 @@ class AirtableAdapter:
             salary_period=NO_SALARY[3],
             keywords=keywords,
             description=description,
-            attribution=f"Airtable shared view {view_id}",
+            attribution="Airtable shared view",
             posted_at=parse_posted_date(_field(fields, _DATE_FIELDS)),
             collected_at=collected_at,
         )

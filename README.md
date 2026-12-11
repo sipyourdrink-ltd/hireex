@@ -147,7 +147,7 @@ before confirming a proposed status. The message stays in the browser.
 All sources start **off**.
 The registry includes Greenhouse, Lever, Ashby, RemoteOK, SmartRecruiters, Workable, Rippling, Airtable and the bundled Jobicy adapter.
 
-- Airtable accepts public-view CSV or REST access with your own token.
+- Airtable accepts a CSV you are allowed to use. Live imports require your own view URL and authorized API access. No view is preselected.
 - Jobicy needs no key and enforces a shared refresh interval; an early retry is shown as deferred.
 - LinkedIn is listed as unavailable until an approved read API integration exists. No LinkedIn scraper is included.
 

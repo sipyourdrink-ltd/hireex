@@ -74,10 +74,10 @@ stoplist_path = "config/job_filter.toml"
 
 ```bash
 # Высокоточная фильтрация (меньше ложных срабатываний)
-python -m flows.ingest "AI Engineer" "Remote" --prefilter --prefilter-threshold 0.7
+python -m flows.ingest "AI Engineer" "Remote" greenhouse 50 --prefilter --prefilter-threshold 0.7
 
 # Широкая фильтрация (более агрессивная)
-python -m flows.ingest "Software Engineer" "NYC" --prefilter --prefilter-threshold 0.3
+python -m flows.ingest "Software Engineer" "NYC" lever 50 --prefilter --prefilter-threshold 0.3
 
 # Тестовый запуск — посмотреть, что было бы отфильтровано
 python -m flows.prefilter sweep --dry-run --limit 50

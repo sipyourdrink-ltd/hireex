@@ -42,8 +42,10 @@ privacy and entry removal. URL subscriptions are experimental.
 
 ## Share individual job pointers
 
-Add one or more selected public posting IDs with `--job POSTING_UUID` when
-exporting. A pointer carries the public posting URL, adapter, basic listing
+Use `--job POSTING_UUID` once per job to export only those job pointers. To
+include enabled company boards in the same pack, select them with `--select`
+or `--adapter`. An export with no job IDs or board filters includes all enabled
+boards. A pointer carries the public posting URL, adapter, basic listing
 metadata, observation dates and a content digest. The adapter has to recognize
 the URL and its board. The digest can show that the observed content changed.
 

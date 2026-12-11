@@ -2152,7 +2152,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                                 id="airtable-csv"
                                 className="mt-1 min-h-24 font-mono text-xs"
                                 value={airtableCsv}
-                                placeholder="8/12/2026,Business Development,Head of Growth & Partnerships,BlackEdge Labs,internet,https://example.com/jobs/head-of-growth"
+                                placeholder="5/12/2026,Engineering,Platform Engineer,Example Robotics,Tools,https://robotics.example/jobs/platform/"
                                 onChange={(event) => {
                                   setAirtableCsv(event.target.value);
                                   setAirtableStatus({ kind: "idle" });
