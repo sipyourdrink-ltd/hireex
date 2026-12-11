@@ -1,10 +1,21 @@
 "use client";
 
 import { usePathname, useSearchParams } from "next/navigation";
+import { useState } from "react";
 
 import { JobsWorkbench, type JobView } from "@/components/jobs-page";
 import { jobText } from "@/components/job-drawer";
-import { localePath, stripLocalePrefix, type Locale } from "@/i18n";
+import { localePath, stripLocalePrefix, type Locale, type MessageKey } from "@/i18n";
+import {
+  compareOffers,
+  deleteOfferReview,
+  emptyOfferReview,
+  outcomeSummary,
+  readOfferReview,
+  writeOfferReview,
+  type OfferInput,
+  type OfferReviewState,
+} from "@/lib/offer-review";
 
 /**
  * The former card-based Applications surface is now the status/history filter
@@ -153,9 +164,179 @@ const STATUS_TO_VIEW: Record<ApplicationStatus, JobView> = {
   archived: "archived",
 };
 
+function offerText(
+  locale: Locale,
+  key: MessageKey,
+  values: Record<string, string | number> = {},
+): string {
+  return jobText(locale, key, values);
+}
+
+function worksheetDraft(state: OfferReviewState) {
+  return {
+    offers: state.offers,
+    heldThreads: state.heldThreadIds.join(", "),
+    acknowledgements: state.autoAcknowledgementIds.join(", "),
+    minutes: String(state.activeMinutes),
+  };
+}
+
+function threadIds(text: string): string[] {
+  return text.split(",").map((id) => id.trim()).filter(Boolean);
+}
+
+export function OfferReview({ locale }: { locale: Locale }) {
+  const [draft, setDraft] = useState(() => {
+    const saved = typeof window === "undefined" ? null : readOfferReview(localStorage);
+    return worksheetDraft(saved ?? emptyOfferReview());
+  });
+  const [notice, setNotice] = useState<"saved" | "deleted" | "invalidMinutes" | "invalidGross" | null>(null);
+  const activeMinutes = Number(draft.minutes);
+  const validMinutes = draft.minutes !== "" && Number.isFinite(activeMinutes) && activeMinutes >= 0;
+  const worksheet: OfferReviewState = {
+    offers: draft.offers,
+    heldThreadIds: threadIds(draft.heldThreads),
+    autoAcknowledgementIds: threadIds(draft.acknowledgements),
+    activeMinutes: validMinutes ? activeMinutes : 0,
+  };
+  const comparison = compareOffers(worksheet.offers);
+  const summary = outcomeSummary(worksheet);
+  const invalidNotice = notice === "invalidMinutes" || notice === "invalidGross";
+  const input = "min-h-11 rounded-md border border-border bg-background px-3 py-2";
+
+  function updateOffer(index: number, change: Partial<OfferInput>) {
+    setNotice(null);
+    setDraft((current) => ({
+      ...current,
+      offers: current.offers.map((offer, at) => at === index ? { ...offer, ...change } : offer),
+    }));
+  }
+
+  function updateDraft(change: Partial<Pick<typeof draft, "heldThreads" | "acknowledgements" | "minutes">>) {
+    setNotice(null);
+    setDraft((current) => ({ ...current, ...change }));
+  }
+
+  function save() {
+    if (!validMinutes) {
+      setNotice("invalidMinutes");
+      return;
+    }
+    if (worksheet.offers.some(({ amount }) => amount !== null && (!Number.isFinite(amount) || amount < 0))) {
+      setNotice("invalidGross");
+      return;
+    }
+    writeOfferReview(localStorage, worksheet);
+    setNotice("saved");
+  }
+
+  function remove() {
+    deleteOfferReview(localStorage);
+    setDraft(worksheetDraft(emptyOfferReview()));
+    setNotice("deleted");
+  }
+
+  return (
+    <section aria-label={offerText(locale, "offerReview.title")} className="space-y-5 rounded-xl border p-5">
+      <div>
+        <h2>{offerText(locale, "offerReview.title")}</h2>
+        <p>{offerText(locale, "offerReview.lede")}</p>
+      </div>
+      <div className="grid gap-4 md:grid-cols-2">
+        {worksheet.offers.map((offer, index) => {
+          const suffix = index === 0 ? "A" : "B";
+          const monthly = comparison.rows[index].monthly;
+          return (
+            <fieldset key={offer.id} className="space-y-3 rounded-xl border p-4">
+              <legend className="px-1 font-medium">{offer.label}</legend>
+              <label className="block space-y-1">
+                <span>{offerText(locale, `offerReview.amount${suffix}` as MessageKey)}</span>
+                <input className={input} type="number" min="0" step="any" value={offer.amount ?? ""}
+                  aria-invalid={notice === "invalidGross" && offer.amount !== null && monthly === null}
+                  onChange={(event) => updateOffer(index, {
+                    amount: event.target.value === "" ? null : Number(event.target.value),
+                  })} />
+              </label>
+              <label className="block space-y-1">
+                <span>{offerText(locale, `offerReview.currency${suffix}` as MessageKey)}</span>
+                <input className={input} value={offer.currency} maxLength={3}
+                  onChange={(event) => updateOffer(index, { currency: event.target.value.toUpperCase() })} />
+              </label>
+              <label className="block space-y-1">
+                <span>{offerText(locale, `offerReview.period${suffix}` as MessageKey)}</span>
+                <select className={input} value={offer.period}
+                  onChange={(event) => updateOffer(index, { period: event.target.value as OfferInput["period"] })}>
+                  <option value="year">{offerText(locale, "offerReview.year")}</option>
+                  <option value="month">{offerText(locale, "offerReview.month")}</option>
+                </select>
+              </label>
+              {monthly !== null && (
+                <p data-testid={`offer-monthly-${offer.id}`}>
+                  {offerText(locale, "offerReview.monthly")}: {monthly} {offer.currency}
+                </p>
+              )}
+            </fieldset>
+          );
+        })}
+      </div>
+      {comparison.status === "mixed_currencies" && (
+        <p role="alert">{offerText(locale, "offerReview.mixed")}</p>
+      )}
+      <div className="grid gap-4 md:grid-cols-3">
+        <label className="block space-y-1">
+          <span>{offerText(locale, "offerReview.held")}</span>
+          <input className={input} value={draft.heldThreads}
+            onChange={(event) => updateDraft({ heldThreads: event.target.value })} />
+        </label>
+        <label className="block space-y-1">
+          <span>{offerText(locale, "offerReview.auto")}</span>
+          <input className={input} value={draft.acknowledgements}
+            onChange={(event) => updateDraft({ acknowledgements: event.target.value })} />
+        </label>
+        <label className="block space-y-1">
+          <span>{offerText(locale, "offerReview.minutes")}</span>
+          <input className={input} type="number" min="0" step="any" value={draft.minutes}
+            aria-invalid={notice === "invalidMinutes"}
+            onChange={(event) => updateDraft({ minutes: event.target.value })} />
+        </label>
+      </div>
+      {worksheet.heldThreadIds.length > 0 && (
+        <p>
+          {offerText(locale, "offerReview.heldCount", { count: summary.heldConversations })}
+          {summary.conversationsPerHour !== null && ` · ${summary.conversationsPerHour}/h`}
+        </p>
+      )}
+      {worksheet.heldThreadIds.length > 0 && validMinutes && summary.reason === "zero_time" && (
+        <p>{offerText(locale, "offerReview.zeroTime")}</p>
+      )}
+      <div className="flex flex-wrap gap-3">
+        <button className={input} type="button" onClick={save}>{offerText(locale, "offerReview.save")}</button>
+        <button className={input} type="button" onClick={remove}>{offerText(locale, "offerReview.delete")}</button>
+      </div>
+      {notice && (
+        <p role={invalidNotice ? "alert" : "status"}>
+          {offerText(locale, `offerReview.${notice}` as MessageKey)}
+        </p>
+      )}
+    </section>
+  );
+}
+
+export function OfferReviewGate({ locale, status, query = "" }: {
+  locale: Locale;
+  status: ApplicationStatus | string;
+  query?: string;
+}) {
+  const resolved = isApplicationStatus(status) ? status : "next";
+  const view = new URLSearchParams(query).get("view");
+  const visible = view === null ? resolved === "offer" : view === "offer";
+  return visible ? <OfferReview locale={locale} /> : null;
+}
+
 export function Applications({
   locale,
   status,
+  query = "",
   pageSize = 20,
 }: ApplicationsProps) {
   const resolved = isApplicationStatus(status) ? status : "next";
@@ -166,7 +347,9 @@ export function Applications({
       initialView={STATUS_TO_VIEW[resolved]}
       rootPath="/jobs"
       pageSize={pageSize}
-    />
+    >
+      <OfferReviewGate locale={locale} status={resolved} query={query} />
+    </JobsWorkbench>
   );
 }
 

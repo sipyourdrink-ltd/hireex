@@ -259,6 +259,7 @@ export type JobsWorkbenchProps = {
   rootPath?: string;
   /** Page size applied to the list request. */
   pageSize?: number;
+  children?: React.ReactNode;
 };
 
 export function jobFilterFromSearchParamsAndView(
@@ -287,6 +288,7 @@ export function JobsWorkbench({
   initialView = "all",
   rootPath,
   pageSize = 20,
+  children,
 }: JobsWorkbenchProps) {
   const router = useRouter();
   const pathname = usePathname() ?? basePath ?? rootPath ?? localePath(locale, "/jobs");
@@ -1102,7 +1104,7 @@ export function JobsWorkbench({
             ))}
           </TabsList>
           <TabsContent value={view} className="grid min-w-0 gap-4">
-
+            {children}
         <div className="jobs-tools">
           <form role="search" onSubmit={applySearch} className="jobs-filter-form"
             aria-label={jobText(locale, JOB_MESSAGE_KEYS.searchLabel)}>
