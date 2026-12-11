@@ -1230,6 +1230,28 @@ div[data-slot="dialog-overlay"].drawer-overlay {
       display: block;
       font-size: 0.75rem;
     }
+
+    /* A touch tablet can collapse the rail but cannot hover over icons. */
+    .app-rail[data-collapsed="true"]:has(.shell-demo-links) {
+      flex-basis: 7.5rem;
+      inline-size: 7.5rem;
+    }
+
+    .app-rail[data-collapsed="true"] .shell-demo-links .shell-nav-link {
+      flex-direction: column;
+      gap: var(--space-1);
+      padding-block: var(--space-1);
+      text-align: center;
+    }
+
+    .app-rail[data-collapsed="true"] .shell-demo-links .shell-nav-text {
+      position: static;
+      inline-size: auto;
+      block-size: auto;
+      overflow: visible;
+      white-space: normal;
+      clip-path: none;
+    }
   }
 
   .drawer-panel:has(.shell-demo-links) > .shell-nav {

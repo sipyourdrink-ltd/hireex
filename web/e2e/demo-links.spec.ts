@@ -102,3 +102,27 @@ for (const width of [1280, 390, 320]) {
     }
   });
 }
+
+test.describe("collapsed touch navigation", () => {
+  test.use({ viewport: { width: 1024, height: 768 }, hasTouch: true, isMobile: true });
+  for (const [locale, back, setup, hint] of locales) {
+    test(`${locale} keeps the local setup explanation visible`, async ({ page, baseURL }) => {
+      await openShell(page, baseURL!, (locale === "en" ? "" : "/" + locale) + "/jobs");
+      const rail = page.getByTestId("app-rail");
+      await rail.locator("button[aria-controls='primary-rail-navigation']").tap();
+      await expect(rail).toHaveAttribute("data-collapsed", "true");
+      await rail.evaluate(async (el) => {
+        await Promise.all(el.getAnimations().map((animation) => animation.finished));
+      });
+      for (const text of [back, setup, hint]) {
+        const label = rail.getByText(text, { exact: true });
+        await expect(label).toBeInViewport({ ratio: 0.99 });
+        await expect.poll(() => label.evaluate((el) => {
+          const box = el.closest(".shell-nav-text")!;
+          return box.clientWidth >= box.scrollWidth && box.clientHeight >= box.scrollHeight;
+        })).toBe(true);
+      }
+      await expect.poll(() => rail.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    });
+  }
+});
