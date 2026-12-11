@@ -78,6 +78,8 @@ it("distinguishes ongoing review from a past review of the rejected role", () =>
   });
   for (const pending of [
     "We are still considering your Data Engineer application.",
+    "We are still considering your application (Data Engineer).",
+    "We are still considering your Data Engineer application after the first interview.",
     "We're still reviewing your application for Data Engineer.",
   ]) {
     expect(reviewReply(rejection + " " + pending, "applied")).toEqual({ kind: "mixed" });
