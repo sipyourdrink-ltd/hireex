@@ -613,4 +613,11 @@
   "onboarding.storedModel.retry": "Обновить настройки модели",
   "onboarding.storedModel.provider.huggingface": "Hugging Face",
   "onboarding.storedModel.provider.cloudflare_workers_ai": "Cloudflare Workers AI"
+,
+  "theme.paletteGroup": "Цветовая палитра",
+  "theme.oat": "Овсяное молоко",
+  "theme.espresso": "Эспрессо",
+  "theme.oatTitle": "Овсяная цветовая палитра",
+  "theme.espressoTitle": "Эспрессо-палитра",
+  "shell.build": "Репозиторий на GitHub"
 }

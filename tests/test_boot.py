@@ -347,6 +347,7 @@ async def test_boot_is_host_safe_and_truthful(
                 assert ready.json() == {
                     "status": "ready",
                     "ready": True,
+                    "build": {"version": "0.1.0", "sha": "dev"},
                     "checks": {
                         "migrations": True,
                         "database": True,
@@ -500,3 +501,34 @@ async def test_lifespan_releases_database_between_apps(fresh_boot_database: str)
             assert readiness.status_code == 200
             assert readiness.json()["checks"]["migrations"] is True
             assert readiness.json()["checks"]["database"] is True
+
+
+def _build_meta() -> dict[str, str]:
+    from app.main import build_metadata
+
+    return build_metadata()
+
+
+def test_health_build_metadata_dev_fallback() -> None:
+    meta = _build_meta()
+    assert meta["sha"] == "dev"
+    assert meta["version"] == "0.1.0"
+
+
+def test_health_build_metadata_uses_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HIREEX_BUILD_SHA", "a" * 40)
+    assert _build_meta()["sha"] == "a" * 40
+    monkeypatch.setenv("HIREEX_BUILD_SHA", "short")
+    assert _build_meta()["sha"] == "short"
+    monkeypatch.setenv("HIREEX_BUILD_SHA", "")
+    assert _build_meta()["sha"] == "dev"
+
+def test_dockerfile_and_ci_forward_sha() -> None:
+    root = PROJECT_ROOT
+    docker = (root / "Dockerfile").read_text()
+    assert "ARG HIREEX_BUILD_SHA" in docker
+    assert "HIREEX_BUILD_SHA=${HIREEX_BUILD_SHA:-dev}" in docker
+    image = (root / ".github/workflows/image.yml").read_text()
+    assert "${{ github.sha }}" in image and "HIREEX_BUILD_SHA" in image
+    release = (root / ".github/workflows/release.yml").read_text()
+    assert "${{ github.sha }}" in release and "HIREEX_BUILD_SHA" in release

@@ -77,8 +77,10 @@ export type { Locale } from "@/i18n";
 export const THEME_STORAGE_KEY = SHELL_STORAGE_KEYS.theme;
 export const RAIL_STORAGE_KEY = SHELL_STORAGE_KEYS.rail;
 export const LOCALE_STORAGE_KEY = SHELL_STORAGE_KEYS.locale;
+export const PALETTE_STORAGE_KEY = SHELL_STORAGE_KEYS.palette;
 
 export type Theme = "light" | "dark" | "system";
+export type Palette = "oat" | "espresso";
 export type AccountStatus = "loading" | "ready" | "unavailable";
 
 export type AppShellProps = {
@@ -124,6 +126,11 @@ function applyTheme(theme: Theme): void {
       window.matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.classList.toggle("dark", dark);
   document.documentElement.dataset.theme = theme;
+}
+
+function applyPalette(palette: Palette): void {
+  if (typeof document === "undefined") { return; }
+  document.documentElement.dataset.palette = palette;
 }
 
 function applyLocale(locale: Locale): void {
@@ -175,6 +182,11 @@ const themeStore = createPreferenceStore<Theme>(
   ["light", "dark", "system"] as const,
   "system",
 );
+const paletteStore = createPreferenceStore<Palette>(
+  PALETTE_STORAGE_KEY,
+  ["oat", "espresso"] as const,
+  "oat",
+);
 const railStore = createPreferenceStore<"expanded" | "collapsed">(
   RAIL_STORAGE_KEY,
   ["expanded", "collapsed"] as const,
@@ -196,6 +208,14 @@ function isEditableTarget(target: EventTarget | null): boolean {
     target.tagName === "SELECT" ||
     target.isContentEditable
   );
+}
+
+type BuildInfo = { version: string; sha: string };
+let cachedBuild: BuildInfo | null = null;
+const buildListeners = new Set<() => void>();
+function setCachedBuild(build: BuildInfo | null): void {
+  cachedBuild = build;
+  for (const listener of buildListeners) listener();
 }
 
 function HealthIndicator({ locale }: { locale: Locale }) {
@@ -265,6 +285,14 @@ function HealthIndicator({ locale }: { locale: Locale }) {
             typeof (body as { ready?: unknown }).ready === "boolean";
           if (validVerdict) {
             const ready = (body as { ready: boolean }).ready;
+            const rawBuild = (body as { build?: unknown }).build;
+            if (typeof rawBuild === "object" && rawBuild !== null) {
+              const version = (rawBuild as { version?: unknown }).version;
+              const sha = (rawBuild as { sha?: unknown }).sha;
+              if (typeof version === "string" && typeof sha === "string" && version.length > 0 && sha.length > 0) {
+                setCachedBuild({ version, sha });
+              }
+            }
             setState(ready && response.ok ? "ready" : "not-ready");
           } else {
             setState("offline");
@@ -486,6 +514,43 @@ function ThemeControl({
   );
 }
 
+
+function PaletteControl({
+  locale,
+  palette,
+  onChoose,
+}: {
+  locale: Locale;
+  palette: Palette;
+  onChoose: (palette: Palette) => void;
+}) {
+  const options: { id: Palette; labelKey: MessageKey; titleKey: MessageKey }[] = [
+    { id: "oat", labelKey: "theme.oat", titleKey: "theme.oatTitle" },
+    { id: "espresso", labelKey: "theme.espresso", titleKey: "theme.espressoTitle" },
+  ];
+
+  return (
+    <div className="shell-theme" role="group" aria-label={t(locale, "theme.paletteGroup")}>
+      {options.map(({ id, labelKey, titleKey }) => {
+        const label = t(locale, labelKey);
+        return (
+          <Button variant="ghost"
+            key={id}
+            type="button"
+            className="shell-theme-option aria-pressed:border-border aria-pressed:bg-background aria-pressed:text-foreground"
+            aria-label={label}
+            aria-pressed={palette === id}
+            title={t(locale, titleKey)}
+            onClick={() => onChoose(id)}
+          >
+            <span className="shell-theme-label">{label}</span>
+          </Button>
+        );
+      })}
+    </div>
+  );
+}
+
 function Navigation({
   locale,
   items,
@@ -625,6 +690,27 @@ function Navigation({
   );
 }
 
+
+function BuildFooter({ locale }: { locale: Locale }) {
+  const build = useSyncExternalStore(
+    (listener) => {
+      buildListeners.add(listener);
+      return () => buildListeners.delete(listener);
+    },
+    () => cachedBuild,
+    () => null,
+  );
+
+  if (!build) return null;
+  const short = build.sha === "dev" ? "dev" : build.sha.slice(0, 7);
+  const href = `https://github.com/sipyourdrink-ltd/hireex/tree/${build.sha}`;
+  return (
+    <a data-testid="shell-build-footer" className="shell-build-footer" href={href} target="_blank" rel="noopener noreferrer" title={t(locale, "shell.build")}>
+      GH · {build.version} · {short}
+    </a>
+  );
+}
+
 export function AppShell({
   user,
   accountStatus = "ready",
@@ -646,6 +732,11 @@ export function AppShell({
     themeStore.subscribe,
     themeStore.get,
     useCallback(() => "system" as Theme, []),
+  );
+  const palette = useSyncExternalStore(
+    paletteStore.subscribe,
+    paletteStore.get,
+    useCallback(() => "oat" as Palette, []),
   );
   const railState = useSyncExternalStore(
     railStore.subscribe,
@@ -720,7 +811,8 @@ export function AppShell({
 
   useEffect(() => {
     applyTheme(readStored(THEME_STORAGE_KEY, ["light", "dark", "system"] as const) ?? "system");
-  }, [theme]);
+    applyPalette(readStored(PALETTE_STORAGE_KEY, ["oat", "espresso"] as const) ?? "oat");
+  }, [theme, palette]);
 
   useEffect(() => {
     applyLocale(locale);
@@ -729,6 +821,11 @@ export function AppShell({
   const toggleRail = useCallback(() => {
     railStore.set(collapsed ? "expanded" : "collapsed");
   }, [collapsed]);
+
+  const choosePalette = (next: Palette) => {
+    paletteStore.set(next);
+    applyPalette(next);
+  };
 
   const chooseTheme = (next: Theme) => {
     themeStore.set(next);
@@ -962,6 +1059,8 @@ export function AppShell({
                 <div>
                   <p>{t(locale, "theme.group")}</p>
                   <ThemeControl locale={locale} theme={theme} onChoose={chooseTheme} />
+                  <p>{t(locale, "theme.paletteGroup")}</p>
+                  <PaletteControl locale={locale} palette={palette} onChoose={choosePalette} />
                 </div>
                 {experience.isError ? (
                   <div className="shell-sync-notice">
@@ -1027,6 +1126,7 @@ export function AppShell({
               railCollapsed={collapsed}
             />
           </div>
+          <BuildFooter locale={locale} />
         </aside>
 
         <main id="main-content" tabIndex={-1} className="shell-main">
