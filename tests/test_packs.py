@@ -299,3 +299,152 @@ async def test_pack_user_lookup_checks_all_users_under_lite_runtime_role(
     with pytest.raises(PackError, match="Supply --user UUID"):
         await resolve_user(None)
     assert await resolve_user(member_id) == member_id
+
+
+async def test_pack_counts_unhandled_host_without_adding_it(
+    discovery_database: str, tmp_path: Path
+) -> None:
+    user = await _new_user()
+    pack, key_id = signed_entries(
+        [
+            {
+                "kind": "source",
+                "adapter": "greenhouse",
+                "slug": "https://unused.example.invalid/jobs",
+            },
+            {"kind": "source", "adapter": "greenhouse", "slug": "synthetic-labs"},
+        ]
+    )
+    path = tmp_path / "sources.json"
+    path.write_text(json.dumps(pack), encoding="utf-8")
+    result = output(
+        await cli(
+            tmp_path,
+            discovery_database,
+            "import",
+            str(path),
+            "--user",
+            str(user),
+            "--confirm",
+            key_id,
+        )
+    )
+    assert result["skipped"] == 1
+    assert result["added"] == 1
+    settings = await SettingsStore(tmp_path).get(user)
+    requests, _ = source_requests(settings)
+    assert requests == [FetchRequest(source="greenhouse", slug="synthetic-labs")]
+
+
+async def test_pack_rejects_private_or_unknown_fields_before_writes(
+    discovery_database: str, tmp_path: Path
+) -> None:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from domain.packs.format import build_pack, canonical
+
+    user = await _new_user()
+    store = await seeded_store(tmp_path, user)
+    before = await store.get(user)
+    mirror = store.mirror_path(user).read_bytes()
+    signer = Ed25519PrivateKey.generate()
+    pack = build_pack(
+        signer,
+        {"region": "eu", "role_family": "engineering", "language": "en"},
+        [
+            {"kind": "source", "adapter": "greenhouse", "slug": "synthetic-extra"},
+            {"kind": "source", "adapter": "lever", "slug": "synthetic-second"},
+        ],
+    )
+    del pack["signature"]
+    pack["entries"][1]["note"] = "private fixture text"
+    pack["signature"] = signer.sign(canonical(pack)).hex()
+    path = tmp_path / "unknown-field.json"
+    path.write_bytes(canonical(pack))
+
+    run = await cli(
+        tmp_path,
+        discovery_database,
+        "import",
+        str(path),
+        "--user",
+        str(user),
+        "--confirm",
+        pack["publisher"]["key_id"],
+    )
+    assert run.returncode == 2
+    assert "unknown field" in run.stderr
+    assert "private fixture text" not in run.stderr
+    assert await store.get(user) == before
+    assert store.mirror_path(user).read_bytes() == mirror
+
+
+@pytest.mark.parametrize("malformed", ["truncated", "bad_utf8", "repeated_key"])
+async def test_pack_stops_on_truncation_without_partial_writes(
+    discovery_database: str, tmp_path: Path, malformed: str
+) -> None:
+    user = await _new_user()
+    store = await seeded_store(tmp_path, user)
+    before = await store.get(user)
+    mirror = store.mirror_path(user).read_bytes()
+    pack, key_id = signed_entries(
+        [
+            {"kind": "source", "adapter": "greenhouse", "slug": "synthetic-extra"},
+            {"kind": "source", "adapter": "lever", "slug": "synthetic-second"},
+        ]
+    )
+    encoded = json.dumps(pack).encode()
+    if malformed == "truncated":
+        encoded = encoded[:-30]
+    elif malformed == "bad_utf8":
+        encoded = encoded.replace(b"synthetic-second", b"synthetic-\xff")
+    else:
+        encoded = encoded.replace(b'"scope": {', b'"scope": {}, "scope": {', 1)
+    path = tmp_path / "bad-format.json"
+    path.write_bytes(encoded)
+
+    run = await cli(
+        tmp_path,
+        discovery_database,
+        "import",
+        str(path),
+        "--user",
+        str(user),
+        "--confirm",
+        key_id,
+    )
+    assert run.returncode == 2
+    assert "Pack" in run.stderr
+    assert "Traceback" not in run.stderr
+    assert await store.get(user) == before
+    assert store.mirror_path(user).read_bytes() == mirror
+
+
+async def test_pack_confirm_requires_the_verified_publishers_key(
+    discovery_database: str, tmp_path: Path
+) -> None:
+    user = await _new_user()
+    pack, _ = signed_entries(
+        [
+            {"kind": "source", "adapter": "greenhouse", "slug": "synthetic-labs"},
+        ]
+    )
+    _, other_key_id = signed_entries([])
+    path = tmp_path / "sources.json"
+    path.write_text(json.dumps(pack), encoding="utf-8")
+
+    run = await cli(
+        tmp_path,
+        discovery_database,
+        "import",
+        str(path),
+        "--user",
+        str(user),
+        "--confirm",
+        other_key_id,
+    )
+    assert run.returncode == 2
+    assert "Confirmation does not match" in run.stderr
+    store = SettingsStore(tmp_path)
+    assert (await store.get(user)).source_boards.greenhouse == []
+    assert not store.mirror_path(user).exists()
