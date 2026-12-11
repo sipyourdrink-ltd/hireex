@@ -95,7 +95,7 @@ for (const size of dimensions) {
         await expect(action).toContainText(today[locale].automation_disabled);
         await expect(action).toContainText(today[locale].returning);
         await expect(action).toContainText(today[locale].five);
-        await expect(action.getByRole("link",{name:today[locale].longer})).toBeVisible();
+        await expect(action.getByRole("link")).toHaveCount(1);
         await expect(action).not.toContainText(posting.title);
         await fits();
         const search = action.getByRole("link",{name:today[locale].search});
@@ -104,7 +104,7 @@ for (const size of dimensions) {
         if (size.touch) {
           await activate(search);
         } else {
-          // Use the actual tab order, including the skip link and the optional action.
+          // Use the actual tab order, including the skip link and reversible stop.
           await page.keyboard.press("Tab");
           await expect(page.locator('a[href="#main-content"]')).toBeFocused();
           await page.keyboard.press("Enter");
@@ -116,7 +116,7 @@ for (const size of dimensions) {
           await page.keyboard.press("Tab");
           await expect(action.getByRole("button", { name: today[locale].mark })).toBeFocused();
           await page.keyboard.press("Tab");
-          await expect(action.getByRole("link", { name: today[locale].longer })).toBeFocused();
+          await expect(action.getByRole("button", { name: today[locale].stop })).toBeFocused();
           await page.keyboard.press("Shift+Tab");
           await page.keyboard.press("Shift+Tab");
           await expect(search).toBeFocused();
