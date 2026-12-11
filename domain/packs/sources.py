@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from argparse import Namespace
 from dataclasses import dataclass, field
 from typing import Any
@@ -70,16 +71,14 @@ async def resolve_user(identifier: UUID | None) -> UUID:
     return users[0]
 
 
-def _supports_slug(adapter: str) -> bool:
+def _valid_board(adapter: str, slug: str) -> bool:
     entry = get_adapter(adapter)
-    return entry is not None and entry.available and entry.board_kind == "slug"
-
-
-def _valid_source(entry: SourceEntry) -> bool:
-    if not _supports_slug(entry.adapter):
+    if entry is None or not entry.available or entry.slug_pattern is None:
+        return False
+    if re.fullmatch(entry.slug_pattern, slug) is None:
         return False
     try:
-        SourceBoards.model_validate({entry.adapter: [entry.slug]})
+        SourceBoards.model_validate({adapter: [slug]})
     except ValidationError:
         return False
     return True
@@ -90,14 +89,14 @@ def export_entries(settings: UserSettings, selection: Selection) -> list[dict[st
     return [
         {"kind": "source", "adapter": adapter, "slug": slug}
         for adapter, slugs in sorted(settings.source_boards.model_dump().items())
-        if flags.get(adapter) and _supports_slug(adapter)
+        if flags.get(adapter)
         for slug in sorted(slugs)
-        if selection.includes(adapter, slug)
+        if selection.includes(adapter, slug) and _valid_board(adapter, slug)
     ]
 
 
 def inspect_sources(pack: Pack, selection: Selection) -> tuple[dict[str, Any], list[SourceEntry]]:
-    valid = [entry for entry in pack.entries if _valid_source(entry)]
+    valid = [entry for entry in pack.entries if _valid_board(entry.adapter, entry.slug)]
     chosen = [entry for entry in valid if selection.includes(entry.adapter, entry.slug)]
     return {
         "key_id": pack.publisher.key_id,

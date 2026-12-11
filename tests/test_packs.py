@@ -190,6 +190,7 @@ async def test_pack_import_counts_invalid_entries_and_honors_board_limit(
             {"kind": "source", "adapter": "unknown", "slug": "synthetic-labs"},
             {"kind": "source", "adapter": "greenhouse", "slug": "bad/slug"},
             {"kind": "source", "adapter": "greenhouse", "slug": " bad "},
+            {"kind": "source", "adapter": "greenhouse", "slug": "not.a.greenhouse.board"},
             {"kind": "source", "adapter": "greenhouse", "slug": ""},
             {"kind": "source", "adapter": "greenhouse", "slug": "synthetic-works"},
             {"kind": "source", "adapter": "lever", "slug": "synthetic-over-limit"},
@@ -200,7 +201,7 @@ async def test_pack_import_counts_invalid_entries_and_honors_board_limit(
     result = output(
         await cli(tmp_path, discovery_database, "import", str(path), "--confirm", key_id)
     )
-    assert result["skipped"] == 4
+    assert result["skipped"] == 5
     assert result["over_limit"] == 1
     assert result["added"] == 1
     settings = await store.get(user)
