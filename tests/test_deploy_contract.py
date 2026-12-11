@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import stat
 import sys
 from pathlib import Path
@@ -390,6 +391,20 @@ def test_caddyfile_uses_placeholders_and_health_upstream() -> None:
     assert "reverse_proxy {$HIREEX_UPSTREAM}" in text
     assert "health_uri /api/healthz" in text
     assert "hireex.ai" not in text
+
+
+def test_caddy_health_probe_host_passes_the_host_allowlist() -> None:
+    """The active health probe must not send the upstream name as Host.
+
+    The demo set HIREEX_ALLOWED_HOSTS to its public name only, so a probe with
+    Host "hireex:8080" got 400 and Caddy served a public 503.
+    """
+    from api.middleware.host_allowlist import host_name
+
+    text = (DEPLOY / "Caddyfile").read_text(encoding="utf-8")
+    match = re.search(r"health_headers\s*\{\s*Host\s+(\S+)\s*\}", text)
+    assert match, "Caddyfile must pin the health probe Host header"
+    assert host_name(match.group(1)) in {"localhost", "127.0.0.1", "::1"}
     assert "example.test" not in text
     assert "auto_https off" not in text
 
