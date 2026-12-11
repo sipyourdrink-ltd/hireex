@@ -56,10 +56,10 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.resetAllMocks(); });
 
-async function paste(locale: Locale) {
+async function paste(locale: Locale, message = mixed[locale]) {
   const text = copy[locale];
   fireEvent.click(screen.getByRole("button", { name: text.open }));
-  fireEvent.change(screen.getByRole("textbox"), { target: { value: mixed[locale] } });
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: message } });
   fireEvent.click(screen.getByRole("button", { name: text.check }));
   await screen.findByRole("option", { name: /Platform Engineer/ });
 }
@@ -78,6 +78,37 @@ describe.each(locales)("ambiguous reply in %s", locale => {
       { action: "rejected", evidence: expect.stringContaining(titles.b) },
       { action: "under_review", evidence: expect.stringContaining(titles.a) },
     ]);
+  });
+  it("keeps applications still being considered separate from a rejection", async () => {
+    const rejected = {
+      en: "We decided to move forward with other candidates for Platform Engineer.",
+      ru: "Мы решили продолжить с другими кандидатами на Platform Engineer.",
+      he: "החלטנו להתקדם עם מועמדים אחרים לתפקיד Platform Engineer.",
+    }[locale];
+    const considering = {
+      en: "We are still considering your application for Data Engineer.",
+      ru: "Мы по-прежнему рассматриваем вашу кандидатуру на Data Engineer.",
+      he: "אנחנו ממשיכים לבחון את מועמדותך לתפקיד Data Engineer.",
+    }[locale];
+    expect(reviewReply(considering, "applied")).toEqual({ kind: "unknown" });
+    for (const message of [rejected + " " + considering, considering + " " + rejected]) {
+      expect(reviewReply(message, "applied")).toEqual({ kind: "mixed" });
+      expect(mixedReplySignals(message)).toEqual([
+        { action: "rejected", evidence: expect.stringContaining(titles.b) },
+        { action: "under_review", evidence: expect.stringContaining(titles.a) },
+      ]);
+    }
+    expect(reviewReply(rejected + "\n> " + considering, "applied")).toMatchObject({
+      kind: "suggest", action: "rejected",
+    });
+    const confirm = vi.fn();
+    render(<ReplySuggestion locale={locale} job={a} onConfirm={confirm} />);
+    await paste(locale, rejected + " " + considering);
+    expect(screen.getByRole("combobox")).toHaveValue("");
+    expect(screen.getByRole("button", { name: text.reviewChoice })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: new RegExp(text.under_review) })).toHaveAccessibleName(/Data Engineer/);
+    expect(read).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
   });
   it("explains both latest-message signals and leaves the role and outcome unselected", async () => {
     const onConfirm = vi.fn();
