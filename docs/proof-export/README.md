@@ -63,12 +63,12 @@ proof export "$GRANT" "$SOURCE" --format request --confirm "$DIGEST" --output qu
 
 Send the request manually. It includes the role, recipient, purpose, expiry, one question and a JSON object the recipient can return by email or file without an account. The reviewer chooses `yes`, `no` or `unknown` and can add a source and the date they answered. Save just their returned JSON object as `reply.json`, or paste the object on standard input using `-` in place of the filename.
 
-Check the actual sender through the channel where you received the reply. Enter that identifier separately with `--from`. The matching fields identify the intended exchange. Sender identity depends on your manual check.
+Check the actual sender through the channel where you received the reply. Enter that identifier separately with `--from`. The matching fields identify the intended exchange. Sender identity depends on your manual check. Pass `--source` with the same local source JSON you used for `proof export`.
 
 ```sh
-proof preview-answer "$GRANT" reply.json --from reviewer@example.invalid
+proof preview-answer "$GRANT" reply.json --from reviewer@example.invalid --source "$SOURCE"
 ANSWER_DIGEST='paste the answer preview digest here'
-proof accept-answer "$GRANT" reply.json --from reviewer@example.invalid --confirm "$ANSWER_DIGEST"
+proof accept-answer "$GRANT" reply.json --from reviewer@example.invalid --source "$SOURCE" --confirm "$ANSWER_DIGEST"
 proof answer "$GRANT"
 ```
 
