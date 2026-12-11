@@ -5,18 +5,19 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import stat
 from contextlib import suppress
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Annotated, Any, Literal, NoReturn
+from typing import Annotated, Any, Literal, NoReturn, Self
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
     Ed25519PublicKey,
 )
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from domain.proof_export.store import publish_local
 
@@ -68,12 +69,46 @@ class SourceEntry(WireModel):
     region: ScopeLabel | None = None
 
 
+_PHONE = re.compile(r"\+?\d(?:[\s().\-‐-―]*\d){6,}")
+
+
+def _without_contacts(value: str) -> str:
+    if "@" in value or _PHONE.search(value):
+        raise ValueError("job metadata cannot contain contact details")
+    return _printable(value)
+
+
+JobLabel = Annotated[str, Field(min_length=1, max_length=200), AfterValidator(_without_contacts)]
+
+
+class JobEntry(WireModel):
+    kind: Literal["job"]
+    url: Annotated[str, Field(min_length=1, max_length=2048), AfterValidator(_printable)]
+    adapter: Annotated[str, Field(min_length=1, max_length=32), AfterValidator(_printable)]
+    company: JobLabel
+    title: JobLabel
+    location: JobLabel | None = None
+    remote: bool
+    first_seen: CalendarDay
+    last_seen: CalendarDay
+    content_hash: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+
+    @model_validator(mode="after")
+    def _ordered_dates(self) -> Self:
+        if self.first_seen > self.last_seen:
+            raise ValueError("job observation dates are out of order")
+        return self
+
+
+PackEntry = Annotated[SourceEntry | JobEntry, Field(discriminator="kind")]
+
+
 class PackHeader(WireModel):
     format: Literal["hireex-pack/0"]
     created: CalendarDay
     scope: Scope
     publisher: Publisher
-    entries: Annotated[list[SourceEntry], Field(max_length=MAX_ENTRIES)]
+    entries: Annotated[list[PackEntry], Field(max_length=MAX_ENTRIES)]
 
 
 class Pack(PackHeader):
@@ -104,7 +139,7 @@ def _invalid_constant(_: str) -> NoReturn:
 
 
 def build_pack(
-    key: Ed25519PrivateKey, scope: dict[str, str], entries: list[dict[str, str]]
+    key: Ed25519PrivateKey, scope: dict[str, str], entries: list[dict[str, Any]]
 ) -> dict[str, Any]:
     public = key.public_key().public_bytes_raw()
     try:

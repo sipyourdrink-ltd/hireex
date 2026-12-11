@@ -39,3 +39,18 @@ Discovery reads the imported boards under the usual source rules.
 
 See the [pack threat model](packs-threat-model.md) for publisher key verification,
 privacy and entry removal. URL subscriptions are experimental.
+
+## Share individual job pointers
+
+Add one or more selected public posting IDs with `--job POSTING_UUID` when
+exporting. A pointer carries the public posting URL, adapter, basic listing
+metadata, observation dates and a content digest. The adapter has to recognize
+the URL and its board. The digest can show that the observed content changed.
+
+Inspect or preview a pack before confirming an import. A confirmed import
+reads the selected jobs through the existing source adapters. Each URL must
+match a posting returned by its origin. Hireex saves the origin's text and
+attribution using its regular ingest rules and retains existing job notes and
+status. The command counts refused, expired and other failed reads. Source
+refusals, robots rules, request limits and per-host delays still apply.
+A partial result or an absent posting in a rolling feed may be inconclusive.

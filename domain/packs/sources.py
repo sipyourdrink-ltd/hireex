@@ -96,13 +96,14 @@ def export_entries(settings: UserSettings, selection: Selection) -> list[dict[st
 
 
 def inspect_sources(pack: Pack, selection: Selection) -> tuple[dict[str, Any], list[SourceEntry]]:
-    valid = [entry for entry in pack.entries if _valid_board(entry.adapter, entry.slug)]
+    sources = [entry for entry in pack.entries if isinstance(entry, SourceEntry)]
+    valid = [entry for entry in sources if _valid_board(entry.adapter, entry.slug)]
     chosen = [entry for entry in valid if selection.includes(entry.adapter, entry.slug)]
     return {
         "key_id": pack.publisher.key_id,
         "scope": pack.scope.model_dump(),
         "valid": len(valid),
-        "skipped": len(pack.entries) - len(valid),
+        "skipped": len(sources) - len(valid),
         "selected": len(chosen),
     }, chosen
 

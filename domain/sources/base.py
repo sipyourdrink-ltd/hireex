@@ -16,7 +16,7 @@ import logging
 import math
 import re
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -567,7 +567,7 @@ class SourceRegistry:
     def sources(self) -> tuple[str, ...]:
         return tuple(self._adapters)
 
-    async def stream(self, request: FetchRequest) -> AsyncIterator[RawPosting]:
+    async def stream(self, request: FetchRequest) -> AsyncGenerator[RawPosting, None]:
         source = request.source
         adapter = self._adapters.get(source) if isinstance(source, str) else None
         if adapter is None:
