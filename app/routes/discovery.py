@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth import identity
+from app.db import session_scope
 from app.demo import require_not_demo
 from app.services.discovery import (
     DiscoveryService,
@@ -32,6 +33,7 @@ from app.services.scheduler import (
 from app.settings_store import SettingsStore
 from app.tables.discovery import LeaseLost, RunNotFound
 from app.tables.identity import User
+from domain.job_query import JobFilter, query_execution_matches
 from domain.run_state import (
     RUN_STATUSES,
     InvalidTransition,
@@ -97,8 +99,23 @@ class FailureView(BaseModel):
     refused: bool
 
 
+class ExecutionMatch(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    title: str
+    company: str
+    source: str
+    url: str
+    location: str | None
+    score: float | None
+
+
 class ExecutionView(BaseModel):
     run: RunView
+    executed: bool
+    scope: Literal["this_execution", "unavailable"]
+    matches: list[ExecutionMatch] | None
     postings_collected: int
     accepted: int
     requests_made: int
@@ -331,6 +348,7 @@ async def execute_run(
     request: Request,
     response: Response,
     user: User = Depends(identity),
+    include_matches: bool = False,
 ) -> ExecutionView:
     """Run one bounded slice in-process; the worker uses the same service call."""
 
@@ -348,8 +366,23 @@ async def execute_run(
         raise _not_found(run_id) from None
     except InvalidTransition as error:
         raise _conflict(error) from None
+    matches = None
+    if include_matches and outcome.executed and outcome.run.status == "completed":
+        settings = await _store(request).get(user.id)
+        filter = JobFilter(action="open", archived=False, sort="adjusted", page_size=5)
+        async with session_scope(user_id=user.id) as session:
+            jobs = await query_execution_matches(
+                session,
+                user_id=user.id,
+                filter=filter.with_blocked(settings.blocked_companies),
+                posting_ids=outcome.posting_ids,
+            )
+        matches = [ExecutionMatch.model_validate(job) for job in jobs]
     return ExecutionView(
         run=RunView.from_run(outcome.run),
+        executed=outcome.executed,
+        scope="this_execution" if matches is not None else "unavailable",
+        matches=matches,
         postings_collected=outcome.postings_collected,
         accepted=outcome.accepted,
         requests_made=outcome.requests_made,
