@@ -296,7 +296,7 @@ _PAY_BOUND = re.compile(r"\b(up to|at most|from|at least|starting at)\s*$", re.I
 _SalaryBounds = tuple[str, Decimal | None, Decimal | None]
 
 
-def approved_original_url(raw: str | None) -> str | None:
+def approved_original_url(raw: str | None, *, adapter: str | None = None) -> str | None:
     """Accept a mirror's explicit link to a specific job on a known employer board."""
     if not raw:
         return None
@@ -305,7 +305,8 @@ def approved_original_url(raw: str | None) -> str | None:
     except ValueError:
         return None
     parts = urlsplit(canonical)
-    if (not any(parts.hostname in hosts for hosts in _BOARD_HOSTS.values())
+    hosts = _BOARD_HOSTS.values() if adapter is None else (_BOARD_HOSTS.get(adapter, set()),)
+    if (not any(parts.hostname in group for group in hosts)
             or len(parts.path.strip("/").split("/")) < 2):
         return None
     return canonical

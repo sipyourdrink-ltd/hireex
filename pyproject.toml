@@ -134,6 +134,7 @@ python_files = [
     "test_privacy.py",
     "test_profile.py",
     "test_profile_import.py",
+    "test_pack_jobs.py",
     "test_packs.py",
     "test_proof_export.py",
     "test_requirement_evidence.py",
