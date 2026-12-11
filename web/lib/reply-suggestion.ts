@@ -29,7 +29,7 @@ function latestReply(input: string): string {
 export type ReplySignal = { action: ReplyEvent | "under_review"; evidence: string };
 
 const underReview = new RegExp([
-  /\b(?:(?:are|is|'re) still (?:considering|reviewing)|continue to (?:consider|review)) your (?:[\p{L}\p{N}+#/-]+ ){0,4}(?:application|candidacy)\b/u.source,
+  /\b(?:(?:are|is|'re) still (?:considering|reviewing)|continue to (?:consider|review)) your (?:[\p{L}\p{N}+#/-]+ ){0,4}(?:application|candidacy)(?=$|[.,;:!?]| (?:for|to|at|with|as|and|but|in|which)\b)/u.source,
   /(?:рассматриваем|продолжаем рассматривать) (?:(?:вашу )?(?:заявку|кандидатуру)|(?:ваш )?отклик)(?![а-яё])/.source,
   /(?:ממשיכ(?:ים|ות) לבחון|עדיין (?:בוחנ|שוקל)(?:ים|ות)) את (?:מועמדותך|המועמדות שלך)/.source,
   /\b(?:(?:applications?|roles?|positions?)\b[^.!?]{0,80}|(?:is|are|remains?) (?:still )?|still )under review\b/.source,

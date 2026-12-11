@@ -82,6 +82,14 @@ it("distinguishes ongoing review from a past review of the rejected role", () =>
   ]) {
     expect(reviewReply(rejection + " " + pending, "applied")).toEqual({ kind: "mixed" });
   }
+  for (const unrelated of [
+    "We are still reviewing your feedback on our application process.",
+    "We are still reviewing your request to delete your application data.",
+  ]) {
+    expect(reviewReply(rejection + " " + unrelated, "applied")).toMatchObject({
+      kind: "suggest", action: "rejected",
+    });
+  }
   const hebrew = "החלטנו להתקדם עם מועמדים אחרים לתפקיד Platform Engineer. אנחנו עדיין שוקלים את מועמדותך לתפקיד Data Engineer.";
   expect(reviewReply(hebrew, "applied")).toEqual({ kind: "mixed" });
 });
