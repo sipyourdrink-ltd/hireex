@@ -208,6 +208,8 @@ def source_requests(
                 requests.extend(
                     FetchRequest(source=entry.name, feed=feed) for feed in feeds
                 )
+            elif entry.requires_feed:
+                failures.append(SourceFailureInfo(entry.name, "no board configured", False))
             else:
                 requests.append(FetchRequest(source=entry.name))
         else:

@@ -40,6 +40,7 @@ from domain.sources import (
     RawPosting,
     RequestBudget,
     SourceFailure,
+    SourceFailureInfo,
     SourceRefused,
 )
 from test_identity_db import PROJECT_ROOT
@@ -293,7 +294,7 @@ def test_source_requests_include_registered_plugin_sources() -> None:
 def test_source_requests_keep_builtin_order_and_shape() -> None:
     from app.settings_store import UserSettings
 
-    airtable_url = "https://airtable.com/appwewqLk7iUY4azc/shrQBuWjXd0YgPqV6/tblnk93ouV3B2ce9b"
+    airtable_url = "https://airtable.com/app00000000000001/shr00000000000002/tbl00000000000003"
     settings = UserSettings.model_validate(
         {
             "sources": {
@@ -330,10 +331,19 @@ def test_source_requests_keep_builtin_order_and_shape() -> None:
         FetchRequest(source="airtable", feed=airtable_url),
     ]
 
-    airtable_default = UserSettings.model_validate({"sources": {"airtable": True}})
-    requests, failures = source_requests(airtable_default)
-    assert requests == [FetchRequest(source="airtable")]
-    assert failures == []
+
+def test_airtable_discovery_requires_a_view_for_this_user(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(
+        "AIRTABLE_SHARED_VIEW_URL",
+        "https://airtable.com/app00000000000001/shr00000000000002/tbl00000000000003",
+    )
+    assert source_requests(UserSettings()) == ([], [])
+    settings = UserSettings.model_validate({"sources": {"airtable": True}})
+    requests, failures = source_requests(settings)
+    assert requests == []
+    assert failures == [SourceFailureInfo("airtable", "no board configured", False)]
 
 
 def test_source_requests_execute_admitted_feed_and_report_unavailable_sources() -> None:

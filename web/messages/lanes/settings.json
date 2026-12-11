@@ -31,8 +31,8 @@
     "settings.cloudflareAccountHint": "The 32-character account ID from your Cloudflare dashboard. Use a token for this account.",
     "settings.huggingfaceHint": "Use an exact model ID with a named inference provider, for example org/model:novita. Automatic provider routing is disabled.",
     "settings.exactProviderModelHint": "Enter the exact model ID offered by this provider. No model is selected automatically.",
-    "settings.airtablePaste": "Paste CSV from Airtable shared view (no key needed)",
-    "settings.airtableImport": "Import CSV"
+    "settings.airtablePaste": "Paste Airtable CSV (no key needed) or your shared view URL (requires API access)",
+    "settings.airtableImport": "Import from Airtable"
   },
   "ru": {
     "settings.searchProviderHint": "Чтобы открыть этот параметр, выберите подходящего провайдера.",
@@ -66,8 +66,8 @@
     "settings.cloudflareAccountHint": "32-значный ID из панели Cloudflare. Используйте токен этого аккаунта.",
     "settings.huggingfaceHint": "Укажите точный ID модели и конкретного провайдера, например org/model:novita. Автоматический выбор провайдера отключён.",
     "settings.exactProviderModelHint": "Укажите точный ID модели у выбранного провайдера. Автоматической подстановки нет.",
-    "settings.airtablePaste": "Вставьте CSV из общего представления Airtable. Ключ не нужен.",
-    "settings.airtableImport": "Импортировать CSV"
+    "settings.airtablePaste": "Вставьте CSV из Airtable без ключа или свою ссылку на представление с доступом к API.",
+    "settings.airtableImport": "Импорт из Airtable"
   },
   "he": {
     "settings.searchProviderHint": "כדי לגשת להגדרה זו, יש לבחור ספק מתאים.",
@@ -101,7 +101,7 @@
     "settings.cloudflareAccountHint": "מזהה החשבון בן 32 התווים מלוח הבקרה של Cloudflare. יש להשתמש בטוקן של חשבון זה.",
     "settings.huggingfaceHint": "יש להזין מזהה מודל מדויק עם ספק מוגדר, למשל org/model:novita. בחירת ספק אוטומטית כבויה.",
     "settings.exactProviderModelHint": "יש להזין את מזהה המודל המדויק אצל הספק שנבחר. לא נבחר מודל אוטומטית.",
-    "settings.airtablePaste": "הדביקו CSV מתצוגה משותפת של Airtable. אין צורך במפתח.",
-    "settings.airtableImport": "ייבוא CSV"
+    "settings.airtablePaste": "הדביקו CSV מ-Airtable ללא מפתח או קישור לתצוגה שלכם עם גישה ל-API.",
+    "settings.airtableImport": "ייבוא מ-Airtable"
   }
 }

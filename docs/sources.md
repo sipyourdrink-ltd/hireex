@@ -6,9 +6,21 @@ All sources are **off by default**. Users choose sources and boards explicitly. 
 
 ## Built-in adapters
 
-Greenhouse, Lever, Ashby, RemoteOK, SmartRecruiters, Workable, Rippling and Airtable. Airtable accepts pasted shared-view CSV or keyed REST access; anonymous browser extraction is not used where the site's robots policy disallows it.
+Greenhouse, Lever, Ashby, RemoteOK, SmartRecruiters, Workable, Rippling and Airtable.
 
 Jobicy is a separately admitted bundled adapter, also off by default. It needs no key and uses a shared refresh deadline across the installation. LinkedIn is registered as unavailable until an approved read API integration is supplied.
+
+### Airtable
+
+Paste a CSV you have permission to use. Hireex parses the CSV locally without
+contacting Airtable. For live import, paste your own shared view URL and
+configure `AIRTABLE_API_KEY` with read access to the base. A public link
+alone does not grant API access or redistribution rights.
+
+Scheduled discovery uses the views saved in your own source settings.
+Enabling Airtable with no saved URL sends no Airtable requests, even when
+the operator has configured a view for direct adapter use. There is no
+bundled table. New postings retain the source label without a view ID.
 
 ## Add a source
 
