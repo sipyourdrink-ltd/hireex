@@ -32,6 +32,11 @@
 
 	reverse_proxy {$HIREEX_UPSTREAM} {
 		health_uri /api/healthz
+		# Caddy would send Host "<upstream>" (e.g. "hireex:8080"), which the
+		# app's Host allowlist refuses with 400. Loopback is always allowed.
+		health_headers {
+			Host localhost
+		}
 		health_interval 10s
 		health_timeout 5s
 	}
