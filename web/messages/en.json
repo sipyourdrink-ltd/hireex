@@ -371,6 +371,7 @@
   "offerReview.held": "Held employer-role threads",
   "offerReview.auto": "Auto-acknowledgements",
   "offerReview.minutes": "Active minutes",
+  "offerReview.invalidMinutes": "Enter zero or more active minutes before saving.",
   "offerReview.heldCount": "Held conversations: {count}",
   "offerReview.zeroTime": "No rate is calculated when active time is zero.",
   "offerReview.save": "Save locally",

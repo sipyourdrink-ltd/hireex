@@ -373,6 +373,7 @@
   "offerReview.held": "Состоявшиеся разговоры по связям работодатель-роль",
   "offerReview.auto": "Автоматические подтверждения",
   "offerReview.minutes": "Активные минуты",
+  "offerReview.invalidMinutes": "Перед сохранением введите ноль или больше активных минут.",
   "offerReview.heldCount": "Состоявшихся разговоров: {count}",
   "offerReview.zeroTime": "При нулевом активном времени показатель не рассчитывается.",
   "offerReview.save": "Сохранить локально",

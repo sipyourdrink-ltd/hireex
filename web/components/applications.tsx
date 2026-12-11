@@ -175,9 +175,12 @@ export function OfferReview({ locale }: { locale: Locale }) {
   const [state, setState] = useState(() =>
     typeof window === "undefined" ? emptyOfferReview() : readOfferReview(localStorage) ?? emptyOfferReview(),
   );
-  const [notice, setNotice] = useState<"saved" | "deleted" | null>(null);
+  const [minutes, setMinutes] = useState(() => String(state.activeMinutes));
+  const [notice, setNotice] = useState<"saved" | "deleted" | "invalidMinutes" | null>(null);
+  const activeMinutes = Number(minutes);
+  const validMinutes = minutes !== "" && Number.isFinite(activeMinutes) && activeMinutes >= 0;
   const comparison = compareOffers(state.offers);
-  const summary = outcomeSummary(state);
+  const summary = outcomeSummary({ ...state, activeMinutes: validMinutes ? activeMinutes : 0 });
   const input = "min-h-11 rounded-md border border-border bg-background px-3 py-2";
 
   function updateOffer(index: number, change: Partial<OfferInput>) {
@@ -189,13 +192,19 @@ export function OfferReview({ locale }: { locale: Locale }) {
   }
 
   function save() {
-    writeOfferReview(localStorage, state);
+    if (!validMinutes) {
+      setNotice("invalidMinutes");
+      return;
+    }
+    writeOfferReview(localStorage, { ...state, activeMinutes });
     setNotice("saved");
   }
 
   function remove() {
     deleteOfferReview(localStorage);
-    setState(emptyOfferReview());
+    const empty = emptyOfferReview();
+    setState(empty);
+    setMinutes(String(empty.activeMinutes));
     setNotice("deleted");
   }
 
@@ -259,8 +268,12 @@ export function OfferReview({ locale }: { locale: Locale }) {
         </label>
         <label className="block space-y-1">
           <span>{offerText(locale, "offerReview.minutes")}</span>
-          <input className={input} type="number" min="0" value={state.activeMinutes}
-            onChange={(event) => setState({ ...state, activeMinutes: Number(event.target.value) })} />
+          <input className={input} type="number" min="0" step="any" value={minutes}
+            aria-invalid={notice === "invalidMinutes"}
+            onChange={(event) => {
+              setMinutes(event.target.value);
+              setNotice(null);
+            }} />
         </label>
       </div>
       {state.heldThreadIds.length > 0 && (
@@ -269,14 +282,18 @@ export function OfferReview({ locale }: { locale: Locale }) {
           {summary.conversationsPerHour !== null && ` · ${summary.conversationsPerHour}/h`}
         </p>
       )}
-      {state.heldThreadIds.length > 0 && summary.reason === "zero_time" && (
+      {state.heldThreadIds.length > 0 && validMinutes && summary.reason === "zero_time" && (
         <p>{offerText(locale, "offerReview.zeroTime")}</p>
       )}
       <div className="flex flex-wrap gap-3">
         <button className={input} type="button" onClick={save}>{offerText(locale, "offerReview.save")}</button>
         <button className={input} type="button" onClick={remove}>{offerText(locale, "offerReview.delete")}</button>
       </div>
-      {notice && <p role="status">{offerText(locale, `offerReview.${notice}` as MessageKey)}</p>}
+      {notice && (
+        <p role={notice === "invalidMinutes" ? "alert" : "status"}>
+          {offerText(locale, `offerReview.${notice}` as MessageKey)}
+        </p>
+      )}
     </section>
   );
 }

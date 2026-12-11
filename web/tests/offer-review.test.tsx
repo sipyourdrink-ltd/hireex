@@ -126,3 +126,27 @@ it("shows a mixed-currency warning instead of a ranking", () => {
     "Mixed currencies: comparison is not ranked.",
   );
 });
+
+it("keeps blank minutes unsaved and still accepts an explicit zero", () => {
+  writeOfferReview(localStorage, {
+    ...base,
+    offers: [{ ...base.offers[0], amount: 360000 }, base.offers[1]],
+  });
+  const view = render(<OfferReview locale="en" />);
+  const minutes = screen.getByLabelText("Active minutes");
+  const save = screen.getByRole("button", { name: "Save locally" });
+
+  fireEvent.change(minutes, { target: { value: "" } });
+  fireEvent.click(save);
+  expect(minutes).toHaveValue(null);
+  expect(readOfferReview(localStorage)?.activeMinutes).toBe(60);
+  expect(screen.getByRole("alert")).toHaveTextContent(/enter.*minutes/i);
+  expect(screen.queryByText(/\/h$/)).not.toBeInTheDocument();
+
+  fireEvent.change(minutes, { target: { value: "0" } });
+  fireEvent.click(save);
+  view.unmount();
+  render(<OfferReview locale="en" />);
+  expect(screen.getByLabelText("Active minutes")).toHaveValue(0);
+  expect(screen.getByLabelText("Offer A gross base")).toHaveValue(360000);
+});

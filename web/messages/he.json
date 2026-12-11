@@ -372,6 +372,7 @@
   "offerReview.held": "שיחות שהתקיימו לפי קשר מעסיק-תפקיד",
   "offerReview.auto": "אישורים אוטומטיים",
   "offerReview.minutes": "דקות פעילות",
+  "offerReview.invalidMinutes": "יש להזין מספר דקות פעילות שאינו שלילי לפני השמירה.",
   "offerReview.heldCount": "שיחות שהתקיימו: {count}",
   "offerReview.zeroTime": "לא מחושב שיעור כאשר זמן הפעילות הוא אפס.",
   "offerReview.save": "שמירה מקומית",
