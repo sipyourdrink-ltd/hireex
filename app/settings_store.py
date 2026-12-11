@@ -843,7 +843,11 @@ class SettingsStore:
         return await self.mutate(user_id, lambda current: apply_patch(current, patch))
 
     async def mutate(
-        self, user_id: UUID, mutator: Callable[[UserSettings], UserSettings]
+        self,
+        user_id: UUID,
+        mutator: Callable[[UserSettings], UserSettings],
+        *,
+        skip_unchanged: bool = False,
     ) -> UserSettings:
         """Apply a delta to the committed document under the per-user lock.
 
@@ -853,6 +857,7 @@ class SettingsStore:
         validated :class:`UserSettings`; the result is written to PostgreSQL and
         mirrored atomically before commit, with the same failure restoration as
         :meth:`update`.
+        ``skip_unchanged`` saves no row or mirror when the callback leaves settings intact.
         """
 
         identifier = _validate_user_id(user_id)
@@ -869,6 +874,8 @@ class SettingsStore:
                 updated = mutator(current)
                 if not isinstance(updated, UserSettings):
                     raise TypeError("settings mutator must return UserSettings")
+                if skip_unchanged and updated == current:
+                    return updated
                 document = updated.model_dump(mode="json")
                 statement = pg_insert(UserSettingsRow).values(user_id=identifier, document=document)
                 statement = statement.on_conflict_do_update(
