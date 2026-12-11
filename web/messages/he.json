@@ -607,4 +607,11 @@
   "onboarding.storedModel.retry": "טעינה מחדש של הגדרות המודל",
   "onboarding.storedModel.provider.huggingface": "Hugging Face",
   "onboarding.storedModel.provider.cloudflare_workers_ai": "Cloudflare Workers AI"
+,
+  "theme.paletteGroup": "לוח צבעים",
+  "theme.oat": "שיבולת שועל",
+  "theme.espresso": "אספרסו",
+  "theme.oatTitle": "לוח צבעי שיבולת שועל",
+  "theme.espressoTitle": "לוח צבעי אספרסו",
+  "shell.build": "מחסן GitHub"
 }

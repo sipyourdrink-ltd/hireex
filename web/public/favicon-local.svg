@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" role="img" aria-labelledby="title">
+  <title id="title">Hireex local</title>
+  <rect width="32" height="32" rx="5" fill="#6E6759"/>
+  <g transform="translate(3.2 3.2) scale(0.533)" fill="none" stroke="#ECE3D2" stroke-width="6" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="10" color="#ECE3D2">
+    <path d="M9 9 V39 M25 9 V39 M9 24 H25"/>
+    <circle cx="38" cy="35" r="4" fill="currentColor" stroke="none"/>
+  </g>
+</svg>
