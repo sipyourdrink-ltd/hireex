@@ -70,6 +70,30 @@ function choose(locale: Locale) {
   fireEvent.click(screen.getByRole("button", { name: text.reviewChoice }));
 }
 
+it("distinguishes ongoing review from a past review of the rejected role", () => {
+  const rejection = "We decided to move forward with other candidates for Platform Engineer.";
+  const past = "Thank you for your patience while we were still considering your application for Platform Engineer.";
+  expect(reviewReply(past + " " + rejection, "applied")).toMatchObject({
+    kind: "suggest", action: "rejected",
+  });
+  for (const pending of [
+    "We are still considering your Data Engineer application.",
+    "We're still reviewing your application for Data Engineer.",
+  ]) {
+    expect(reviewReply(rejection + " " + pending, "applied")).toEqual({ kind: "mixed" });
+  }
+  const hebrew = "החלטנו להתקדם עם מועמדים אחרים לתפקיד Platform Engineer. אנחנו עדיין שוקלים את מועמדותך לתפקיד Data Engineer.";
+  expect(reviewReply(hebrew, "applied")).toEqual({ kind: "mixed" });
+});
+
+it("distinguishes a second pending role from a negated review", () => {
+  const ru = "Мы решили продолжить с другими кандидатами на Platform Engineer. Мы продолжаем рассматривать отклик на Data Engineer.";
+  expect(reviewReply(ru, "applied")).toEqual({ kind: "mixed" });
+  const he = "איננו ממשיכים לבחון את מועמדותך. החלטנו להתקדם עם מועמדים אחרים.";
+  expect(reviewReply(he, "applied")).toEqual({ kind: "unknown" });
+  expect(mixedReplySignals(he)).toEqual([]);
+});
+
 describe.each(locales)("ambiguous reply in %s", locale => {
   const text = copy[locale];
   it("keeps a terse status for the other role separate from the rejection", () => {
