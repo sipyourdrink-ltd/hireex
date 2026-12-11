@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -102,6 +103,23 @@ class Readiness:
             "static_required": self.static_required,
             "demo_seed": self.demo_seed is not False,
         }
+
+
+def build_metadata() -> dict[str, str]:
+    """Package version and exact build SHA for the readiness payload.
+
+    The SHA comes from the HIREEX_BUILD_SHA environment variable injected at
+    image build time; development without it reports ``dev`` rather than
+    fabricating a release identity.
+    """
+    import importlib.metadata
+
+    try:
+        version = importlib.metadata.version("hireex")
+    except importlib.metadata.PackageNotFoundError:
+        version = "0.1.0"
+    sha = os.environ.get("HIREEX_BUILD_SHA", "").strip() or "dev"
+    return {"version": version, "sha": sha}
 
 
 def default_web_dist() -> Path:
@@ -622,6 +640,7 @@ def create_app(
         payload = {
             "status": "ready" if ready else "not_ready",
             "ready": ready,
+            "build": build_metadata(),
             "checks": readiness.checks(),
         }
         return JSONResponse(payload, status_code=200 if ready else 503)

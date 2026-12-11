@@ -900,4 +900,35 @@ describe("design tokens", () => {
     expect(cn(undefined, null, "")).toBe("");
     expect(cn("rounded-lg", "rounded-md")).toBe("rounded-md");
   });
+
+  it("espresso palette has explicit light and dark token blocks with the four supplied colours", () => {
+    const lightEspresso = varsFor(':root[data-palette="espresso"]');
+    const darkEspresso = varsFor('.dark[data-palette="espresso"]');
+    for (const vars of [lightEspresso, darkEspresso]) {
+      for (const token of [...SHADCN_COLOR_TOKENS, ...CUSTOM_COLOR_TOKENS]) {
+        expect(vars.has(token), `espresso missing --${token}`).toBe(true);
+      }
+    }
+    const joinedLight = [...lightEspresso.values()].join(" ");
+    const joinedDark = [...darkEspresso.values()].join(" ");
+    for (const hex of ["#222831", "#393e46", "#948979", "#dfd0b8"]) {
+      expect(`${joinedLight} ${joinedDark}`.toLowerCase()).toContain(hex);
+    }
+    for (const [foreground, background] of TEXT_PAIRS) {
+      expect(pairRatio(foreground, background, lightEspresso), `espresso light ${foreground}/${background}`).toBeGreaterThanOrEqual(4.5);
+      expect(pairRatio(foreground, background, darkEspresso), `espresso dark ${foreground}/${background}`).toBeGreaterThanOrEqual(4.5);
+    }
+    for (const [foreground, background] of BOUNDARY_PAIRS) {
+      expect(pairRatio(foreground, background, lightEspresso), `espresso light boundary ${foreground}/${background}`).toBeGreaterThanOrEqual(3);
+      expect(pairRatio(foreground, background, darkEspresso), `espresso dark boundary ${foreground}/${background}`).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it("keeps the active tab readable in Espresso dark", () => {
+    expect(css).toContain('.dark[data-palette="espresso"] .jobs-view-switch [role="tab"]:is([aria-selected="true"], :hover)');
+    expect(css).toContain("color: var(--foreground)");
+    const foreground = new Map([["foreground", "#dfd0b8"], ["background", "#222831"]]);
+    expect(pairRatio("foreground", "background", foreground)).toBeGreaterThan(4.5);
+  });
+
 });

@@ -48,6 +48,8 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
+          build-args: |
+            HIREEX_BUILD_SHA=${{ github.sha }}
           file: ./Dockerfile
           platforms: ${{ matrix.platform }}
           load: true

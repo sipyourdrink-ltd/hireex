@@ -61,6 +61,8 @@ jobs:
         with:
           context: .
           file: ./Dockerfile
+          build-args: |
+            HIREEX_BUILD_SHA=${{ github.sha }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ghcr.io/sipyourdrink-ltd/hireex-oss:${{ github.event.release.tag_name }}

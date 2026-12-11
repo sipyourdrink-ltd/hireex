@@ -35,6 +35,7 @@ const LANGUAGES = { en: "/", ru: "/ru", he: "/he" } as const;
 export const metadata: Metadata = {
   title: t("en", "app.title"),
   description: t("en", "app.description"),
+  icons: { icon: [{ url: "/favicon-local.svg", type: "image/svg+xml" }] },
   alternates: {
     canonical: "/",
     languages: LANGUAGES,

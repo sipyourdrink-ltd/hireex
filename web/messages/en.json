@@ -601,4 +601,11 @@
   "onboarding.storedModel.retry": "Reload model settings",
   "onboarding.storedModel.provider.huggingface": "Hugging Face",
   "onboarding.storedModel.provider.cloudflare_workers_ai": "Cloudflare Workers AI"
+,
+  "theme.paletteGroup": "Palette",
+  "theme.oat": "Oat",
+  "theme.espresso": "Espresso",
+  "theme.oatTitle": "Oat palette",
+  "theme.espressoTitle": "Espresso palette",
+  "shell.build": "GitHub repository"
 }

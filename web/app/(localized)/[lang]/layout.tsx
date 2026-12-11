@@ -48,6 +48,7 @@ export async function generateMetadata({ params }: LocaleLayoutProps): Promise<M
   return {
     title: t(lang, "app.title"),
     description: t(lang, "app.description"),
+    icons: { icon: [{ url: "/favicon-local.svg", type: "image/svg+xml" }] },
     alternates: {
       canonical: `/${lang}`,
       languages: { en: "/", ru: "/ru", he: "/he" },
