@@ -373,6 +373,7 @@
   "offerReview.auto": "אישורים אוטומטיים",
   "offerReview.minutes": "דקות פעילות",
   "offerReview.invalidMinutes": "יש להזין מספר דקות פעילות שאינו שלילי לפני השמירה.",
+  "offerReview.invalidGross": "יש להזין סכומי ברוטו שאינם שליליים או להשאיר את השדות ריקים.",
   "offerReview.heldCount": "שיחות שהתקיימו: {count}",
   "offerReview.zeroTime": "לא מחושב שיעור כאשר זמן הפעילות הוא אפס.",
   "offerReview.save": "שמירה מקומית",

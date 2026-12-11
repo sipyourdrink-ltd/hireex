@@ -14,6 +14,7 @@ import {
   readOfferReview,
   writeOfferReview,
   type OfferInput,
+  type OfferReviewState,
 } from "@/lib/offer-review";
 
 /**
@@ -171,24 +172,49 @@ function offerText(
   return jobText(locale, key, values);
 }
 
+function worksheetDraft(state: OfferReviewState) {
+  return {
+    offers: state.offers,
+    heldThreads: state.heldThreadIds.join(", "),
+    acknowledgements: state.autoAcknowledgementIds.join(", "),
+    minutes: String(state.activeMinutes),
+  };
+}
+
+function threadIds(text: string): string[] {
+  return text.split(",").map((id) => id.trim()).filter(Boolean);
+}
+
 export function OfferReview({ locale }: { locale: Locale }) {
-  const [state, setState] = useState(() =>
-    typeof window === "undefined" ? emptyOfferReview() : readOfferReview(localStorage) ?? emptyOfferReview(),
-  );
-  const [minutes, setMinutes] = useState(() => String(state.activeMinutes));
-  const [notice, setNotice] = useState<"saved" | "deleted" | "invalidMinutes" | null>(null);
-  const activeMinutes = Number(minutes);
-  const validMinutes = minutes !== "" && Number.isFinite(activeMinutes) && activeMinutes >= 0;
-  const comparison = compareOffers(state.offers);
-  const summary = outcomeSummary({ ...state, activeMinutes: validMinutes ? activeMinutes : 0 });
+  const [draft, setDraft] = useState(() => {
+    const saved = typeof window === "undefined" ? null : readOfferReview(localStorage);
+    return worksheetDraft(saved ?? emptyOfferReview());
+  });
+  const [notice, setNotice] = useState<"saved" | "deleted" | "invalidMinutes" | "invalidGross" | null>(null);
+  const activeMinutes = Number(draft.minutes);
+  const validMinutes = draft.minutes !== "" && Number.isFinite(activeMinutes) && activeMinutes >= 0;
+  const worksheet: OfferReviewState = {
+    offers: draft.offers,
+    heldThreadIds: threadIds(draft.heldThreads),
+    autoAcknowledgementIds: threadIds(draft.acknowledgements),
+    activeMinutes: validMinutes ? activeMinutes : 0,
+  };
+  const comparison = compareOffers(worksheet.offers);
+  const summary = outcomeSummary(worksheet);
+  const invalidNotice = notice === "invalidMinutes" || notice === "invalidGross";
   const input = "min-h-11 rounded-md border border-border bg-background px-3 py-2";
 
   function updateOffer(index: number, change: Partial<OfferInput>) {
     setNotice(null);
-    setState((current) => ({
+    setDraft((current) => ({
       ...current,
       offers: current.offers.map((offer, at) => at === index ? { ...offer, ...change } : offer),
     }));
+  }
+
+  function updateDraft(change: Partial<Pick<typeof draft, "heldThreads" | "acknowledgements" | "minutes">>) {
+    setNotice(null);
+    setDraft((current) => ({ ...current, ...change }));
   }
 
   function save() {
@@ -196,15 +222,17 @@ export function OfferReview({ locale }: { locale: Locale }) {
       setNotice("invalidMinutes");
       return;
     }
-    writeOfferReview(localStorage, { ...state, activeMinutes });
+    if (worksheet.offers.some(({ amount }) => amount !== null && (!Number.isFinite(amount) || amount < 0))) {
+      setNotice("invalidGross");
+      return;
+    }
+    writeOfferReview(localStorage, worksheet);
     setNotice("saved");
   }
 
   function remove() {
     deleteOfferReview(localStorage);
-    const empty = emptyOfferReview();
-    setState(empty);
-    setMinutes(String(empty.activeMinutes));
+    setDraft(worksheetDraft(emptyOfferReview()));
     setNotice("deleted");
   }
 
@@ -215,7 +243,7 @@ export function OfferReview({ locale }: { locale: Locale }) {
         <p>{offerText(locale, "offerReview.lede")}</p>
       </div>
       <div className="grid gap-4 md:grid-cols-2">
-        {state.offers.map((offer, index) => {
+        {worksheet.offers.map((offer, index) => {
           const suffix = index === 0 ? "A" : "B";
           const monthly = comparison.rows[index].monthly;
           return (
@@ -224,6 +252,7 @@ export function OfferReview({ locale }: { locale: Locale }) {
               <label className="block space-y-1">
                 <span>{offerText(locale, `offerReview.amount${suffix}` as MessageKey)}</span>
                 <input className={input} type="number" min="0" step="any" value={offer.amount ?? ""}
+                  aria-invalid={notice === "invalidGross" && offer.amount !== null && monthly === null}
                   onChange={(event) => updateOffer(index, {
                     amount: event.target.value === "" ? null : Number(event.target.value),
                   })} />
@@ -256,33 +285,28 @@ export function OfferReview({ locale }: { locale: Locale }) {
       <div className="grid gap-4 md:grid-cols-3">
         <label className="block space-y-1">
           <span>{offerText(locale, "offerReview.held")}</span>
-          <input className={input} value={state.heldThreadIds.join(", ")}
-            onChange={(event) => setState({ ...state,
-              heldThreadIds: event.target.value.split(",").map((id) => id.trim()).filter(Boolean) })} />
+          <input className={input} value={draft.heldThreads}
+            onChange={(event) => updateDraft({ heldThreads: event.target.value })} />
         </label>
         <label className="block space-y-1">
           <span>{offerText(locale, "offerReview.auto")}</span>
-          <input className={input} value={state.autoAcknowledgementIds.join(", ")}
-            onChange={(event) => setState({ ...state,
-              autoAcknowledgementIds: event.target.value.split(",").map((id) => id.trim()).filter(Boolean) })} />
+          <input className={input} value={draft.acknowledgements}
+            onChange={(event) => updateDraft({ acknowledgements: event.target.value })} />
         </label>
         <label className="block space-y-1">
           <span>{offerText(locale, "offerReview.minutes")}</span>
-          <input className={input} type="number" min="0" step="any" value={minutes}
+          <input className={input} type="number" min="0" step="any" value={draft.minutes}
             aria-invalid={notice === "invalidMinutes"}
-            onChange={(event) => {
-              setMinutes(event.target.value);
-              setNotice(null);
-            }} />
+            onChange={(event) => updateDraft({ minutes: event.target.value })} />
         </label>
       </div>
-      {state.heldThreadIds.length > 0 && (
+      {worksheet.heldThreadIds.length > 0 && (
         <p>
           {offerText(locale, "offerReview.heldCount", { count: summary.heldConversations })}
           {summary.conversationsPerHour !== null && ` · ${summary.conversationsPerHour}/h`}
         </p>
       )}
-      {state.heldThreadIds.length > 0 && validMinutes && summary.reason === "zero_time" && (
+      {worksheet.heldThreadIds.length > 0 && validMinutes && summary.reason === "zero_time" && (
         <p>{offerText(locale, "offerReview.zeroTime")}</p>
       )}
       <div className="flex flex-wrap gap-3">
@@ -290,7 +314,7 @@ export function OfferReview({ locale }: { locale: Locale }) {
         <button className={input} type="button" onClick={remove}>{offerText(locale, "offerReview.delete")}</button>
       </div>
       {notice && (
-        <p role={notice === "invalidMinutes" ? "alert" : "status"}>
+        <p role={invalidNotice ? "alert" : "status"}>
           {offerText(locale, `offerReview.${notice}` as MessageKey)}
         </p>
       )}

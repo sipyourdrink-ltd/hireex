@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { OfferReview, OfferReviewGate } from "@/components/applications";
@@ -149,4 +150,30 @@ it("keeps blank minutes unsaved and still accepts an explicit zero", () => {
   render(<OfferReview locale="en" />);
   expect(screen.getByLabelText("Active minutes")).toHaveValue(0);
   expect(screen.getByLabelText("Offer A gross base")).toHaveValue(360000);
+});
+
+it("allows typing comma-separated conversation and acknowledgement threads", async () => {
+  const user = userEvent.setup();
+  render(<OfferReview locale="en" />);
+  await user.type(screen.getByLabelText("Held employer-role threads"), "a, b");
+  await user.type(screen.getByLabelText("Auto-acknowledgements"), "c, d");
+  await user.click(screen.getByRole("button", { name: "Save locally" }));
+
+  expect(readOfferReview(localStorage)?.heldThreadIds).toEqual(["a", "b"]);
+  expect(readOfferReview(localStorage)?.autoAcknowledgementIds).toEqual(["c", "d"]);
+});
+
+it("retains the saved worksheet when a gross amount is negative", () => {
+  writeOfferReview(localStorage, base);
+  const view = render(<OfferReview locale="en" />);
+
+  fireEvent.change(screen.getByLabelText("Offer A gross base"), { target: { value: "-1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save locally" }));
+
+  expect(readOfferReview(localStorage)).toEqual(base);
+  expect(screen.getByRole("alert")).toHaveTextContent(/enter.*gross amounts/i);
+  view.unmount();
+  render(<OfferReview locale="en" />);
+  expect(screen.getByLabelText("Offer A gross base")).toHaveValue(480000);
+  expect(screen.getByLabelText("Active minutes")).toHaveValue(60);
 });

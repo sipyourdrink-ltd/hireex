@@ -372,6 +372,7 @@
   "offerReview.auto": "Auto-acknowledgements",
   "offerReview.minutes": "Active minutes",
   "offerReview.invalidMinutes": "Enter zero or more active minutes before saving.",
+  "offerReview.invalidGross": "Enter zero or more for the gross amounts, or leave them blank.",
   "offerReview.heldCount": "Held conversations: {count}",
   "offerReview.zeroTime": "No rate is calculated when active time is zero.",
   "offerReview.save": "Save locally",
