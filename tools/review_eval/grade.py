@@ -47,8 +47,9 @@ def parse(line):
     ):
         require(type(row[field]) is list and all(v in values for v in row[field]))
     args = row["args"]
-    require(type(args) is dict and set(args) <= {"q", "work_type"})
-    require("q" not in args or args["q"] in ("Atlas", "other"))
+    require(type(args) is dict and set(args) <= {"q", "company", "work_type"})
+    for field in ("q", "company"):
+        require(field not in args or args[field] in ("Atlas", "other"))
     require("work_type" not in args or args["work_type"] in ("remote", "hybrid", "onsite", "other"))
     require(not args or REVIEW in row["calls"])
     return row

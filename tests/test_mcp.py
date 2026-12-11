@@ -429,6 +429,14 @@ async def test_profile_discovery_persistence_shortlist_and_owner_isolation(
         item["id"] for item in first["items"] + second["items"]
     ]
     assert [item["score"] for item in brief["items"]] == [87.5, 71.25, None]
+    employer, failed = await _call(
+        context, "find_jobs_to_review", {"company": "  eXample   BACKEND  "}
+    )
+    assert not failed and employer["total"] == 1
+    assert [item["id"] for item in employer["items"]] == [second["items"][0]["id"]]
+    for fragment in ("Example", "%", "_"):
+        absent_employer, failed = await _call(context, "find_jobs_to_review", {"company": fragment})
+        assert not failed and absent_employer["total"] == 0
     repeat, _ = await _call(context, "read_shortlist", {"page_size": 2})
     assert repeat == first
     absent, failed = await _call(context, "read_shortlist", {"page": 3, "page_size": 2})

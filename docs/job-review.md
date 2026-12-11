@@ -53,10 +53,19 @@ public demo.
 
 ## Request and result contract
 
-Call with no filters or, for example,
-`{"q":"Atlas","work_type":"remote"}`. A literal title or company substring
-(up to 200 characters) is applied before paging. Work mode is optional and
-accepts remote, hybrid or onsite. Other arguments are rejected.
+Call with no filters or use `{"company":"Atlas","work_type":"remote"}` for
+remote roles at Atlas. The employer filter compares the full stored company
+label before paging, using database lowercasing and collapsed whitespace.
+Atlas Labs and a position titled Atlas at another company are separate.
+An alias or a legal suffix can change the result. Ask before broadening.
+
+Use `q` for a literal title or company substring. Both fields accept up to
+200 characters. When provided together both must match. On the jobs API,
+`company_exact` selects the full name and the existing `company` keeps its
+substring behavior. The public `read_shortlist` tool schema stays unchanged.
+Update both app and plugin before using the new filter. An older app may
+ignore it. A mismatched returned employer stops the review with an error.
+Work mode is optional and accepts remote, hybrid or onsite.
 
 1. Read the owner's open, unarchived jobs in existing adjusted-score order,
    respecting blocked companies. Saved, applied and other action tabs are
