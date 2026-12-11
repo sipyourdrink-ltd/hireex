@@ -11,6 +11,7 @@ import { AppShell } from "@/components/app-shell";
 import { ProjectCredit } from "@/components/profile-help";
 import { AppleModelStatus, localAiCopy, OllamaModelFields } from "@/components/local-ai-settings";
 import { ExperienceSwitch } from "@/components/experience-switch";
+import { PackSubscriptionPanel } from "@/components/pack-subscription";
 import { experienceCopy } from "@/lib/experience";
 import { useExperience } from "@/lib/use-experience";
 import { Badge } from "@/components/ui/badge";
@@ -479,6 +480,33 @@ function toBoardForm(settings: UserSettings, sources: SourceState[] | null): Rec
   ]));
 }
 
+type BoardEditor = { drafts: Record<string, string>; baseline: UserSettings["source_boards"] };
+
+function boardEditorFor(settings: UserSettings, sources: SourceState[] | null): BoardEditor {
+  return { drafts: toBoardForm(settings, sources), baseline: settings.source_boards };
+}
+
+function rebaseBoardDrafts(
+  editor: BoardEditor, next: UserSettings, sources: SourceState[] | null,
+): BoardEditor {
+  const rebased = toBoardForm(next, sources);
+  for (const [key, draft] of Object.entries(editor.drafts)) {
+    const source = sources?.find((item) => item.id === key);
+    const original = editor.baseline[key] ?? [];
+    const edited = boardTokens(draft, source);
+    if (JSON.stringify(edited) === JSON.stringify(original)) continue;
+    const latest = next.source_boards[key] ?? [];
+    if (JSON.stringify(latest) === JSON.stringify(original)) {
+      rebased[key] = draft;
+      continue;
+    }
+    const carried = latest.filter((token) => !original.includes(token) || edited.includes(token));
+    const added = edited.filter((token) => !original.includes(token) && !latest.includes(token));
+    rebased[key] = [...carried, ...added].join(source?.boardKind === "slug" ? ", " : "\n");
+  }
+  return { drafts: rebased, baseline: next.source_boards };
+}
+
 function toPreferencesForm(settings: UserSettings): PreferencesForm {
   return {
     followedCompanies: settings.followed_companies.join(", "),
@@ -529,7 +557,7 @@ function StatusLine({
     return (
       <p className="flex items-center gap-1.5 text-sm text-destructive" role="alert">
         <CircleAlert className="size-4" aria-hidden />
-        {status.status === 422
+        {status.status === 422 || status.status === 409
           ? (status.detail ?? t(locale, "settings.invalid"))
           : t(locale, "settings.saveFailed")}
         {status.retry ? (
@@ -569,7 +597,8 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
   const [settings, setSettings] = useState<UserSettings | null>(null);
   const [sources, setSources] = useState<SourceState[] | null>(null);
   const [sourceForm, setSourceForm] = useState<Record<string, boolean>>({});
-  const [boardForm, setBoardForm] = useState<Record<string, string>>({});
+  const [boardEditor, setBoardEditor] = useState<BoardEditor>({ drafts: {}, baseline: {} });
+  const boardForm = boardEditor.drafts;
   const [sourcesStatus, setSourcesStatus] = useState<SectionStatus>({ kind: "idle" });
   const [ingestStatus, setIngestStatus] = useState<
     | { kind: "idle" }
@@ -682,7 +711,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
           flags[source.id] = source.enabled;
         }
         setSourceForm(flags);
-        setBoardForm(toBoardForm(nextSettings, nextSources));
+        setBoardEditor(boardEditorFor(nextSettings, nextSources));
         setLoading(false);
       })
       .catch((error: unknown) => {
@@ -746,12 +775,12 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
     if (!settings) {
       return false;
     }
-    return Object.keys({ ...settings.source_boards, ...boardForm }).some(
+    return Object.keys({ ...boardEditor.baseline, ...boardForm }).some(
       (key) =>
         JSON.stringify(boardTokens(boardForm[key] ?? "", sources?.find((source) => source.id === key))) !==
-        JSON.stringify(settings.source_boards[key] ?? []),
+        JSON.stringify(boardEditor.baseline[key] ?? []),
     );
-  }, [boardForm, settings, sources]);
+  }, [boardEditor.baseline, boardForm, settings, sources]);
 
   const preferencesDirty = useMemo(() => {
     if (!settings || !preferencesForm) {
@@ -1086,6 +1115,11 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
     }
   };
 
+  const acceptSettings = (next: UserSettings) => {
+    setSettings(next);
+    setBoardEditor((editor) => rebaseBoardDrafts(editor, next, sources));
+  };
+
   const autosaveSourceToggle = (id: string, checked: boolean) => {
     if (pendingSources.current === null) {
       pendingSources.current = { ...sourceForm };
@@ -1093,7 +1127,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
     const next = { ...sourceForm, [id]: checked };
     setSourceForm(next);
     setSourcesStatus({ kind: "saving" });
-    const payload = { ...next };
+    const payload = { [id]: checked };
     void enqueueSettings(async (signal) => {
       const { response, body } = await request("/settings", {
         method: "PUT",
@@ -1102,7 +1136,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
         signal,
       });
       if (!response.ok) {
-        const previous = pendingSources.current ?? payload;
+        const previous = pendingSources.current ?? next;
         setSourceForm({ ...previous });
         setSourcesStatus({
           kind: "error",
@@ -1113,7 +1147,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
       }
       const parsed = parseSettings(body);
       if (!parsed) {
-        const previous = pendingSources.current ?? payload;
+        const previous = pendingSources.current ?? next;
         setSourceForm({ ...previous });
         setSourcesStatus({
           kind: "error",
@@ -1122,12 +1156,12 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
         });
         return;
       }
-      setSettings(parsed);
+      acceptSettings(parsed);
       // Merge rather than replace so unrelated dirty board edits survive.
       setSourceForm((current) => {
         const merged = { ...parsed.sources };
         for (const key of Object.keys(current)) {
-          if (!(key in parsed.sources)) merged[key] = current[key] ?? false;
+          if (!(key in parsed.sources) || current[key] !== next[key]) merged[key] = current[key] ?? false;
         }
         return merged;
       });
@@ -1135,13 +1169,29 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
       setSourcesStatus({ kind: "saved" });
     }).catch((error: unknown) => {
       if (isAbort(error)) return;
-      const previous = pendingSources.current ?? payload;
+      const previous = pendingSources.current ?? next;
       setSourceForm({ ...previous });
       setSourcesStatus({
         kind: "error",
         status: 0,
         retry: () => autosaveSourceToggle(id, checked),
       });
+    });
+  };
+
+  const reloadSourceSettings = async () => {
+    if (!settings || !sources) return;
+    const { response, body } = await request("/settings", {});
+    const next = response.ok ? parseSettings(body) : null;
+    if (!next) return;
+    acceptSettings(next);
+    setSourceForm((flags) => {
+      const merged = { ...flags, ...next.sources };
+      const pending = pendingSources.current;
+      for (const [key, value] of Object.entries(flags)) {
+        if (pending && value !== pending[key]) merged[key] = value;
+      }
+      return merged;
     });
   };
 
@@ -1152,18 +1202,23 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
     }
     setSourcesStatus({ kind: "saving" });
     try {
+      const edits = Object.entries(boardForm)
+        .map(([key, value]) => [key, boardTokens(value, sources?.find((source) => source.id === key))] as const)
+        .filter(([key, tokens]) => JSON.stringify(tokens) !== JSON.stringify(boardEditor.baseline[key] ?? []));
       const { response, body } = await request("/settings", {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          sources: sourceForm,
-          source_boards: Object.fromEntries(Object.entries(boardForm)
-            .map(([key, value]) => [key, boardTokens(value, sources?.find((source) => source.id === key))] as const)
-            .filter(([key, tokens]) => JSON.stringify(tokens) !== JSON.stringify(settings?.source_boards[key] ?? []))),
+          source_boards: Object.fromEntries(edits),
+          source_board_baseline: Object.fromEntries(edits.map(([key]) => [key, boardEditor.baseline[key] ?? []])),
         }),
       });
       if (!response.ok) {
-        setSourcesStatus({ kind: "error", status: response.status });
+        if (response.status === 409) {
+          await reloadSourceSettings().catch(() => undefined);
+        }
+        const detail = isRecord(body) && typeof body.detail === "string" ? body.detail : undefined;
+        setSourcesStatus({ kind: "error", status: response.status, detail });
         return;
       }
       const next = parseSettings(body);
@@ -1173,7 +1228,8 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
       }
       setSettings(next);
       setSourceForm({ ...next.sources });
-      setBoardForm(toBoardForm(next, sources));
+      setBoardEditor((editor) => editor === boardEditor
+        ? boardEditorFor(next, sources) : rebaseBoardDrafts(editor, next, sources));
       setSourcesStatus({ kind: "saved" });
     } catch {
       setSourcesStatus({ kind: "error", status: 0 });
@@ -1276,7 +1332,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
         setPreferencesStatus({ kind: "error", status: 502, retry: autosavePreferences });
         return;
       }
-      setSettings(next);
+      acceptSettings(next);
       // Keep the user's in-flight typing; only the server baseline advances.
       setPreferencesStatus({ kind: "saved" });
     }).catch((error: unknown) => {
@@ -1320,7 +1376,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
         });
         return;
       }
-      setSettings(next);
+      acceptSettings(next);
       setAutomationForm(next.auto_pipeline);
       pendingAutomation.current = null;
       setAutomationStatus({ kind: "saved" });
@@ -1381,7 +1437,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
         setAutomationStatus({ kind: "error", status: 502, retry: autosaveScoreLimit });
         return;
       }
-      setSettings(next);
+      acceptSettings(next);
       setScoreLimitForm(String(next.score_limit));
       pendingScoreLimit.current = null;
       setAutomationStatus({ kind: "saved" });
@@ -1436,7 +1492,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
       }
       setSettings(next);
       setSourceForm({ ...next.sources });
-      setBoardForm(toBoardForm(next, sources));
+      setBoardEditor(boardEditorFor(next, sources));
       setPreferencesForm(toPreferencesForm(next));
       setAutomationForm(next.auto_pipeline);
       setScoreLimitForm(String(next.score_limit));
@@ -2112,7 +2168,10 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                                   value={boardForm[source.id] ?? ""}
                                   placeholder="https://example.com/jobs.json"
                                   onChange={(event) => {
-                                    setBoardForm({ ...boardForm, [source.id]: event.target.value });
+                                    const value = event.target.value;
+                                    setBoardEditor((editor) => ({
+                                      ...editor, drafts: { ...editor.drafts, [source.id]: value },
+                                    }));
                                     setSourcesStatus({ kind: "idle" });
                                   }}
                                 />
@@ -2123,7 +2182,10 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                                   value={boardForm[source.id] ?? ""}
                                   placeholder={t(locale, "settings.boardsPlaceholder")}
                                   onChange={(event) => {
-                                    setBoardForm({ ...boardForm, [source.id]: event.target.value });
+                                    const value = event.target.value;
+                                    setBoardEditor((editor) => ({
+                                      ...editor, drafts: { ...editor.drafts, [source.id]: value },
+                                    }));
                                     setSourcesStatus({ kind: "idle" });
                                   }}
                                 />
@@ -2214,7 +2276,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                         variant="outline"
                         onClick={() => {
                           if (settings) {
-                            setBoardForm(toBoardForm(settings, sources));
+                            setBoardEditor(boardEditorFor(settings, sources));
                           }
                           setSourcesStatus({ kind: "idle" });
                         }}
@@ -2254,6 +2316,9 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                   </div>
                 </CardFooter>
               </Card>
+              <PackSubscriptionPanel locale={locale} onImportsChanged={() => {
+                void reloadSourceSettings().catch(() => { /* A later Settings reload reads the latest boards. */ });
+              }} />
             </TabsContent>
 
             <TabsContent value="preferences" className="pt-4">

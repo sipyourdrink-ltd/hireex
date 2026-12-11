@@ -26,7 +26,7 @@ import os
 import re
 import tempfile
 import unicodedata
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -36,8 +36,10 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 from sqlalchemy import func, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session_scope
+from app.pack_subscription import PackSubscription
 from app.tables.settings import UserSettingsRow
 from domain.job_query import DEFAULT_PAGE_SIZE, DEFAULT_SORT, JobFilter
 from domain.sources.airtable import is_shared_view_url
@@ -115,6 +117,10 @@ Threshold = Annotated[
 
 class UnsafeSettingsPath(RuntimeError):
     """The mirror path would leave the data directory or cross a symlink."""
+
+
+class SourceBoardsConflict(ValueError):
+    """Source boards changed after the editor loaded them."""
 
 
 def _validate_threshold(value: object) -> object:
@@ -337,10 +343,7 @@ class SourceBoards(BaseModel):
         if len(value) > MAX_BOARD_TOKENS:
             raise ValueError("too many board tokens")
         for token in value:
-            if (
-                not isinstance(token, str)
-                or not BOARD_TOKEN.fullmatch(token)
-            ):
+            if not isinstance(token, str) or not BOARD_TOKEN.fullmatch(token):
                 raise ValueError("board token is malformed")
         if len(set(value)) != len(value):
             raise ValueError("board tokens must be unique")
@@ -453,6 +456,7 @@ class UserSettings(BaseModel):
     onboarding: OnboardingState = Field(default_factory=OnboardingState)
     saved_views: list[SavedView] = Field(default_factory=list)
     experience_mode: ExperienceMode = "standard"
+    pack_subscription: PackSubscription | None = None
 
     @model_validator(mode="after")
     def _registered_board_defaults(self) -> UserSettings:
@@ -590,6 +594,7 @@ class SettingsPatch(BaseModel):
 
     sources: dict[str, StrictBool] | None = None
     source_boards: SourceBoards | None = None
+    source_board_baseline: SourceBoards | None = None
     dedup_threshold: Threshold | None = None
     followed_companies: list[str] | None = None
     followed_keywords: list[str] | None = None
@@ -619,7 +624,7 @@ class SettingsPatch(BaseModel):
             raise ValueError(f"unknown source: {sorted(unknown)[0]}")
         return value
 
-    @field_validator("source_boards", mode="before")
+    @field_validator("source_boards", "source_board_baseline", mode="before")
     @classmethod
     def _known_boards(cls, value: object) -> object:
         if value is None:
@@ -688,11 +693,31 @@ def apply_patch(current: UserSettings, patch: SettingsPatch) -> UserSettings:
         merged = dict(document["sources"])
         merged.update(changes["sources"])
         document["sources"] = merged
+        if subscription := document["pack_subscription"]:
+            subscription["managed_source_flags"] = [
+                name
+                for name in subscription["managed_source_flags"]
+                if name not in changes["sources"]
+            ]
 
     if changes.get("source_boards") is not None:
         merged_boards = dict(document.get("source_boards") or {})
+        baseline = changes.get("source_board_baseline")
+        if baseline is not None and any(
+            merged_boards.get(name, []) != baseline.get(name) for name in changes["source_boards"]
+        ):
+            raise SourceBoardsConflict(
+                "Source boards changed. Review the latest boards and save again."
+            )
         for name, tokens in changes["source_boards"].items():
             merged_boards[name] = tokens
+            if subscription := document["pack_subscription"]:
+                managed = subscription["managed_boards"]
+                retained = [slug for slug in managed.get(name, []) if slug in tokens]
+                if retained:
+                    managed[name] = retained
+                else:
+                    managed.pop(name, None)
         document["source_boards"] = merged_boards
 
     if "dedup_threshold" in changes:
@@ -710,9 +735,7 @@ def apply_patch(current: UserSettings, patch: SettingsPatch) -> UserSettings:
         )
     if "score_limit" in changes:
         document["score_limit"] = (
-            changes["score_limit"]
-            if changes["score_limit"] is not None
-            else DEFAULT_SCORE_LIMIT
+            changes["score_limit"] if changes["score_limit"] is not None else DEFAULT_SCORE_LIMIT
         )
     if changes.get("onboarding") is not None:
         merged_onboarding = dict(document["onboarding"])
@@ -860,6 +883,19 @@ class SettingsStore:
         ``skip_unchanged`` saves no row or mirror when the callback leaves settings intact.
         """
 
+        async def change(_session: AsyncSession, current: UserSettings) -> UserSettings:
+            return mutator(current)
+
+        return await self.mutate_in_transaction(user_id, change, skip_unchanged=skip_unchanged)
+
+    async def mutate_in_transaction(
+        self,
+        user_id: UUID,
+        mutator: Callable[[AsyncSession, UserSettings], Awaitable[UserSettings]],
+        *,
+        skip_unchanged: bool = False,
+    ) -> UserSettings:
+        """Apply user-scoped database changes and settings in the same transaction."""
         identifier = _validate_user_id(user_id)
         try:
             async with session_scope(user_id=identifier) as session:
@@ -871,7 +907,7 @@ class SettingsStore:
                 current = (
                     UserSettings() if row is None else UserSettings.model_validate(row.document)
                 )
-                updated = mutator(current)
+                updated = await mutator(session, current)
                 if not isinstance(updated, UserSettings):
                     raise TypeError("settings mutator must return UserSettings")
                 if skip_unchanged and updated == current:

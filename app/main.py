@@ -10,11 +10,12 @@ configured PostgreSQL connection.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -65,6 +66,7 @@ from app.routes.stats import router as stats_router
 from app.services.automation import AutomationRunner
 from app.services.discovery import DiscoveryService
 from app.services.mail import create_mailer
+from app.services.pack_subscriptions import PackSubscriptions
 from app.services.scheduler import Scheduler, ScheduleStore
 from app.settings_store import SettingsStore, default_settings_data_dir
 from domain.llm import LlmSettingsStore
@@ -227,9 +229,16 @@ def _lifespan(
         # not be verified; static/web readiness is not required for backend work.
         if isinstance(runner, AutomationRunner) and readiness.migrations and readiness.database:
             await runner.start()
+        pack_task = None
+        if readiness.migrations and readiness.database and not is_demo(settings):
+            pack_task = asyncio.create_task(app.state.pack_subscriptions.run_scheduled())
         try:
             yield
         finally:
+            if pack_task is not None:
+                pack_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await pack_task
             if isinstance(runner, AutomationRunner):
                 await runner.stop()
             if owns_database:
@@ -507,6 +516,7 @@ def create_app(
         eligible=_auto_pipeline_eligible,
     )
     app.state.discovery_service = automation_service
+    app.state.pack_subscriptions = PackSubscriptions(settings_store)
     app.state.discovery_scheduler = automation_scheduler
     app.state.schedule_store = automation_scheduler.store
     app.state.automation_runner = AutomationRunner(
