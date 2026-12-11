@@ -16,6 +16,8 @@ import {
   ChevronDown,
   CircleCheck,
   CloudOff,
+  Download,
+  House,
   LoaderCircle,
   Menu,
   Moon,
@@ -675,6 +677,50 @@ function Navigation({
 }
 
 
+// A static export serves both local installs and the demo. The host is fixed for
+// the document, unlike signed-out demo availability, which disappears on entry.
+const subscribeToHost = () => () => undefined;
+
+function DemoLinks({ locale, mobile = false }: { locale: Locale; mobile?: boolean }) {
+  const publicDemo = useSyncExternalStore(
+    subscribeToHost,
+    () => window.location.hostname === "demo.hireex.ai",
+    () => false,
+  );
+  if (!publicDemo) return null;
+
+  const home = demoCopyFor(locale, "demo.links.home");
+  const install = demoCopyFor(locale, "demo.links.install");
+  const hint = demoCopyFor(locale, "demo.links.hint");
+  const side = mobile ? "top" : locale === "he" ? "left" : "right";
+  return (
+    <div className="shell-demo-links">
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <a className="shell-nav-link" href="https://hireex.ai/">
+            <House className="shell-nav-icon" aria-hidden />
+            <span className="shell-nav-text">{home}</span>
+          </a>
+        </TooltipTrigger>
+        <TooltipContent side={side}>{home}</TooltipContent>
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <a className="shell-nav-link" href="https://hireex.ai/#setup">
+            <Download className="shell-nav-icon" aria-hidden />
+            <span className="shell-nav-text">
+              <span>{install}</span>
+              <span className="shell-demo-hint" aria-hidden>{hint}</span>
+            </span>
+          </a>
+        </TooltipTrigger>
+        <TooltipContent side={side} collisionPadding={12}>{hint}</TooltipContent>
+      </Tooltip>
+      {mobile ? <BuildFooter locale={locale} /> : null}
+    </div>
+  );
+}
+
 function BuildFooter({ locale, collapsed = false }: { locale: Locale; collapsed?: boolean }) {
   const build = useSyncExternalStore(
     (listener) => {
@@ -981,6 +1027,7 @@ export function AppShell({
                 {items.some((item) => !item.available) ? (
                   <p className="shell-drawer-note">{t(locale, "nav.drawerNote")}</p>
                 ) : null}
+                <DemoLinks locale={locale} mobile />
               </DialogContent>
             </Dialog>
             <Link className="shell-brand" href={localePath(locale, "/")}>
@@ -1126,6 +1173,7 @@ export function AppShell({
               railCollapsed={collapsed}
             />
           </div>
+          <DemoLinks locale={locale} />
           <BuildFooter locale={locale} collapsed={collapsed} />
         </aside>
 

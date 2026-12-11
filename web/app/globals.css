@@ -1205,6 +1205,38 @@ div[data-slot="dialog-overlay"].drawer-overlay {
 }
 
 @layer components {
+  .shell-demo-links {
+    flex: none;
+    margin-block-start: auto;
+    padding: var(--space-2);
+    border-block-start: 1px solid var(--sidebar-border);
+  }
+
+  .shell-demo-links .shell-nav-link {
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+  }
+
+  .shell-demo-hint {
+    display: none;
+  }
+
+  @media (hover: none), (pointer: coarse) {
+    .shell-demo-links .shell-nav-link {
+      min-block-size: 44px;
+    }
+
+    .shell-demo-hint {
+      display: block;
+      font-size: 0.75rem;
+    }
+  }
+
+  .drawer-panel:has(.shell-demo-links) > .shell-nav {
+    min-block-size: 0;
+    overflow-y: auto;
+  }
+
   .shell-build-footer {
     display: block;
     padding: var(--space-2) var(--space-3);
