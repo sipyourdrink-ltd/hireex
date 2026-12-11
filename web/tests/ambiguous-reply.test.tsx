@@ -61,14 +61,49 @@ async function paste(locale: Locale, message = mixed[locale]) {
   fireEvent.click(screen.getByRole("button", { name: text.open }));
   fireEvent.change(screen.getByRole("textbox"), { target: { value: message } });
   fireEvent.click(screen.getByRole("button", { name: text.check }));
-  await screen.findByRole("option", { name: /Platform Engineer/ });
+  await screen.findAllByRole("option", { name: /Platform Engineer/ });
+}
+function selectUpdate(role: string, outcome: string) {
+  const option = screen.getByRole("option", {
+    name: name => name.includes(role) && name.includes(outcome),
+  }) as HTMLOptionElement;
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: option.value } });
 }
 function choose(locale: Locale) {
   const text = copy[locale];
-  fireEvent.change(screen.getByRole("combobox", { name: text.whichApplication }), { target: { value: "b" } });
-  fireEvent.click(screen.getByRole("radio", { name: new RegExp(text.rejected) }));
+  selectUpdate(titles.b, text.rejected);
   fireEvent.click(screen.getByRole("button", { name: text.reviewChoice }));
 }
+
+it("abstains on an unmarked rejection but ignores a quoted rejection", async () => {
+  const current = "We are still reviewing your application.";
+  const old = "We decided to move forward with other candidates.";
+  const confirm = vi.fn();
+  render(<ReplySuggestion locale="en" job={a} onConfirm={confirm} />);
+  await paste("en", current + " " + old);
+  expect(screen.getByText(copy.en.mixed)).toBeVisible();
+  expect(screen.getByRole("combobox")).toHaveValue("");
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: current + "\n> " + old } });
+  fireEvent.click(screen.getByRole("button", { name: copy.en.check }));
+  expect(screen.getByText(copy.en.unknown)).toBeVisible();
+  expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+  expect(read).not.toHaveBeenCalled();
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+it("uses the explicitly selected role and outcome when two changes are possible", async () => {
+  const confirm = vi.fn();
+  render(<ReplySuggestion locale="en" job={a} onConfirm={confirm} />);
+  await paste("en", "We invite you to an interview for Data Engineer. We decided to proceed with other candidates for Platform Engineer.");
+  selectUpdate(titles.b, copy.en.rejected);
+  expect(read).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: copy.en.reviewChoice }));
+  const apply = await screen.findByRole("button", { name: copy.en.apply });
+  expect(screen.getByText(/Platform Engineer/, { selector: "q" })).toBeVisible();
+  expect(confirm).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(apply); });
+  await vi.waitFor(() => expect(confirm).toHaveBeenCalledWith("rejected", b, expect.anything()));
+});
 
 it("distinguishes ongoing review from a past review of the rejected role", () => {
   const rejection = "We decided to move forward with other candidates for Platform Engineer.";
@@ -106,6 +141,27 @@ it("distinguishes a second pending role from a negated review", () => {
 
 describe.each(locales)("ambiguous reply in %s", locale => {
   const text = copy[locale];
+  it("asks one role question and can leave a previously selected reply unlinked", async () => {
+    const confirm = vi.fn();
+    render(<ReplySuggestion locale={locale} job={a} onConfirm={confirm} />);
+    await paste(locale);
+    const field = screen.getByRole("combobox", { name: text.whichApplication });
+    expect(field).toHaveValue("");
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    const unlinked = screen.getByRole("option", { name: text.leaveUnlinked }) as HTMLOptionElement;
+    selectUpdate(titles.b, text.rejected);
+    const review = screen.getByRole("button", { name: text.reviewChoice });
+    expect(review).toBeEnabled();
+    fireEvent.change(field, { target: { value: unlinked.value } });
+    expect(field).toHaveDisplayValue(text.leaveUnlinked);
+    expect(screen.getByText(text.unlinked)).toBeVisible();
+    expect(review).toBeDisabled();
+    fireEvent.click(review);
+    expect(screen.queryByRole("button", { name: text.apply })).not.toBeInTheDocument();
+    expect(read).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
   it("keeps a terse status for the other role separate from the rejection", () => {
     expect(reviewReply(terse[locale], a.action)).toEqual({ kind: "mixed" });
     expect(mixedReplySignals(terse[locale])).toEqual([
@@ -140,7 +196,7 @@ describe.each(locales)("ambiguous reply in %s", locale => {
     await paste(locale, rejected + " " + considering);
     expect(screen.getByRole("combobox")).toHaveValue("");
     expect(screen.getByRole("button", { name: text.reviewChoice })).toBeDisabled();
-    expect(screen.getByRole("radio", { name: new RegExp(text.under_review) })).toHaveAccessibleName(/Data Engineer/);
+    expect(screen.getByText(/Data Engineer/, { selector: "q" })).toBeVisible();
     expect(read).not.toHaveBeenCalled();
     expect(confirm).not.toHaveBeenCalled();
   });
@@ -149,10 +205,10 @@ describe.each(locales)("ambiguous reply in %s", locale => {
     render(<ReplySuggestion locale={locale} job={a} onConfirm={onConfirm} />);
     await paste(locale);
     expect(screen.getByRole("combobox")).toHaveValue("");
-    for (const option of screen.getAllByRole("radio")) expect(option).not.toBeChecked();
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
     expect(screen.getByRole("button", { name: text.reviewChoice })).toBeDisabled();
-    expect(screen.getByRole("radio", { name: new RegExp(text.rejected) })).toHaveAccessibleName(/Platform Engineer/);
-    expect(screen.getByRole("radio", { name: new RegExp(text.under_review) })).toHaveAccessibleName(/Data Engineer/);
+    expect(screen.getByText(/Platform Engineer/, { selector: "q" })).toBeVisible();
+    expect(screen.getByText(/Data Engineer/, { selector: "q" })).toBeVisible();
     expect(read).not.toHaveBeenCalled();
     expect(JSON.stringify(list.mock.calls)).not.toContain("PRIVATE_EXAMPLE");
     expect(list.mock.calls[0][0]).toEqual({ company: a.company, archived: false, sort: "recent", page: 1, page_size: 50 });
@@ -178,13 +234,13 @@ describe.each(locales)("ambiguous reply in %s", locale => {
     fireEvent.click(screen.getByRole("button", { name: text.open }));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: ambiguous[locale] } });
     fireEvent.click(screen.getByRole("button", { name: text.check }));
-    await screen.findByRole("option", { name: /Platform Engineer/ });
+    await screen.findAllByRole("option", { name: /Platform Engineer/ });
     expect(screen.getByRole("combobox")).toHaveValue("");
-    expect(screen.getByRole("radio")).not.toBeChecked();
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
     choose(locale);
     const apply = await screen.findByRole("button", { name: text.apply });
     expect(confirm).not.toHaveBeenCalled();
-    fireEvent.click(apply);
+    await act(async () => { fireEvent.click(apply); });
     await vi.waitFor(() => expect(confirm).toHaveBeenCalledWith("rejected", b, expect.anything()));
   });
 
@@ -199,8 +255,7 @@ describe.each(locales)("ambiguous reply in %s", locale => {
     const confirm = vi.fn();
     render(<ReplySuggestion locale={locale} job={a} onConfirm={confirm} />);
     await paste(locale);
-    fireEvent.click(screen.getByRole("radio", { name: new RegExp(text.under_review) }));
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "a" } });
+    selectUpdate(titles.a, text.under_review);
     expect(screen.getByText(text.keepStage)).toBeVisible();
     expect(screen.getByRole("button", { name: text.reviewChoice })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: text.clear }));
@@ -221,7 +276,7 @@ describe.each(locales)("ambiguous reply in %s", locale => {
     fireEvent.click(apply);
     expect(await screen.findByText(text.expired)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: text.check }));
-    await screen.findByRole("option", { name: /Platform Engineer/ });
+    await screen.findAllByRole("option", { name: /Platform Engineer/ });
     choose(locale);
     const nextApply = await screen.findByRole("button", { name: text.apply });
     read.mockResolvedValueOnce({ ...state, updated_at: "rev-4" });
@@ -237,7 +292,8 @@ it("routes a confirmed choice through the drawer to the second application", asy
     onRowAction={onRowAction} onOpenJobChange={onOpenJobChange} />);
   await paste("en");
   choose("en");
-  fireEvent.click(await screen.findByRole("button", { name: copy.en.apply }));
+  const confirmChange = await screen.findByRole("button", { name: copy.en.apply });
+  await act(async () => { fireEvent.click(confirmChange); });
   await vi.waitFor(() => expect(onRowAction.mock.calls).toEqual([["rejected", b, { updated_at: state.updated_at, expires_at: expect.any(String) }]]));
   expect(onOpenJobChange).toHaveBeenCalledWith(null);
 });
@@ -288,7 +344,8 @@ it.each([200, 409])("posts only the selected ID, action and revision through Job
   await screen.findByRole("button", { name: copy.en.open });
   await paste("en");
   choose("en");
-  fireEvent.click(await screen.findByRole("button", { name: copy.en.apply }));
+  const confirmChange = await screen.findByRole("button", { name: copy.en.apply });
+  await act(async () => { fireEvent.click(confirmChange); });
   await vi.waitFor(() => expect(payloads).toHaveLength(1));
   expect(payloads[0]).toEqual({ action: "rejected", selection: { kind: "ids", ids: ["b"],
     expected: { updated_at: state.updated_at, expires_at: expect.any(String) } } });

@@ -23,11 +23,15 @@ export function MixedReplyReview({ locale, company, signals, busy, onReview }: P
   const [more, setMore] = useState(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [postingId, setPostingId] = useState("");
-  const [signalAction, setSignalAction] = useState("");
+  const [choice, setChoice] = useState("");
   const loading = page !== loadedPage && !failed;
-  const target = rows.find(row => row.id === postingId);
-  const signal = signals.find(item => item.action === signalAction);
+  // Keep each outcome tied to its evidence without inferring a role from the pasted text.
+  const choices = rows.flatMap(row => signals.map(signal => ({
+    value: `${signal.action}:${row.id}`, target: row, signal,
+  })));
+  const selected = choices.find(item => item.value === choice);
+  const target = selected?.target;
+  const signal = selected?.signal;
   const action = signal && signal.action !== "under_review" ? signal.action : null;
   const applicable = target && action && allowsReplyAction(target.action, action);
 
@@ -48,7 +52,7 @@ export function MixedReplyReview({ locale, company, signals, busy, onReview }: P
   }, [all, company, page, attempt]);
 
   function expandScope() {
-    setPostingId("");
+    setChoice("");
     setRows([]);
     setPage(1);
     setLoadedPage(0);
@@ -59,24 +63,22 @@ export function MixedReplyReview({ locale, company, signals, busy, onReview }: P
 
   return (
     <div className="space-y-3">
-      <fieldset disabled={busy} className="space-y-2">
-        <legend className="font-medium">{text.whichSignal}</legend>
+      <ul className="space-y-2 [overflow-wrap:anywhere]">
         {signals.map(item => (
-          <label key={item.action} className="flex min-h-11 items-start gap-2">
-            <input type="radio" name="reply-signal" className="mt-1" value={item.action}
-              checked={signalAction === item.action} onChange={() => setSignalAction(item.action)} />
-            <span><strong>{text[item.action]}</strong><br /><q dir="auto">{item.evidence}</q></span>
-          </label>
+          <li key={item.action}>
+            <strong>{text[item.action]}</strong><br /><q dir="auto">{item.evidence}</q>
+          </li>
         ))}
-      </fieldset>
+      </ul>
       <label className="block space-y-1">
         <span className="font-medium">{text.whichApplication}</span>
-        <select value={postingId} disabled={busy} onChange={event => setPostingId(event.target.value)}
+        <select value={choice} disabled={busy} onChange={event => setChoice(event.target.value)}
           className="block min-h-11 w-full rounded-md border border-border bg-background px-2">
           <option value="">{text.chooseApplication}</option>
-          {rows.map(row => (
-            <option key={row.id} value={row.id} dir="auto">
-              {row.title} · {row.company} · {t(locale, `jobs.status.${row.action}`)} · {row.id}
+          <option value="unlinked">{text.leaveUnlinked}</option>
+          {choices.map(({ value, target: row, signal: item }) => (
+            <option key={value} value={value} dir="auto">
+              {text[item.action]} · {row.title} · {row.company} · {t(locale, `jobs.status.${row.action}`)} · {row.id}
             </option>
           ))}
         </select>
@@ -93,7 +95,8 @@ export function MixedReplyReview({ locale, company, signals, busy, onReview }: P
       </div>
       <div role="status">
         {loading ? text.checking : failed ? text.error : null}
-        {signal?.action === "under_review" ? text.keepStage :
+        {choice === "unlinked" ? text.unlinked :
+          signal?.action === "under_review" ? text.keepStage :
           target && action && !applicable ? text.same : null}
       </div>
       <Button type="button" disabled={busy || !applicable}
