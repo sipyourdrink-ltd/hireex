@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -17,6 +18,7 @@ from app.main import create_app
 from app.settings_store import SettingsPatch
 from app.tables.identity import get_or_create_owner
 from app.tables.jobs import JobPostingRow, UserJobStateRow, link_duplicate, upsert_posting
+from app.tables.scoring import JobScoreRow
 from domain.job_query import (
     JobFilter,
     query_digest,
@@ -993,3 +995,61 @@ async def test_detail_posted_neighbours_follow_both_directions(
                 assert "LAG" not in sql and "LEAD" not in sql
                 assert "LIMIT" in sql
                 assert "posted_at" in sql
+
+
+async def test_raw_sort_recovers_older_role_and_keeps_unscored_open_jobs(
+    jobs_database: str,
+) -> None:
+    owner, rows = await _seed_direction_corpus()
+    newer, older = rows[0]["id"], rows[3]["id"]
+    assessed = datetime(2026, 11, 19, 9, tzinfo=UTC)
+    async with session_scope(user_id=owner) as session:
+        for posting, adjusted, raw, stamp in (
+            (older, "39.3062", "82.75", assessed),
+            (newer, "70", "75", datetime(2026, 12, 11, 9, tzinfo=UTC)),
+        ):
+            session.add(
+                JobScoreRow(
+                    user_id=owner,
+                    posting_id=posting,
+                    score=Decimal(adjusted),
+                    raw_score=Decimal(raw),
+                    model_fit=Decimal(raw),
+                    freshness=Decimal("50"),
+                    criteria=[],
+                    evidence=[],
+                    missing_requirements=[],
+                    reasoning="Synthetic assessment.",
+                    tailoring="",
+                    model="fixture",
+                    requested_model="fixture",
+                    provider="local",
+                    profile_version=1,
+                    updated_at=stamp,
+                )
+            )
+
+    async with session_scope(user_id=owner) as session:
+        adjusted_page = await query_jobs(
+            session, user_id=owner, filter=JobFilter(action="open", sort="adjusted", page_size=1)
+        )
+        neutral = await query_jobs(
+            session, user_id=owner, filter=JobFilter(action="open", sort="raw", page_size=1)
+        )
+        all_open = await query_jobs(
+            session, user_id=owner, filter=JobFilter(action="open", sort="raw", page_size=100)
+        )
+        detail = await query_job_detail(
+            session, user_id=owner, filter=JobFilter(sort="raw"), job_id=older
+        )
+
+    assert adjusted_page.items[0].id == newer
+    assert neutral.items[0].id == older
+    assert neutral.items[0].raw_score == 82.75
+    assert neutral.items[0].score == pytest.approx(39.3062)
+    assert detail is not None and detail.evaluation is not None
+    assert detail.evaluation.updated_at == assessed
+    assert all_open.total == len(rows)
+    assert {job.id for job in all_open.items if job.score is None} == {
+        row["id"] for row in rows if row["id"] not in {newer, older}
+    }

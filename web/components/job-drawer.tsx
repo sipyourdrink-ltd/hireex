@@ -899,10 +899,11 @@ export function JobDrawer({
                     <p className="mt-2 text-sm leading-relaxed">{details.reasoning}</p>
                   </section>
                 ) : null}
-                {details && (details.criteria.length > 0 || details.v2) ? <section aria-label={jobText(locale, JOB_MESSAGE_KEYS.drawerCriteria)}>
+                {details && (details.criteria.length > 0 || details.v2 || details.evaluated_at) ? <section aria-label={jobText(locale, JOB_MESSAGE_KEYS.drawerCriteria)}>
                   <SectionLabel>{jobText(locale, JOB_MESSAGE_KEYS.drawerCriteria)}</SectionLabel>
                   <ScoreBreakdown
                     criteria={details.criteria}
+                    evaluatedAt={details.evaluated_at}
                     onViewEvidence={(id) => {
                       setEvidenceTarget(id);
                       evidenceTab.current?.click();

@@ -1,5 +1,6 @@
 {
   "en": {
+    "scoreFit.assessed": "Assessed",
     "scoreFit.title": "Match breakdown",
     "scoreFit.summary": "{met} of {total} criteria met",
     "scoreFit.meterLabel": "{met} of {total} criteria met",
@@ -42,6 +43,7 @@
     "scoreFit.evidence.profile": "Profile"
   },
   "ru": {
+    "scoreFit.assessed": "Дата оценки",
     "scoreFit.title": "Разбивка совпадения",
     "scoreFit.summary": "Выполнено критериев: {met} из {total}",
     "scoreFit.meterLabel": "Выполнено критериев: {met} из {total}",
@@ -84,6 +86,7 @@
     "scoreFit.evidence.profile": "Профиль"
   },
   "he": {
+    "scoreFit.assessed": "תאריך ההערכה",
     "scoreFit.title": "פירוט ההתאמה",
     "scoreFit.summary": "{met} מתוך {total} קריטריונים עומדים",
     "scoreFit.meterLabel": "{met} מתוך {total} קריטריונים עומדים",
