@@ -242,3 +242,29 @@ def test_logout_token_without_jti_logs_no_jti(
     revoke_mock.assert_not_awaited()
     msgs = [rec.message for rec in caplog.records]
     assert any("logout.no_jti" in m for m in msgs), msgs
+
+
+def test_logout_revokes_token_issued_slightly_in_the_future(
+    app: tuple[FastAPI, AsyncMock],
+) -> None:
+    """Clock skew between GoTrue and this host must not skip the revoke."""
+    test_app, revoke_mock = app
+    now = datetime.now(UTC)
+    token = jwt.encode(
+        {
+            "sub": str(uuid4()),
+            "email": "x@example.com",
+            "aud": "authenticated",
+            "iat": int((now + timedelta(seconds=30)).timestamp()),
+            "exp": int((now + timedelta(seconds=3600)).timestamp()),
+            "jti": "jti-skewed-clock",
+        },
+        _CURRENT_SECRET,
+        algorithm="HS256",
+    )
+    with TestClient(test_app) as client:
+        r = client.post("/auth/logout", headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 204
+    revoke_mock.assert_awaited_once()
+    assert revoke_mock.call_args[0][1] == "jti-skewed-clock"
+
