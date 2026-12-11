@@ -224,6 +224,32 @@ async def test_subscription_settings_api_requires_explicit_configuration(
         assert saved.json()["last_success_at"] is None
         assert "managed_job_ids" not in saved.json()
         assert "pack_subscription" not in (await client.get("/api/settings")).json()
+        original = (await client.get("/api/settings")).json()["source_boards"]["greenhouse"]
+        current = await client.put(
+            "/api/settings",
+            json={
+                "source_boards": {"greenhouse": ["synthetic-imported"]},
+            },
+        )
+        assert current.status_code == 200
+        outdated = await client.put(
+            "/api/settings",
+            json={
+                "source_boards": {"greenhouse": ["synthetic-manual"]},
+                "source_board_baseline": {"greenhouse": original},
+            },
+        )
+        assert outdated.status_code == 409
+        refreshed = (await client.get("/api/settings")).json()["source_boards"]["greenhouse"]
+        assert refreshed == ["synthetic-imported"]
+        rebased = await client.put(
+            "/api/settings",
+            json={
+                "source_boards": {"greenhouse": ["synthetic-imported", "synthetic-manual"]},
+                "source_board_baseline": {"greenhouse": refreshed},
+            },
+        )
+        assert rebased.status_code == 200
         assert (await client.request("DELETE", URL, json={})).status_code == 422
         assert (
             await client.request("DELETE", URL, json={"keep_imported": True})

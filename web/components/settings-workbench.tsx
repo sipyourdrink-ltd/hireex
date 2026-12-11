@@ -551,7 +551,7 @@ function StatusLine({
     return (
       <p className="flex items-center gap-1.5 text-sm text-destructive" role="alert">
         <CircleAlert className="size-4" aria-hidden />
-        {status.status === 422
+        {status.status === 422 || status.status === 409
           ? (status.detail ?? t(locale, "settings.invalid"))
           : t(locale, "settings.saveFailed")}
         {status.retry ? (
@@ -1167,6 +1167,23 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
     });
   };
 
+  const reloadSourceSettings = async () => {
+    if (!settings || !sources) return;
+    const { response, body } = await request("/settings", {});
+    const next = response.ok ? parseSettings(body) : null;
+    if (!next) return;
+    setSettings(next);
+    setBoardForm((drafts) => rebaseBoardDrafts(drafts, settings, next, sources));
+    setSourceForm((flags) => {
+      const merged = { ...flags, ...next.sources };
+      const pending = pendingSources.current;
+      for (const [key, value] of Object.entries(flags)) {
+        if (pending && value !== pending[key]) merged[key] = value;
+      }
+      return merged;
+    });
+  };
+
   const saveSources = async () => {
     if (boardsInvalid) {
       setSourcesStatus({ kind: "error", status: 422 });
@@ -1174,17 +1191,23 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
     }
     setSourcesStatus({ kind: "saving" });
     try {
+      const edits = Object.entries(boardForm)
+        .map(([key, value]) => [key, boardTokens(value, sources?.find((source) => source.id === key))] as const)
+        .filter(([key, tokens]) => JSON.stringify(tokens) !== JSON.stringify(settings?.source_boards[key] ?? []));
       const { response, body } = await request("/settings", {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          source_boards: Object.fromEntries(Object.entries(boardForm)
-            .map(([key, value]) => [key, boardTokens(value, sources?.find((source) => source.id === key))] as const)
-            .filter(([key, tokens]) => JSON.stringify(tokens) !== JSON.stringify(settings?.source_boards[key] ?? []))),
+          source_boards: Object.fromEntries(edits),
+          source_board_baseline: Object.fromEntries(edits.map(([key]) => [key, settings?.source_boards[key] ?? []])),
         }),
       });
       if (!response.ok) {
-        setSourcesStatus({ kind: "error", status: response.status });
+        if (response.status === 409) {
+          await reloadSourceSettings().catch(() => undefined);
+        }
+        const detail = isRecord(body) && typeof body.detail === "string" ? body.detail : undefined;
+        setSourcesStatus({ kind: "error", status: response.status, detail });
         return;
       }
       const next = parseSettings(body);
@@ -2276,21 +2299,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                 </CardFooter>
               </Card>
               <PackSubscriptionPanel locale={locale} onImportsChanged={() => {
-                if (!settings || !sources) return;
-                void request("/settings", {}).then(({ response, body }) => {
-                  const next = response.ok ? parseSettings(body) : null;
-                  if (!next) return;
-                  setSettings(next);
-                  setBoardForm((drafts) => rebaseBoardDrafts(drafts, settings, next, sources));
-                  setSourceForm((flags) => {
-                    const merged = { ...flags, ...next.sources };
-                    const pending = pendingSources.current;
-                    for (const [key, value] of Object.entries(flags)) {
-                      if (pending && value !== pending[key]) merged[key] = value;
-                    }
-                    return merged;
-                  });
-                }).catch(() => { /* A later Settings reload reads the latest boards. */ });
+                void reloadSourceSettings().catch(() => { /* A later Settings reload reads the latest boards. */ });
               }} />
             </TabsContent>
 

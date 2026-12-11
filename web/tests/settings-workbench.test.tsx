@@ -771,9 +771,10 @@ describe("settings workbench search, deep links, validation and reset", () => {
     expect(screen.getByDisplayValue("pack-lever")).toBeInTheDocument();
     expect(fetchMock.mock.calls.map(([url]) => String(url))).not.toContain("/api/api/settings");
 
-    await user.click(screen.getByRole("button", { name: "Save", exact: true }));
+    await user.click(screen.getByRole("button", { name: /^Save$/ }));
     await waitFor(() => expect(putBodies[0]?.body).toEqual({
       source_boards: { greenhouse: ["existing", "pack-new", "manual-draft"] },
+      source_board_baseline: { greenhouse: ["existing", "retire", "pack-new"] },
     }));
   });
 

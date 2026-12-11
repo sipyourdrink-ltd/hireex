@@ -17,7 +17,7 @@ from app.auth import identity
 from app.demo import require_not_demo
 from app.pack_subscription import PackSubscriptionConfig, PackSubscriptionStatus
 from app.services.pack_subscriptions import PackSubscriptions
-from app.settings_store import SettingsPatch, SettingsStore, UserSettings
+from app.settings_store import SettingsPatch, SettingsStore, SourceBoardsConflict, UserSettings
 from app.tables.identity import User
 from domain.sources.registry import list_adapters
 
@@ -90,6 +90,12 @@ async def write_settings(
     response.headers["Cache-Control"] = "no-store"
     try:
         return await _store(request).update(user.id, patch)
+    except SourceBoardsConflict as error:
+        raise HTTPException(
+            status_code=409,
+            detail=str(error),
+            headers={"Cache-Control": "no-store"},
+        ) from error
     except ValidationError as error:
         raise _invalid_settings(error) from error
 

@@ -119,6 +119,10 @@ class UnsafeSettingsPath(RuntimeError):
     """The mirror path would leave the data directory or cross a symlink."""
 
 
+class SourceBoardsConflict(ValueError):
+    """Source boards changed after the editor loaded them."""
+
+
 def _validate_threshold(value: object) -> object:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"dedup_threshold must be a number between {MIN_DEDUP_THRESHOLD} and 1.0")
@@ -590,6 +594,7 @@ class SettingsPatch(BaseModel):
 
     sources: dict[str, StrictBool] | None = None
     source_boards: SourceBoards | None = None
+    source_board_baseline: SourceBoards | None = None
     dedup_threshold: Threshold | None = None
     followed_companies: list[str] | None = None
     followed_keywords: list[str] | None = None
@@ -619,7 +624,7 @@ class SettingsPatch(BaseModel):
             raise ValueError(f"unknown source: {sorted(unknown)[0]}")
         return value
 
-    @field_validator("source_boards", mode="before")
+    @field_validator("source_boards", "source_board_baseline", mode="before")
     @classmethod
     def _known_boards(cls, value: object) -> object:
         if value is None:
@@ -697,6 +702,13 @@ def apply_patch(current: UserSettings, patch: SettingsPatch) -> UserSettings:
 
     if changes.get("source_boards") is not None:
         merged_boards = dict(document.get("source_boards") or {})
+        baseline = changes.get("source_board_baseline")
+        if baseline is not None and any(
+            merged_boards.get(name, []) != baseline.get(name) for name in changes["source_boards"]
+        ):
+            raise SourceBoardsConflict(
+                "Source boards changed. Review the latest boards and save again."
+            )
         for name, tokens in changes["source_boards"].items():
             merged_boards[name] = tokens
             if subscription := document["pack_subscription"]:
