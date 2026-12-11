@@ -38,6 +38,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.db import session_scope
 from app.profile_store import ProfileStore
+from app.requirement_evidence import export_user_evidence
 from app.services.maintenance import (
     FEEDBACK_LIMIT,
     FeedbackEntry,
@@ -96,6 +97,7 @@ _USER_TABLES: tuple[tuple[str, str], ...] = (
     ("agent_probes", "user_id"),
     ("agent_queries", "user_id"),
     ("watched_companies", "user_id"),
+    ("posting_observations", "user_id"),
     ("run_events", "user_id"),
     ("discovery_runs", "user_id"),
     ("user_job_events", "user_id"),
@@ -343,6 +345,7 @@ class PrivacyService:
                     }
 
         feedback = await asyncio.to_thread(load_feedback, self._data_dir, user_id)
+        evidence = await asyncio.to_thread(export_user_evidence, self._data_dir, user_id)
         states = [
             {**dict(row), "posting": postings.get(str(row["posting_id"]))}
             for row in state_rows
@@ -386,6 +389,7 @@ class PrivacyService:
             },
             "sessions": [_session_row(row) for row in session_rows],
             "feedback": feedback,
+            "requirement_evidence": evidence,
         }
         document["meta"] = {
             "sections": {
@@ -398,6 +402,7 @@ class PrivacyService:
                 "discovery_runs": len(run_rows),
                 "discovery_events": len(run_event_rows),
                 "feedback": len(feedback),
+                "requirement_evidence": len(evidence),
                 "sessions": len(session_rows),
             },
             "secrets_included": False,

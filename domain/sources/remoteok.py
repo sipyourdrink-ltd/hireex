@@ -105,4 +105,5 @@ class RemoteOkAdapter:
             attribution="Remote OK",
             posted_at=parse_source_datetime(raw.get("date")),
             collected_at=collected_at,
+            original_url=web_url(raw.get("apply_url")),
         )

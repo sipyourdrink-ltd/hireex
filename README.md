@@ -27,16 +27,22 @@ Read the repository's README.md, docs/agent-setup.md and skills/hireex-setup/SKI
    - AI and budget: run hardware_check and recommend_model, then offer a local model this machine can run, my own provider key (name the provider and that it bills my account), or no AI. Download a model only after I say yes.
    - My CV: I will paste it or give a file path. Show me the extracted profile and save it only after I approve. Send my CV to a remote provider only after I allow that one request.
    - Sources and preferences: show the available job sources and ask which to enable, plus the roles, location, remote and salary I want.
-4. Search. Start discovery after I agree, and check read_history until the run has finished.
-5. Show results. From read_shortlist, show me the 5 best matches as a table: title, company, location, score, link, and one line on why each fits my CV. Then tell me how to open them at http://localhost:8080.
+4. Search. Start discovery only after I agree. Keep the run ID. Check read_history for that ID and report if it is still pending or failed. Do not poll indefinitely.
+5. Show up to five verified matches from that run. Use read_shortlist with run_id only if the tool offers it. If membership cannot be verified, report only what the history confirms and say that per-job results are unavailable. Zero matches is valid.
 
-End with exactly three parts: (1) the shortlist table; (2) what you set up: AI choice, sources, preferences; (3) anything that failed, is pending or was skipped.
-
-Report real tool results only; never invent jobs, scores or steps. Keep my keys and CV text out of logs. Done when Hireex runs at http://localhost:8080 with my profile saved, a finished search, and the shortlist table in this chat.
+Report the run state, my setup choices and anything skipped. Never fill a new run with earlier jobs. Keep keys and CV text out of logs.
 ```
 
 The agent follows the [hireex-setup skill](skills/hireex-setup/SKILL.md) and [Assisted setup](docs/agent-setup.md).
 A browser-only chat cannot reach your computer, so use a local client.
+
+## Already connected in Claude Code?
+
+Try “Claude, please find me a good job.” The [job-search skill](skills/job-search/SKILL.md)
+can review up to three previously collected roles and suggest one question to
+check. If Claude misses it, ask for `find_jobs_to_review` by name. This requires
+a running local app and a compatible connection. The assistant sees the returned
+details. [Use only the review tool](docs/job-review.md) to limit this connection.
 
 ## One-line install
 
@@ -196,12 +202,20 @@ A rollback needs the previous application image paired with its compatible pre-u
 Do not use `docker compose down -v` or delete the data volume as an upgrade step.
 See [Data and backups](docs/lite-mode.md#data-upgrades-and-backups).
 
+## One question without an account
+
+Open [One question](tools/duet/README.md) from a local checkout. Choose a missing
+detail about pay, location, office attendance or availability. You can use
+the suggested question immediately. To rephrase it in Claude Duet or another
+assistant, review the optional draft and copy it yourself. Nothing is sent.
+
 ## Local agent setup
 
 The Claude plugin and local MCP server can help configure Hireex.
 A browser-only assistant cannot reach your computer's `localhost`; use a connected local client.
 
-The 11 local MCP tools cover setup and model controls, source selection, discovery, `read_shortlist` and `read_history`.
+The local MCP server supports setup, model controls, source selection, discovery and job review.
+Use `tools/list` to see which tools this connection exposes.
 For connection instructions and the setup prompt, see [Assisted setup](docs/agent-setup.md).
 
 ## Deployment limits

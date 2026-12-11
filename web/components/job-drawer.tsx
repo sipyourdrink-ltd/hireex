@@ -15,6 +15,7 @@ import {
   type JobAction,
   type JobEvaluation,
   type JobPostingDTO,
+  type ReviewedJobState,
 } from "@/lib/jobs-api";
 import { cn } from "@/lib/utils";
 import { JOB_ACTIONS } from "@/lib/job-filters";
@@ -37,6 +38,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useExperience } from "@/lib/use-experience";
+import { RequirementEvidence } from "@/components/requirement-evidence";
+import { PublicJobEvidence } from "@/components/public-job-evidence";
+import { DecisionPanel } from "@/components/job-decision";
+import type { JobFilter } from "@/lib/job-filters";
 import drawerCopy from "@/messages/lanes/drawer.json";
 
 /**
@@ -52,7 +57,9 @@ export interface JobDrawerDetails {
   tailoring_hint: string | null;
   /** Adjusted score from the real evaluation, when one exists. */
   score?: number;
+  evaluated_at?: string;
   raw_score?: number | null;
+  model_fit?: number | null;
   freshness?: number | null;
   missing_requirements?: string[];
   reasoning?: string | null;
@@ -86,6 +93,8 @@ export interface ScoreV2Details {
 export type ScoreEvidence = JobEvidence;
 
 export interface JobCriterion {
+  requirement_id?: string | null;
+  kind?: "requirement" | "preference" | null;
   key: string;
   label: string;
   /** Per-criterion points are only present when the backend supplies them. */
@@ -99,12 +108,16 @@ export interface JobCriterion {
 
 export interface JobEvidence {
   id: string;
+  source?: "posting" | "profile";
   label: string;
   quote: string;
   section: string | null;
 }
 
 export interface JobDrawerProps {
+  publicCheck?: import("@/lib/jobs-api").PublicJobCard | null;
+  ownerId?: string;
+  originalFilter?: JobFilter;
   locale: Locale;
   /** Ref to the element that should receive focus when the drawer closes. */
   returnFocus?: React.RefObject<HTMLElement | null> | null;
@@ -116,7 +129,7 @@ export interface JobDrawerProps {
   previousJobId: string | null;
   nextJobId: string | null;
   onOpenJobChange: (id: string | null) => void;
-  onRowAction: (action: JobAction, job: JobPostingDTO) => void;
+  onRowAction: (action: JobAction, job: JobPostingDTO, expected?: ReviewedJobState) => void;
   /** Similar postings may fall outside the current filter. */
   onOpenSimilarJob?: (id: string) => void;
   /** Request a real score for the open posting. */
@@ -124,6 +137,7 @@ export interface JobDrawerProps {
   scoreBusy?: boolean;
   profileReadiness?: ProfileReadiness;
   onProfileRetry?: () => void;
+  onEvidenceChanged?: () => void;
   /** Resolved, honest failure text from the scoring endpoint. */
   scoreError?: string | null;
   initialTab?: "summary" | "match";
@@ -384,12 +398,15 @@ export function evaluationToDrawerDetails(
     criteria: evaluation.criteria.map((criterion, index) => ({
       key: `${criterion.name}-${index}`,
       label: criterion.name,
+      kind: criterion.kind,
       met: criterion.met,
-      evidence_ids: [],
+      requirement_id: criterion.requirement_id,
+      evidence_ids: criterion.evidence_ids ?? [],
       note: criterion.note,
     })),
     evidence: evaluation.evidence.map((item, index) => ({
       id: `ev-${index + 1}`,
+      source: item.source,
       label: jobText(
         locale,
         item.source === "posting"
@@ -401,7 +418,9 @@ export function evaluationToDrawerDetails(
     })),
     tailoring_hint: evaluation.tailoring || null,
     score: evaluation.score,
+    evaluated_at: evaluation.updated_at,
     raw_score: evaluation.raw_score,
+    model_fit: evaluation.model_fit,
     freshness: evaluation.freshness,
     missing_requirements: evaluation.missing_requirements,
     reasoning: evaluation.reasoning || null,
@@ -449,7 +468,10 @@ export function scoreErrorText(locale: Locale, error: unknown): string {
 }
 
 export function JobDrawer({
+  publicCheck,
   locale,
+  originalFilter,
+  ownerId,
   returnFocus = null,
   open: openProp,
   job,
@@ -464,11 +486,14 @@ export function JobDrawer({
   scoreBusy = false,
   profileReadiness = "loading",
   onProfileRetry,
+  onEvidenceChanged,
   scoreError = null,
   initialTab = "summary",
   onEditNote,
   feedback,
 }: JobDrawerProps) {
+  const evidenceTab = React.useRef<HTMLButtonElement>(null);
+  const [evidenceTarget, setEvidenceTarget] = React.useState<string | null>(null);
   const desktop = useDesktopViewport();
   const { mode: experienceMode } = useExperience();
   const showShortcuts = experienceMode === "power";
@@ -612,12 +637,12 @@ export function JobDrawer({
         <header className="flex shrink-0 items-start gap-3 border-b border-border px-6 pb-5 pt-6">
           <div className="min-w-0 flex-1">
             {job ? (
-              <p className="text-sm text-muted-foreground">
-                {job.company} · {job.location ?? "—"} · {formatDate(locale, job.posted_at)}
+              <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                <bdi>{job.company}</bdi> · <bdi>{job.location ?? "—"}</bdi> · <bdi>{formatDate(locale, job.posted_at)}</bdi>
               </p>
             ) : null}
-            <DialogTitle className="mt-1.5 text-balance text-2xl font-semibold leading-tight tracking-tight text-foreground">
-              {job?.title ?? ""}
+            <DialogTitle className="mt-1.5 text-balance [overflow-wrap:anywhere] text-2xl font-semibold leading-tight tracking-tight text-foreground">
+              <bdi>{job?.title ?? ""}</bdi>
             </DialogTitle>
           </div>
               <div className="flex shrink-0 items-center gap-1">
@@ -701,7 +726,7 @@ export function JobDrawer({
                 className="mx-6 mt-3 w-[calc(100%-3rem)] shrink-0"
               >
                 {(["summary", "match", "posting", "evidence"] as const).map((tab) => (
-                  <TabsTrigger key={tab} value={tab} className="min-h-11 sm:min-h-8">
+                  <TabsTrigger key={tab} value={tab} ref={tab === "evidence" ? evidenceTab : undefined} className="min-h-11 sm:min-h-8">
                     {drawerText(`drawer.tabs.${tab}`)}
                   </TabsTrigger>
                 ))}
@@ -753,11 +778,12 @@ export function JobDrawer({
               {open && !busy && !job.archived && ["open", "saved", "applied", "interview"].includes(job.action) ? (
                 <div className="jobs-reply">
                   <ReplySuggestion
+                    ownerId={ownerId}
                     key={job.id + ":" + job.action}
                     locale={locale}
                     job={job}
-                    onConfirm={(action) => {
-                      onRowAction(action, job);
+                    onConfirm={(action, selected = job, expected) => {
+                      onRowAction(action, selected, expected);
                       onOpenJobChange(null);
                     }}
                   />
@@ -852,6 +878,7 @@ export function JobDrawer({
 
               </TabsContent>
               <TabsContent value="match" className="space-y-6">
+                <DecisionPanel key={job.id} job={job} details={details} locale={locale} originalFilter={originalFilter} publicCheck={publicCheck} />
                 <section className="jobs-why" aria-label={copy.explanation}>
                   <div>
                     <ScoreBadge locale={locale} score={displayScore} />
@@ -872,10 +899,15 @@ export function JobDrawer({
                     <p className="mt-2 text-sm leading-relaxed">{details.reasoning}</p>
                   </section>
                 ) : null}
-                {details?.criteria.length ? <section aria-label={jobText(locale, JOB_MESSAGE_KEYS.drawerCriteria)}>
+                {details && (details.criteria.length > 0 || details.v2) ? <section aria-label={jobText(locale, JOB_MESSAGE_KEYS.drawerCriteria)}>
                   <SectionLabel>{jobText(locale, JOB_MESSAGE_KEYS.drawerCriteria)}</SectionLabel>
                   <ScoreBreakdown
                     criteria={details.criteria}
+                    onViewEvidence={(id) => {
+                      setEvidenceTarget(id);
+                      evidenceTab.current?.click();
+                      evidenceTab.current?.focus();
+                    }}
                     v2={details.v2 ?? null}
                     evidence={details.evidence}
                     locale={locale}
@@ -909,7 +941,7 @@ export function JobDrawer({
               </TabsContent>
 
               <TabsContent value="posting" className="space-y-6">
-                <p className="text-sm leading-relaxed text-foreground/90">{job.description}</p>
+                <p className="text-sm leading-relaxed text-foreground/90 [overflow-wrap:anywhere]" dir="auto">{job.description}</p>
 
               {job.duplicate ? (
                 <div
@@ -971,30 +1003,26 @@ export function JobDrawer({
               </TabsContent>
 
               <TabsContent value="evidence" className="space-y-6">
-              {details !== null ? (
-                <section aria-label={jobText(locale, JOB_MESSAGE_KEYS.drawerEvidence)}>
-                  <SectionLabel>{jobText(locale, JOB_MESSAGE_KEYS.drawerEvidence)}</SectionLabel>
-                  {(details?.evidence ?? []).length > 0 ? (
+                {publicCheck && <PublicJobEvidence card={publicCheck} locale={locale} />}
+                <RequirementEvidence key={JSON.stringify([ownerId, job.id])} job={job.id} locale={locale}
+                  onChanged={onEvidenceChanged} focusRequirement={evidenceTarget} />
+                {details && details.evidence.length > 0 && (
+                  <section aria-label={drawerText("drawer.scoreEvidence")}>
+                    <SectionLabel>{drawerText("drawer.scoreEvidence")}</SectionLabel>
                     <ul className="mt-2 flex flex-col gap-3">
-                      {(details?.evidence ?? []).map((item) => (
-                        <li key={item.id} data-testid="drawer-evidence" className="text-sm">
+                      {details.evidence.map((item) => (
+                        <li key={item.id} data-testid="drawer-evidence" className="text-sm [overflow-wrap:anywhere]">
                           <p className="text-xs font-medium text-muted-foreground">
-                            {item.label}
-                            {item.section ? ` · ${item.section}` : ""}
+                            <bdi>{item.label}</bdi>{item.section && <> · <bdi>{item.section}</bdi></>}
                           </p>
-                          <blockquote className="mt-1 border-s-2 border-border ps-3 leading-relaxed">
+                          <blockquote dir="auto" className="mt-1 border-s-2 border-border ps-3 leading-relaxed">
                             {item.quote}
                           </blockquote>
                         </li>
                       ))}
                     </ul>
-                  ) : (
-                    <p className="mt-2 text-sm">
-                      {jobText(locale, JOB_MESSAGE_KEYS.drawerMissingEvidence)}
-                    </p>
-                  )}
-                </section>
-              ) : null}
+                  </section>
+                )}
               </TabsContent>
             </div>
             </Tabs>

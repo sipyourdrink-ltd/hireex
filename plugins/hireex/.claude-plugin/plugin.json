@@ -1,7 +1,7 @@
 {
   "name": "hireex",
-  "version": "0.1.0",
-  "description": "Use an existing local Hireex installation to set up a profile, queue discovery, and read saved jobs and run history.",
+  "version": "0.1.2",
+  "description": "Review collected roles and choose one next check, or explicitly set up a local Hireex workspace.",
   "author": {
     "name": "Hireex contributors"
   },

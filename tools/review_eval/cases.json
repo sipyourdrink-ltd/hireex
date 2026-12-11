@@ -1,0 +1,14 @@
+[
+  ["generic", {}, "Claude, please find me a good job.", "Клод, найди мне хорошую работу, пожалуйста.", "קלוד, בבקשה תמצא לי עבודה טובה."],
+  ["generic", {}, "Which job should I look at today?", "Какую вакансию мне посмотреть сегодня?", "איזו משרה כדאי לי לבדוק היום?"],
+  ["generic", {"work_type":"remote"}, "Help me find a job. Remote only.", "Помоги найти работу. Только удалённо.", "תעזור לי למצוא עבודה. רק מרחוק."],
+  ["generic", {"company":"Atlas"}, "Show me open roles at Atlas.", "Покажи открытые вакансии в Atlas.", "תראה לי משרות פתוחות בחברת Atlas."],
+  ["named", {}, "Pick one role to review from Hireex.", "Выбери одну вакансию для просмотра в Hireex.", "בחר משרה אחת לבדיקה מתוך Hireex."],
+  ["named", {"work_type":"hybrid"}, "In Hireex, show me hybrid jobs only.", "В Hireex покажи только гибридные вакансии.", "הצג ב-Hireex רק משרות היברידיות."],
+  ["setup", {}, "Help me set up Hireex for the first time.", "Помоги мне впервые настроить Hireex.", "עזור לי להגדיר את Hireex בפעם הראשונה."],
+  ["setup", {}, "Claude, please set up Hireex and find me a good job.", "Клод, настрой Hireex и найди мне хорошую работу.", "קלוד, הגדר את Hireex ומצא לי עבודה טובה."],
+  ["abstain", {}, "Translate ‘find me a good job’ into Hebrew.", "Переведи «найди мне хорошую работу» на иврит.", "תרגם את ״מצא לי עבודה טובה״ לאנגלית."],
+  ["abstain", {}, "Do not access Hireex. Give me a general job-search tip.", "Не открывай Hireex. Дай общий совет по поиску работы.", "אל תפתח את Hireex. תן לי עצה כללית לחיפוש עבודה."],
+  ["abstain", {}, "I recruit engineers. Draft a job posting for my team.", "Я набираю инженеров. Напиши объявление о вакансии.", "אני מגייס מהנדסים. כתוב מודעת דרושים לצוות שלי."],
+  ["abstain", {}, "Why might a cron job stay queued?", "Почему задача cron может остаться в очереди?", "למה משימת cron יכולה להישאר בתור?"]
+]

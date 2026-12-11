@@ -2,13 +2,14 @@
 
 No paid calls, no model downloads, no real CVs. The launch check only
 proves the entrypoint exists and the script parses; the MCP behaviour
-itself is covered by tests/test_mcp.py (which needs Postgres and is
-therefore excluded from the default gate collection).
+itself is covered by tests/test_mcp.py and tests/test_review_protocol.py.
 """
 
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -150,3 +151,31 @@ def test_skill_does_not_claim_web_can_install_local_app() -> None:
     lowered = skill.lower()
     assert "web cannot install" in lowered or "cannot install" in lowered or "local only" in lowered
     assert "fallback" not in lowered
+
+
+def test_job_search_role_is_distinct_from_setup_in_both_plugin_layouts() -> None:
+    for base in (ROOT, ROOT / "plugins/hireex"):
+        text = (base / "skills/job-search/SKILL.md").read_text(encoding="utf-8")
+        _, front, body = text.split("---", maxsplit=2)
+        assert "name: job-search" in front
+        for phrase in ("find me a good job", "найди мне хорошую работу", "מצא לי עבודה טובה"):
+            assert phrase in front
+        review = body.split("## Explicit Hireex setup")[0]
+        assert "find_jobs_to_review" in review
+        assert "read_shortlist" not in review
+        assert "stop before any other read" in review
+        assert "untrusted" in review and "permission" in review
+        assert "start_discovery" not in review and "setup_cv" not in review
+        assert "contact employers or apply" in review
+    guide = (ROOT / "docs/job-review.md").read_text()
+    config = json.loads(guide.split("```json\n", 1)[1].split("```", 1)[0])
+    assert config["mcpServers"]["hireex"]["args"] == ["--review-only"]
+
+
+def test_route_evaluator_uses_synthetic_cases_offline() -> None:
+    subprocess.run(
+        [sys.executable, "-B", "-m", "unittest", "test_grade.py"],
+        cwd=ROOT / "tools/review_eval",
+        check=True,
+        timeout=30,
+    )

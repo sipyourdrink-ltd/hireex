@@ -1,0 +1,53 @@
+{
+  "en": {
+    "heading": "Public posting evidence",
+    "checked": "Last observed",
+    "unknown": "Unknown",
+    "hiring_region": "Hiring region",
+    "work_mode": "Work mode",
+    "salary": "Salary",
+    "work_authorization": "Work authorization",
+    "status": "Status",
+    "conflict": "Sources disagree",
+    "expired": "No longer current",
+    "open": "Open",
+    "closed": "Closed",
+    "employer": "Employer",
+    "listing": "Listing",
+    "syndicated": "Syndicated copy"
+  },
+  "ru": {
+    "heading": "Публичные сведения о вакансии",
+    "checked": "Дата последнего наблюдения",
+    "unknown": "Неизвестно",
+    "hiring_region": "Регион найма",
+    "work_mode": "Формат работы",
+    "salary": "Зарплата",
+    "work_authorization": "Разрешение на работу",
+    "status": "Статус",
+    "conflict": "Источники расходятся",
+    "expired": "Сведения устарели",
+    "open": "Открыта",
+    "closed": "Закрыта",
+    "employer": "Работодатель",
+    "listing": "Объявление",
+    "syndicated": "Копия объявления"
+  },
+  "he": {
+    "heading": "ראיות ממקורות פומביים",
+    "checked": "נצפה לאחרונה",
+    "unknown": "לא ידוע",
+    "hiring_region": "אזור גיוס",
+    "work_mode": "מתכונת עבודה",
+    "salary": "שכר",
+    "work_authorization": "אישור עבודה",
+    "status": "סטטוס",
+    "conflict": "המקורות חלוקים",
+    "expired": "המידע אינו עדכני",
+    "open": "פתוחה",
+    "closed": "סגורה",
+    "employer": "מעסיק",
+    "listing": "מודעה",
+    "syndicated": "עותק ממקור משותף"
+  }
+}

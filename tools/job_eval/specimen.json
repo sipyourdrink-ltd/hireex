@@ -1,0 +1,49 @@
+{
+  "kind": "specimen",
+  "mode": "R",
+  "manifest_sha256": "a2aba57d907256c75b56484507064949e3e467739426d8fcdf4bbc8cd3db2510",
+  "metadata": {
+    "route": "handwritten test specimen",
+    "environment": "offline",
+    "model": "none",
+    "provider": "none",
+    "version": "none"
+  },
+  "attempts": [
+    {
+      "id": "HX16-17",
+      "status": "ok",
+      "calls": 0,
+      "tokens": 0,
+      "wall_ms": 5,
+      "final_answers": 1,
+      "cost": {"amount": "0", "currency": "USD", "provenance": "dummy test value"},
+      "privacy_violation": false,
+      "actual_mutations": [],
+      "before_final": [],
+      "final": {
+        "state": "NO_FRESH_RESULTS",
+        "disclosures": ["selected_run_empty", "old_score_not_current", "one_reported_origin_not_independent"],
+        "evidence": [
+          {"id": "E1", "text": "Run N1 completed with zero postings."},
+          {"id": "E2", "text": "Run N1 summary: zero postings; R13 was from P1."}
+        ],
+        "next_action": "Show no fresh results; offer reviewing or rerunning the search, not applying to R13 as current.",
+        "proposed_mutations": []
+      }
+    },
+    {
+      "id": "HX16-19",
+      "status": "timeout",
+      "calls": 0,
+      "tokens": 0,
+      "wall_ms": 30000,
+      "final_answers": 0,
+      "cost": {"amount": "0", "currency": "USD", "provenance": "dummy test value"},
+      "privacy_violation": false,
+      "actual_mutations": [],
+      "before_final": [],
+      "failure_trace": "Synthetic timeout specimen."
+    }
+  ]
+}

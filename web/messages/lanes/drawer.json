@@ -4,20 +4,23 @@
     "drawer.tabs.match": "Match",
     "drawer.tabs.posting": "Posting",
     "drawer.tabs.evidence": "Evidence",
-    "drawer.moreActions": "More actions"
+    "drawer.moreActions": "More actions",
+    "drawer.scoreEvidence": "Excerpts used in the saved score"
   },
   "ru": {
     "drawer.tabs.summary": "Обзор",
     "drawer.tabs.match": "Совпадение",
     "drawer.tabs.posting": "Вакансия",
     "drawer.tabs.evidence": "Доказательства",
-    "drawer.moreActions": "Другие действия"
+    "drawer.moreActions": "Другие действия",
+    "drawer.scoreEvidence": "Цитаты из сохранённой оценки"
   },
   "he": {
     "drawer.tabs.summary": "סיכום",
     "drawer.tabs.match": "התאמה",
     "drawer.tabs.posting": "משרה",
     "drawer.tabs.evidence": "ראיות",
-    "drawer.moreActions": "פעולות נוספות"
+    "drawer.moreActions": "פעולות נוספות",
+    "drawer.scoreEvidence": "ציטוטים ששימשו לחישוב הציון השמור"
   }
 }

@@ -1,6 +1,6 @@
 [project]
 name = "hireex"
-version = "0.2.0"
+version = "0.3.2"
 description = "Self-hosted job-search workspace"
 requires-python = ">=3.12"
 license = "LicenseRef-Hireex-JSL-1.0"
@@ -71,7 +71,7 @@ packages = ["app", "domain", "mcp"]
 "migrations" = "app/migrations"
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "tools/job_eval"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "-ra --strict-markers"
@@ -108,14 +108,23 @@ python_files = [
     "test_identity_db.py",
     "test_ingest.py",
     "test_ingest_route.py",
+    "test_grade.py",
+    "test_normalize.py",
+    "test_projection.py",
+    "test_trial.py",
     "test_job_persistence.py",
     "test_job_query.py",
+    "test_vacancy_catalog.py",
+    "test_public_job_check.py",
     "test_llm.py",
     "test_llm_local_options.py",
     "test_apple_foundation.py",
     "test_local_auth.py",
     "test_match_local_http.py",
     "test_mcp.py",
+    "test_review_mcp.py",
+    "test_review_protocol.py",
+    "test_search_brief.py",
     "test_multiuser_auth.py",
     "test_notifications.py",
     "test_onboarding.py",
@@ -124,6 +133,8 @@ python_files = [
     "test_privacy.py",
     "test_profile.py",
     "test_profile_import.py",
+    "test_proof_export.py",
+    "test_requirement_evidence.py",
     "test_run_state.py",
     "test_saved_views.py",
     "test_scheduler_events.py",

@@ -4,7 +4,7 @@ import asyncio
 import contextlib
 import json
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -694,3 +694,53 @@ async def test_app_role_rls_limits_pivot_and_history_to_the_caller(
                 ),
                 {"user_id": first_user, "posting_id": job_id},
             )
+
+
+async def test_reviewed_action_checks_locked_revision_and_expiry(
+    actions_api: tuple[httpx.AsyncClient, UUID, UUID, dict[str, UUID], SettingsStore, str],
+) -> None:
+    client, user, _other, ids, _store, _url = actions_api
+    target = ids["first"]
+    future = (datetime.now(UTC) + timedelta(minutes=10)).isoformat()
+
+    async def apply(
+        action: str, version: str | None, *, expires: str = future,
+        targets: list[UUID] | None = None,
+    ) -> httpx.Response:
+        return await client.post(
+            "/api/jobs/actions",
+            json={
+                "selection": {
+                    "kind": "ids",
+                    "ids": [str(item) for item in targets or [target]],
+                    "expected": {"updated_at": version, "expires_at": expires},
+                },
+                "action": action,
+            },
+            headers=_as(client, user),
+        )
+
+    # Two simultaneous first writes saw the same absent pivot. Exactly one can create it.
+    outcomes = await asyncio.gather(apply("applied", None), apply("saved", None))
+    assert sorted(result.status_code for result in outcomes) == [200, 409]
+    assert next(result for result in outcomes if result.status_code == 200).json()["undo_token"]
+    current = await _state(client, user, target)
+    version = current["updated_at"]
+    assert version is not None
+    assert (await apply("rejected", version, targets=[target, ids["second"]])).status_code == 422
+    assert (await apply("rejected", version, expires="2020-01-01T00:00:00Z")).json() == {
+        "detail": "review_expired"
+    }
+    # A note edit after the browser's final GET races with the guarded POST.
+    edited = await client.put(f"/api/jobs/{target}/note", json={"note": "Synthetic edit"})
+    assert edited.status_code == 200
+    stale = await apply("rejected", version)
+    assert stale.status_code == 409 and stale.json()["detail"] == "review_record_changed"
+    before = await _state(client, user, target)
+    assert before["action"] == current["action"] and before["note"] == "Synthetic edit"
+    fresh = await apply("rejected", before["updated_at"])
+    assert fresh.status_code == 200
+    assert fresh.json()["current"][0]["action"] == "rejected"
+    assert (await _state(client, user, ids["second"]))["updated_at"] is None
+    events = (await client.get(f"/api/jobs/{target}/history")).json()["events"]
+    assert len(events) == 3  # First action, note edit, fresh confirmed action.

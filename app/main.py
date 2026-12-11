@@ -46,6 +46,7 @@ from app.routes.auth import router as auth_router
 from app.routes.discovery import router as discovery_router
 from app.routes.events import router as events_router
 from app.routes.ingest import router as ingest_router
+from app.routes.job_evidence import router as job_evidence_router
 from app.routes.jobs import router as jobs_router
 from app.routes.llm import router as llm_router
 from app.routes.notifications import router as notifications_router
@@ -547,6 +548,7 @@ def create_app(
     app.include_router(stats_router)
     app.include_router(scoring_router)
     app.include_router(jobs_router)
+    app.include_router(job_evidence_router)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, error: RequestValidationError) -> JSONResponse:

@@ -27,6 +27,8 @@ from app.services.actions import (
     BulkActionResult,
     JobHistory,
     JobState,
+    ReviewConflict,
+    ReviewedState,
     UnknownJob,
     bulk_record_action,
     bulk_record_archive,
@@ -125,6 +127,7 @@ class IdsSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["ids"]
+    expected: ReviewedState | None = None
     ids: Annotated[list[UUID], Field(min_length=1, max_length=MAX_BULK)]
 
 
@@ -355,6 +358,7 @@ async def apply_selection_action(
                     session,
                     user_id=user.id,
                     ids=body.selection.ids,
+                    expected=body.selection.expected,
                     action=body.action,
                     reason=body.reason,
                     secret=secret,
@@ -372,6 +376,10 @@ async def apply_selection_action(
             )
     except UnknownJob as error:
         raise _not_found() from error
+    except ReviewConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except SelectionFilterError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     except TokenError as error:
         raise _token_http_error(error) from error
     except SelectionTooLarge as error:
