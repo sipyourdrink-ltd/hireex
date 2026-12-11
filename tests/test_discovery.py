@@ -364,9 +364,10 @@ async def test_discovery_controls_limits_and_partial_results(
     registry = FakeRegistry(clock)
     service = _service(store, clock, registry)
 
+    assert not (await store.get(user)).auto_pipeline
     first, second = await _concurrent_starts(service, user)
     assert first.id == second.id
-    assert first.status == "queued"
+    assert first.status == second.status == "queued"
     assert first.limits == SESSION_LIMITS
 
     lite = await service.start(user, mode="lite")
