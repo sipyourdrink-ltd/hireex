@@ -649,7 +649,7 @@ def test_callback_cookie_max_age_matches_jwt_exp(app: FastAPI) -> None:
     from datetime import UTC, datetime, timedelta
     import time as _time
 
-    from jose import jwt as _jose_jwt
+    import jwt as _jose_jwt
 
     # The callback trusts ``exp`` only after verifying the token with the
     # shared GoTrue secret (Sonar S5659), so sign with the configured one.
@@ -719,7 +719,7 @@ def test_callback_drops_host_prefix_on_http_dev(app: FastAPI) -> None:
     """
     from datetime import UTC, datetime, timedelta
 
-    from jose import jwt as _jose_jwt
+    import jwt as _jose_jwt
 
     exp_ts = int(
         (datetime.now(UTC) + timedelta(hours=1)).timestamp(),
@@ -768,7 +768,7 @@ def test_callback_uses_host_prefix_when_secure(app: FastAPI) -> None:
     """
     from datetime import UTC, datetime, timedelta
 
-    from jose import jwt as _jose_jwt
+    import jwt as _jose_jwt
 
     def _settings_secure() -> Settings:
         s = Settings()
@@ -825,7 +825,7 @@ def test_callback_cookie_max_age_floor_when_jwt_already_expired(
     """
     from datetime import UTC, datetime, timedelta
 
-    from jose import jwt as _jose_jwt
+    import jwt as _jose_jwt
 
     exp_ts = int((datetime.now(UTC) - timedelta(seconds=10)).timestamp())
     token = _jose_jwt.encode(

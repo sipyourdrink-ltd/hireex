@@ -33,7 +33,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from jose import jwt
+import jwt
 import pytest
 
 from api.dependencies import get_db

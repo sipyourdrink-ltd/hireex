@@ -124,7 +124,8 @@ from fastapi import (
 )
 from fastapi.responses import RedirectResponse
 import httpx
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError as JWTError
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
