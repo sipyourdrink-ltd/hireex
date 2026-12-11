@@ -2,7 +2,10 @@ import type { DecisionQuestion } from "@/lib/job-decision";
 import type { JobPostingDTO, RunJobPage } from "@/lib/jobs-api";
 
 type Reminder = { job: string; at: number };
+type Draft = Pick<TodayPlan, "key" | "kind" | "job" | "runId">;
 export type TodayMemory = {
+  minutes: 2 | 5 | 15 | null;
+  draft: Draft | null;
   lastVisit: number | null;
   reply: Reminder | null;
   reminders: Reminder[];
@@ -11,7 +14,7 @@ export type TodayMemory = {
   doneRun: string | null;
   firstActionSeconds: number | null;
 };
-const empty = (): TodayMemory => ({ lastVisit: null, reply: null, reminders: [], done: null, doneAt: null, doneRun: null, firstActionSeconds: null });
+const empty = (): TodayMemory => ({ minutes: null, draft: null, lastVisit: null, reply: null, reminders: [], done: null, doneAt: null, doneRun: null, firstActionSeconds: null });
 const storageKey = (owner: string) => "hireex.today.v1." + owner;
 function validReminder(value: unknown): value is Reminder {
   if (!value || typeof value !== "object") return false;
@@ -19,11 +22,24 @@ function validReminder(value: unknown): value is Reminder {
   return typeof record.job === "string" && record.job.length > 0 && record.job.length <= 100 &&
     typeof record.at === "number" && Number.isFinite(record.at);
 }
+function readDraft(value: unknown): Draft | null {
+  if (!value || typeof value !== "object") return null;
+  const { key, kind, job, runId } = value as Partial<Draft>;
+  const validId = (id: unknown): id is string => typeof id === "string" && id.length > 0 && id.length <= 100;
+  if (!kind || !["reply", "followup", "review", "question", "search"].includes(kind) ||
+      typeof key !== "string" || !key.startsWith(kind + "/") || key.length > 320 ||
+      (runId !== null && !validId(runId))) return null;
+  if (kind === "search") return job === null ? { kind, key, job, runId } : null;
+  return validId(job) ? { kind, key, job, runId } : null;
+}
+
 export function readToday(owner?: string): TodayMemory {
   if (!owner) return empty();
   try {
     const raw = JSON.parse(localStorage.getItem(storageKey(owner)) ?? "{}");
     return {
+      minutes: [2, 5, 15].includes(raw.minutes) ? raw.minutes : null,
+      draft: readDraft(raw.draft),
       lastVisit: Number.isFinite(raw.lastVisit) ? raw.lastVisit : null,
       reply: validReminder(raw.reply) ? raw.reply : null,
       reminders: Array.isArray(raw.reminders) ? raw.reminders.filter(validReminder).slice(0, 50) : [],
@@ -59,7 +75,24 @@ export type TodayPlan = {
   href: string; job: string | null; reason: string; subject: string | null; runId: string | null;
 };
 export type TodayRun = { id: string; state: string } | null | "unavailable";
+// Retain one explicit stopping point. Rebuild links locally instead of saving URLs or posting text.
+export function pauseToday(owner: string | undefined, { key, kind, job, runId }: TodayPlan) {
+  return updateToday(owner, memory => ({ ...memory, draft: { key, kind, job, runId } }));
+}
+
 export function chooseToday(
+  memory: TodayMemory, now: number, history: TodayRun, candidates: Candidate[],
+): TodayPlan | null {
+  const latest = currentPlan(memory, now, history, candidates);
+  const draft = memory.draft;
+  if (!draft || latest?.kind === "reply" || latest?.key === draft.key) return latest;
+  const detail = draft.kind === "question" || draft.kind === "review" ? "&detail=match" : "";
+  const href = draft.job ? `/jobs?job=${encodeURIComponent(draft.job)}${detail}`
+    : draft.runId ? `/discovery?run_id=${encodeURIComponent(draft.runId)}` : "/discovery";
+  return { ...draft, href, subject: null, reason: "draft" };
+}
+
+function currentPlan(
   memory: TodayMemory, now: number, history: TodayRun, candidates: Candidate[],
 ): TodayPlan | null {
   const run = history === "unavailable" ? null : history;
@@ -94,6 +127,7 @@ export function chooseToday(
 }
 
 export function alreadyDone(memory: TodayMemory, plan: TodayPlan, now: number) {
+  if (memory.draft?.key === plan.key) return false;
   if (!memory.doneAt || memory.doneRun !== plan.runId) return false;
   if (new Date(memory.doneAt).toDateString() !== new Date(now).toDateString()) return false;
   if (memory.done?.startsWith("search/") && memory.done !== plan.key) return false;
@@ -102,7 +136,9 @@ export function alreadyDone(memory: TodayMemory, plan: TodayPlan, now: number) {
 
 export function finishToday(owner: string | undefined, plan: TodayPlan) {
   return updateToday(owner, (memory) => ({
-    ...memory, done: plan.key, doneAt: Date.now(), doneRun: plan.runId,
+    ...memory,
+    draft: memory.draft?.key === plan.key ? null : memory.draft,
+    done: plan.key, doneAt: Date.now(), doneRun: plan.runId,
     reply: plan.kind === "reply" && memory.reply?.job === plan.job ? null : memory.reply,
     reminders: plan.kind === "followup" ? memory.reminders.filter((item) => item.job !== plan.job) : memory.reminders,
   }));
