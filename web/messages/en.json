@@ -587,5 +587,11 @@
   "settings.localSetupUnavailable": "Local setup is unavailable on this device.",
   "onboarding.remoteCvConsent": "Send my CV text to the selected provider to extract my profile. My CV text will leave this device and go to that provider.",
   "onboarding.remoteCvConsentHint": "Only applies to this one extraction. It applies once, is not saved, and is cleared when you change the provider.",
-  "onboarding.error.remote_cv_consent_required": "The selected provider sends your CV outside this device. Check the consent box beside the model and run extraction again, or choose a local model."
+  "onboarding.error.remote_cv_consent_required": "The selected provider sends your CV outside this device. Check the consent box beside the model and run extraction again, or choose a local model.",
+  "theme.paletteGroup": "Palette",
+  "theme.oat": "Oat",
+  "theme.espresso": "Espresso",
+  "theme.oatTitle": "Oat palette",
+  "theme.espressoTitle": "Espresso palette",
+  "shell.build": "GitHub repository"
 }

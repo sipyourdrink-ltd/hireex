@@ -22,6 +22,7 @@ vi.mock("next/link", () => ({
 import {
   AppShell,
   LOCALE_STORAGE_KEY,
+  PALETTE_STORAGE_KEY,
   RAIL_STORAGE_KEY,
   THEME_STORAGE_KEY,
 } from "@/components/app-shell";
@@ -799,6 +800,7 @@ describe("application shell", () => {
     expect(SHELL_STORAGE_KEYS).toEqual(LIB_STORAGE_KEYS);
     expect(SHELL_STORAGE_KEYS).toEqual({
       theme: "hireex.theme",
+      palette: "hireex.palette",
       rail: "hireex.rail",
       locale: "hireex.locale",
     });
@@ -854,3 +856,78 @@ describe("application shell", () => {
 function primaryOwnerless() {
   return screen.getByRole("navigation", { name: "Primary" });
 }
+
+const REPO_ROOT = join(webRoot, "..");
+
+describe("espresso palette and build footer", () => {
+  it("palette selector persists and applies data-palette without mixing theme/locale", async () => {
+    localStorage.setItem(THEME_STORAGE_KEY, "dark");
+    localStorage.setItem(LOCALE_STORAGE_KEY, "he");
+    renderShell();
+    await waitFor(() => expect(document.documentElement.classList.contains("dark")).toBe(true));
+    expect(document.documentElement.dataset.palette).toBe("oat");
+    const user = userEvent.setup();
+    const group = screen.getByRole("group", { name: /Palette/ });
+    expect(within(group).getByRole("button", { name: "Oat" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(within(group).getByRole("button", { name: "Espresso" }));
+    expect(document.documentElement.dataset.palette).toBe("espresso");
+    expect(localStorage.getItem(PALETTE_STORAGE_KEY)).toBe("espresso");
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("he");
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+  });
+
+  it("stored espresso restores on reload", async () => {
+    localStorage.setItem(PALETTE_STORAGE_KEY, "espresso");
+    renderShell();
+    await waitFor(() => expect(document.documentElement.dataset.palette).toBe("espresso"));
+  });
+
+  it("footer shows GH version short-sha linking to exact tree sha", async () => {
+    vi.useFakeTimers();
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(new Response(JSON.stringify({
+        status: "ready", ready: true,
+        build: { version: "0.1.0", sha: "abcdef1234567890abcdef1234567890abcdef1234" },
+        checks: { migrations: true, database: true, static: true, static_required: true, demo_seed: true },
+      }), { status: 200, headers: { "content-type": "application/json" } })),
+    );
+    renderShell();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const link = screen.getByRole("link", { name: /GH · 0\.1\.0 · abcdef1/ });
+    expect(link).toHaveAttribute("href", "https://github.com/sipyourdrink-ltd/hireex/tree/abcdef1234567890abcdef1234567890abcdef1234");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", expect.stringContaining("noopener"));
+  });
+
+  it("footer dev fallback uses dev sha without faking a version", async () => {
+    vi.useFakeTimers();
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(new Response(JSON.stringify({
+        status: "ready", ready: true,
+        build: { version: "0.1.0", sha: "dev" },
+        checks: { migrations: true, database: true, static: true, static_required: true, demo_seed: true },
+      }), { status: 200, headers: { "content-type": "application/json" } })),
+    );
+    renderShell();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const link = screen.getByRole("link", { name: /GH · 0\.1\.0 · dev/ });
+    expect(link).toHaveAttribute("href", "https://github.com/sipyourdrink-ltd/hireex/tree/dev");
+  });
+
+  it("Dockerfile and CI forward the full SHA", () => {
+    const docker = readFileSync(join(REPO_ROOT, "Dockerfile"), "utf8");
+    expect(docker).toMatch(/ARG HIREEX_BUILD_SHA/);
+    expect(docker).toMatch(/HIREEX_BUILD_SHA=\$\{HIREEX_BUILD_SHA:-dev\}/);
+    const image = readFileSync(join(REPO_ROOT, ".github/workflows/image.yml"), "utf8");
+    expect(image).toMatch(/HIREEX_BUILD_SHA=.*github\.sha/);
+    const release = readFileSync(join(REPO_ROOT, ".github/workflows/release.yml"), "utf8");
+    expect(release).toMatch(/HIREEX_BUILD_SHA=.*github\.sha/);
+  });
+
+  it("bootstrap restores palette on first paint", () => {
+    const bootstrap = readFileSync(join(REPO_ROOT, "web/lib/bootstrap.ts"), "utf8");
+    expect(bootstrap).toContain("SHELL_STORAGE_KEYS.palette");
+    expect(bootstrap).toContain('data-palette');
+  });
+});

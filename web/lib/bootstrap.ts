@@ -4,9 +4,12 @@ import { SHELL_STORAGE_KEYS } from "@/lib/shell-storage";
 const THEME_SOURCE = `var root=document.documentElement;
 var theme=localStorage.getItem("${SHELL_STORAGE_KEYS.theme}")||"system";
 if(theme!=="light"&&theme!=="dark"&&theme!=="system"){theme="system";}
+var palette=localStorage.getItem("${SHELL_STORAGE_KEYS.palette}")||"oat";
+if(palette!=="oat"&&palette!=="espresso"){palette="oat";}
 var dark=theme==="dark"||(theme==="system"&&window.matchMedia("(prefers-color-scheme: dark)").matches);
 root.classList.toggle("dark",dark);
-root.setAttribute("data-theme",theme);`;
+root.setAttribute("data-theme",theme);
+root.setAttribute("data-palette",palette);`;
 
 /** Appearance only; safe on pages that must keep an English first byte. */
 export const THEME_BOOTSTRAP_SCRIPT = `(function(){try{${THEME_SOURCE}}catch(e){}})();`;

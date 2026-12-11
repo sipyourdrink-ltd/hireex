@@ -202,6 +202,149 @@
   --shadow-raised: 0 4px 12px oklch(0 0 0 / 0.45);
 }
 
+/*
+ * Espresso palette — optional preset alongside Oat Milk (default).
+ * Light: cream ground with charcoal sidebar and strong ink text.
+ * Dark: charcoal ground with cream text. All semantic roles have explicit
+ * values; tokens below map onto the supplied #222831 #393e46 #948979 #dfd0b8
+ * without introducing gradients, glow or new framework code.
+ */
+:root[data-palette="espresso"] {
+  --background: #dfd0b8;
+  --foreground: #222831;
+  --card: #ece3d2;
+  --card-foreground: #222831;
+  --popover: #ece3d2;
+  --popover-foreground: #222831;
+  --primary: #393e46;
+  --primary-foreground: #dfd0b8;
+  --secondary: #cfd2d6;
+  --secondary-foreground: #222831;
+  --muted: #cfd2d6;
+  --muted-foreground: #393e46;
+  --accent: #e4d9c4;
+  --accent-foreground: #222831;
+  --destructive: #8f2f26;
+  --destructive-foreground: #dfd0b8;
+  --border: #6e6759;
+  --divider: #cfd2d6;
+  --input: #6e6759;
+  --ring: #393e46;
+
+  --chart-1: #393e46;
+  --chart-2: #5a6b4f;
+  --chart-3: #948979;
+  --chart-4: #6b4f3a;
+  --chart-5: #4a4f57;
+
+  --sidebar: #222831;
+  --sidebar-foreground: #dfd0b8;
+  --sidebar-primary: #dfd0b8;
+  --sidebar-primary-foreground: #222831;
+  --sidebar-accent: #393e46;
+  --sidebar-accent-foreground: #dfd0b8;
+  --sidebar-border: #948979;
+  --sidebar-ring: #948979;
+
+  --placeholder-foreground: #393e46;
+
+  --state-hover-surface: #ece3d2;
+  --state-hover-foreground: #222831;
+  --state-hover-border: #948979;
+
+  --state-active-surface: #cfd2d6;
+  --state-active-foreground: #222831;
+  --state-active-border: #393e46;
+
+  --state-disabled-surface: #d8cfba;
+  --state-disabled-foreground: #393e46;
+  --state-disabled-border: #6e6759;
+
+  --state-loading-surface: #ece3d2;
+  --state-loading-foreground: #393e46;
+
+  --state-empty-surface: #ece3d2;
+  --state-empty-foreground: #393e46;
+
+  --state-error-surface: #eadacd;
+  --state-error-foreground: #6b211c;
+  --state-error-border: #6b211c;
+
+  --state-success-surface: #dfe2cd;
+  --state-success-foreground: #3f4a2e;
+  --state-success-border: #3f4a2e;
+
+  --state-focus-ring: #393e46;
+}
+
+.dark[data-palette="espresso"] {
+  --background: #222831;
+  --foreground: #dfd0b8;
+  --card: #2b3038;
+  --card-foreground: #dfd0b8;
+  --popover: #2b3038;
+  --popover-foreground: #dfd0b8;
+  --primary: #dfd0b8;
+  --primary-foreground: #222831;
+  --secondary: #393e46;
+  --secondary-foreground: #dfd0b8;
+  --muted: #393e46;
+  --muted-foreground: #cfd2d6;
+  --accent: #948979;
+  --accent-foreground: #1a1e23;
+  --destructive: #d9907c;
+  --destructive-foreground: #222831;
+  --border: #948979;
+  --divider: #393e46;
+  --input: #948979;
+  --ring: #948979;
+
+  --chart-1: #dfd0b8;
+  --chart-2: #9db08a;
+  --chart-3: #b9ab8f;
+  --chart-4: #c49a7a;
+  --chart-5: #aab0b8;
+
+  --sidebar: #2b3038;
+  --sidebar-foreground: #dfd0b8;
+  --sidebar-primary: #dfd0b8;
+  --sidebar-primary-foreground: #222831;
+  --sidebar-accent: #393e46;
+  --sidebar-accent-foreground: #dfd0b8;
+  --sidebar-border: #948979;
+  --sidebar-ring: #948979;
+
+  --placeholder-foreground: #cfd2d6;
+
+  --state-hover-surface: #2b3038;
+  --state-hover-foreground: #dfd0b8;
+  --state-hover-border: #948979;
+
+  --state-active-surface: #393e46;
+  --state-active-foreground: #ece3d2;
+  --state-active-border: #948979;
+
+  --state-disabled-surface: #2b3038;
+  --state-disabled-foreground: #aab0b8;
+  --state-disabled-border: #948979;
+
+  --state-loading-surface: #393e46;
+  --state-loading-foreground: #cfd2d6;
+
+  --state-empty-surface: #2b3038;
+  --state-empty-foreground: #cfd2d6;
+
+  --state-error-surface: #3a2a28;
+  --state-error-foreground: #d9a08f;
+  --state-error-border: #d9a08f;
+
+  --state-success-surface: #323a2e;
+  --state-success-foreground: #a8b89a;
+  --state-success-border: #a8b89a;
+
+  --state-focus-ring: #948979;
+}
+
 [data-density="comfortable"] {
   --control-height: 40px;
   --tap-target: 40px;
@@ -1037,6 +1180,22 @@ div[data-slot="dialog-overlay"].drawer-overlay {
 }
 
 @layer components {
+  .shell-build-footer {
+    display: block;
+    padding: var(--space-2) var(--space-3);
+    border-block-start: 1px solid var(--sidebar-border);
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    text-decoration: none;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .shell-build-footer:hover {
+    color: var(--foreground);
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+
   .shell-health-time {
     color: var(--muted-foreground);
     font-size: 0.7rem;

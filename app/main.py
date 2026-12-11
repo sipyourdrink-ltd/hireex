@@ -106,6 +106,23 @@ class Readiness:
         }
 
 
+def build_metadata() -> dict[str, str]:
+    """Package version and exact build SHA for the readiness payload.
+
+    The SHA comes from the HIREEX_BUILD_SHA environment variable injected at
+    image build time; development without it reports ``dev`` rather than
+    fabricating a release identity.
+    """
+    import importlib.metadata
+
+    try:
+        version = importlib.metadata.version("hireex")
+    except importlib.metadata.PackageNotFoundError:
+        version = "0.1.0"
+    sha = os.environ.get("HIREEX_BUILD_SHA", "").strip() or "dev"
+    return {"version": version, "sha": sha}
+
+
 def default_web_dist() -> Path:
     """Locate the new repository's export, never a historical asset tree."""
 
@@ -629,6 +646,7 @@ def create_app(
         payload = {
             "status": "ready" if ready else "not_ready",
             "ready": ready,
+            "build": build_metadata(),
             "checks": readiness.checks(),
         }
         return JSONResponse(payload, status_code=200 if ready else 503)

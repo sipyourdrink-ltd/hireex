@@ -12,6 +12,7 @@
 ARG NODE_IMAGE=node:22-bookworm-slim
 ARG PYTHON_IMAGE=python:3.12-slim-bookworm
 ARG UV_VERSION=0.11.3
+ARG HIREEX_BUILD_SHA=dev
 
 FROM ${NODE_IMAGE} AS web
 WORKDIR /web
@@ -77,6 +78,7 @@ RUN set -eux; \
     chown -R redis:redis /data/redis
 
 ENV UV_PROJECT_ENVIRONMENT=/app/.venv \
+    HIREEX_BUILD_SHA=${HIREEX_BUILD_SHA:-dev} \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     PATH=/app/.venv/bin:/usr/lib/postgresql/17/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \

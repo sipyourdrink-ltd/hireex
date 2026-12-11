@@ -593,5 +593,11 @@
   "settings.localSetupUnavailable": "הגדרה מקומית אינה זמינה במכשיר הזה.",
   "onboarding.remoteCvConsent": "לשלוח את טקסט קורות החיים לספק שנבחר כדי לחלץ את הפרופיל. הטקסט יעזוב את המכשיר הזה ויישלח לספק.",
   "onboarding.remoteCvConsentHint": "חל רק על חילוץ אחד זה. אינו נשמר ומתאפס כשמשנים את הספק.",
-  "onboarding.error.remote_cv_consent_required": "הספק שנבחר שולח את קורות החיים מחוץ למכשיר הזה. סמן את תיבת ההסכמה ליד המודל והפעל שוב את החילוץ, או בחר מודל מקומי."
+  "onboarding.error.remote_cv_consent_required": "הספק שנבחר שולח את קורות החיים מחוץ למכשיר הזה. סמן את תיבת ההסכמה ליד המודל והפעל שוב את החילוץ, או בחר מודל מקומי.",
+  "theme.paletteGroup": "לוח צבעים",
+  "theme.oat": "שיבולת שועל",
+  "theme.espresso": "אספרסו",
+  "theme.oatTitle": "לוח צבעי שיבולת שועל",
+  "theme.espressoTitle": "לוח צבעי אספרסו",
+  "shell.build": "מחסן GitHub"
 }
