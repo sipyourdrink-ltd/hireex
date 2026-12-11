@@ -94,6 +94,7 @@ type Overrides = {
   saveLlm?: (patch: Record<string, unknown>) => Response | Promise<Response>;
   settings?: () => Response | Promise<Response>;
   saveSettings?: (patch: Record<string, unknown>) => Response | Promise<Response>;
+  packSubscription?: (method: string) => Response | Promise<Response>;
   sources?: () => Response | Promise<Response>;
   onboarding?: () => Response | Promise<Response>;
   test?: () => Response | Promise<Response>;
@@ -178,7 +179,7 @@ function installFetch(overrides: Overrides = {}) {
         settingsBody = userSettings({
           ...settingsBody,
           ...patch,
-          sources: (patch.sources as Record<string, boolean> | undefined) ?? settingsBody.sources,
+          sources: { ...settingsBody.sources, ...(patch.sources as Record<string, boolean> | undefined) },
         });
         return jsonResponse(settingsBody);
       }
@@ -186,6 +187,9 @@ function installFetch(overrides: Overrides = {}) {
     }
     if (url.endsWith("/api/sources")) {
       return overrides.sources ? overrides.sources() : jsonResponse(sourceList());
+    }
+    if (url === "/api/settings/pack-subscription" || url === "/api/settings/pack-subscription/refresh") {
+      return overrides.packSubscription ? overrides.packSubscription(method) : jsonResponse(null);
     }
     if (url.endsWith("/api/ingest/airtable-csv")) {
       ingestBodies.push({ url, body: JSON.parse(String(init?.body ?? "{}")) });
@@ -464,7 +468,7 @@ describe("settings workbench", () => {
     await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
     expect(putBodies).toHaveLength(1);
     expect(putBodies[0].body).toEqual({
-      sources: { greenhouse: true, lever: false, ashby: false, remoteok: false },
+      sources: { greenhouse: true },
     });
     expect(putBodies[0].body).not.toHaveProperty("source_boards");
     expect(screen.getByRole("checkbox", { name: /Greenhouse/ })).toBeChecked();
@@ -512,9 +516,8 @@ describe("settings workbench", () => {
     await user.click(workable);
     await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
     expect(putBodies).toHaveLength(1);
-    expect((putBodies[0].body.sources as Record<string, boolean>).workable).toBe(true);
-    // The payload is the full form, so untouched sources are preserved.
-    expect((putBodies[0].body.sources as Record<string, boolean>).indeed).toBe(false);
+    // The API merges the edited flag without changing untouched sources.
+    expect(putBodies[0].body.sources).toEqual({ workable: true });
   });
 
   it("lets an enabled unavailable source be turned off and saved", async () => {
@@ -730,6 +733,48 @@ describe("settings workbench search, deep links, validation and reset", () => {
     expect(putBodies[1].body).toMatchObject({
       source_boards: { greenhouse: ["acme", "acme_2"] },
     });
+  });
+
+  it("rebases only edited board fields after refreshing a pack subscription", async () => {
+    const user = userEvent.setup();
+    let refreshed = false;
+    const subscription = {
+      config: {
+        index_url: "https://publisher.example.invalid/index.json",
+        regions: ["eu"], role_families: ["engineering"], interval_hours: null,
+      },
+      paused: false,
+    };
+    const { fetchMock, putBodies } = installFetch({
+      settings: () => jsonResponse(userSettings({
+        sources: { greenhouse: true, lever: refreshed, ashby: false, remoteok: false },
+        source_boards: {
+          greenhouse: refreshed ? ["existing", "retire", "pack-new"] : ["existing", "retire"],
+          lever: refreshed ? ["pack-lever"] : [], ashby: [],
+        },
+      })),
+      sources: () => jsonResponse(sourceList({ greenhouse: true })),
+      packSubscription: (method) => {
+        if (method === "POST") refreshed = true;
+        return jsonResponse(subscription);
+      },
+    });
+    render(<SettingsWorkbench locale="en" />);
+    await user.click(await screen.findByRole("tab", { name: "Sources" }));
+    const board = await screen.findByDisplayValue("existing, retire");
+    await user.clear(board);
+    await user.type(board, "existing, manual-draft");
+    await user.click(await screen.findByRole("button", { name: "Update now" }));
+
+    await waitFor(() => expect(board).toHaveValue("existing, pack-new, manual-draft"));
+    expect(screen.getByRole("checkbox", { name: /Lever/ })).toBeChecked();
+    expect(screen.getByDisplayValue("pack-lever")).toBeInTheDocument();
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).not.toContain("/api/api/settings");
+
+    await user.click(screen.getByRole("button", { name: "Save", exact: true }));
+    await waitFor(() => expect(putBodies[0]?.body).toEqual({
+      source_boards: { greenhouse: ["existing", "pack-new", "manual-draft"] },
+    }));
   });
 
   it("test_airtable_csv_import_posts_the_paste_without_a_key", async () => {
@@ -997,14 +1042,14 @@ describe("settings autosave (low-risk fields only)", () => {
               failFirstPut = false;
               return Promise.resolve(jsonResponse({ detail: "boom" }, 500));
             }
-            settingsBody = userSettings({ ...settingsBody, ...patch });
-            settingsBody = {
+            settingsBody = userSettings({
               ...settingsBody,
+              ...patch,
               sources: {
                 ...settingsBody.sources,
                 ...((patch.sources as Record<string, boolean> | undefined) ?? {}),
               },
-            };
+            });
             return jsonResponse(settingsBody);
           } finally {
             putInFlight -= 1;
@@ -1032,13 +1077,13 @@ describe("settings autosave (low-risk fields only)", () => {
     await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
     expect(putBodies).toHaveLength(1);
     expect(putBodies[0].body).toEqual({
-      sources: { greenhouse: true, lever: false, ashby: false, remoteok: false },
+      sources: { greenhouse: true },
     });
 
     await user.click(greenhouse);
     await waitFor(() => expect(putBodies).toHaveLength(2));
     expect(putBodies[1].body).toEqual({
-      sources: { greenhouse: false, lever: false, ashby: false, remoteok: false },
+      sources: { greenhouse: false },
     });
   });
 
@@ -1127,7 +1172,7 @@ describe("settings autosave (low-risk fields only)", () => {
 
   it("test_rapid_toggles_never_overlap_puts_and_stale_is_cancelled", async () => {
     const user = userEvent.setup();
-    const { putBodies, putAborted, maxInFlight } = installAutosaveFetch({ putDelayMs: 120 });
+    const { putBodies, putAborted, maxInFlight, getSettings } = installAutosaveFetch({ putDelayMs: 120 });
     render(<SettingsWorkbench locale="en" />);
 
     await user.click(await screen.findByRole("tab", { name: "Sources" }));
@@ -1141,7 +1186,8 @@ describe("settings autosave (low-risk fields only)", () => {
     await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
     expect(maxInFlight()).toBe(1);
     expect(putAborted.length).toBeGreaterThan(0);
-    expect(putBodies.at(-1)?.body).toMatchObject({ sources: { greenhouse: false, lever: true } });
+    expect(putBodies.at(-1)?.body).toEqual({ sources: { greenhouse: false } });
+    expect(getSettings().sources).toMatchObject({ greenhouse: false, lever: true });
   });
 
   it("test_board_tokens_stay_explicit_save_and_never_autosave", async () => {

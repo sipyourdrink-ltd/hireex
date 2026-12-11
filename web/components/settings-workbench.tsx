@@ -480,6 +480,27 @@ function toBoardForm(settings: UserSettings, sources: SourceState[] | null): Rec
   ]));
 }
 
+function rebaseBoardDrafts(
+  drafts: Record<string, string>, previous: UserSettings, next: UserSettings, sources: SourceState[],
+): Record<string, string> {
+  const rebased = toBoardForm(next, sources);
+  for (const [key, draft] of Object.entries(drafts)) {
+    const source = sources.find((item) => item.id === key);
+    const original = previous.source_boards[key] ?? [];
+    const edited = boardTokens(draft, source);
+    if (JSON.stringify(edited) === JSON.stringify(original)) continue;
+    const latest = next.source_boards[key] ?? [];
+    if (JSON.stringify(latest) === JSON.stringify(original)) {
+      rebased[key] = draft;
+      continue;
+    }
+    const carried = latest.filter((token) => !original.includes(token) || edited.includes(token));
+    const added = edited.filter((token) => !original.includes(token) && !latest.includes(token));
+    rebased[key] = [...carried, ...added].join(source?.boardKind === "slug" ? ", " : "\n");
+  }
+  return rebased;
+}
+
 function toPreferencesForm(settings: UserSettings): PreferencesForm {
   return {
     followedCompanies: settings.followed_companies.join(", "),
@@ -1094,7 +1115,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
     const next = { ...sourceForm, [id]: checked };
     setSourceForm(next);
     setSourcesStatus({ kind: "saving" });
-    const payload = { ...next };
+    const payload = { [id]: checked };
     void enqueueSettings(async (signal) => {
       const { response, body } = await request("/settings", {
         method: "PUT",
@@ -1103,7 +1124,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
         signal,
       });
       if (!response.ok) {
-        const previous = pendingSources.current ?? payload;
+        const previous = pendingSources.current ?? next;
         setSourceForm({ ...previous });
         setSourcesStatus({
           kind: "error",
@@ -1114,7 +1135,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
       }
       const parsed = parseSettings(body);
       if (!parsed) {
-        const previous = pendingSources.current ?? payload;
+        const previous = pendingSources.current ?? next;
         setSourceForm({ ...previous });
         setSourcesStatus({
           kind: "error",
@@ -1128,7 +1149,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
       setSourceForm((current) => {
         const merged = { ...parsed.sources };
         for (const key of Object.keys(current)) {
-          if (!(key in parsed.sources)) merged[key] = current[key] ?? false;
+          if (!(key in parsed.sources) || current[key] !== next[key]) merged[key] = current[key] ?? false;
         }
         return merged;
       });
@@ -1136,7 +1157,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
       setSourcesStatus({ kind: "saved" });
     }).catch((error: unknown) => {
       if (isAbort(error)) return;
-      const previous = pendingSources.current ?? payload;
+      const previous = pendingSources.current ?? next;
       setSourceForm({ ...previous });
       setSourcesStatus({
         kind: "error",
@@ -1157,7 +1178,6 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          sources: sourceForm,
           source_boards: Object.fromEntries(Object.entries(boardForm)
             .map(([key, value]) => [key, boardTokens(value, sources?.find((source) => source.id === key))] as const)
             .filter(([key, tokens]) => JSON.stringify(tokens) !== JSON.stringify(settings?.source_boards[key] ?? []))),
@@ -2257,14 +2277,19 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
               </Card>
               <PackSubscriptionPanel locale={locale} onImportsChanged={() => {
                 if (!settings || !sources) return;
-                const before = JSON.stringify(toBoardForm(settings, sources));
-                void request("/api/settings", {}).then(({ response, body }) => {
+                void request("/settings", {}).then(({ response, body }) => {
                   const next = response.ok ? parseSettings(body) : null;
                   if (!next) return;
                   setSettings(next);
-                  setBoardForm((drafts) => JSON.stringify(drafts) === before
-                    ? toBoardForm(next, sources) : drafts);
-                  setSourceForm((flags) => pendingSources.current ? flags : { ...flags, ...next.sources });
+                  setBoardForm((drafts) => rebaseBoardDrafts(drafts, settings, next, sources));
+                  setSourceForm((flags) => {
+                    const merged = { ...flags, ...next.sources };
+                    const pending = pendingSources.current;
+                    for (const [key, value] of Object.entries(flags)) {
+                      if (pending && value !== pending[key]) merged[key] = value;
+                    }
+                    return merged;
+                  });
                 }).catch(() => { /* A later Settings reload reads the latest boards. */ });
               }} />
             </TabsContent>

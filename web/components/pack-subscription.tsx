@@ -13,7 +13,7 @@ import type { Locale } from "@/i18n";
 import { API_BASE } from "@/lib/api-base";
 import copy from "@/messages/lanes/pack-subscription.json";
 
-const PATH = "/api/settings/pack-subscription";
+const PATH = "/settings/pack-subscription";
 
 type Config = {
   index_url: string;

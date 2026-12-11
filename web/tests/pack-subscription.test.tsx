@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { PackSubscriptionPanel } from "@/components/pack-subscription";
 
 const indexUrl = "https://publisher.example.invalid/index.json";
+const endpoint = "/api/settings/pack-subscription";
 const config = { index_url: indexUrl, regions: ["eu"], role_families: ["engineering"], interval_hours: 24 };
 
 afterEach(() => vi.unstubAllGlobals());
@@ -20,6 +21,7 @@ it("saves an explicit URL, refreshes only on demand, and pauses on a bad signatu
 
   await screen.findByText("Subscription is off.");
   expect(request).toHaveBeenCalledTimes(1);
+  expect(request.mock.calls[0][0]).toBe(endpoint);
   await user.type(screen.getByLabelText("HTTPS index URL"), indexUrl);
   await user.type(screen.getByLabelText("Regions, separated by commas"), "eu");
   await user.type(screen.getByLabelText("Role families, separated by commas"), "engineering");
@@ -27,12 +29,13 @@ it("saves an explicit URL, refreshes only on demand, and pauses on a bad signatu
   await user.click(screen.getByRole("button", { name: "Save subscription" }));
   const refresh = await screen.findByRole("button", { name: "Update now" });
   expect(request.mock.calls[1][1]).toMatchObject({ method: "PUT", body: JSON.stringify(config) });
+  expect(request.mock.calls[1][0]).toBe(endpoint);
   expect(request).toHaveBeenCalledTimes(2);
 
   await user.click(refresh);
   await screen.findByText("Signature mismatch.");
   expect(refresh).toBeDisabled();
-  expect(request.mock.calls[2][0]).toMatch(/pack-subscription\/refresh$/);
+  expect(request.mock.calls[2][0]).toBe(`${endpoint}/refresh`);
 });
 
 it("requires a keep-or-remove choice before deleting a subscription", async () => {
@@ -48,5 +51,6 @@ it("requires a keep-or-remove choice before deleting a subscription", async () =
   expect(request).toHaveBeenCalledTimes(1);
   await user.click(screen.getByRole("button", { name: "Keep imported items" }));
   await screen.findByText("Subscription is off.");
+  expect(request.mock.calls[1][0]).toBe(endpoint);
   expect(request.mock.calls[1][1]).toMatchObject({ method: "DELETE", body: '{"keep_imported":true}' });
 });

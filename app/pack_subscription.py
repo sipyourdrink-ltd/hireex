@@ -28,4 +28,5 @@ class PackSubscriptionStatus(BaseModel):
 
 class PackSubscription(PackSubscriptionStatus):
     managed_boards: dict[str, list[str]] = Field(default_factory=dict)
+    managed_source_flags: list[str] = Field(default_factory=list)
     managed_job_ids: list[UUID] = Field(default_factory=list)

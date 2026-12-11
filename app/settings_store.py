@@ -688,11 +688,24 @@ def apply_patch(current: UserSettings, patch: SettingsPatch) -> UserSettings:
         merged = dict(document["sources"])
         merged.update(changes["sources"])
         document["sources"] = merged
+        if subscription := document["pack_subscription"]:
+            subscription["managed_source_flags"] = [
+                name
+                for name in subscription["managed_source_flags"]
+                if name not in changes["sources"]
+            ]
 
     if changes.get("source_boards") is not None:
         merged_boards = dict(document.get("source_boards") or {})
         for name, tokens in changes["source_boards"].items():
             merged_boards[name] = tokens
+            if subscription := document["pack_subscription"]:
+                managed = subscription["managed_boards"]
+                retained = [slug for slug in managed.get(name, []) if slug in tokens]
+                if retained:
+                    managed[name] = retained
+                else:
+                    managed.pop(name, None)
         document["source_boards"] = merged_boards
 
     if "dedup_threshold" in changes:

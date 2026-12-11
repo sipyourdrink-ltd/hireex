@@ -10,7 +10,7 @@ from app.config import Settings
 from app.db import session_scope
 from app.main import create_app
 from app.pack_subscription import PackSubscriptionConfig
-from app.services.actions import get_state, record_note
+from app.services.actions import get_state, record_action, record_note
 from app.services.pack_downloads import PackUnavailable
 from app.services.pack_jobs import fetch_job_postings
 from app.services.pack_subscriptions import PackSubscriptions
@@ -147,6 +147,7 @@ async def test_remove_archives_only_subscription_jobs_without_personal_state(
                 {"kind": "source", "adapter": "greenhouse", "slug": "synthetic-eu"},
                 _pointer().model_dump(),
                 _pointer(job_id=10101).model_dump(),
+                _pointer("Synthetic-1", 102).model_dump(),
             ],
         )
     }
@@ -164,18 +165,44 @@ async def test_remove_archives_only_subscription_jobs_without_personal_state(
     rows = {row.title: row for row in await _postings(user)}
     untouched = rows["Origin title 101"].id
     noted = rows["Origin title 10101"].id
-    assert set(refreshed.managed_job_ids) == {untouched, noted}
+    saved = rows["Origin title 102"].id
+    assert set(refreshed.managed_job_ids) == {untouched, noted, saved}
     async with session_scope(user_id=user) as session:
         await record_note(session, user_id=user, posting_id=noted, note="Synthetic review note")
+        await record_action(session, user_id=user, posting_id=saved, action="saved")
     assert await service.get(other) is None
     await service.remove(user, keep_imported=False)
     assert (await store.get(user)).source_boards.greenhouse == ["synthetic-manual"]
+    assert not (await store.get(user)).sources.greenhouse
     async with session_scope(user_id=user) as session:
         assert (await get_state(session, user_id=user, posting_id=untouched)).archived
         kept = await get_state(session, user_id=user, posting_id=noted)
         assert not kept.archived and kept.note == "Synthetic review note"
+        kept_status = await get_state(session, user_id=user, posting_id=saved)
+        assert not kept_status.archived and kept_status.action == "saved"
     async with session_scope(user_id=other) as session:
         assert not (await get_state(session, user_id=other, posting_id=untouched)).archived
+
+
+async def test_manual_remove_and_readd_transfers_board_ownership(
+    discovery_database: str,
+    tmp_path: Path,
+) -> None:
+    user = await _new_user()
+    key = Ed25519PrivateKey.generate()
+    packs = {EU_URL: pack(key, "eu")}
+    origin = Transport(signed_index(key, packs), packs)
+    store = SettingsStore(tmp_path)
+    service = PackSubscriptions(store, download=origin, clock=lambda: NOW)
+    await service.configure(user, config())
+    await service.refresh(user)
+    await store.update(user, SettingsPatch(source_boards={"greenhouse": []}))
+    await store.update(user, SettingsPatch(source_boards={"greenhouse": ["synthetic-eu"]}))
+    await service.refresh(user)
+    await service.remove(user, keep_imported=False)
+    settings = await store.get(user)
+    assert settings.source_boards.greenhouse == ["synthetic-eu"]
+    assert not settings.sources.greenhouse
 
 
 async def test_subscription_settings_api_requires_explicit_configuration(

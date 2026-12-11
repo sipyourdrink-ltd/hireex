@@ -76,7 +76,8 @@ independently verifying it, remove the subscription and configure it again.
 Each verified update replaces the list of boards supplied by the subscription.
 Boards present before subscription remain in Settings. Removing a subscription
 stops updates and offers to keep its imports. If you choose to remove them,
-boards added by the subscription are removed from Settings. Jobs collected
+boards added by the subscription are removed from Settings, and adapters
+that the subscription turned on return to their previous state. Jobs collected
 only by the subscription without a status or notes are moved to your Archive.
 
 An index is a signed JSON object with `format` set to `hireex-pack-index/0`,

@@ -41,12 +41,16 @@ def _due(subscription: PackSubscription, now: datetime) -> bool:
 
 
 def _boards(
-    document: dict[str, Any], managed: dict[str, list[str]], desired: dict[str, set[str]]
-) -> dict[str, list[str]]:
+    document: dict[str, Any],
+    subscription: PackSubscription,
+    desired: dict[str, set[str]],
+) -> tuple[dict[str, list[str]], list[str]]:
     source_boards = document["source_boards"]
     flags = document["sources"]
+    managed = subscription.managed_boards
+    owned_flags = set(subscription.managed_source_flags)
     updated: dict[str, list[str]] = {}
-    for adapter in sorted(managed.keys() | desired.keys()):
+    for adapter in sorted(managed.keys() | desired.keys() | owned_flags):
         old = set(managed.get(adapter, []))
         wanted = desired.get(adapter, set())
         tokens = [slug for slug in source_boards.get(adapter, []) if slug not in old - wanted]
@@ -54,13 +58,18 @@ def _boards(
         capacity = max(0, MAX_BOARD_TOKENS - len(tokens))
         additions = sorted(wanted.difference(tokens))[:capacity]
         if additions:
-            flags[adapter] = True
+            if not flags[adapter]:
+                flags[adapter] = True
+                owned_flags.add(adapter)
             tokens.extend(additions)
             owned.update(additions)
         source_boards[adapter] = tokens
         if owned:
             updated[adapter] = sorted(owned)
-    return updated
+        elif adapter in owned_flags:
+            flags[adapter] = False
+            owned_flags.remove(adapter)
+    return updated, sorted(owned_flags)
 
 
 async def _remove_jobs(session: AsyncSession, user: UUID, ids: list[UUID]) -> None:
@@ -159,7 +168,7 @@ class PackSubscriptions:
                 )
 
             document = settings.model_dump()
-            managed = _boards(document, current.managed_boards, desired)
+            managed, managed_flags = _boards(document, current, desired)
             managed_jobs = set(current.managed_job_ids)
             if postings:
                 result = await IngestService(self.store).ingest(
@@ -177,6 +186,7 @@ class PackSubscriptions:
                     if job_counts.failed_jobs
                     else None,
                     "managed_boards": managed,
+                    "managed_source_flags": managed_flags,
                     "managed_job_ids": sorted(managed_jobs),
                 }
             )
@@ -193,7 +203,7 @@ class PackSubscriptions:
                 return settings
             document = settings.model_dump()
             if not keep_imported:
-                _boards(document, current.managed_boards, {})
+                _boards(document, current, {})
                 await _remove_jobs(session, user, current.managed_job_ids)
             document["pack_subscription"] = None
             return UserSettings.model_validate(document)
