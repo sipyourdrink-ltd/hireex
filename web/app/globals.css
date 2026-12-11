@@ -197,26 +197,29 @@
  * without introducing gradients, glow or new framework code.
  */
 :root[data-palette="espresso"] {
-  --background: #dfd0b8;
+  /* Light cream ground, near-white cards, ink text. The brand cream #dfd0b8
+     marks selection only. The rail is painted with --background
+     (shell-refinement.css), so sidebar tokens are ink on that ground. */
+  --background: #f3ede3;
   --foreground: #222831;
-  --card: #ece3d2;
+  --card: #fbf8f3;
   --card-foreground: #222831;
-  --popover: #ece3d2;
+  --popover: #fbf8f3;
   --popover-foreground: #222831;
   --primary: #393e46;
   --primary-hover: #222831;
-  --primary-foreground: #dfd0b8;
-  --secondary: #cfd2d6;
+  --primary-foreground: #f6f1e8;
+  --secondary: #e9e1d3;
   --secondary-foreground: #222831;
-  --muted: #cfd2d6;
-  --muted-foreground: #393e46;
-  --accent: #e4d9c4;
+  --muted: #e9e1d3;
+  --muted-foreground: #4a4f57;
+  --accent: #dfd0b8;
   --accent-foreground: #222831;
   --destructive: #8f2f26;
-  --destructive-foreground: #dfd0b8;
-  --border: #6e6759;
-  --divider: #cfd2d6;
-  --input: #6e6759;
+  --destructive-foreground: #fbf8f3;
+  --border: #8a7f6e;
+  --divider: #e2d8c7;
+  --input: #857a69;
   --ring: #393e46;
 
   --chart-1: #393e46;
@@ -225,40 +228,40 @@
   --chart-4: #6b4f3a;
   --chart-5: #4a4f57;
 
-  --sidebar: #222831;
-  --sidebar-foreground: #dfd0b8;
-  --sidebar-primary: #dfd0b8;
-  --sidebar-primary-foreground: #222831;
-  --sidebar-accent: #393e46;
-  --sidebar-accent-foreground: #dfd0b8;
-  --sidebar-border: #948979;
-  --sidebar-ring: #948979;
+  --sidebar: #f3ede3;
+  --sidebar-foreground: #222831;
+  --sidebar-primary: #393e46;
+  --sidebar-primary-foreground: #f6f1e8;
+  --sidebar-accent: #e9e1d3;
+  --sidebar-accent-foreground: #222831;
+  --sidebar-border: #8a7f6e;
+  --sidebar-ring: #393e46;
 
-  --placeholder-foreground: #393e46;
+  --placeholder-foreground: #5f6470;
 
-  --state-hover-surface: #ece3d2;
+  --state-hover-surface: #ece4d6;
   --state-hover-foreground: #222831;
   --state-hover-border: #948979;
 
-  --state-active-surface: #cfd2d6;
+  --state-active-surface: #dfd0b8;
   --state-active-foreground: #222831;
   --state-active-border: #393e46;
 
-  --state-disabled-surface: #d8cfba;
-  --state-disabled-foreground: #393e46;
-  --state-disabled-border: #6e6759;
+  --state-disabled-surface: #ece6dc;
+  --state-disabled-foreground: #5f6470;
+  --state-disabled-border: #8a7f6e;
 
-  --state-loading-surface: #ece3d2;
-  --state-loading-foreground: #393e46;
+  --state-loading-surface: #fbf8f3;
+  --state-loading-foreground: #4a4f57;
 
-  --state-empty-surface: #ece3d2;
-  --state-empty-foreground: #393e46;
+  --state-empty-surface: #fbf8f3;
+  --state-empty-foreground: #4a4f57;
 
-  --state-error-surface: #eadacd;
+  --state-error-surface: #f4e4dc;
   --state-error-foreground: #6b211c;
-  --state-error-border: #6b211c;
+  --state-error-border: #8f2f26;
 
-  --state-success-surface: #dfe2cd;
+  --state-success-surface: #e6ead8;
   --state-success-foreground: #3f4a2e;
   --state-success-border: #3f4a2e;
 
@@ -268,16 +271,16 @@
 
 .dark[data-palette="espresso"] {
   --background: #222831;
-  --foreground: #dfd0b8;
+  --foreground: #ebe7e0;
   --card: #2b3038;
-  --card-foreground: #dfd0b8;
+  --card-foreground: #ebe7e0;
   --popover: #2b3038;
-  --popover-foreground: #dfd0b8;
-  --primary: #dfd0b8;
+  --popover-foreground: #ebe7e0;
+  --primary: #e2d9ca;
   --primary-hover: #ece3d2;
   --primary-foreground: #222831;
   --secondary: #393e46;
-  --secondary-foreground: #dfd0b8;
+  --secondary-foreground: #ebe7e0;
   --muted: #393e46;
   --muted-foreground: #cfd2d6;
   --accent: #948979;
@@ -296,18 +299,18 @@
   --chart-5: #aab0b8;
 
   --sidebar: #2b3038;
-  --sidebar-foreground: #dfd0b8;
+  --sidebar-foreground: #ebe7e0;
   --sidebar-primary: #dfd0b8;
   --sidebar-primary-foreground: #222831;
   --sidebar-accent: #393e46;
-  --sidebar-accent-foreground: #dfd0b8;
+  --sidebar-accent-foreground: #ebe7e0;
   --sidebar-border: #948979;
   --sidebar-ring: #948979;
 
   --placeholder-foreground: #cfd2d6;
 
   --state-hover-surface: #2b3038;
-  --state-hover-foreground: #dfd0b8;
+  --state-hover-foreground: #ebe7e0;
   --state-hover-border: #948979;
 
   --state-active-surface: #393e46;
@@ -333,7 +336,7 @@
   --state-success-border: #a8b89a;
 
   --state-focus-ring: #948979;
-  --syd-accent-text: #dfd0b8;
+  --syd-accent-text: #ebe7e0;
 }
 
 .dark[data-palette="espresso"] .jobs-view-switch [role="tab"]:is([aria-selected="true"], :hover) {

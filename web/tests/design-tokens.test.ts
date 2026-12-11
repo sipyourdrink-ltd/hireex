@@ -924,11 +924,23 @@ describe("design tokens", () => {
     }
   });
 
+  it("keeps rail text readable on the ground shell-refinement paints it with", () => {
+    // shell-refinement.css sets `.shell-root .app-rail { background: var(--background) }`,
+    // so the rail's text and muted group headers sit on --background, not on --sidebar.
+    const refinement = readFileSync(join(webRoot, "components/shell-refinement.css"), "utf8");
+    expect(refinement).toMatch(/\.shell-root \.app-rail[^{]*\{\s*background: var\(--background\)/);
+    for (const selector of [':root[data-palette="espresso"]', '.dark[data-palette="espresso"]']) {
+      const vars = varsFor(selector);
+      for (const fg of ["sidebar-foreground", "muted-foreground"]) {
+        expect(pairRatio(fg, "background", vars), `${selector} ${fg}/background`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
   it("keeps the active tab readable in Espresso dark", () => {
     expect(css).toContain('.dark[data-palette="espresso"] .jobs-view-switch [role="tab"]:is([aria-selected="true"], :hover)');
     expect(css).toContain("color: var(--foreground)");
-    const foreground = new Map([["foreground", "#dfd0b8"], ["background", "#222831"]]);
-    expect(pairRatio("foreground", "background", foreground)).toBeGreaterThan(4.5);
+    expect(pairRatio("foreground", "background", varsFor('.dark[data-palette="espresso"]'))).toBeGreaterThan(4.5);
   });
 
 });
