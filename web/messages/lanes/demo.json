@@ -5,7 +5,10 @@
     "demo.entry.cta": "Enter the synthetic demo",
     "demo.entry.entering": "Opening the demo…",
     "demo.entry.error": "The demo is unavailable right now. No demo account was created; nothing was changed.",
-    "demo.entry.retry": "Try again"
+    "demo.entry.retry": "Try again",
+    "demo.links.home": "Back to home",
+    "demo.links.install": "Install for free",
+    "demo.links.hint": "Run Hireex locally for free."
   },
   "ru": {
     "demo.entry.title": "Попробовать синтетическое демо",
@@ -13,7 +16,10 @@
     "demo.entry.cta": "Войти в синтетическое демо",
     "demo.entry.entering": "Открываем демо…",
     "demo.entry.error": "Демо сейчас недоступно. Демо-аккаунт не создан; ничего не изменилось.",
-    "demo.entry.retry": "Попробовать снова"
+    "demo.entry.retry": "Попробовать снова",
+    "demo.links.home": "На главную",
+    "demo.links.install": "Установить бесплатно",
+    "demo.links.hint": "Запустите Hireex у себя локально — бесплатно"
   },
   "he": {
     "demo.entry.title": "נסו את הדמו הסינתטי",
@@ -21,6 +27,9 @@
     "demo.entry.cta": "היכנסו לדמו הסינתטי",
     "demo.entry.entering": "פותח את הדמו…",
     "demo.entry.error": "הדמו אינו זמין כרגע. לא נוצר חשבון דמו; שום דבר לא השתנה.",
-    "demo.entry.retry": "נסו שוב"
+    "demo.entry.retry": "נסו שוב",
+    "demo.links.home": "לעמוד הבית",
+    "demo.links.install": "התקנה בחינם",
+    "demo.links.hint": "אפשר להריץ את Hireex במחשב שלכם בחינם."
   }
 }
