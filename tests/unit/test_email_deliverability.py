@@ -248,7 +248,7 @@ async def test_post_resend_skip_logs_do_not_carry_raw_recipient(
     from_address: str,
     expected_error: str,
 ) -> None:
-    """A skipped send logs the recipient domain and hash, never the address."""
+    """A skipped send logs correlation hashes without the domain or address."""
     from core.admin.email_client import post_resend
     from core.llm.safe_log import hash_email
 
@@ -273,7 +273,8 @@ async def test_post_resend_skip_logs_do_not_carry_raw_recipient(
         assert "first.last" not in rendered
         assert all(recipient not in str(arg) for arg in record.args or ())
     rendered_all = " ".join(r.getMessage() for r in records)
-    assert "to_domain=example.com" in rendered_all
+    assert "example.com" not in rendered_all.lower()
+    assert f"to_domain_h={hash_email('example.com')}" in rendered_all
     assert f"to_h={hash_email(recipient)}" in rendered_all
 
 

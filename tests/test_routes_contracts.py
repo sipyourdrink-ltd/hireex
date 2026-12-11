@@ -110,6 +110,10 @@ async def test_callback_gate_logs_keep_diagnostics_without_headers(
     [
         ("/jobs/42?tab=details#summary", "/jobs/42?tab=details#summary"),
         ("https://example.invalid", "/onboarding"),
+        ("/settings?q=hello%20world#profile", "/settings?q=hello%20world#profile"),
+        ("/ru/jobs/42?tab=team&lang=ru", "/ru/jobs/42?tab=team&lang=ru"),
+        ("/jobs/שפה", "/jobs/%D7%A9%D7%A4%D7%94"),
+        ("/", "/onboarding"),
     ],
 )
 async def test_callback_redirect_and_session_cookie_contract(

@@ -100,24 +100,15 @@ def hash_email(email: str | None) -> str:
 
 
 def recipient_log_ref(address: str | None) -> str:
-    """Return a log-safe reference to an email recipient.
+    """Return stable domain and recipient digests for Resend diagnostics.
 
-    Only the domain and a short SHA-256 prefix of the whole address (see
-    :func:`hash_email`) are logged, never the raw address:
-    ``to_domain=example.com to_h=<12 hex>``. The operator can recompute
-    the hash from ``users.email`` to correlate a log line with a user.
-
-    Args:
-        address: Raw recipient address; whitespace and case are normalised.
-
-    Returns:
-        The reference string; ``to_domain=-`` when there is no domain.
+    Domain grouping works across recipients without copying any part of
+    the supplied address into an event. Retain the existing recipient ID
+    and use a fixed marker for a missing or malformed domain.
     """
     _, sep, domain = (address or "").strip().lower().rpartition("@")
-    # Only emit a bounded, single-line domain. This is a log format,
-    # not a validation policy for addresses accepted by the mail service.
-    label = re.fullmatch(r"[a-z0-9.-]{1,253}", domain) if sep else None
-    return f"to_domain={label.group() if label else '-'} to_h={hash_email(address)}"
+    domain_h = hash_email(domain) if sep and re.fullmatch(r"[a-z0-9.-]{1,253}", domain) else "-"
+    return f"to_domain_h={domain_h} to_h={hash_email(address)}"
 
 
 __all__ = ["hash_email", "recipient_log_ref", "redact"]

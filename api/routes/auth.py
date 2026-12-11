@@ -109,7 +109,7 @@ import re
 import secrets
 import time
 from typing import Annotated, Any
-from urllib.parse import quote as _url_quote, urlsplit
+from urllib.parse import quote as _url_quote, urlsplit, urlunsplit
 
 from fastapi import (
     APIRouter,
@@ -321,7 +321,7 @@ _AUTH_COPY_CALLBACK_TYPE: str = "Unsupported callback type."
 
 
 def _safe_next(raw: str | None) -> str | None:
-    """Return ``raw`` when it parses as a same-origin path, else ``None``.
+    """Rebuild a same-origin path or return ``None``.
 
     Args:
         raw: Candidate ``next`` value lifted off the wire (query string,
@@ -340,7 +340,10 @@ def _safe_next(raw: str | None) -> str | None:
     parsed = urlsplit(candidate)
     if parsed.scheme or parsed.netloc:
         return None
-    return candidate
+    # Build a root-relative reference from its components. Both the scheme
+    # and authority are fixed, and the path always starts with one slash.
+    path = "/" + parsed.path.lstrip("/")
+    return urlunsplit(("", "", path, parsed.query, parsed.fragment))
 
 
 def _resolve_cookie_secure(request: Request, cfg: Any) -> bool:

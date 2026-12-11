@@ -1,7 +1,7 @@
 """Resend webhook logs never carry a raw recipient address.
 
 Every event branch of ``_handle_event`` logs the recipient; the record
-must hold only the shared redacted reference (``to_domain=… to_h=…``,
+must hold only the shared redacted reference (``to_domain_h=… to_h=…``,
 :func:`core.llm.safe_log.recipient_log_ref`). The
 failure paths (``delivered_update_skipped`` / ``soft_bump_skipped``)
 are exercised with a session whose ``execute`` raises.
@@ -40,18 +40,20 @@ def _assert_no_raw_address(records: list[logging.LogRecord]) -> None:
         rendered = rec.getMessage().lower()
         assert _ADDRESS.lower() not in rendered, rendered
         assert _LOCAL not in rendered, rendered
+        assert "example.com" not in rendered, rendered
         for arg in rec.args or ():
             assert _LOCAL not in str(arg).lower(), rec.args
 
 
-def test_recipient_log_ref_keeps_domain_and_hashes_address() -> None:
+def test_recipient_log_ref_hashes_domain_and_address() -> None:
     out = recipient_log_ref(_ADDRESS)
-    assert out == f"to_domain=example.com to_h={hash_email(_ADDRESS)}"
+    domain_h = hash_email("example.com")
+    assert out == f"to_domain_h={domain_h} to_h={hash_email(_ADDRESS)}"
     assert _LOCAL not in out
     # Stable across case / whitespace so the operator can correlate.
     assert recipient_log_ref(f"  {_ADDRESS.upper()} ") == out
-    assert recipient_log_ref("") == "to_domain=- to_h="
-    assert recipient_log_ref(None) == "to_domain=- to_h="
+    assert recipient_log_ref("") == "to_domain_h=- to_h="
+    assert recipient_log_ref(None) == "to_domain_h=- to_h="
     assert "@" not in recipient_log_ref("no-at-sign")
 
 
