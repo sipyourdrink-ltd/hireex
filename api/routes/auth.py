@@ -30,7 +30,7 @@ the full failure-mode matrix. The no-JS fallback stays intact so a
 real visitor with JavaScript disabled can still finish the flow;
 the timing gate only engages when JS markers OR a known-scanner UA
 appear on the POST. Any failure that fits a scanner-shape pattern
-emits a structured ``auth.callback.via_scanner reason=… ua=…`` line
+emits a structured ``auth.callback.via_scanner reason=… ua_match=…`` line
 so an operator can confirm the gate fired in production.
 
 MT-62 + MT-66 + MT-68 (auth bughunt residual):
@@ -109,7 +109,7 @@ import re
 import secrets
 import time
 from typing import Annotated, Any
-from urllib.parse import quote as _url_quote
+from urllib.parse import quote as _url_quote, urlsplit
 
 from fastapi import (
     APIRouter,
@@ -246,11 +246,9 @@ _SCANNER_UA_FINGERPRINTS: tuple[str, ...] = (
     "phantomjs",  # legacy headless
 )
 
-# MT-68 — same shape the edge ``web/middleware.ts`` uses for its
-# ``next`` validation. Refuses anything that escapes the host (``//evil``,
-# scheme-prefixed URLs) so a malicious crafted link cannot pivot
-# verified users off-site.
-_SAFE_NEXT = re.compile(r"^/[^/\\]")
+# A redirect must be a local path throughout, without characters that
+# URL parsers strip or treat as separators before resolving its origin.
+_SAFE_NEXT = re.compile(r"/[^/\\\x00-\x1f\x7f][^\\\x00-\x1f\x7f]*")
 
 
 def _looks_like_scanner_ua(user_agent: str | None) -> bool:
@@ -337,7 +335,10 @@ def _safe_next(raw: str | None) -> str | None:
     if not raw:
         return None
     candidate = raw.strip()
-    if not _SAFE_NEXT.match(candidate):
+    if not _SAFE_NEXT.fullmatch(candidate):
+        return None
+    parsed = urlsplit(candidate)
+    if parsed.scheme or parsed.netloc:
         return None
     return candidate
 
@@ -1141,7 +1142,7 @@ async def callback_post(
     full failure-mode matrix. Any rejection that fits a scanner-shape
     pattern (empty form state, missing pointer marker, sub-threshold
     click-dwell, or a known-scanner UA on the no-JS path) emits a
-    structured ``auth.callback.via_scanner reason=… ua=…`` line so an
+    structured ``auth.callback.via_scanner reason=… ua_match=…`` line so an
     operator can confirm the gate fired in production.
     """
     # MT-508: every failure path below MUST burn the one-shot state
@@ -1195,14 +1196,13 @@ async def _callback_post_inner(
     state_c, issued_ms = _split_state_cookie(state_cookie)
     is_js_path = vja == "1"
     is_scanner_ua = _looks_like_scanner_ua(user_agent)
-    ua_redacted = redact((user_agent or "")[:200])
 
     # MT-385 follow-up (2026-04-27 P0): structured layer-pass / -fail
     # trace so an operator can see WHICH defence is winning in prod
     # without grepping the entire request log. Each ``layer_passed``
     # line means a real human cleared that gate; each ``layer_failed``
     # line is a 403 emit with the full diagnostic context (dwell, intk
-    # presence, UA truncated). Pair the two streams to compute the
+    # presence, scanner match). Pair the two streams to compute the
     # per-layer false-positive rate post-deploy.
     def _layer_passed(name: str, **kv: Any) -> None:
         extras = " ".join(f"{k}={v}" for k, v in kv.items())
@@ -1217,11 +1217,10 @@ async def _callback_post_inner(
     def _layer_failed(name: str, **kv: Any) -> None:
         extras = " ".join(f"{k}={v}" for k, v in kv.items())
         logger.warning(
-            "auth.callback.layer_failed name=%s js=%s ua_match=%s ua=%s %s",
+            "auth.callback.layer_failed name=%s js=%s ua_match=%s %s",
             name,
             is_js_path,
             is_scanner_ua,
-            ua_redacted,
             extras,
         )
 
@@ -1252,9 +1251,9 @@ async def _callback_post_inner(
             scanner_reason = "fragment_missing"
         if scanner_reason:
             logger.warning(
-                "auth.callback.via_scanner reason=%s ua=%s",
+                "auth.callback.via_scanner reason=%s ua_match=%s",
                 scanner_reason,
-                ua_redacted,
+                is_scanner_ua,
             )
             _layer_failed(
                 "L1",
@@ -1292,9 +1291,9 @@ async def _callback_post_inner(
     # leaves it empty.
     if is_js_path and (not intk or not secrets.compare_digest(intk, state_c)):
         logger.warning(
-            "auth.callback.via_scanner reason=no_pointer has_intk=%s ua=%s",
+            "auth.callback.via_scanner reason=no_pointer has_intk=%s ua_match=%s",
             bool(intk),
-            ua_redacted,
+            is_scanner_ua,
         )
         _layer_failed(
             "L2",
@@ -1328,12 +1327,11 @@ async def _callback_post_inner(
         if dwell_ms < threshold:
             logger.warning(
                 "auth.callback.via_scanner reason=timing "
-                "dwell_ms=%s threshold_ms=%s js=%s ua_match=%s ua=%s",
+                "dwell_ms=%s threshold_ms=%s js=%s ua_match=%s",
                 dwell_ms,
                 threshold,
                 is_js_path,
                 is_scanner_ua,
-                ua_redacted,
             )
             _layer_failed(
                 "L3" if is_js_path else "L5",

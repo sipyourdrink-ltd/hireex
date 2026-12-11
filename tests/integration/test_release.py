@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import textwrap
 import tomllib
@@ -915,7 +916,9 @@ def test_release_workflow_publishes_multi_arch_image_to_project_ghcr() -> None:
     assert "push: true" in workflow
     assert "ghcr.io/sipyourdrink-ltd/hireex-oss" in workflow
     assert "github.event.release.tag_name" in workflow
-    assert "docker/login-action@v3" in workflow
+    assert re.search(
+        r"(?m)^\s*- uses: docker/login-action@[0-9a-f]{40}\s+# v3(?:\.\d+)*$", workflow
+    )
 
 
 def test_release_workflow_validates_tag_and_requires_green_checks_on_tagged_sha() -> None:

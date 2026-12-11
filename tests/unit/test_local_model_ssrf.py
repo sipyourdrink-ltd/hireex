@@ -10,16 +10,15 @@ patched and HTTP goes through ``httpx.MockTransport``.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 import ipaddress
 import socket
+from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
 import httpx
 import pytest
-
 from api.main import app
 from api.routes import settings_llm
 from core.config import _SETTINGS_CACHE
@@ -81,6 +80,7 @@ def requests_seen(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     def _handler(request: httpx.Request) -> httpx.Response:
         seen.append(str(request.url))
+        assert request.headers["host"] == "localhost:11434"
         if request.url.path.endswith("/models"):
             return httpx.Response(200, json={"data": [{"id": "m"}]})
         return httpx.Response(200, json={"message": {"role": "assistant", "content": "OK"}})
@@ -164,6 +164,7 @@ async def test_redirects_are_not_followed(monkeypatch: pytest.MonkeyPatch) -> No
 
     def _handler(request: httpx.Request) -> httpx.Response:
         seen.append(str(request.url))
+        assert request.headers["host"] == "localhost:11434"
         return httpx.Response(302, headers={"location": "http://169.254.169.254/"})
 
     monkeypatch.setattr(
@@ -173,7 +174,7 @@ async def test_redirects_are_not_followed(monkeypatch: pytest.MonkeyPatch) -> No
     )
     with pytest.raises(local.LocalModelError, match="HTTP 302"):
         await local.list_local_models("http://localhost:11434")
-    assert seen == ["http://localhost:11434/v1/models"]
+    assert seen == ["http://127.0.0.1:11434/v1/models"]
 
 
 _META = f"http://{METADATA_NAME}"
@@ -284,4 +285,4 @@ async def test_operator_address_is_used_in_multi_user_mode(
     assert r.status_code == 200, r.text
     assert r.json()["ok"] is True
     assert requests_seen
-    assert all(u.startswith("http://localhost:11434/") for u in requests_seen)
+    assert all(u.startswith("http://127.0.0.1:11434/") for u in requests_seen)

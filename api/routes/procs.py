@@ -199,6 +199,8 @@ async def proc_action(
             status = mgr.pause(pname)
         else:  # resume
             status = mgr.resume(pname)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return ProcStatusOut(**status.as_dict())

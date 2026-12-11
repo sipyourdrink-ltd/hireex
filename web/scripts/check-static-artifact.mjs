@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -32,19 +32,32 @@ function toDirectoryUrl(directory) {
   return pathToFileURL(`${resolve(directory)}/`);
 }
 
+function readArtifact(url, name, errors) {
+  try {
+    return readFileSync(url, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      errors.push(`missing ${name} at ${url.pathname}`);
+    } else {
+      errors.push(`unable to read ${name} at ${url.pathname}: ${error.code ?? "read failed"}`);
+    }
+    return null;
+  }
+}
+
 export function checkStaticArtifact(outDir) {
   const errors = [];
   const directory = toDirectoryUrl(outDir);
   const indexUrl = new URL("index.html", directory);
 
-  if (!existsSync(indexUrl)) {
-    return { ok: false, errors: [`missing index.html at ${indexUrl.pathname}`] };
+  const html = readArtifact(indexUrl, "index.html", errors);
+  if (html === null) {
+    return { ok: false, errors };
   }
-  if (statSync(indexUrl).size === 0) {
+  if (html.length === 0) {
     return { ok: false, errors: [`empty index.html at ${indexUrl.pathname}`] };
   }
 
-  const html = readFileSync(indexUrl, "utf8");
   for (const marker of REQUIRED_MARKERS) {
     if (!html.includes(marker)) {
       errors.push(`index.html does not contain "${marker}"`);
@@ -52,10 +65,8 @@ export function checkStaticArtifact(outDir) {
   }
 
   const notFoundUrl = new URL("404.html", directory);
-  if (!existsSync(notFoundUrl)) {
-    errors.push(`missing 404.html at ${notFoundUrl.pathname}`);
-  } else {
-    const notFound = readFileSync(notFoundUrl, "utf8");
+  const notFound = readArtifact(notFoundUrl, "404.html", errors);
+  if (notFound !== null) {
     for (const marker of ["Page not found", "Hireex"]) {
       if (!notFound.includes(marker)) {
         errors.push(`404.html does not contain "${marker}"`);
@@ -65,15 +76,14 @@ export function checkStaticArtifact(outDir) {
 
   for (const artifact of LOCALIZED_ARTIFACTS) {
     const url = new URL(artifact.name, directory);
-    if (!existsSync(url)) {
-      errors.push(`missing ${artifact.name} at ${url.pathname}`);
+    const localized = readArtifact(url, artifact.name, errors);
+    if (localized === null) {
       continue;
     }
-    if (statSync(url).size === 0) {
+    if (localized.length === 0) {
       errors.push(`empty ${artifact.name} at ${url.pathname}`);
       continue;
     }
-    const localized = readFileSync(url, "utf8");
     for (const marker of artifact.markers) {
       if (!localized.includes(marker)) {
         errors.push(`${artifact.name} does not contain "${marker}"`);

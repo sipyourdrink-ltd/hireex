@@ -430,10 +430,7 @@ class InvitationService:
                 return None
             email, status = str(row[0]), str(row[1] or "")
             if status != "approved":
-                logger.warning(
-                    "invitations.approve_one.non_pending_blocked rid=%s status=%s",
-                    invitation_id, status,
-                )
+                logger.warning("invitations.approve_one.non_pending_blocked")
                 return None
         await session.execute(
             text(

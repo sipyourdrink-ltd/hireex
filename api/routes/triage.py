@@ -135,7 +135,7 @@ def _resolve_tz(raw: str | None) -> ZoneInfo:
     try:
         return ZoneInfo(raw)
     except ZoneInfoNotFoundError:
-        logger.warning("triage.unknown_tz tz=%r — falling back to UTC", raw)
+        logger.warning("triage.unknown_tz — falling back to UTC")
         return ZoneInfo("UTC")
 
 

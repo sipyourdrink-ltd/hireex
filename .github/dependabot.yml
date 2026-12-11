@@ -26,6 +26,8 @@ updates:
       time: "06:00"
       timezone: Etc/UTC
     open-pull-requests-limit: 0
+    cooldown:
+      default-days: 7
     labels:
       - dependencies
       - python
@@ -54,6 +56,8 @@ updates:
       time: "06:00"
       timezone: Etc/UTC
     open-pull-requests-limit: 0
+    cooldown:
+      default-days: 7
     labels:
       - dependencies
       - ci

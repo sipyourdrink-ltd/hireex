@@ -14,26 +14,22 @@ Enforces all product invariants:
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
-from contextlib import AbstractAsyncContextManager
-from datetime import UTC, datetime, timedelta
 import json
 import logging
 import os
-from pathlib import Path
 import re
 import secrets
 import shutil
 import time
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
-from sqlalchemy import asc, desc, func, select, text
-from sqlalchemy.exc import OperationalError, ProgrammingError
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from core.admin.audit import write_audit
 from core.admin.operator_models import (
     BackgroundJobControl,
@@ -66,6 +62,7 @@ from core.llm.local import (
     default_local_base_url,
     ollama_chat_body,
     ollama_chat_url,
+    pin_model_target,
 )
 from core.posting_fields.model_client import (
     InvalidModelBaseUrlError,
@@ -73,6 +70,9 @@ from core.posting_fields.model_client import (
 )
 from core.settings.personalization import user_files_root
 from core.settings_store import load_user_settings
+from sqlalchemy import asc, desc, func, select, text
+from sqlalchemy.exc import OperationalError, ProgrammingError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -383,29 +383,36 @@ async def _default_operator_model_caller(
 
     timeout = httpx.Timeout(20.0, connect=5.0)
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
-            if provider == "local":
-                resp = await client.post(
-                    ollama_chat_url(base_url),
-                    json=ollama_chat_body(
-                        model,
-                        [{"role": "user", "content": prompt}],
-                        max_tokens=64,
-                    ),
-                )
-            else:
-                resp = await client.post(
-                    f"{base_url.rstrip('/')}/chat/completions",
-                    headers={
-                        "Authorization": f"Bearer {(api_key or '').strip()}",
-                        "Content-Type": "application/json",
-                    },
-                    json={
-                        "model": model,
-                        "messages": [{"role": "user", "content": prompt}],
-                        "max_tokens": 64,
-                    },
-                )
+        public_only = provider != "local" or os.environ.get(
+            "HIREEX_MULTI_USER_BLOCK_LOCAL_MODELS", ""
+        ).strip().lower() in {"1", "true", "yes", "on"}
+        endpoint = (
+            ollama_chat_url(base_url)
+            if provider == "local"
+            else f"{base_url.rstrip('/')}/chat/completions"
+        )
+        target = await pin_model_target(endpoint, public_only=public_only)
+        headers: dict[str, str] = {}
+        if provider == "local":
+            payload = ollama_chat_body(
+                model,
+                [{"role": "user", "content": prompt}],
+                max_tokens=64,
+            )
+        else:
+            headers["Authorization"] = f"Bearer {(api_key or '').strip()}"
+            headers["Content-Type"] = "application/json"
+            payload = {
+                "model": model,
+                "messages": [{"role": "user", "content": prompt}],
+                "max_tokens": 64,
+            }
+        async with httpx.AsyncClient(
+            timeout=timeout, follow_redirects=False, trust_env=False
+        ) as client:
+            resp = await target.request(
+                client, "POST", timeout=timeout, headers=headers, payload=payload
+            )
     except (httpx.TimeoutException, TimeoutError):
         return (
             False,
@@ -425,6 +432,8 @@ async def _default_operator_model_caller(
             "The model check failed due to a connection error. Confirm the host address and try again.",
         )
 
+    if 300 <= resp.status_code < 400:
+        return False, None, "The model server redirected the check. Use its final address."
     if resp.status_code in (401, 403):
         return (
             False,

@@ -461,9 +461,8 @@ async def post_resend(
     cfg = settings.resend
     if not cfg.api_key:
         logger.warning(
-            "resend.api_key_missing - skipping mail %s subject=%s",
+            "resend.api_key_missing - skipping mail %s",
             _recipient_log_ref(to),
-            subject,
         )
         return SendResult(
             ok=False,
@@ -476,9 +475,8 @@ async def post_resend(
         # send rather than fall back to an address on someone else's
         # domain.
         logger.warning(
-            "resend.from_address_missing - skipping mail %s subject=%s",
+            "resend.from_address_missing - skipping mail %s",
             _recipient_log_ref(to),
-            subject,
         )
         return SendResult(
             ok=False,
@@ -503,7 +501,9 @@ async def post_resend(
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(url, json=payload, headers=headers)
     except httpx.HTTPError as exc:
-        logger.warning("resend.transport_error to=%s err=%s", to, exc)
+        logger.warning(
+            "resend.transport_error email_h=%s error_type=%s", hash_email(to), type(exc).__name__
+        )
         return SendResult(
             ok=False,
             status_code=0,
@@ -512,10 +512,7 @@ async def post_resend(
         )
     if resp.status_code >= 500:
         logger.warning(
-            "resend.server_error to=%s status=%s body=%s",
-            to,
-            resp.status_code,
-            redact(resp.text[:200]),
+            "resend.server_error email_h=%s status=%d", hash_email(to), resp.status_code,
         )
         return SendResult(
             ok=False,
@@ -525,10 +522,7 @@ async def post_resend(
         )
     if resp.status_code >= 400:
         logger.warning(
-            "resend.api_error to=%s status=%s body=%s",
-            to,
-            resp.status_code,
-            redact(resp.text[:200]),
+            "resend.api_error email_h=%s status=%d", hash_email(to), resp.status_code,
         )
         return SendResult(
             ok=False,
@@ -626,7 +620,7 @@ async def enqueue_email_outcome(
     del settings  # signature parity with ``send_email``; reserved.
     to_norm = (to or "").strip().lower()
     if not to_norm or "@" not in to_norm:
-        logger.warning("email.enqueue.invalid_to to=%r", to)
+        logger.warning("email.enqueue.invalid_to")
         return "failed"
     if html is None:
         html = (
@@ -705,11 +699,7 @@ async def _enqueue_outbox_row(
     # commit=False (caller-owned txn) paths — so no row is written for
     # an unsubscribed recipient regardless of who calls us.
     if await is_suppressed(session, to):
-        logger.info(
-            "email_outbox.enqueue_blocked_by_suppression to=%s subject=%s",
-            to,
-            subject[:80],
-        )
+        logger.info("email_outbox.enqueue_blocked_by_suppression email_h=%s", hash_email(to))
         return "failed"
 
     from sqlalchemy import text
@@ -799,10 +789,9 @@ async def _enqueue_outbox_row(
         # a WARNING with enough context for the operator to spot a
         # systematic outage (every send failing the same way).
         logger.warning(
-            "email_outbox.enqueue_failed to=%s subject=%s err=%s",
-            to,
-            subject[:80],
-            exc,
+            "email_outbox.enqueue_failed email_h=%s error_type=%s",
+            hash_email(to),
+            type(exc).__name__,
         )
         return "failed"
     rc = int(result.rowcount or 0)
@@ -811,11 +800,7 @@ async def _enqueue_outbox_row(
     if rc == 0:
         # MT-634: log enough to correlate "user reports no email" with
         # the duplicate-detection event downstream.
-        logger.info(
-            "email_outbox.duplicate_pending to=%s subject=%s",
-            to,
-            subject[:80],
-        )
+        logger.info("email_outbox.duplicate_pending email_h=%s", hash_email(to))
         return "duplicate"
     return "inserted"
 

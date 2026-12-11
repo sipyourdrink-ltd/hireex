@@ -8,17 +8,17 @@ only the user's Ollama address — never another provider — and send no key.
 from __future__ import annotations
 
 import json
+import socket
 from typing import Any
 from uuid import uuid4
 
 import httpx
-from pydantic import BaseModel
 import pytest
-
 from core.config import get_settings
 from core.llm import local
 from core.llm.backends import openrouter as ormod
 from core.llm.errors import UserApiKeyMissingError
+from pydantic import BaseModel
 
 USER = uuid4()
 
@@ -73,6 +73,15 @@ def _settings(monkeypatch: pytest.MonkeyPatch, row: dict[str, Any]) -> None:
         return base
 
     monkeypatch.setattr(ormod, "load_user_settings", _load)
+
+
+@pytest.fixture(autouse=True)
+def _local_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    def resolve(host: str, port: int, *_args: Any, **_kwargs: Any) -> list[Any]:
+        assert host == "localhost"
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+
+    monkeypatch.setattr(local.socket, "getaddrinfo", resolve)
 
 
 @pytest.fixture(autouse=True)
@@ -220,6 +229,7 @@ async def test_list_local_models_reads_v1_models() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(str(request.url))
+        assert request.headers["host"] == "localhost:11434"
         return httpx.Response(
             200, json={"data": [{"id": "qwen2.5"}, {"id": "llama3.2"}]}
         )
@@ -227,7 +237,7 @@ async def test_list_local_models_reads_v1_models() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         models = await local.list_local_models("http://localhost:11434", client=client)
     assert models == ["llama3.2", "qwen2.5"]
-    assert seen == ["http://localhost:11434/v1/models"]
+    assert seen == ["http://127.0.0.1:11434/v1/models"]
 
 
 @pytest.mark.asyncio
@@ -246,6 +256,7 @@ async def test_list_local_models_does_not_follow_redirects() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(str(request.url))
+        assert request.headers["host"] == "localhost:11434"
         return httpx.Response(
             302, headers={"location": "http://redirect.example.com/v1/models"}
         )
@@ -253,7 +264,7 @@ async def test_list_local_models_does_not_follow_redirects() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         with pytest.raises(local.LocalModelError, match="HTTP 302"):
             await local.list_local_models("http://localhost:11434", client=client)
-    assert seen == ["http://localhost:11434/v1/models"]
+    assert seen == ["http://127.0.0.1:11434/v1/models"]
 
 
 @pytest.mark.asyncio

@@ -132,7 +132,6 @@ _REQUIREMENT_CUE = re.compile(
     r"proficien(?:t|cy)|knowledge of|familiar(?:ity)? with|you have)\b",
     re.IGNORECASE,
 )
-_SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9])")
 
 
 class StructureError(Exception):
@@ -339,9 +338,32 @@ def _keywords(text: str) -> FieldResult:
 def _description_candidates(posting: Any) -> list[str]:
     description = getattr(posting, "description", "") or ""
     lines = [line.strip() for line in str(description).splitlines() if line.strip()]
-    if len(lines) <= 1:
-        lines = [part.strip() for part in _SENTENCE_BOUNDARY.split(" ".join(lines)) if part.strip()]
-    return lines
+    if len(lines) > 1:
+        return lines
+
+    # Consume each whitespace run once, keeping the old punctuation + ASCII
+    # uppercase/digit boundary without retrying a regex at every position.
+    text = " ".join(lines)
+    parts: list[str] = []
+    start = index = 0
+    while index < len(text):
+        if text[index] not in ".!?":
+            index += 1
+            continue
+        boundary = index + 1
+        following = boundary
+        while following < len(text) and text[following].isspace():
+            following += 1
+        if (
+            following > boundary
+            and following < len(text)
+            and ("A" <= text[following] <= "Z" or "0" <= text[following] <= "9")
+        ):
+            parts.append(text[start:boundary])
+            start = following
+        index = following
+    parts.append(text[start:])
+    return [part.strip() for part in parts if part.strip()]
 
 
 def _requirements(posting: Any, text: str) -> FieldResult:

@@ -610,7 +610,11 @@ class DiscoveryService:
             # Unowned active run: another instance/process won activation.
             logger.debug(
                 "unowned active run; returning executed=False",
-                extra={"user_id": str(user_id), "run_id": str(run_id), "status": row.status},
+                extra={
+                    "user_id": str(user_id).replace("\r", "").replace("\n", ""),
+                    "run_id": str(run_id).replace("\r", "").replace("\n", ""),
+                    "status": "active",
+                },
             )
             return ExecutionOutcome(to_domain(row, now=self.clock()), executed=False)
 

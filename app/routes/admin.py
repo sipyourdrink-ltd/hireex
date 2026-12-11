@@ -8,7 +8,6 @@ CSRF-checked by the installed session verifier.
 
 from __future__ import annotations
 
-import re
 from typing import Any, Literal
 from uuid import UUID
 
@@ -38,7 +37,12 @@ from app.tables.identity import User
 
 router = APIRouter()
 
-EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+def _valid_invitation_email(email: str) -> bool:
+    """Check the existing address shape with one pass and no backtracking."""
+    if any(character.isspace() for character in email):
+        return False
+    local, separator, domain = email.partition("@")
+    return bool(local and separator and "@" not in domain and "." in domain[1:-1])
 
 
 class StateRequest(BaseModel):
@@ -165,7 +169,7 @@ async def create_invitation(
     require_not_demo(request)
     _no_store(response)
     email = body.email.strip()
-    if not EMAIL_PATTERN.fullmatch(email):
+    if not _valid_invitation_email(email):
         raise HTTPException(status_code=422, detail="a valid email address is required")
     result = await service.create_invitation(actor, email=email, role=body.role)
     mailer = getattr(request.app.state, "mailer", None)

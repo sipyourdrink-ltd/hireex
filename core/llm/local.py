@@ -25,11 +25,11 @@ import asyncio
 import ipaddress
 import os
 import socket
+from dataclasses import dataclass
 from typing import Any, Final, Literal
 from urllib.parse import urlsplit
 
 import httpx
-
 from core.llm.impersonation import refuse_llm_during_impersonation
 
 #: Never a model server: IPv4/IPv6 link-local (cloud metadata lives at
@@ -38,6 +38,8 @@ BLOCKED_NETWORKS: Final = (
     ipaddress.ip_network("169.254.0.0/16"),
     ipaddress.ip_network("fe80::/10"),
     ipaddress.ip_network("fd00:ec2::254/128"),
+    ipaddress.ip_network("100.100.100.200/32"),
+    ipaddress.ip_network("192.0.0.192/32"),
 )
 _BLOCKED_MESSAGE: Final = (
     "The address points to a link-local or cloud-metadata address, "
@@ -83,28 +85,36 @@ def default_local_base_url() -> str:
     return (os.environ.get(LOCAL_BASE_URL_ENV) or "").strip() or DEFAULT_LOCAL_BASE_URL
 
 
-def normalize_base_url(raw: str | None) -> str:
-    """Validate an Ollama address and return it without a trailing ``/v1``.
-
-    Raises:
-        LocalModelError: the URL is not ``http``/``https``, has no host,
-            or carries credentials, a query or a fragment.
-    """
+def _model_url(raw: str | None) -> httpx.URL:
     value = (raw or "").strip()
-    parts = urlsplit(value)
-    if parts.scheme not in {"http", "https"}:
+    if any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value):
+        raise LocalModelError("The address must not contain whitespace or control characters.")
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+        if port is not None and not 1 <= port <= 65535:
+            raise ValueError("invalid port")
+        url = httpx.URL(value)
+    except (ValueError, httpx.InvalidURL) as exc:
+        raise LocalModelError("The address is malformed.") from exc
+    if url.scheme not in {"http", "https"}:
         raise LocalModelError("The address must start with http:// or https://.")
-    if not parts.hostname:
+    if not url.host:
         raise LocalModelError("The address has no host name.")
-    if parts.username or parts.password:
+    if parts.username is not None or parts.password is not None:
         raise LocalModelError("The address must not contain a user name or password.")
     if parts.query or parts.fragment:
         raise LocalModelError("The address must not contain a query or fragment.")
-    path = parts.path.rstrip("/")
-    if path.endswith("/v1"):
-        path = path[: -len("/v1")]
-    netloc = parts.netloc
-    return f"{parts.scheme}://{netloc}{path}"
+    return url
+
+
+def normalize_base_url(raw: str | None) -> str:
+    """Validate an Ollama address and return it without a trailing ``/v1``."""
+    url = _model_url(raw)
+    path = url.raw_path.rstrip(b"/")
+    if path.endswith(b"/v1"):
+        path = path[:-len(b"/v1")]
+    return str(url.copy_with(raw_path=path))
 
 
 def local_num_ctx() -> int:
@@ -223,7 +233,7 @@ def is_blocked_address(address: str) -> bool:
         return False
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
-    return any(ip in net for net in BLOCKED_NETWORKS)
+    return ip.is_unspecified or ip.is_multicast or any(ip in net for net in BLOCKED_NETWORKS)
 
 
 def check_literal_host(base_url: str) -> str:
@@ -239,29 +249,93 @@ def check_literal_host(base_url: str) -> str:
     return url
 
 
-async def ensure_safe_target(base_url: str) -> str:
-    """Resolve ``base_url``'s host and refuse it if any address is blocked.
+@dataclass(frozen=True, slots=True)
+class PinnedModelTarget:
+    """Prevalidated connection addresses sharing one HTTP/TLS identity."""
 
-    Every address the name resolves to is checked, so a hostname that
-    points at 169.254.169.254 is refused like the literal. Called right
-    before each request to the model server.
+    urls: tuple[httpx.URL, ...]
+    host_header: str
+    sni_hostname: str
 
-    Raises:
-        LocalModelError: invalid URL or unresolvable host.
-        BlockedAddressError: a link-local / metadata address.
-    """
-    url = check_literal_host(base_url)
-    parts = urlsplit(url)
-    host = parts.hostname or ""
-    port = parts.port or (443 if parts.scheme == "https" else 80)
-    try:
-        infos = await asyncio.to_thread(
-            socket.getaddrinfo, host, port, 0, socket.SOCK_STREAM
-        )
-    except OSError as exc:
-        raise LocalModelError(f"Cannot resolve {host}.") from exc
-    if any(is_blocked_address(str(info[4][0])) for info in infos):
+    async def request(
+        self,
+        client: httpx.AsyncClient,
+        method: Literal["GET", "POST"],
+        *,
+        timeout: httpx.Timeout,
+        headers: dict[str, str] | None = None,
+        payload: dict[str, Any] | None = None,
+    ) -> httpx.Response:
+        """Try alternate addresses only when no request has been sent."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout.read if timeout.read is not None else None
+        for index, url in enumerate(self.urls):
+            try:
+                return await client.request(
+                    method,
+                    url,
+                    headers={**(headers or {}), "Host": self.host_header},
+                    extensions={"sni_hostname": self.sni_hostname},
+                    json=payload,
+                    timeout=timeout,
+                    follow_redirects=False,
+                )
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                if index + 1 == len(self.urls) or (deadline and loop.time() >= deadline):
+                    raise
+        raise LocalModelError("No model address available.")
+
+
+async def pin_model_target(url: str, *, public_only: bool = False) -> PinnedModelTarget:
+    """Validate all DNS answers before any connection, without re-resolution."""
+    parsed = _model_url(url)
+    host = parsed.raw_host.decode("ascii")
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    if host.rstrip(".") in {"metadata.google.internal", "metadata.goog"}:
         raise BlockedAddressError(_BLOCKED_MESSAGE)
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        literal = None
+    if literal is not None:
+        addresses = [str(literal)]
+    else:
+        try:
+            infos = await asyncio.to_thread(
+                socket.getaddrinfo, host, port, 0, socket.SOCK_STREAM
+            )
+        except OSError as exc:
+            raise LocalModelError(f"Cannot resolve {host}.") from exc
+        addresses = [str(info[4][0]) for info in infos]
+    if not addresses:
+        raise LocalModelError(f"Cannot resolve {host}.")
+    validated: list[str] = []
+    for raw in addresses:
+        try:
+            address = ipaddress.ip_address(raw)
+        except ValueError as exc:
+            raise LocalModelError("The model host resolved to an invalid address.") from exc
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+            address = address.ipv4_mapped
+        if is_blocked_address(str(address)):
+            raise BlockedAddressError(_BLOCKED_MESSAGE)
+        if public_only and not address.is_global:
+            raise BlockedAddressError("Remote model providers must use public addresses.")
+        validated.append(str(address))
+    if host.rstrip(".") in {"localhost", "localhost.localdomain"}:
+        # Ollama often listens on IPv4 only, even when localhost is dual-stack.
+        validated.sort(key=lambda address: ":" in address)
+    return PinnedModelTarget(
+        urls=tuple(parsed.copy_with(host=ip) for ip in dict.fromkeys(validated)),
+        host_header=parsed.netloc.decode("ascii"),
+        sni_hostname=host,
+    )
+
+
+async def ensure_safe_target(base_url: str) -> str:
+    """Validate an address without changing the caller's stored endpoint."""
+    url = check_literal_host(base_url)
+    await pin_model_target(url)
     return url
 
 
@@ -297,11 +371,12 @@ async def list_local_models(
     Raises:
         LocalModelError: invalid URL, unreachable server or bad answer.
     """
-    url = await ensure_safe_target(base_url) + "/v1/models"
+    url = normalize_base_url(base_url) + "/v1/models"
+    target = await pin_model_target(url)
     owned = client is None
     http = client or _client(PROBE_TIMEOUT)
     try:
-        resp = await http.get(url, timeout=PROBE_TIMEOUT)
+        resp = await target.request(http, "GET", timeout=PROBE_TIMEOUT)
     except httpx.TimeoutException as exc:
         raise LocalModelError(f"No answer from {url} within 5 seconds.") from exc
     except httpx.HTTPError as exc:
@@ -342,7 +417,8 @@ async def check_local_model(
     """
     refuse_llm_during_impersonation()
     try:
-        url = ollama_chat_url(await ensure_safe_target(base_url))
+        url = ollama_chat_url(base_url)
+        target = await pin_model_target(url)
     except LocalModelError as exc:
         return False, str(exc)
     if not (model or "").strip():
@@ -355,7 +431,7 @@ async def check_local_model(
     owned = client is None
     http = client or _client(TEST_TIMEOUT)
     try:
-        resp = await http.post(url, json=payload, timeout=TEST_TIMEOUT)
+        resp = await target.request(http, "POST", timeout=TEST_TIMEOUT, payload=payload)
     except httpx.TimeoutException:
         return False, f"{model} did not answer within 60 seconds."
     except httpx.HTTPError:
@@ -404,5 +480,6 @@ __all__ = [
     "ollama_chat_url",
     "openai_base",
     "openai_shape",
+    "pin_model_target",
     "users_set_base_url",
 ]

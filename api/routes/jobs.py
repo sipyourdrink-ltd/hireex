@@ -697,7 +697,11 @@ async def list_jobs(
     # Computed-expression sort keys (e.g. ``final_score_adjusted``) resolve
     # to a full SQL expression, not a physical column name. Physical
     # columns continue to flow through ``_SORT_COLUMN_MAP``.
-    sql_col = _SORT_EXPR_MAP.get(col) or _SORT_COLUMN_MAP.get(col, col)
+    try:
+        sql_col = _SORT_EXPR_MAP[col] if col in _SORT_EXPR_MAP else _SORT_COLUMN_MAP[col]
+    except KeyError:
+        # A missing mapping must never turn the request's field into SQL.
+        raise HTTPException(status_code=400, detail=f"cannot sort by {col}") from None
     work_types = _parse_work_type_in(work_type_in)
     companies_lower = _parse_company_in(company_in)
     countries = _parse_country_in(country_in)

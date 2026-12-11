@@ -566,8 +566,7 @@ async def _llm_generate(
             )
         except AllTiersExhausted as exc:
             log.warning(
-                "settings_generate_tiers_exhausted key=%s attempts=%d",
-                key,
+                "settings_generate_tiers_exhausted attempts=%d",
                 len(exc.attempts),
             )
             raise HTTPException(
@@ -582,9 +581,7 @@ async def _llm_generate(
         await backend.aclose()
 
     log.info(
-        "settings_generate_llm_ok key=%s model=%s tokens=%d",
-        key,
-        model_used,
+        "settings_generate_llm_ok tokens=%d",
         int(tokens or 0),
     )
     del session
@@ -596,11 +593,7 @@ async def _llm_generate(
     try:
         assert_no_instruction_echo(content)
     except Exception as exc:
-        log.warning(
-            "settings_generate.injection_echo key=%s sample=%r",
-            key,
-            content[:200],
-        )
+        log.warning("settings_generate.injection_echo")
         raise HTTPException(
             status_code=422,
             detail=(

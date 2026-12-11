@@ -2,7 +2,7 @@
 
 Used by ``GET /jobs`` (and any future read route that is safe to cache)
 to shield the DB from repeated identical queries during dashboard
-refresh bursts. The key is an ``md5`` digest over a sorted JSON dump of
+refresh bursts. The key is an ``sha256`` digest over a sorted JSON dump of
 the normalized query parameters; the value is the already-serialized
 response body plus an insertion timestamp.
 
@@ -59,13 +59,13 @@ class TTLCache:
 
     @staticmethod
     def key(params: dict[str, Any]) -> str:
-        """Return a stable ``md5`` hex digest over ``params``.
+        """Return a stable ``sha256`` hex digest over ``params``.
 
         Keys are sorted so that callers who rebuild the params dict in
         different insertion orders still land on the same cache entry.
         """
         payload = json.dumps(params, sort_keys=True, default=str).encode()
-        return hashlib.md5(payload, usedforsecurity=False).hexdigest()
+        return hashlib.sha256(payload).hexdigest()
 
     def get(self, k: str) -> tuple[Any | None, bool]:
         """Return ``(body, True)`` on a live hit, ``(None, False)`` otherwise.
