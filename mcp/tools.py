@@ -25,7 +25,7 @@ import stat
 from collections.abc import Awaitable, Callable
 from contextlib import ExitStack
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
@@ -330,7 +330,9 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "name": "start_discovery",
         "description": (
             "Queue a discovery/ingest run through the shared engine; an open run is "
-            "returned instead of a second one."
+            "returned instead of a second one. If queued, check auto_pipeline via read_settings. "
+            "If off, offer to open this run in the app. Otherwise recheck its ID in "
+            "read_history once after a minute."
         ),
         "inputSchema": {
             "type": "object",
@@ -345,7 +347,8 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "description": (
             "Read the local owner's open, unarchived jobs, ordered by saved adjusted "
             "score with unscored jobs last. Respects blocked companies; null scores "
-            "mean not scored. Supply run_id to read only that run’s observed postings and progress."
+            "mean not scored. Without run_id, all_saved covers jobs across searches. "
+            "Supply run_id to read only that run’s observed postings and progress."
         ),
         "inputSchema": _ReadShortlist.model_json_schema(),
         "annotations": {
@@ -359,7 +362,8 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "name": "read_history",
         "description": (
             "Read paginated discovery runs for the local owner, newest first. "
-            "Queued is not completed; this tool performs no execution."
+            "For uncertain progress, offer to open the same run in the app. "
+            "Do not infer failure or start a replacement."
         ),
         "inputSchema": _ResultPage.model_json_schema(),
         "annotations": {
@@ -946,12 +950,21 @@ async def _setup_cv(context: McpContext, args: _SetupCv) -> dict[str, Any]:
     return {"ok": True, "version": snapshot.version, "stored": True}
 
 
+def _start_receipt(run_id: object, status: str, mode: str) -> dict[str, Any]:
+    return {
+        "run_id": str(run_id),
+        "status": status,
+        "mode": mode,
+        "next_step": "check_auto_pipeline" if status == "queued" else "check_run_history",
+    }
+
+
 async def _start_discovery(context: McpContext, args: _StartDiscovery) -> dict[str, Any]:
     if context.client is not None:
         run = await _app_call(context.client.start_discovery(args.mode))
         if not isinstance(run, dict) or not run.get("id") or not run.get("status"):
             raise ToolError("app_error", "the Hireex app returned an invalid discovery run")
-        return {"run_id": str(run["id"]), "status": run["status"], "mode": args.mode}
+        return _start_receipt(run["id"], run["status"], args.mode)
     _, settings_store, _ = context._require_direct()
     user = await _owner(context)
     engine = (
@@ -960,7 +973,7 @@ async def _start_discovery(context: McpContext, args: _StartDiscovery) -> dict[s
         else DiscoveryService(settings_store)
     )
     run = await start_discovery(settings_store, user.id, mode=args.mode, service=engine)
-    return {"run_id": str(run.id), "status": run.status, "mode": args.mode}
+    return _start_receipt(run.id, run.status, args.mode)
 
 
 # Bounded projection of the same JobPage used by /api/jobs. Descriptions,
@@ -1102,11 +1115,12 @@ async def _read_shortlist(
             total=found.total, page=found.page, page_size=found.page_size,
         )
     result["sort"] = "adjusted"
-    result["scope"] = "run" if run else "saved"
+    result["scope"] = "run" if run else "all_saved"
     if run is not None:
         result["run"] = run.model_dump(mode="json")
         result["state"] = run.state
         return result
+    result["run_id"] = None
     result["message"] = (
         None if result["items"] else
         "No open jobs on this page. Check read_history for discovery progress, "
@@ -1124,6 +1138,18 @@ async def _review(context: McpContext, args: _Review) -> dict[str, Any]:
         return build_search_brief(page, work_type=args.work_type)
     except ValueError:
         raise ToolError("results_unavailable", "Cannot verify the collected job data.") from None
+
+
+def _queued_without_progress(item: dict[str, Any], now: datetime) -> bool:
+    # Older apps can omit timestamps. Only a dated queue entry supports this hint.
+    updated = item.get("updated_at")
+    if item.get("status") != "queued" or not item.get("id") or not isinstance(updated, str):
+        return False
+    try:
+        last_change = datetime.fromisoformat(updated)
+    except ValueError:
+        return False
+    return last_change.tzinfo is not None and now - last_change >= timedelta(minutes=1)
 
 
 async def _read_history(context: McpContext, args: _ResultPage) -> dict[str, Any]:
@@ -1153,6 +1179,10 @@ async def _read_history(context: McpContext, args: _ResultPage) -> dict[str, Any
             [run.model_dump(mode="json", include=_HISTORY_FIELDS) for run in found.items],
             total=found.total, page=found.page, page_size=found.page_size,
         )
+    now = datetime.now(UTC)
+    for item in result["items"]:
+        if _queued_without_progress(item, now):
+            item.update(progress="uncertain", next_step="open_same_run_in_app")
     result["message"] = None if result["items"] else "No discovery runs on this page."
     return result
 

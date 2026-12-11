@@ -270,6 +270,77 @@ async def test_status_read_and_choose_through_app(http_app: Any) -> None:
     assert caught.value.code == "invalid_params"
 
 
+async def test_queue_and_saved_scope(http_app: Any, tmp_path: Path) -> None:
+    from test_mcp import _context
+
+    await http_app.state.settings_store.update(
+        http_app.state.test_owner_id, SettingsPatch(auto_pipeline=False)
+    )
+    http = _context_for(http_app)
+    direct = _context(tmp_path / "users")
+    try:
+        first = await tools.call_tool(http, "start_discovery", {})
+        again = await tools.call_tool(direct, "start_discovery", {})
+        assert first == again == {
+            "run_id": str(UUID(first["run_id"])),
+            "status": "queued",
+            "mode": "lite",
+            "next_step": "check_auto_pipeline",
+        }
+        for context in (direct, http):
+            page = await tools.call_tool(context, "read_shortlist", {})
+            assert page["items"] == []
+            assert (page["scope"], page["run_id"]) == ("all_saved", None)
+    finally:
+        await http.client.close()
+
+
+async def test_existing_active_run_points_to_history() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"id": "existing", "status": "active"})
+
+    client = HireexApiClient("http://localhost:8080", transport=httpx.MockTransport(respond))
+    try:
+        run = await tools.call_tool(McpContext(client=client), "start_discovery", {})
+        assert run["status"] == "active"
+        assert run["next_step"] == "check_run_history"
+    finally:
+        await client.close()
+
+
+async def test_queued_history_offers_same_run_after_one_minute(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+    from unittest.mock import Mock
+
+    updated = datetime(2026, 12, 8, 12, tzinfo=UTC)
+    clock = Mock(wraps=datetime)
+    monkeypatch.setattr(tools, "datetime", clock)
+    queued = {"id": "same-run", "status": "queued", "updated_at": updated.isoformat()}
+    completed = dict(queued, id="earlier", status="completed")
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={
+            "items": [queued, completed], "page": 1, "page_size": 2, "total": 2,
+        })
+
+    client = HireexApiClient("http://localhost:8080", transport=httpx.MockTransport(respond))
+    context = McpContext(client=client)
+    try:
+        clock.now.return_value = updated + timedelta(seconds=59)
+        before = await tools.call_tool(context, "read_history", {"page_size": 2})
+        assert before["items"] == [queued, completed]
+        clock.now.return_value = updated + timedelta(minutes=1)
+        after = await tools.call_tool(context, "read_history", {"page_size": 2})
+        assert after["items"] == [
+            dict(queued, progress="uncertain", next_step="open_same_run_in_app"),
+            completed,
+        ]
+    finally:
+        await client.close()
+
+
 async def test_start_discovery_through_app(http_app: Any) -> None:
     context = _context_for(http_app)
     run = await tools.call_tool(context, "start_discovery", {"mode": "lite"})
@@ -936,7 +1007,9 @@ async def test_run_shortlist_parity_retries_and_owner_isolation(
         assert api_card["status"] == "unknown" and "user_id" not in json.dumps(api_card)
         await score(owner, outcome.posting_ids[0], 97)
         await score(owner, outcome.posting_ids[1], 61)
-        assert (await read())["scope"] == "saved"
+        saved = await read()
+        assert saved["items"]
+        assert (saved["scope"], saved["run_id"]) == ("all_saved", None)
 
         current = await discovery.start(owner, mode="lite")
         disabled = await read(current.id)
