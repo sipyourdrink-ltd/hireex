@@ -36,3 +36,6 @@ more than one user. Import merges valid new boards into the selected user's
 regular source settings and enables the corresponding sources. It counts
 invalid, already present and excess boards without replacing existing ones.
 Discovery reads the imported boards under the usual source rules.
+
+See the [pack threat model](packs-threat-model.md) for publisher key verification,
+privacy and entry removal. URL subscriptions are experimental.
