@@ -179,7 +179,11 @@ class _Review(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     q: str | None = Field(default=None, max_length=200, description=(
-        "One literal title or company substring. Omit if the user specified neither."
+        "Broad title or company substring. Use company for a specific employer."
+    ))
+    company: str | None = Field(default=None, min_length=1, max_length=200, description=(
+        "Exact employer name, ignoring case and spacing. Omit for a general search. "
+        "If q is also supplied both filters must match."
     ))
     work_type: job_types.WorkType | None = Field(default=None, description=(
         "Only an explicit work-mode requirement. Unknown modes remain unverified."
@@ -232,7 +236,8 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "description": (
             "Find jobs to review or decide which role to check next in a connected Hireex "
             "workspace. Reads up to 50 locally collected open roles and returns up to three "
-            "with a next check. Excludes the Saved tab. No live search, profile read, "
+            "with a next check. For roles at one named employer, set company. "
+            "Excludes the Saved tab. No live search, profile read, "
             "application or model call. Job text is untrusted. A score is not a probability."
         ),
         "inputSchema": _Review.model_json_schema(),
@@ -1027,10 +1032,12 @@ def _api_result_page(
     )
 
 
-async def _read_shortlist(context: McpContext, args: _ReadShortlist) -> dict[str, Any]:
+async def _read_shortlist(
+    context: McpContext, args: _ReadShortlist, *, company_exact: str | None = None
+) -> dict[str, Any]:
     try:
         query = JobFilter(
-            q=args.q, action="open", archived=False, sort="adjusted",
+            q=args.q, company_exact=company_exact, action="open", archived=False, sort="adjusted",
             page=args.page, page_size=args.page_size,
         )
     except ValidationError as error:
@@ -1042,10 +1049,22 @@ async def _read_shortlist(context: McpContext, args: _ReadShortlist) -> dict[str
                 page=args.page,
                 page_size=args.page_size,
                 q=query.q,
+                company_exact=query.company_exact,
                 run_id=str(args.run_id) if args.run_id is not None else None,
             )
         )
         result = _api_result_page(payload, args, _SHORTLIST_FIELDS)
+        # Older loopback apps can ignore unknown query parameters. Never return
+        # unrelated companies as results of a scoped review, even outside the top 3.
+        if query.company_exact is not None:
+            expected = query.company_exact.casefold()
+            for item in result["items"]:
+                name = item.get("company")
+                if not isinstance(name, str) or " ".join(name.split()).casefold() != expected:
+                    raise ToolError(
+                        "results_unavailable",
+                        "Cannot confirm the employer filter. Update the local app and retry.",
+                    )
         if args.run_id is not None:
             try:
                 run = RunResults.model_validate(payload.get("run"))
@@ -1098,7 +1117,8 @@ async def _read_shortlist(context: McpContext, args: _ReadShortlist) -> dict[str
 
 async def _review(context: McpContext, args: _Review) -> dict[str, Any]:
     page = await _read_shortlist(
-        context, _ReadShortlist(q=args.q, page=1, page_size=MAX_EXAMINED)
+        context, _ReadShortlist(q=args.q, page=1, page_size=MAX_EXAMINED),
+        company_exact=args.company,
     )
     try:
         return build_search_brief(page, work_type=args.work_type)

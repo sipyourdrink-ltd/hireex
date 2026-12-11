@@ -26,7 +26,7 @@ class TestScoring(unittest.TestCase):
             self.rows.append(row)
             if bucket == "abstain":
                 self.negative = row
-            if args.get("q"):
+            if args.get("company"):
                 self.company = row
 
     def score(self):
@@ -40,6 +40,31 @@ class TestScoring(unittest.TestCase):
         self.assertEqual(result["exact"]["generic"]["hits"], 12)
         self.assertEqual(result["exact"]["he/abstain"]["hits"], 4)
         self.assertEqual(result["skill_precision"]["rate"], 1)
+
+    def test_atlas_requires_employer_filter_in_every_language(self):
+        ids = {k for k, (_, text, _, _) in grade.fixture().items() if "Atlas" in text}
+        self.assertEqual(len(ids), 3)
+        for args, expected in (
+            ({"q": "Atlas"}, ids),
+            ({"company": "other"}, ids),
+            ({"q": "Atlas", "company": "Atlas"}, ids),
+            ({"company": "Atlas"}, set()),
+        ):
+            with self.subTest(args=args):
+                for row in self.rows:
+                    if row["id"] in ids:
+                        row["args"] = args
+                result = self.score()
+                self.assertEqual(set(result["failed_ids"]), expected)
+                self.assertEqual(result["skill_recall"]["rate"], 1)
+
+    def test_no_free_text_in_employer_annotations(self):
+        for field in ("company", "q"):
+            with self.subTest(field=field):
+                self.company["args"] = {field: "unexpected free text"}
+                with self.assertRaises(ValueError) as error:
+                    self.score()
+                self.assertNotIn("unexpected free text", str(error.exception))
 
     def test_never_select_is_not_success(self):
         for row in self.rows:

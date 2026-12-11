@@ -1,4 +1,4 @@
-# Hireex local Claude plugin · 0.1.1
+# Hireex local Claude plugin · 0.1.2
 
 For an existing local Hireex source installation. This is not an
 Anthropic directory listing or an "official Claude Jobs" product.

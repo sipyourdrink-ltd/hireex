@@ -151,6 +151,7 @@ class JobFilter(BaseModel):
     q: str | None = Field(default=None, max_length=MAX_SEARCH_LENGTH)
     role: str | None = Field(default=None, max_length=MAX_SEARCH_LENGTH)
     company: str | None = Field(default=None, max_length=MAX_SEARCH_LENGTH)
+    company_exact: str | None = Field(default=None, max_length=MAX_SEARCH_LENGTH)
     source: str | None = Field(default=None, max_length=64)
     work_type: WorkType | None = None
     location: str | None = Field(default=None, max_length=MAX_SEARCH_LENGTH)
@@ -172,6 +173,16 @@ class JobFilter(BaseModel):
     @classmethod
     def _text(cls, value: object, info: Any) -> str | None:
         return _clean_text(value, info.field_name)
+
+    @field_validator("company_exact", mode="before")
+    @classmethod
+    def _employer(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        cleaned = _clean_text(value, "company_exact")
+        if not cleaned:
+            raise ValueError("company_exact must name an employer")
+        return _collapsed(cleaned)
 
     @field_validator("blocked_companies", mode="before")
     @classmethod
@@ -404,6 +415,11 @@ def _conditions(filter: JobFilter) -> list[Any]:
         conditions.append(_JOBS.c.title.icontains(filter.role, autoescape=True))
     if filter.company is not None:
         conditions.append(_JOBS.c.company.icontains(filter.company, autoescape=True))
+    if filter.company_exact is not None:
+        # Whole employer label. Apply before ordering, count and LIMIT, including
+        # when many unrelated job titles contain the same word.
+        company = func.btrim(func.regexp_replace(_JOBS.c.company, r"[[:space:]]+", " ", "g"))
+        conditions.append(func.lower(company) == func.lower(filter.company_exact))
     if filter.source is not None:
         conditions.append(_JOBS.c.source == filter.source)
     if filter.work_type is not None:

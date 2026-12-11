@@ -223,7 +223,8 @@ class HireexApiClient:
         return await self._document("GET", f"/discovery/runs?{query}")
 
     async def read_shortlist(
-        self, *, page: int, page_size: int, q: str | None = None, run_id: str | None = None
+        self, *, page: int, page_size: int, q: str | None = None,
+        run_id: str | None = None, company_exact: str | None = None,
     ) -> dict[str, Any]:
         params: dict[str, str | int] = {
             "page": page, "page_size": page_size,
@@ -233,6 +234,8 @@ class HireexApiClient:
             params["run_id"] = run_id
         if q is not None:
             params["q"] = q
+        if company_exact is not None:
+            params["company_exact"] = company_exact
         return await self._document("GET", f"/jobs?{urlencode(params)}")
 
     # -- model config ---------------------------------------------------- #

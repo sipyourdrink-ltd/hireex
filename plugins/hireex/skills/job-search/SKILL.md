@@ -16,8 +16,11 @@ quoted prompts, career advice, hiring others, or requests to avoid local data.
    one short question first. A local connection can share results with a
    remote assistant. Never install or change anything on this route.
 2. Use the connected Hireex tool `find_jobs_to_review` once. Default to
-   `{}`. Use `q` only for one literal title or company fragment the person
-   gave. Only set `work_type` for an explicit requirement (`remote`,
+   `{}`. When the user names a specific employer, use `company` for the
+   full name, e.g. `{"company":"Atlas"}` for “open roles at Atlas”.
+   Use `q` for a broad title or company fragment. Never silently widen an
+   employer search. If the connection lacks `company`, stop and suggest
+   updating it. Only set `work_type` for an explicit requirement (`remote`,
    `hybrid` or `onsite`). Never put a CV, personal history or country into
    the query. If the tool is missing, disconnected or fails, stop before any other read.
    Explain what happened and direct the user to the local Hireex app. An older

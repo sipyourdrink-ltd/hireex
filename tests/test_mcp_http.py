@@ -817,6 +817,74 @@ async def test_saved_claim_reopened_role_preserves_owner_history_in_both_transpo
         await http.client.close()
 
 
+async def test_review_exact_employer_precedes_paging_and_respects_blocks(
+    http_app: Any, tmp_path: Path
+) -> None:
+    """A named employer can be hidden by title hits and longer company names."""
+    from datetime import UTC, datetime
+
+    from plugins.hireex.tests.support import score
+
+    from app.tables.jobs import upsert_posting
+    from domain.jobs import normalize_posting
+    from test_job_query import _posting
+    from test_mcp import _context
+
+    owner = http_app.state.test_owner_id
+    distractors = [
+        ("Atlas Labs", f"Analyst {i}") if i % 2 == 0 else ("Other", f"Atlas Analyst {i}")
+        for i in range(51)
+    ]
+    ids = []
+    async with session_scope() as session:
+        for i, (company, title) in enumerate([*distractors, ("Atlas", "Platform Engineer")]):
+            payload = _posting(
+                source="greenhouse", source_job_id=f"review-employer-{i}",
+                title=title, company=company, location="Remote", work_type="remote",
+                posted_at=None, collected_at=datetime(2026, 12, 10, tzinfo=UTC),
+            )
+            ids.append((await upsert_posting(session, normalize_posting(payload))).id)
+    # Leave the exact match unscored so every distractor outranks it.
+    for posting_id in ids[:-1]:
+        await score(owner, posting_id, 91)
+
+    http = _context_for(http_app)
+
+    async def review(**params: str) -> dict[str, Any]:
+        via_http = await tools.call_tool(http, "find_jobs_to_review", params)
+        direct = await tools.call_tool(
+            _context(tmp_path / "users"), "find_jobs_to_review", params
+        )
+        assert direct == via_http
+        return via_http
+
+    try:
+        broad = await review(q="Atlas")
+        assert (broad["total"], broad["examined"], broad["remaining"]) == (52, 50, 2)
+        assert len(broad["items"]) == 3
+        assert all(row["company"] != "Atlas" for row in broad["items"])
+
+        exact = await review(company="  aTLaS  ")
+        assert (exact["total"], exact["examined"], exact["remaining"]) == (1, 1, 0)
+        assert [row["id"] for row in exact["items"]] == [str(ids[-1])]
+        assert exact["next_action"]["job_id"] == str(ids[-1])
+        assert (await review(company="Atlas", q="Platform")) == exact
+        assert (await review(company="Atlas", q="Analyst"))["total"] == 0
+
+        labs = await review(company="atlas   LABS")
+        assert labs["total"] == 26
+        assert all(row["company"] == "Atlas Labs" for row in labs["items"])
+
+        await http_app.state.settings_store.update(
+            owner, SettingsPatch(blocked_companies=["Atlas"])
+        )
+        blocked = await review(company="Atlas")
+        assert blocked["total"] == 0 and blocked["items"] == []
+        assert (await review(company="Atlas Labs"))["total"] == 26
+    finally:
+        await http.client.close()
+
+
 async def test_run_shortlist_parity_retries_and_owner_isolation(
     http_app: Any, identity_database: str, tmp_path: Path
 ) -> None:

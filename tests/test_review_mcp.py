@@ -63,6 +63,10 @@ def test_review_cli_keeps_default_setup_separate(monkeypatch: pytest.MonkeyPatch
         {"cv": "private"},
         {"q": "x" * 201},
         {"q": 2},
+        {"company": 2},
+        {"company": " "},
+        {"company": "A\nB"},
+        {"company": "x" * 201},
         {"send": True},
         {"run_id": "R"},
     ],
@@ -176,3 +180,29 @@ async def test_large_loopback_response_is_a_safe_actionable_error() -> None:
         assert "narrow" in body["message"] and "private" not in body["message"]
     finally:
         await cli.close()
+
+
+async def test_older_app_ignoring_exact_filter_never_returns_unrelated_rows() -> None:
+    requests: list[httpx.Request] = []
+
+    def serve(req: httpx.Request) -> httpx.Response:
+        requests.append(req)
+        row = {
+            "id": "old", "title": "Atlas", "company": "Unrelated Co", "source": "greenhouse",
+            "action": "open", "archived": False, "collected_at": "2026-10-02T09:00:00Z",
+        }
+        return httpx.Response(200, json={"total": 1, "page_size": 50, "page": 1, "items": [row]})
+
+    cli = HireexApiClient("http://127.0.0.1:8080/api", transport=httpx.MockTransport(serve))
+    try:
+        result = await _rpc(
+            McpContext(client=cli, review_only=True), "tools/call",
+            name=NAME, arguments={"company": "Atlas"},
+        )
+    finally:
+        await cli.close()
+    assert len(requests) == 1
+    assert requests[0].url.params["company_exact"] == "Atlas"
+    assert "q" not in requests[0].url.params
+    assert result["isError"] and "Unrelated Co" not in json.dumps(result)
+    assert json.loads(result["content"][0]["text"])["error"] == "results_unavailable"

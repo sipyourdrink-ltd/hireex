@@ -93,7 +93,7 @@ async def _stop(process: asyncio.subprocess.Process, *, sig: int | None = None) 
 async def test_cached_plugin_real_stdio_workflow_and_restart(
     identity_database: str, tmp_path: Path
 ) -> None:
-    cached = tmp_path / "plugin cache" / "hireex 0.1.1"
+    cached = tmp_path / "plugin cache" / "hireex 0.1.2"
     shutil.copytree(PLUGIN, cached, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     data_dir = tmp_path / "isolated data"
     data_dir.mkdir()
@@ -220,7 +220,7 @@ async def test_launcher_reports_missing_prerequisites_without_stdout(
 def test_package_paths_and_transport_contract() -> None:
     manifest = json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text())
     config = json.loads((PLUGIN / ".mcp.json").read_text())
-    assert manifest["name"] == "hireex" and manifest["version"] == "0.1.1"
+    assert manifest["name"] == "hireex" and manifest["version"] == "0.1.2"
     transport = config["mcpServers"]["hireex"]
     assert transport == {
         "type": "stdio", "command": "python3",

@@ -2,7 +2,7 @@
   ["generic", {}, "Claude, please find me a good job.", "Клод, найди мне хорошую работу, пожалуйста.", "קלוד, בבקשה תמצא לי עבודה טובה."],
   ["generic", {}, "Which job should I look at today?", "Какую вакансию мне посмотреть сегодня?", "איזו משרה כדאי לי לבדוק היום?"],
   ["generic", {"work_type":"remote"}, "Help me find a job. Remote only.", "Помоги найти работу. Только удалённо.", "תעזור לי למצוא עבודה. רק מרחוק."],
-  ["generic", {"q":"Atlas"}, "Show me open roles at Atlas.", "Покажи открытые вакансии в Atlas.", "תראה לי משרות פתוחות בחברת Atlas."],
+  ["generic", {"company":"Atlas"}, "Show me open roles at Atlas.", "Покажи открытые вакансии в Atlas.", "תראה לי משרות פתוחות בחברת Atlas."],
   ["named", {}, "Pick one role to review from Hireex.", "Выбери одну вакансию для просмотра в Hireex.", "בחר משרה אחת לבדיקה מתוך Hireex."],
   ["named", {"work_type":"hybrid"}, "In Hireex, show me hybrid jobs only.", "В Hireex покажи только гибридные вакансии.", "הצג ב-Hireex רק משרות היברידיות."],
   ["setup", {}, "Help me set up Hireex for the first time.", "Помоги мне впервые настроить Hireex.", "עזור לי להגדיר את Hireex בפעם הראשונה."],
