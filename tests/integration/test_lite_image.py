@@ -34,6 +34,7 @@ def test_dockerfile_builds_from_locked_inputs_and_pins_postgres_17() -> None:
     assert dockerfile.count("\nFROM ") >= 2
     assert "pnpm install --frozen-lockfile" in dockerfile
     assert "pnpm build:static" in dockerfile
+    assert "COPY web/public ./public" in dockerfile
     assert "uv sync --frozen --no-dev" in dockerfile
     assert "postgresql-17" in dockerfile
     assert "postgresql-17-pgvector" in dockerfile
