@@ -153,7 +153,7 @@ The registry includes Greenhouse, Lever, Ashby, RemoteOK, SmartRecruiters, Worka
 
 Source availability, required board fields and refusals are shown in the app.
 Optional adapters are admitted through a reviewed version/hash allowlist; dropping in arbitrary Python files does not install a source.
-See [Sources and admission](docs/source-extension-contract.md).
+See [Sources and admission](docs/source-extension-contract.md) and [Share company board lists](docs/packs.md).
 
 ## Choose a model when you need matching
 

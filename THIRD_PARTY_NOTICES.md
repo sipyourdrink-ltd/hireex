@@ -98,7 +98,7 @@ SOFTWARE.
 
 ## 3. Python dependencies
 
-### 3.1 Runtime packages installed in the image (68)
+### 3.1 Runtime packages installed in the image (71)
 
 | Package | Version | Licence | Homepage | Licence text |
 |---|---|---|---|---|
@@ -111,65 +111,68 @@ SOFTWARE.
 | beautifulsoup4 | 4.15.0 | MIT License | https://www.crummy.com/software/BeautifulSoup/bs4/ | PY-7 |
 | cachetools | 8.0.5 | MIT | https://github.com/tkem/cachetools/ | PY-8 |
 | certifi | 2026.11.20 | MPL-2.0 | https://github.com/certifi/python-certifi | PY-9 |
-| click | 8.5.1 | BSD-3-Clause | https://github.com/pallets/click/ | PY-10 |
-| croniter | 7.0.0 | MIT | https://github.com/pallets-eco/croniter | PY-11 |
-| dnspython | 2.9.2 | ISC | https://www.dnspython.org | PY-12 |
-| email-validator | 2.4.0 | Unlicense | https://github.com/JoshData/python-email-validator | PY-13 |
-| fastapi | 0.165.2 | MIT | https://github.com/fastapi/fastapi | PY-14 |
-| feedparser | 6.0.14 | BSD-2-Clause | https://github.com/kurtmckee/feedparser | PY-15 |
-| feedparser-sgmllib | 2.1.0 | PSF-2.0 | https://github.com/python-syndication/feedparser-sgmllib | PY-16 |
-| greenlet | 3.5.6 | MIT AND PSF-2.0 | https://greenlet.readthedocs.io | PY-17 |
-| h11 | 0.16.0 | MIT | https://github.com/python-hyper/h11 | PY-18 |
-| httpcore | 1.0.9 | BSD-3-Clause | https://www.encode.io/httpcore/ | PY-19 |
-| httptools | 0.9.0 | MIT | https://github.com/MagicStack/httptools | PY-20 |
-| httpx | 0.29.0 | BSD-3-Clause | https://github.com/encode/httpx | PY-21 |
-| idna | 3.21 | BSD-3-Clause | https://github.com/kjd/idna | PY-22 |
-| Jinja2 | 3.1.6 | BSD License | https://github.com/pallets/jinja/ | PY-23 |
-| lxml | 6.2.1 | BSD-3-Clause | https://lxml.de/ | PY-24 |
-| Mako | 1.4.3 | MIT | https://www.makotemplates.org/ | PY-25 |
-| markdown-it-py | 4.3.0 | MIT License | https://github.com/executablebooks/markdown-it-py | PY-26 |
-| MarkupSafe | 3.0.4 | BSD-3-Clause | https://github.com/pallets/markupsafe/ | PY-27 |
-| mdurl | 0.1.2 | MIT License | https://github.com/executablebooks/mdurl | PY-28 |
-| opentelemetry-api | 1.46.1 | Apache-2.0 | https://github.com/open-telemetry/opentelemetry-python/tree/main/opentelemetry-api | PY-29 |
-| pgvector | 0.5.1 | MIT | https://github.com/pgvector/pgvector-python | PY-30 |
-| prometheus_client | 0.26.0 | Apache-2.0 AND BSD-2-Clause | https://github.com/prometheus/client_python | PY-31 |
-| psutil | 7.2.2 | BSD-3-Clause | https://github.com/giampaolo/psutil | PY-32 |
-| pydantic | 2.14.4 | MIT | https://github.com/pydantic/pydantic | PY-33 |
-| pydantic-extra-types | 2.11.1 | MIT | https://github.com/pydantic/pydantic-extra-types | PY-34 |
-| pydantic-settings | 2.16.4 | MIT | https://github.com/pydantic/pydantic-settings | PY-35 |
-| pydantic_core | 2.50.5 | MIT | https://github.com/pydantic/pydantic | PY-36 |
-| Pygments | 2.21.0 | BSD-2-Clause | https://pygments.org | PY-37 |
-| PyJWT | 2.15.1 | MIT | https://github.com/jpadilla/pyjwt | PY-38 |
-| pypdf | 7.3.0 | BSD-3-Clause | https://github.com/py-pdf/pypdf | PY-39 |
-| python-dateutil | 4.0.0 | BSD-3-Clause | https://github.com/dateutil/dateutil | PY-40 |
-| python-docx | 1.2.0 | MIT | https://github.com/python-openxml/python-docx | PY-41 |
-| python-dotenv | 1.2.4 | BSD-3-Clause | https://github.com/theskumar/python-dotenv | PY-42 |
-| python-json-logger | 4.2.0 | BSD-2-Clause | https://nhairs.github.io/python-json-logger | PY-43 |
-| python-multipart | 0.0.34 | Apache-2.0 | https://github.com/Kludex/python-multipart | PY-29 |
-| PyYAML | 6.0.4 | MIT | https://pyyaml.org/ | PY-44 |
-| RapidFuzz | 3.14.7 | MIT | https://github.com/rapidfuzz/RapidFuzz | PY-45 |
-| redis | 8.2.0 | MIT | https://github.com/redis/redis-py | PY-46 |
-| rich | 15.0.0 | MIT | https://github.com/Textualize/rich | PY-47 |
-| rq | 3.0.1 | BSD-2-Clause | https://python-rq.org/ | PY-48 |
-| shellingham | 1.5.4 | ISC License | https://github.com/sarugaku/shellingham | PY-49 |
-| soupsieve | 4.1.4 | MIT | https://github.com/facelessuser/soupsieve | PY-50 |
-| SQLAlchemy | 2.1.10 | MIT | https://www.sqlalchemy.org | PY-51 |
-| sqlmodel | 0.0.50 | MIT | https://github.com/fastapi/sqlmodel | PY-52 |
-| starlette | 1.10.0 | BSD-3-Clause | https://github.com/Kludex/starlette | PY-53 |
-| striprtf | 0.0.35 | BSD-3-Clause | https://github.com/joshy/striprtf | PY-54 |
-| structlog | 26.1.0 | MIT OR Apache-2.0 | https://www.structlog.org/ | PY-55 |
-| tenacity | 9.2.1 | Apache-2.0 | https://github.com/jd/tenacity | PY-29 |
-| tomli | 2.5.0 | MIT | https://github.com/hukkin/tomli | PY-56 |
-| tomli_w | 1.2.0 | MIT License | https://github.com/hukkin/tomli-w | PY-56 |
-| typer | 0.29.3 | MIT | https://github.com/fastapi/typer | PY-57 |
-| typing-inspection | 0.4.5 | MIT | https://github.com/pydantic/typing-inspection | PY-58 |
-| typing_extensions | 4.16.0 | PSF-2.0 | https://github.com/python/typing_extensions | PY-59 |
-| tzdata | 2026.6 | Apache-2.0 | https://github.com/python/tzdata | PY-60 |
-| tzlocal | 5.4.5 | MIT | https://github.com/regebro/tzlocal | PY-61 |
-| uvicorn | 0.56.0 | BSD-3-Clause | https://uvicorn.dev/ | PY-62 |
-| uvloop | 0.23.0 | MIT License | https://github.com/MagicStack/uvloop | PY-63 |
-| watchfiles | 1.3.0 | MIT | https://github.com/samuelcolvin/watchfiles | PY-64 |
-| websockets | 17.4 | BSD-3-Clause | https://github.com/python-websockets/websockets | PY-65 |
+| cffi | 2.1.1 | MIT-0 | https://github.com/python-cffi/cffi | PY-10 |
+| click | 8.5.1 | BSD-3-Clause | https://github.com/pallets/click/ | PY-11 |
+| croniter | 7.0.0 | MIT | https://github.com/pallets-eco/croniter | PY-12 |
+| cryptography | 51.0.1 | Apache-2.0 OR BSD-3-Clause | https://github.com/pyca/cryptography | PY-13 |
+| dnspython | 2.9.2 | ISC | https://www.dnspython.org | PY-14 |
+| email-validator | 2.4.0 | Unlicense | https://github.com/JoshData/python-email-validator | PY-15 |
+| fastapi | 0.165.2 | MIT | https://github.com/fastapi/fastapi | PY-16 |
+| feedparser | 6.0.14 | BSD-2-Clause | https://github.com/kurtmckee/feedparser | PY-17 |
+| feedparser-sgmllib | 2.1.0 | PSF-2.0 | https://github.com/python-syndication/feedparser-sgmllib | PY-18 |
+| greenlet | 3.5.6 | MIT AND PSF-2.0 | https://greenlet.readthedocs.io | PY-19 |
+| h11 | 0.16.0 | MIT | https://github.com/python-hyper/h11 | PY-20 |
+| httpcore | 1.0.9 | BSD-3-Clause | https://www.encode.io/httpcore/ | PY-21 |
+| httptools | 0.9.0 | MIT | https://github.com/MagicStack/httptools | PY-22 |
+| httpx | 0.29.0 | BSD-3-Clause | https://github.com/encode/httpx | PY-23 |
+| idna | 3.21 | BSD-3-Clause | https://github.com/kjd/idna | PY-24 |
+| Jinja2 | 3.1.6 | BSD License | https://github.com/pallets/jinja/ | PY-25 |
+| lxml | 6.2.1 | BSD-3-Clause | https://lxml.de/ | PY-26 |
+| Mako | 1.4.3 | MIT | https://www.makotemplates.org/ | PY-27 |
+| markdown-it-py | 4.3.0 | MIT License | https://github.com/executablebooks/markdown-it-py | PY-28 |
+| MarkupSafe | 3.0.4 | BSD-3-Clause | https://github.com/pallets/markupsafe/ | PY-29 |
+| mdurl | 0.1.2 | MIT License | https://github.com/executablebooks/mdurl | PY-30 |
+| opentelemetry-api | 1.46.1 | Apache-2.0 | https://github.com/open-telemetry/opentelemetry-python/tree/main/opentelemetry-api | PY-31 |
+| pgvector | 0.5.1 | MIT | https://github.com/pgvector/pgvector-python | PY-32 |
+| prometheus_client | 0.26.0 | Apache-2.0 AND BSD-2-Clause | https://github.com/prometheus/client_python | PY-33 |
+| psutil | 7.2.2 | BSD-3-Clause | https://github.com/giampaolo/psutil | PY-34 |
+| pycparser | 3.12 | BSD-3-Clause | https://github.com/eliben/pycparser | PY-35 |
+| pydantic | 2.14.4 | MIT | https://github.com/pydantic/pydantic | PY-36 |
+| pydantic-extra-types | 2.11.1 | MIT | https://github.com/pydantic/pydantic-extra-types | PY-37 |
+| pydantic-settings | 2.16.4 | MIT | https://github.com/pydantic/pydantic-settings | PY-38 |
+| pydantic_core | 2.50.5 | MIT | https://github.com/pydantic/pydantic | PY-39 |
+| Pygments | 2.21.0 | BSD-2-Clause | https://pygments.org | PY-40 |
+| PyJWT | 2.15.1 | MIT | https://github.com/jpadilla/pyjwt | PY-41 |
+| pypdf | 7.3.0 | BSD-3-Clause | https://github.com/py-pdf/pypdf | PY-42 |
+| python-dateutil | 4.0.0 | BSD-3-Clause | https://github.com/dateutil/dateutil | PY-43 |
+| python-docx | 1.2.0 | MIT | https://github.com/python-openxml/python-docx | PY-44 |
+| python-dotenv | 1.2.4 | BSD-3-Clause | https://github.com/theskumar/python-dotenv | PY-45 |
+| python-json-logger | 4.2.0 | BSD-2-Clause | https://nhairs.github.io/python-json-logger | PY-46 |
+| python-multipart | 0.0.34 | Apache-2.0 | https://github.com/Kludex/python-multipart | PY-31 |
+| PyYAML | 6.0.4 | MIT | https://pyyaml.org/ | PY-47 |
+| RapidFuzz | 3.14.7 | MIT | https://github.com/rapidfuzz/RapidFuzz | PY-48 |
+| redis | 8.2.0 | MIT | https://github.com/redis/redis-py | PY-49 |
+| rich | 15.0.0 | MIT | https://github.com/Textualize/rich | PY-50 |
+| rq | 3.0.1 | BSD-2-Clause | https://python-rq.org/ | PY-51 |
+| shellingham | 1.5.4 | ISC License | https://github.com/sarugaku/shellingham | PY-52 |
+| soupsieve | 4.1.4 | MIT | https://github.com/facelessuser/soupsieve | PY-53 |
+| SQLAlchemy | 2.1.10 | MIT | https://www.sqlalchemy.org | PY-54 |
+| sqlmodel | 0.0.50 | MIT | https://github.com/fastapi/sqlmodel | PY-55 |
+| starlette | 1.10.0 | BSD-3-Clause | https://github.com/Kludex/starlette | PY-56 |
+| striprtf | 0.0.35 | BSD-3-Clause | https://github.com/joshy/striprtf | PY-57 |
+| structlog | 26.1.0 | MIT OR Apache-2.0 | https://www.structlog.org/ | PY-58 |
+| tenacity | 9.2.1 | Apache-2.0 | https://github.com/jd/tenacity | PY-31 |
+| tomli | 2.5.0 | MIT | https://github.com/hukkin/tomli | PY-59 |
+| tomli_w | 1.2.0 | MIT License | https://github.com/hukkin/tomli-w | PY-59 |
+| typer | 0.29.3 | MIT | https://github.com/fastapi/typer | PY-60 |
+| typing-inspection | 0.4.5 | MIT | https://github.com/pydantic/typing-inspection | PY-61 |
+| typing_extensions | 4.16.0 | PSF-2.0 | https://github.com/python/typing_extensions | PY-62 |
+| tzdata | 2026.6 | Apache-2.0 | https://github.com/python/tzdata | PY-63 |
+| tzlocal | 5.4.5 | MIT | https://github.com/regebro/tzlocal | PY-64 |
+| uvicorn | 0.56.0 | BSD-3-Clause | https://uvicorn.dev/ | PY-65 |
+| uvloop | 0.23.0 | MIT License | https://github.com/MagicStack/uvloop | PY-66 |
+| watchfiles | 1.3.0 | MIT | https://github.com/samuelcolvin/watchfiles | PY-67 |
+| websockets | 17.4 | BSD-3-Clause | https://github.com/python-websockets/websockets | PY-68 |
 
 ### 3.2 Development and documentation extras, not installed in the image (11)
 
@@ -187,7 +190,7 @@ SOFTWARE.
 | pytest-asyncio | 1.5.0 | Apache-2.0 |
 | ruff | 0.17.6 | MIT |
 
-### 3.3 Licence texts of the runtime packages (65 distinct texts)
+### 3.3 Licence texts of the runtime packages (68 distinct texts)
 
 #### Text PY-1
 
@@ -683,6 +686,34 @@ one at http://mozilla.org/MPL/2.0/.
 
 #### Text PY-10
 
+Used by: cffi 2.1.1
+
+`````text
+Except when otherwise stated (look for LICENSE files in directories or
+information at the beginning of each file) all software and
+documentation is licensed as follows:
+
+    MIT No Attribution
+
+    Permission is hereby granted, free of charge, to any person
+    obtaining a copy of this software and associated documentation
+    files (the "Software"), to deal in the Software without
+    restriction, including without limitation the rights to use,
+    copy, modify, merge, publish, distribute, sublicense, and/or
+    sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+    OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+`````
+
+#### Text PY-11
+
 Used by: click 8.5.1
 
 `````text
@@ -716,7 +747,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 `````
 
-#### Text PY-11
+#### Text PY-12
 
 Used by: croniter 7.0.0
 
@@ -730,7 +761,253 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 `````
 
-#### Text PY-12
+#### Text PY-13
+
+Used by: cryptography 51.0.1
+
+`````text
+----- cryptography-51.0.1.dist-info/licenses/LICENSE -----
+
+This software is made available under the terms of *either* of the licenses
+found in LICENSE.APACHE or LICENSE.BSD. Contributions to cryptography are made
+under the terms of *both* these licenses.
+
+----- cryptography-51.0.1.dist-info/licenses/LICENSE.APACHE -----
+
+                                 Apache License
+                           Version 2.0, January 2004
+                        https://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright [yyyy] [name of copyright owner]
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       https://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+----- cryptography-51.0.1.dist-info/licenses/LICENSE.BSD -----
+
+Copyright (c) Individual contributors.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+    1. Redistributions of source code must retain the above copyright notice,
+       this list of conditions and the following disclaimer.
+
+    2. Redistributions in binary form must reproduce the above copyright
+       notice, this list of conditions and the following disclaimer in the
+       documentation and/or other materials provided with the distribution.
+
+    3. Neither the name of PyCA Cryptography nor the names of its contributors
+       may be used to endorse or promote products derived from this software
+       without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+`````
+
+#### Text PY-14
 
 Used by: dnspython 2.9.2
 
@@ -772,7 +1049,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
 OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 `````
 
-#### Text PY-13
+#### Text PY-15
 
 Used by: email-validator 2.4.0
 
@@ -806,7 +1083,7 @@ THE SOFTWARE.
 For more information, please refer to <https://unlicense.org/>
 `````
 
-#### Text PY-14
+#### Text PY-16
 
 Used by: fastapi 0.165.2
 
@@ -834,7 +1111,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 `````
 
-#### Text PY-15
+#### Text PY-17
 
 Used by: feedparser 6.0.14
 
@@ -906,7 +1183,7 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS DOCUMENTATION, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 `````
 
-#### Text PY-16
+#### Text PY-18
 
 Used by: feedparser-sgmllib 2.1.0
 
@@ -1167,7 +1444,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
 OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 `````
 
-#### Text PY-17
+#### Text PY-19
 
 Used by: greenlet 3.5.6
 
@@ -1256,7 +1533,7 @@ agrees to be bound by the terms and conditions of this License
 Agreement.
 `````
 
-#### Text PY-18
+#### Text PY-20
 
 Used by: h11 0.16.0
 
@@ -1285,7 +1562,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 `````
 
-#### Text PY-19
+#### Text PY-21
 
 Used by: httpcore 1.0.9
 
@@ -1319,7 +1596,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 `````
 
-#### Text PY-20
+#### Text PY-22
 
 Used by: httptools 0.9.0
 
@@ -1396,7 +1673,7 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
 USE OR OTHER DEALINGS IN THE SOFTWARE.
 `````
 
-#### Text PY-21
+#### Text PY-23
 
 Used by: httpx 0.29.0
 
@@ -1415,7 +1692,7 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 `````
 
-#### Text PY-22
+#### Text PY-24
 
 Used by: idna 3.21
 
@@ -1453,7 +1730,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 `````
 
-#### Text PY-23
+#### Text PY-25
 
 Used by: Jinja2 3.1.6
 
@@ -1488,7 +1765,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 `````
 
-#### Text PY-24
+#### Text PY-26
 
 Used by: lxml 6.2.1
 
@@ -1658,7 +1935,7 @@ be used in advertising or otherwise to promote the sale, use or other deal-
 ings in this Software without prior written authorization from him.
 `````
 
-#### Text PY-25
+#### Text PY-27
 
 Used by: Mako 1.4.3
 
@@ -1684,7 +1961,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `````
 
-#### Text PY-26
+#### Text PY-28
 
 Used by: markdown-it-py 4.3.0
 
@@ -1739,7 +2016,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 `````
 
-#### Text PY-27
+#### Text PY-29
 
 Used by: MarkupSafe 3.0.4
 
@@ -1774,7 +2051,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 `````
 
-#### Text PY-28
+#### Text PY-30
 
 Used by: mdurl 0.1.2
 
@@ -1827,7 +2104,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 IN THE SOFTWARE.
 `````
 
-#### Text PY-29
+#### Text PY-31
 
 Used by: opentelemetry-api 1.46.1, python-multipart 0.0.34, tenacity 9.2.1
 
@@ -2035,7 +2312,7 @@ Used by: opentelemetry-api 1.46.1, python-multipart 0.0.34, tenacity 9.2.1
    limitations under the License.
 `````
 
-#### Text PY-30
+#### Text PY-32
 
 Used by: pgvector 0.5.1
 
@@ -2063,7 +2340,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 `````
 
-#### Text PY-31
+#### Text PY-33
 
 Used by: prometheus_client 0.26.0
 
@@ -2281,7 +2558,7 @@ This product bundles decorator 4.0.10 which is available under a "2-clause BSD"
 license. For details, see prometheus_client/decorator.py.
 `````
 
-#### Text PY-32
+#### Text PY-34
 
 Used by: psutil 7.2.2
 
@@ -2317,7 +2594,41 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 `````
 
-#### Text PY-33
+#### Text PY-35
+
+Used by: pycparser 3.12
+
+`````text
+pycparser -- A C parser in Python
+
+Copyright (c) 2008-2027, Eli Bendersky
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+* Neither the name of the copyright holder nor the names of its contributors may
+  be used to endorse or promote products derived from this software without
+  specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE
+GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
+OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+`````
+
+#### Text PY-36
 
 Used by: pydantic 2.14.4
 
@@ -2345,7 +2656,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `````
 
-#### Text PY-34
+#### Text PY-37
 
 Used by: pydantic-extra-types 2.11.1
 
@@ -2373,7 +2684,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `````
 
-#### Text PY-35
+#### Text PY-38
 
 Used by: pydantic-settings 2.16.4
 
@@ -2401,7 +2712,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `````
 
-#### Text PY-36
+#### Text PY-39
 
 Used by: pydantic_core 2.50.5
 
@@ -2429,7 +2740,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `````
 
-#### Text PY-37
+#### Text PY-40
 
 Used by: Pygments 2.21.0
 
@@ -2762,7 +3073,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 `````
 
-#### Text PY-38
+#### Text PY-41
 
 Used by: PyJWT 2.15.1
 
@@ -2802,7 +3113,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `````
 
-#### Text PY-39
+#### Text PY-42
 
 Used by: pypdf 7.3.0
 
@@ -2838,7 +3149,7 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 `````
 
-#### Text PY-40
+#### Text PY-43
 
 Used by: python-dateutil 4.0.0
 
@@ -3046,7 +3357,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 The above BSD License Applies to all code, even that also covered by Apache 2.0.
 `````
 
-#### Text PY-41
+#### Text PY-44
 
 Used by: python-docx 1.2.0
 
@@ -3073,7 +3384,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 `````
 
-#### Text PY-42
+#### Text PY-45
 
 Used by: python-dotenv 1.2.4
 
@@ -3107,7 +3418,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 `````
 
-#### Text PY-43
+#### Text PY-46
 
 Used by: python-json-logger 4.2.0
 
@@ -3123,7 +3434,7 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 `````
 
-#### Text PY-44
+#### Text PY-47
 
 Used by: PyYAML 6.0.4
 
@@ -3150,7 +3461,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `````
 
-#### Text PY-45
+#### Text PY-48
 
 Used by: RapidFuzz 3.14.7
 
@@ -3178,7 +3489,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 `````
 
-#### Text PY-46
+#### Text PY-49
 
 Used by: redis 8.2.0
 
@@ -3206,7 +3517,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `````
 
-#### Text PY-47
+#### Text PY-50
 
 Used by: rich 15.0.0
 
@@ -3232,7 +3543,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `````
 
-#### Text PY-48
+#### Text PY-51
 
 Used by: rq 3.0.1
 
@@ -3265,7 +3576,7 @@ of the authors and should not be interpreted as representing official policies,
 either expressed or implied, of Vincent Driessen.
 `````
 
-#### Text PY-49
+#### Text PY-52
 
 Used by: shellingham 1.5.4
 
@@ -3285,7 +3596,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 `````
 
-#### Text PY-50
+#### Text PY-53
 
 Used by: soupsieve 4.1.4
 
@@ -3313,7 +3624,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `````
 
-#### Text PY-51
+#### Text PY-54
 
 Used by: SQLAlchemy 2.1.10
 
@@ -3374,7 +3685,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `````
 
-#### Text PY-52
+#### Text PY-55
 
 Used by: sqlmodel 0.0.50
 
@@ -3402,7 +3713,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 `````
 
-#### Text PY-53
+#### Text PY-56
 
 Used by: starlette 1.10.0
 
@@ -3436,7 +3747,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 `````
 
-#### Text PY-54
+#### Text PY-57
 
 Used by: striprtf 0.0.35
 
@@ -3472,7 +3783,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 `````
 
-#### Text PY-55
+#### Text PY-58
 
 Used by: structlog 26.1.0
 
@@ -3686,7 +3997,7 @@ structlog
 Copyright 2013 Hynek Schlawack and the structlog contributors
 `````
 
-#### Text PY-56
+#### Text PY-59
 
 Used by: tomli 2.5.0, tomli_w 1.2.0
 
@@ -3714,7 +4025,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `````
 
-#### Text PY-57
+#### Text PY-60
 
 Used by: typer 0.29.3
 
@@ -3775,7 +4086,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 `````
 
-#### Text PY-58
+#### Text PY-61
 
 Used by: typing-inspection 0.4.5
 
@@ -3803,7 +4114,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `````
 
-#### Text PY-59
+#### Text PY-62
 
 Used by: typing_extensions 4.16.0
 
@@ -4089,7 +4400,7 @@ OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 `````
 
-#### Text PY-60
+#### Text PY-63
 
 Used by: tzdata 2026.6
 
@@ -4318,7 +4629,7 @@ limitations under the License.
    limitations under the License.
 `````
 
-#### Text PY-61
+#### Text PY-64
 
 Used by: tzlocal 5.4.5
 
@@ -4344,7 +4655,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `````
 
-#### Text PY-62
+#### Text PY-65
 
 Used by: uvicorn 0.56.0
 
@@ -4378,7 +4689,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 `````
 
-#### Text PY-63
+#### Text PY-66
 
 Used by: uvloop 0.23.0
 
@@ -4614,7 +4925,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 `````
 
-#### Text PY-64
+#### Text PY-67
 
 Used by: watchfiles 1.3.0
 
@@ -4642,7 +4953,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `````
 
-#### Text PY-65
+#### Text PY-68
 
 Used by: websockets 17.4
 
