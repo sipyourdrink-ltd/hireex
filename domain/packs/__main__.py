@@ -45,12 +45,19 @@ def parser() -> argparse.ArgumentParser:
     root.add_argument("--state", type=Path, default=state / "hireex" / "packs")
     commands = root.add_subparsers(dest="command", required=True)
 
-    export = commands.add_parser("export", help="Sign selected enabled company boards")
+    export = commands.add_parser("export", help="Sign selected boards or job pointers")
     export.add_argument("--output", type=Path, required=True)
     export.add_argument("--region", required=True)
     export.add_argument("--role-family", required=True)
     export.add_argument("--language", required=True)
-    export.add_argument("--job", action="append", type=UUID, default=[], metavar="POSTING_UUID")
+    export.add_argument(
+        "--job",
+        action="append",
+        type=UUID,
+        default=[],
+        metavar="POSTING_UUID",
+        help="Export a job pointer; add --select or --adapter to include company boards",
+    )
 
     inspect = commands.add_parser("inspect", help="Verify a pack and show its scope and counts")
     inspect.add_argument("pack", type=Path)
@@ -107,10 +114,10 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             job_counts = await import_jobs(store, user, jobs)
             return {**summary, **asdict(counts), **asdict(job_counts)}
 
-        entries: list[dict[str, Any]] = [
-            *export_entries(await store.get(user), selection),
-            *await export_jobs(user, args.job),
-        ]
+        entries: list[dict[str, Any]] = []
+        if not args.job or selection.adapters or selection.boards:
+            entries.extend(export_entries(await store.get(user), selection))
+        entries.extend(await export_jobs(user, args.job))
         scope = {"region": args.region, "role_family": args.role_family, "language": args.language}
         envelope = build_pack(publisher_key(args.state), scope, entries)
         data = canonical(envelope) + b"\n"

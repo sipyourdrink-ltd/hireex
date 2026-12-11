@@ -21,7 +21,7 @@ from domain.sources import FetchRequest, SourceRegistry, build_registry
 from test_discovery import _new_user
 from test_discovery import discovery_database as discovery_database
 from test_identity_db import postgres_database as postgres_database
-from test_packs import cli, output
+from test_packs import cli, export_pack, output, seeded_store
 
 NOW = datetime(2026, 12, 11, tzinfo=UTC)
 DESCRIPTION = (
@@ -194,36 +194,35 @@ async def test_pack_job_reimport_keeps_deduplication_notes_and_status(
         assert state.note == "Local note for the synthetic posting"
 
 
+@pytest.mark.parametrize(
+    ("board_args", "expected_boards"),
+    [
+        ((), []),
+        (("--select", "greenhouse:synthetic-labs"), [("greenhouse", "synthetic-labs")]),
+        (("--adapter", "lever"), [("lever", "synthetic-studio")]),
+    ],
+    ids=["job-only", "job-and-board", "job-and-adapter"],
+)
 async def test_pack_job_export_excludes_origin_text_and_contacts(
-    discovery_database: str, tmp_path: Path
+    discovery_database: str,
+    tmp_path: Path,
+    board_args: tuple[str, ...],
+    expected_boards: list[tuple[str, str]],
 ) -> None:
     user = await _new_user()
-    await import_jobs(
-        SettingsStore(tmp_path), user, [_pointer()], registry_factory=Origin().registry
-    )
+    store = await seeded_store(tmp_path, user)
+    await import_jobs(store, user, [_pointer()], registry_factory=Origin().registry)
     [posting] = await _postings(user)
     path = tmp_path / "jobs.json"
-    output(
-        await cli(
-            tmp_path,
-            discovery_database,
-            "export",
-            "--user",
-            str(user),
-            "--output",
-            str(path),
-            "--region",
-            "eu",
-            "--role-family",
-            "engineering",
-            "--language",
-            "en",
-            "--job",
-            str(posting.id),
-        )
+    await export_pack(
+        tmp_path, discovery_database, user, path, "--job", str(posting.id), *board_args
     )
     raw = path.read_text(encoding="utf-8")
-    [entry] = json.loads(raw)["entries"]
+    entries = json.loads(raw)["entries"]
+    assert [(item["adapter"], item["slug"]) for item in entries if item["kind"] == "source"] == (
+        expected_boards
+    )
+    [entry] = [item for item in entries if item["kind"] == "job"]
     assert set(entry) == ORIGIN_FIELDS
     assert entry["title"] == "Origin title 101"
     assert entry["url"] == _pointer().url
