@@ -211,6 +211,33 @@ function EvidenceSection({ evidence, locale }: { evidence: ScoreEvidence[]; loca
   );
 }
 
+const DAY_MS = 86_400_000;
+
+function AssessmentDate({ timestamp, instant, locale }: {
+  timestamp: string;
+  instant: number;
+  locale: Locale;
+}) {
+  // Use the same UTC calendar for the printed date and age, including across DST.
+  const [today, setToday] = React.useState(() => Math.floor(Date.now() / DAY_MS));
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => setToday(Math.floor(Date.now() / DAY_MS)),
+      (today + 1) * DAY_MS - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [today]);
+
+  const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" });
+  const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  const age = relative.format(Math.floor(instant / DAY_MS) - today, "day");
+  return (
+    <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
+      <span className="font-medium">{tx(locale, "scoreFit.assessed")}</span>
+      <time dateTime={timestamp}>{date.format(instant)} <bdi>UTC</bdi></time>
+      <span className="text-muted-foreground">· {age}</span>
+    </p>
+  );
+}
+
 /**
  * Visual Match breakdown for the Job drawer.
  *
@@ -226,6 +253,7 @@ function EvidenceSection({ evidence, locale }: { evidence: ScoreEvidence[]; loca
  */
 export function ScoreBreakdown({
   criteria,
+  evaluatedAt,
   onViewEvidence,
   v2,
   evidence,
@@ -233,6 +261,7 @@ export function ScoreBreakdown({
   locale = "en",
 }: {
   criteria: JobCriterion[];
+  evaluatedAt?: string;
   onViewEvidence?: (id: string) => void;
   v2?: ScoreV2Details | null;
   evidence?: ScoreEvidence[];
@@ -240,10 +269,15 @@ export function ScoreBreakdown({
   locale?: Locale;
 }) {
   const [open, setOpen] = React.useState(false);
+  const instant = evaluatedAt ? Date.parse(evaluatedAt) : NaN;
+  const date = evaluatedAt && Number.isFinite(instant)
+    ? <AssessmentDate timestamp={evaluatedAt} instant={instant} locale={locale} />
+    : null;
   if (criteria.length === 0) {
-    if (!v2) return null;
+    if (!v2 && !date) return null;
     return <div data-testid="score-breakdown" className={className} dir={locale === "he" ? "rtl" : "ltr"}>
-      <V2Section v2={v2} locale={locale} />
+      {date}
+      {v2 && <V2Section v2={v2} locale={locale} />}
       {evidence && <EvidenceSection evidence={evidence} locale={locale} />}
     </div>;
   }
@@ -264,6 +298,7 @@ export function ScoreBreakdown({
       aria-label={tx(locale, "scoreFit.title")}
       className={cn("flex flex-col gap-2", className)}
     >
+      {date}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="text-sm font-medium tabular-nums">{summaryText}</span>
         <span className="text-xs text-muted-foreground">
