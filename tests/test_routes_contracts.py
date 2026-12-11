@@ -1,15 +1,18 @@
-"""Offline regression contracts for the reported route logging and redirect issues."""
+"""Offline regression contracts for authentication, redirects, and route logging."""
 
 from __future__ import annotations
 
 import logging
+import secrets
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import httpx
+import jwt
 import pytest
+from api.deps.auth import get_current_user
 from api.middleware import rate_limiter
 from api.routes import auth, onboarding, settings, triage, unsubscribe, webhooks_resend
 from api.routes.admin import maintenance
@@ -35,6 +38,44 @@ def _request() -> Request:
             "server": ("test", 80),
         }
     )
+
+
+async def _assert_invalid_session(
+    config: Settings, sample: str, cause: type[jwt.PyJWTError]
+) -> None:
+    session = AsyncMock()
+    with pytest.raises(HTTPException) as caught:
+        await get_current_user(
+            request=_request(),
+            session=session,
+            settings=config,
+            authorization=f"Bearer {sample}",
+        )
+
+    error = caught.value
+    assert error.status_code == 401
+    assert error.detail == "Invalid session."
+    assert error.headers and error.headers.get("x-auth-result") == "invalid"
+    # A later rejection for missing identity would give a misleading 401.
+    assert isinstance(error.__cause__, cause)
+    session.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_expired_token_returns_401_before_user_lookup() -> None:
+    config = Settings()
+    config.auth.jwt_secret = secrets.token_hex(32)
+    # A fixed date in the past keeps the test well outside the clock-skew allowance.
+    sample = jwt.encode({"exp": 1}, config.auth.jwt_secret, algorithm="HS256")
+    await _assert_invalid_session(config, sample, jwt.ExpiredSignatureError)
+
+
+@pytest.mark.asyncio
+async def test_unsigned_token_returns_401_before_user_lookup() -> None:
+    config = Settings()
+    config.auth.jwt_secret = secrets.token_hex(32)
+    sample = jwt.encode({}, key=None, algorithm="none")
+    await _assert_invalid_session(config, sample, jwt.InvalidAlgorithmError)
 
 
 @pytest.mark.parametrize(
