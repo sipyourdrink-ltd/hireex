@@ -778,6 +778,33 @@ describe("settings workbench search, deep links, validation and reset", () => {
     }));
   });
 
+  it("keeps a scheduled import when a source toggle saves during a board draft", async () => {
+    const user = userEvent.setup();
+    const { putBodies } = installFetch({
+      settings: () => jsonResponse(userSettings({
+        sources: { greenhouse: true, lever: false, ashby: false, remoteok: false },
+        source_boards: { greenhouse: ["existing"], lever: [], ashby: [] },
+      })),
+      sources: () => jsonResponse(sourceList({ greenhouse: true })),
+      saveSettings: (patch) => jsonResponse(userSettings({
+        sources: { greenhouse: true, lever: true, ashby: false, remoteok: false },
+        source_boards: patch.source_boards ?? { greenhouse: ["existing", "pack-new"], lever: [], ashby: [] },
+      })),
+    });
+    render(<SettingsWorkbench locale="en" />);
+    await user.click(await screen.findByRole("tab", { name: "Sources" }));
+    const board = await screen.findByDisplayValue("existing");
+    await user.type(board, ", manual-draft");
+    await user.click(screen.getByRole("checkbox", { name: /Lever/ }));
+    await waitFor(() => expect(board).toHaveValue("existing, pack-new, manual-draft"));
+
+    await user.click(screen.getByRole("button", { name: /^Save$/ }));
+    await waitFor(() => expect(putBodies[1]?.body).toEqual({
+      source_boards: { greenhouse: ["existing", "pack-new", "manual-draft"] },
+      source_board_baseline: { greenhouse: ["existing", "pack-new"] },
+    }));
+  });
+
   it("test_airtable_csv_import_posts_the_paste_without_a_key", async () => {
     const user = userEvent.setup();
     const { ingestBodies } = installFetch({
