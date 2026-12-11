@@ -1,23 +1,18 @@
 name: CodeQL
 
-# Code scanning for the public repository, same shape as Bernstein's codeql.yml.
-# Every pull request into main is analysed, so a new finding shows on the pull
-# request that introduces it. Results appear under Security > Code scanning.
-# Swift (native/) is left out: it needs a macOS build and is covered by the
-# Apple Foundation Models job in ci.yml.
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
   schedule:
-    - cron: "17 4 * * 1"  # weekly, Monday 04:17 UTC
-  workflow_dispatch:
+    - cron: "0 4 * * 1"  # Weekly, Monday 04:00 UTC
 
 concurrency:
   group: codeql-${{ github.ref }}
-  # A cancelled trunk run leaves code scanning in an error state for that
-  # commit, so only pull-request runs are superseded by a newer push.
+  # Push and scheduled runs are never cancelled: a cancelled CodeQL run leaves
+  # code scanning in a configuration-error state for that commit. A pull
+  # request run is superseded by the run for the newer head commit.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -26,7 +21,7 @@ permissions:
 jobs:
   analyze:
     name: CodeQL (${{ matrix.language }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       security-events: write
@@ -35,25 +30,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Swift is not analysed: it needs a macOS build of native/apple-foundation
+        # against the Apple SDK, which the macOS job in ci.yml selects at run
+        # time. Python, JS/TS and workflow analysis need no build.
         language: [python, javascript-typescript, actions]
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           persist-credentials: false
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
         with:
           languages: ${{ matrix.language }}
           build-mode: none
           queries: +security-extended
-          config: |
-            paths-ignore:
-              - "**/node_modules/**"
-              - web/out
-              - volumes
+          config-file: .github/codeql/codeql-config.yml
 
-      - name: Perform CodeQL analysis
-        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
         with:
           category: "/language:${{ matrix.language }}"

@@ -1,0 +1,18 @@
+name: "hireex CodeQL config"
+
+# Paths excluded from analysis: dependencies, build output, test code and
+# fixtures, generated database migrations, and documentation.
+paths-ignore:
+  - "**/node_modules/**"
+  - "**/.next/**"
+  - "**/dist/**"
+  - "**/build/**"
+  - "**/.venv/**"
+  - "**/vendor/**"
+  - "tests/**"
+  - "web/tests/**"
+  - "web/e2e/**"
+  - "**/fixtures/**"
+  - "migrations/versions/**"
+  - "docs/**"
+  - "web/public/email-templates/**"
