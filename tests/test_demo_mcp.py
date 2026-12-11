@@ -15,6 +15,8 @@ otherwise, bounded body, no user auth fallback.
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -501,3 +503,45 @@ async def test_demo_mcp_over_http_reads_only_seed_postings(identity_database: st
             assert missing.json()["result"]["isError"] is True
     finally:
         await close_database()
+
+
+def _replay(scenario: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "scripts/duet_demo_replay.py", "--scenario", scenario],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+def test_duet_replay_without_a_verified_connector_offers_static_alternative():
+    result = _replay("unavailable")
+    assert result.returncode == 0, result.stderr
+    assert "Demo unavailable" in result.stdout
+    assert "Static alternative: docs/duet-demo.md" in result.stdout
+
+
+def test_duet_replay_labels_a_read_job_as_synthetic():
+    result = _replay("synthetic")
+    assert result.returncode == 0, result.stderr
+    assert f"SYNTHETIC: Synthetic Demo Engineer ({SEED_ID})" in result.stdout
+    assert "Protocol: " in result.stdout
+
+
+def test_duet_replay_stops_for_a_non_demo_source():
+    result = _replay("non-demo-source")
+    assert result.returncode == 2
+    assert result.stdout == "STOP: non-demo source\n"
+
+
+def test_duet_replay_stops_for_a_fourth_tool():
+    result = _replay("fourth-tool")
+    assert result.returncode == 2
+    assert result.stdout == "STOP: unexpected tool surface\n"
+
+
+def test_duet_replay_reports_empty_demo():
+    result = _replay("empty")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "Empty demo\n"
