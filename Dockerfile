@@ -33,6 +33,7 @@ COPY docs/legal /docs/legal
 RUN pnpm build:static
 
 FROM ${PYTHON_IMAGE} AS runtime
+ARG HIREEX_BUILD_SHA=dev
 ARG UV_VERSION=0.11.3
 ARG DEBIAN_FRONTEND=noninteractive
 

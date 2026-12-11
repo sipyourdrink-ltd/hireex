@@ -526,7 +526,8 @@ def test_health_build_metadata_uses_env_override(monkeypatch: pytest.MonkeyPatch
 def test_dockerfile_and_ci_forward_sha() -> None:
     root = PROJECT_ROOT
     docker = (root / "Dockerfile").read_text()
-    assert "ARG HIREEX_BUILD_SHA" in docker
+    assert docker.count("ARG HIREEX_BUILD_SHA") == 2
+    assert "FROM ${PYTHON_IMAGE} AS runtime\nARG HIREEX_BUILD_SHA=dev" in docker
     assert "HIREEX_BUILD_SHA=${HIREEX_BUILD_SHA:-dev}" in docker
     image = (root / ".github/workflows/image.yml").read_text()
     assert "${{ github.sha }}" in image and "HIREEX_BUILD_SHA" in image
