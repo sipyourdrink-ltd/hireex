@@ -51,7 +51,12 @@ class Reply(PublicModel):
     role_id: str
     request_id: str
     recipient: str
-    answer: Literal["yes", "no", "unknown"]
+    answer: Literal["yes", "no", "unknown"] = "unknown"
+    revision: Annotated[str, Field(pattern=r"^sha256:[a-f0-9]{64}$")] | None = None
+    authority: Literal["unverified", "human", "delegated"] = "unverified"
+    intent: Literal["conditions_only", "open_to_talk", "needs_example", "decline"] = (
+        "conditions_only"
+    )
     source: (
         Annotated[str, Field(max_length=200), AfterValidator(lambda s: label(s, 200))] | None
     ) = None
@@ -69,6 +74,11 @@ def source_version(source: dict[str, Any]) -> int | None:
     if type(version) is not int or version < 0:
         raise ValueError("Source version must be a nonnegative integer")
     return version
+
+
+def role_revision(source: dict[str, Any]) -> str:
+    """Bind a question to the local role record without exporting its private fields."""
+    return "sha256:" + hashlib.sha256(serialized(obj(source.get("role")))).hexdigest()
 
 
 def publish_local(destination: Path, payload: bytes) -> None:
@@ -132,6 +142,8 @@ class Store:
             raise ValueError("Packet version changed; create a new preview")
         if scope.get("source_version") != source_version(source):
             raise ValueError("Source version changed; create a new preview")
+        if "role_revision" in scope and scope["role_revision"] != role_revision(source):
+            raise ValueError("Role changed; create a new preview")
         consent = Consent.model_validate(scope["consent"])
         packet = project(
             source,
@@ -176,6 +188,8 @@ class Store:
             "ask": ask,
             "request_id": str(uuid4()) if ask is not None else None,
         }
+        if ask is not None:
+            scope["role_revision"] = role_revision(source)
         outputs = self.material(scope, source, now)
         fingerprint = digest(scope, outputs)
         with self.transaction() as db:
@@ -257,12 +271,30 @@ class Store:
             self.row(db, grant_id)
             db.execute("DELETE FROM grants WHERE id=?", (grant_id,))
 
+    def _current_request(
+        self,
+        row: sqlite3.Row,
+        scope: dict[str, Any],
+        source: dict[str, Any] | None,
+        now: datetime,
+    ) -> bool:
+        # A request ID links the original answer template to the approved revision.
+        # Reload and re-render at both stages, even when only the question changed.
+        if source is None or scope.get("source_version") is None or not scope.get("role_revision"):
+            return False
+        try:
+            outputs = self.material(scope, source, now)
+        except ValueError:
+            return False
+        return hmac.compare_digest(row["digest"], digest(scope, outputs))
+
     def reply(
         self,
         grant_id: str,
         incoming: dict[str, Any],
         sender: str,
         *,
+        source: dict[str, Any] | None = None,
         confirm: str | None = None,
         now: datetime | None = None,
     ) -> dict[str, Any]:
@@ -270,10 +302,38 @@ class Store:
             now = now or utcnow()
             row = self.row(db, grant_id)
             scope = obj(json.loads(row["scope"]))
+            if incoming.get("answer") == "":
+                incoming = {**incoming, "answer": "unknown"}
             reply = Reply.model_validate(incoming)
-            body = reply.model_dump()
+            optional = {"revision", "authority", "intent"}
+            body = reply.model_dump(exclude=optional - reply.model_fields_set)
+            # Only an independent, request-specific record in the local source can
+            # confirm an authority claim. Accepting the answer alone never does.
+            verified = (
+                source is not None
+                and reply.authority in ("human", "delegated")
+                and source.get("verified_authority")
+                == {
+                    "request_id": reply.request_id,
+                    "recipient": sender,
+                    "authority": reply.authority,
+                }
+            )
+            review = {
+                "employer_confirmed": verified,
+                "invitation": verified and reply.intent == "open_to_talk",
+                "conversation": False,
+            }
             fingerprint = hashlib.sha256(
-                serialized({"grant": grant_id, "sender": sender, "reply": body})
+                serialized(
+                    {
+                        "grant": grant_id,
+                        "approved_digest": row["digest"],
+                        "sender": sender,
+                        "reply": body,
+                        "review": review,
+                    }
+                )
             ).hexdigest()
             reason = None
             if not scope["request_id"] or row["state"] != "approved":
@@ -293,6 +353,11 @@ class Store:
                 <= now.astimezone(UTC).date().isoformat()
             ):
                 reason = "stale_or_future_answer_date"
+            elif not self._current_request(row, scope, source, now):
+                db.execute("UPDATE grants SET pending=NULL WHERE id=?", (grant_id,))
+                reason = "unconfirmed_role_revision"
+            elif reply.revision is not None and reply.revision != scope["role_revision"]:
+                reason = "wrong_role_revision"
             elif row["accepted"]:
                 if json.loads(row["accepted"]) == body:
                     return {"status": "duplicate"}
@@ -305,7 +370,7 @@ class Store:
                 return {"status": "quarantined", "reason": reason}
             if confirm is None:
                 db.execute("UPDATE grants SET pending=? WHERE id=?", (fingerprint, grant_id))
-                return {"status": "preview", "digest": fingerprint, "reply": body}
+                return {"status": "preview", "digest": fingerprint, "reply": body, **review}
             if row["pending"] != fingerprint or not hmac.compare_digest(
                 confirm.encode(), fingerprint.encode()
             ):
@@ -313,7 +378,7 @@ class Store:
             db.execute(
                 "UPDATE grants SET accepted=?,pending=NULL WHERE id=?", (json.dumps(body), grant_id)
             )
-            return {"status": "accepted", "reply": body}
+            return {"status": "accepted", "reply": body, **review}
 
     def answer(self, grant_id: str) -> dict[str, Any] | None:
         with self.transaction() as db:
