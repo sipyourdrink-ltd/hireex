@@ -1,6 +1,6 @@
 import { createElement } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { TodayActionCard } from "@/components/today-action";
+import { fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { TodayActionCard, useTodayAction } from "@/components/today-action";
 import * as jobs from "@/lib/jobs-api";
 import copy from "@/messages/lanes/today-action.json";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -190,4 +190,27 @@ it("rechecks the same paused search and clears its draft even after the run stat
   expect(screen.getByRole("button", { name: copy.en.preview })).toBeVisible();
   finishToday("owner", plan);
   expect(readToday("owner").draft).toBeNull();
+});
+
+it.each([null, 15] as const)("offers just one link at day 14 without a draft (budget %s)", async minutes => {
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({
+    page: 1, page_size: 1, total: 1, items: [{ id: run.id }],
+  })));
+  vi.spyOn(jobs, "listRunJobs").mockResolvedValue({
+    scope: "run", run: { ...run, state: "queued", status: "queued", observed_count: 0 },
+    items: [], total: 0, page: 1, page_size: 5, has_next: false,
+  });
+  updateToday("owner", memory => ({ ...memory, minutes, lastVisit: now - 14 * 86400000 }));
+  const { result } = renderHook(() => useTodayAction(true, "owner", "en", 0));
+  await waitFor(() => expect(result.current.snapshot?.returning).toBe(true));
+  const { snapshot, opened, done } = result.current;
+  if (!snapshot?.plan) throw new Error("Expected the latest search");
+  render(createElement(TodayActionCard, {
+    snapshot: { ...snapshot, plan: snapshot.plan }, locale: "en", onOpen: opened, onDone: done,
+  }));
+  expect(screen.getAllByRole("link")).toHaveLength(1);
+  expect(screen.getByRole("link", { name: copy.en.search })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: copy.en.stop }));
+  expect(screen.getByRole("button", { name: copy.en.resume })).toBeVisible();
 });

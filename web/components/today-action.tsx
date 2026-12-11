@@ -128,7 +128,7 @@ function ActionSession({ snapshot, locale, onOpen, onDone }: CardProps) {
   const fits = minutes === null || minutes >= estimate;
   const resuming = matchesDraft(memory.draft, plan);
   const empty = plan.kind === "search" && (plan.reason === "empty" || plan.reason === "noOpen") && !!plan.runId;
-  const longer = !resuming && !empty && (minutes === null || minutes >= 15);
+  const longer = !snapshot.returning && !resuming && !empty && (minutes === null || minutes >= 15);
   const text = copy[locale];
   const question = questionCopy[locale];
   const reason = plan.kind === "question" && plan.reason in question ? question[plan.reason as keyof typeof question]
