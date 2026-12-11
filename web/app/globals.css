@@ -263,6 +263,7 @@
   --state-success-border: #3f4a2e;
 
   --state-focus-ring: #393e46;
+  --syd-accent-text: #222831;
 }
 
 .dark[data-palette="espresso"] {
@@ -332,6 +333,7 @@
   --state-success-border: #a8b89a;
 
   --state-focus-ring: #948979;
+  --syd-accent-text: #dfd0b8;
 }
 
 [data-density="comfortable"] {

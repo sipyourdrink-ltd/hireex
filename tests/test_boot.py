@@ -347,7 +347,7 @@ async def test_boot_is_host_safe_and_truthful(
                 assert ready.json() == {
                     "status": "ready",
                     "ready": True,
-                    "build": {"version": "0.1.0", "sha": "dev"},
+                    "build": {"version": "0.2.0", "sha": "dev"},
                     "checks": {
                         "migrations": True,
                         "database": True,
@@ -512,7 +512,7 @@ def _build_meta() -> dict[str, str]:
 def test_health_build_metadata_dev_fallback() -> None:
     meta = _build_meta()
     assert meta["sha"] == "dev"
-    assert meta["version"] == "0.1.0"
+    assert meta["version"] == "0.2.0"
 
 
 def test_health_build_metadata_uses_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -522,6 +522,7 @@ def test_health_build_metadata_uses_env_override(monkeypatch: pytest.MonkeyPatch
     assert _build_meta()["sha"] == "short"
     monkeypatch.setenv("HIREEX_BUILD_SHA", "")
     assert _build_meta()["sha"] == "dev"
+
 
 def test_dockerfile_and_ci_forward_sha() -> None:
     root = PROJECT_ROOT
