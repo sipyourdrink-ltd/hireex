@@ -678,6 +678,25 @@ async def _run_jobs(
     )
 
 
+async def query_execution_matches(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    filter: JobFilter,
+    posting_ids: tuple[UUID, ...],
+) -> list[JobItem]:
+    """Read a bounded page of jobs actually observed by the execution."""
+    if not posting_ids:
+        return []
+    statement = (
+        _list_statement(user_id, filter)
+        .where(_JOBS.c.id.in_(posting_ids))
+        .limit(filter.page_size)
+    )
+    rows = (await session.execute(statement)).mappings().all()
+    return [_item(row) for row in rows]
+
+
 async def query_jobs(
     session: AsyncSession,
     *,

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -14,7 +16,7 @@ from app.db import session_scope
 from app.main import create_app
 from app.routes.discovery import router as discovery_router
 from app.routes.events import router as events_router
-from app.services.discovery import DiscoveryService, start_discovery
+from app.services.discovery import DiscoveryService, ExecutionOutcome, start_discovery
 from app.services.scheduler import (
     DiscoverySchedule,
     SchedulePatch,
@@ -24,6 +26,7 @@ from app.services.scheduler import (
 from app.settings_store import SettingsPatch, SettingsStore
 from app.tables.discovery import activate_run
 from app.tables.identity import User
+from app.tables.scoring import JobScoreRow
 from app.worker import DiscoveryWorker
 from test_discovery import FakeClock, FakeRegistry, _raw
 from test_discovery import discovery_database as discovery_database
@@ -189,6 +192,88 @@ async def test_schedule_recovery_stream_and_shared_start(
     mcp_run = await start_discovery(shared_store, shared_user)
     again_run = await start_discovery(shared_store, shared_user)
     assert {ui_run.id, mcp_run.id, again_run.id} == {ui_run.id}
+
+
+async def test_execute_matches_are_scored_and_limited_to_the_confirmed_slice(
+    discovery_database: str, tmp_path: Path
+) -> None:
+    clock = FakeClock()
+    registry = FakeRegistry(clock, {("remoteok", None): [_raw("previous", "remoteok")]})
+    app = _app(discovery_database, tmp_path / "matches")
+    settings = app.state.settings_store
+    service = DiscoveryService(
+        settings, registry_factory=lambda _maximum: registry, clock=clock, control_poll_seconds=0.0
+    )
+    app.state.discovery_service = service
+    user = await _create_user()
+    await settings.update(
+        user,
+        SettingsPatch(sources={"remoteok": True}, blocked_companies=["Synthetic remoteok blocked"]),
+    )
+
+    async def execute_and_score(user_id: UUID, run_id: UUID) -> ExecutionOutcome:
+        outcome = await service.execute(user_id, run_id)
+        async with session_scope(user_id=user_id) as session:
+            for index, posting_id in enumerate(outcome.posting_ids):
+                score = Decimal(100 - index)
+                session.add(JobScoreRow(
+                    user_id=user_id, posting_id=posting_id, score=score, raw_score=score,
+                    model_fit=score, freshness=Decimal(100), reasoning="", tailoring="",
+                    model="fixture", requested_model="fixture", provider="local", profile_version=1,
+                ))
+        return outcome
+
+    app.state.automation_runner = SimpleNamespace(execute_with_auto_match=execute_and_score)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://localhost",
+        headers={"x-test-user": str(user)},
+    ) as client:
+        old = await service.start(user)
+        previous = await client.post(f"/api/discovery/runs/{old.id}/execute")
+        assert previous.status_code == 200, previous.text
+        assert previous.json().get("matches") is None
+        before = await client.get("/api/jobs")
+        assert before.status_code == 200, before.text
+        prior_ids = {item["id"] for item in before.json()["items"]}
+        assert len(prior_ids) == 1
+
+        postings = ["blocked", *(f"current-{index}" for index in range(6))]
+        registry.plan[("remoteok", None)] = [_raw(name, "remoteok") for name in postings]
+        run = await service.start(user)
+        endpoint = f"/api/discovery/runs/{run.id}/execute"
+        result = await client.post(endpoint, params={"include_matches": "true"})
+        assert result.status_code == 200, result.text
+        assert result.json()["executed"] is True
+        assert result.json()["scope"] == "this_execution"
+
+        saved = await client.get("/api/jobs", params={"sort": "adjusted"})
+        assert saved.status_code == 200, saved.text
+        current = [item for item in saved.json()["items"] if item["id"] not in prior_ids]
+        matches = result.json()["matches"]
+        assert len(current) == 6
+        assert len(matches) == 5
+        assert all(match["company"] != "Synthetic remoteok blocked" for match in matches)
+        assert [(match["id"], match["score"]) for match in matches] == [
+            (item["id"], item["score"]) for item in current[:5]
+        ]
+        assert matches[0]["score"] == 99
+
+        repeated = await client.post(endpoint, params={"include_matches": "true"})
+        assert repeated.status_code == 200, repeated.text
+        assert repeated.json()["executed"] is False
+        assert repeated.json()["scope"] == "unavailable"
+        assert repeated.json()["matches"] is None
+
+        registry.plan[("remoteok", None)] = []
+        no_matches = await service.start(user)
+        empty = await client.post(
+            f"/api/discovery/runs/{no_matches.id}/execute", params={"include_matches": "true"}
+        )
+        assert empty.status_code == 200, empty.text
+        assert empty.json()["executed"] is True
+        assert empty.json()["scope"] == "this_execution"
+        assert empty.json()["matches"] == []
 
 
 async def test_routes_start_control_stream_and_reconnect(
