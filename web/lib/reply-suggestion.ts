@@ -29,6 +29,9 @@ function latestReply(input: string): string {
 export type ReplySignal = { action: ReplyEvent | "under_review"; evidence: string };
 
 const underReview = new RegExp([
+  /\b(?:(?:are|is|'re) still (?:considering|reviewing)|continue to (?:consider|review)) your (?:[\p{L}\p{N}+#/-]+ ){0,4}(?:application|candidacy)\b(?!\s+(?:process|data)\b)/u.source,
+  /(?:рассматриваем|продолжаем рассматривать) (?:(?:вашу )?(?:заявку|кандидатуру)|(?:ваш )?отклик)(?![а-яё])/.source,
+  /(?:ממשיכ(?:ים|ות) לבחון|עדיין (?:בוחנ|שוקל)(?:ים|ות)) את (?:מועמדותך|המועמדות שלך)/.source,
   /\b(?:(?:applications?|roles?|positions?)\b[^.!?]{0,80}|(?:is|are|remains?) (?:still )?|still )under review\b/.source,
   /(?:(?:заявк[аиу]|отклик|кандидатур[ау])[^.!?]{0,80}|ещ[её] )(?:на рассмотрении|рассматрива(?:ется|ем))/.source,
   /(?:(?:המועמדות|מועמדותך|הבקשה)[^.!?]{0,80}|עדיין )(?:בבדיקה|בבחינה|נבחנת)/.source,
@@ -86,7 +89,7 @@ export function reviewReply(input: string, current: JobAction): ReplyReview {
   // Recognised negative outcomes are complete phrases. Any other negative
   // or conditional wording makes a positive substring unsafe to suggest.
   const context = text.replace(phrases.rejected, " ");
-  if (/(?:\b(?:no|not|never|cannot|unable|if|unless|might|may|won't)\b|n['’]t\b|(?:^|\s)(?:не|нет|если|никогда|пока|לא|טרם|אם|אין)(?:\s|$))/iu.test(context)) {
+  if (/(?:\b(?:no|not|never|cannot|unable|if|unless|might|may|won't)\b|n['’]t\b|(?:^|\s)(?:не|нет|если|никогда|пока|לא|טרם|אם|אין|אינ(?:נו|ו|ה|ם|ן))(?:\s|$))/iu.test(context)) {
     return { kind: "unknown" };
   }
   if (/other (?:role|position|search)|one of the searches|другой вакансии|משרה אחרת/iu.test(text) ||
