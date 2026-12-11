@@ -18,7 +18,17 @@
     "applied": "Application received",
     "rejected": "Rejection",
     "interview": "Interview invitation",
-    "offer": "Job offer"
+    "offer": "Job offer",
+    "whichSignal": "Which part of the reply applies?",
+    "whichApplication": "Which application is this about?",
+    "chooseApplication": "Choose an application",
+    "moreApplications": "More applications",
+    "allCompanies": "Show all companies",
+    "retry": "Retry",
+    "keepStage": "The review is still open. Keep the current status.",
+    "reviewChoice": "Review selected change",
+    "under_review": "Still under review",
+    "expired": "This review expired. Check the text again to start a fresh review."
   },
   "ru": {
     "open": "Разобрать ответ",
@@ -39,7 +49,17 @@
     "applied": "Отклик получен",
     "rejected": "Отказ",
     "interview": "Приглашение на собеседование",
-    "offer": "Предложение о работе"
+    "offer": "Предложение о работе",
+    "whichSignal": "Какая часть ответа относится к отклику?",
+    "whichApplication": "О каком отклике идёт речь?",
+    "chooseApplication": "Выберите отклик",
+    "moreApplications": "Ещё отклики",
+    "allCompanies": "Все компании",
+    "retry": "Повторить",
+    "keepStage": "Рассмотрение продолжается. Текущий статус сохраняется.",
+    "reviewChoice": "Проверить выбранное изменение",
+    "under_review": "На рассмотрении",
+    "expired": "Время проверки истекло. Проверьте текст ещё раз."
   },
   "he": {
     "open": "בדיקת תשובה",
@@ -60,6 +80,16 @@
     "applied": "המועמדות התקבלה",
     "rejected": "דחייה",
     "interview": "הזמנה לראיון",
-    "offer": "הצעת עבודה"
+    "offer": "הצעת עבודה",
+    "whichSignal": "איזה חלק בתשובה שייך למועמדות?",
+    "whichApplication": "לאיזו מועמדות התשובה מתייחסת?",
+    "chooseApplication": "בחרו מועמדות",
+    "moreApplications": "מועמדויות נוספות",
+    "allCompanies": "הצגת כל החברות",
+    "retry": "ניסיון נוסף",
+    "keepStage": "הבדיקה עדיין נמשכת. הסטטוס הנוכחי נשמר.",
+    "reviewChoice": "בדיקת השינוי שנבחר",
+    "under_review": "עדיין בבדיקה",
+    "expired": "תוקף הבדיקה פג. בדקו שוב את הטקסט כדי להתחיל מחדש."
   }
 }

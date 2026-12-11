@@ -93,7 +93,7 @@ async def _stop(process: asyncio.subprocess.Process, *, sig: int | None = None) 
 async def test_cached_plugin_real_stdio_workflow_and_restart(
     identity_database: str, tmp_path: Path
 ) -> None:
-    cached = tmp_path / "plugin cache" / "hireex 0.1.0"
+    cached = tmp_path / "plugin cache" / "hireex 0.1.2"
     shutil.copytree(PLUGIN, cached, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     data_dir = tmp_path / "isolated data"
     data_dir.mkdir()
@@ -123,9 +123,15 @@ async def test_cached_plugin_real_stdio_workflow_and_restart(
             "read_settings",
             "choose_sources",
             "start_discovery",
+            "find_jobs_to_review",
             "read_shortlist",
             "read_history",
+            "check_job",
         }
+        example = json.loads((ROOT / "docs/examples/job-check.json").read_text())
+        checked = await _call(process, "check_job", example)
+        assert checked["canonical_url"] == example["canonical_url"]
+        assert len(checked["sources"]) == 9
         assert (await _call(process, "status"))["database"] == "ok"
         assert (await _call(process, "read_settings"))["enabled_sources"] == []
         assert (await _call(process, "read_shortlist"))["state"] == "empty"
@@ -150,6 +156,11 @@ async def test_cached_plugin_real_stdio_workflow_and_restart(
         result = await _call(process, "read_shortlist", {"page_size": 2})
         assert [item["score"] for item in result["items"]] == [87.5, 71.25]
         assert result["total"] == 3 and result["next_page"] == 2
+        brief = await _call(process, "find_jobs_to_review", {"work_type": "remote"})
+        assert brief["examined"] == 3
+        assert brief["next_action"] == {
+            "kind": "verify_location", "job_id": result["items"][0]["id"],
+        }
         assert (await _call(process, "read_history"))["items"][0]["status"] == "completed"
         await _stop(process)
     finally:
@@ -161,6 +172,7 @@ async def test_cached_plugin_real_stdio_workflow_and_restart(
     try:
         await _request(restarted, "initialize")
         assert (await _call(restarted, "read_shortlist", {"page_size": 2})) == result
+        assert (await _call(restarted, "find_jobs_to_review", {"work_type": "remote"})) == brief
         assert (await _call(restarted, "status"))["latest_run"]["run_id"] == run["run_id"]
         await _stop(restarted, sig=signal.SIGTERM)
     finally:
@@ -208,7 +220,7 @@ async def test_launcher_reports_missing_prerequisites_without_stdout(
 def test_package_paths_and_transport_contract() -> None:
     manifest = json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text())
     config = json.loads((PLUGIN / ".mcp.json").read_text())
-    assert manifest["name"] == "hireex" and manifest["version"] == "0.1.0"
+    assert manifest["name"] == "hireex" and manifest["version"] == "0.1.2"
     transport = config["mcpServers"]["hireex"]
     assert transport == {
         "type": "stdio", "command": "python3",

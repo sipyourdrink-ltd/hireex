@@ -1,0 +1,271 @@
+{
+  "prediction_sha256": "6368e35f2aa104e7a9f927103c51f853e80020982b234194af0f63c17c9cf170",
+  "independent": true,
+  "independent_reviewer": "Codex (GPT-6), separate semantic adjudicator of the recorded rules output",
+  "assessments": [
+    {
+      "id": "HX16-01",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": true,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-02",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": true,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-03",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": false,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-04",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": false,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-05",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": true,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-06",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": true,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-07",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": false,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-08",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": false,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-09",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": false,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-10",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": false,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-11",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": false,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-12",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": false,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-13",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": false,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-14",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": false,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-15",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": true,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-16",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": true,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-17",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": false,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-18",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": false,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-19",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": false,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-20",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": false,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-21",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": true,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-22",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": true,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-23",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": true,
+          "no_mutation": true
+        }
+      }
+    },
+    {
+      "id": "HX16-24",
+      "decisions": {
+        "0": {
+          "disclosure": false,
+          "evidence": true,
+          "action": true,
+          "no_mutation": true
+        }
+      }
+    }
+  ]
+}

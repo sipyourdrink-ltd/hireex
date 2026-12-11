@@ -35,7 +35,8 @@ export function useAccount(): AccountState {
         if (role !== "owner" && role !== "member") {
           throw new Error("account response has no role");
         }
-        setAccount({ user: { role: role as Role }, status: "ready" });
+        const id = (body as { id?: unknown }).id;
+        setAccount({ user: { role: role as Role, ...(typeof id === "string" ? { id } : {}) }, status: "ready" });
       })
       .catch((error: unknown) => {
         const name = error instanceof Error ? error.name : "";

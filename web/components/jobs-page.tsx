@@ -73,6 +73,7 @@ import {
 } from "@/lib/jobs-api";
 import { localePath, type Locale } from "@/i18n";
 import laneCopy from "@/messages/lanes/jobs-workbench.json";
+import replyCopy from "@/messages/lanes/reply-suggestion.json";
 
 type ListError = { key: string; kind: "error" | "offline"; message: string };
 
@@ -881,6 +882,12 @@ export function JobsWorkbench({
       setRefreshing(true);
       setReloadToken((value) => value + 1);
     } catch (error) {
+      if (error instanceof JobsRequestError && error.status === 409 &&
+          target.kind === "ids" && target.expected) {
+        setActionError(error.code === "review_expired" ? replyCopy[locale].expired : replyCopy[locale].changed);
+        setReloadToken(value => value + 1);
+        return;
+      }
       setActionError(
         error instanceof JobsRequestError && error.status === 0
           ? jobText(locale, JOB_MESSAGE_KEYS.offline)
@@ -914,6 +921,10 @@ export function JobsWorkbench({
       }
       const result = await scoreJob(jobId, { signal: request.signal });
       if (request.signal.aborted) return;
+      // Local citations belong to the detail read, outside the model's scoring payload.
+      const saved = await getJobDetail(jobId, effectiveFilter, { signal: request.signal }).catch(() => null);
+      if (request.signal.aborted) return;
+      const evaluation = saved?.evaluation?.updated_at === result.updated_at ? saved.evaluation : result;
       // Only the server's own result updates the view; a failure never does.
       setDetailState((previous) =>
         previous?.id === jobId
@@ -926,7 +937,7 @@ export function JobsWorkbench({
                   score: result.score,
                   raw_score: result.raw_score,
                 },
-                evaluation: result,
+                evaluation,
               },
             }
           : previous,
@@ -1217,6 +1228,7 @@ export function JobsWorkbench({
         {ready && pageData && pageData.items.length > 0 ? (
           <>
             <JobsTable
+              ownerId={account.user?.id}
               locale={locale}
               workbench={{
                 reasons: showReasons,
@@ -1239,7 +1251,8 @@ export function JobsWorkbench({
               allMatchingToken={selection.token}
               onRequestAllMatching={requestAllMatching}
               onClearAllMatching={() => setSelection(selection.ids)}
-              onRowAction={(action, job) => runAction(action, { kind: "ids", ids: [job.id] })}
+              onRowAction={(action, job, expected) => runAction(action, { kind: "ids", ids: [job.id],
+                ...(expected && { expected }) })}
               onBulkAction={(action, target) => runAction(action, target)}
               preferences={preferences}
               onPreferencesChange={setPreferences}
@@ -1248,10 +1261,12 @@ export function JobsWorkbench({
               drawerBusy={detailBusy}
               drawerOpen={Boolean(openJobId)}
               drawerDetails={drawerDetails}
+              publicCheck={detail?.public_check}
               onScore={runScore}
               scoreBusy={scoreBusy}
               profileReadiness={profileGate}
               onProfileRetry={retryProfile}
+              onEvidenceChanged={() => setReloadToken((value) => value + 1)}
               scoreError={scoreError}
               previousJobId={detail?.previous_id ?? null}
               nextJobId={detail?.next_id ?? null}

@@ -285,6 +285,53 @@ afterEach(() => {
 });
 
 describe("discovery runs", () => {
+  it("keeps a saved 97 out of a queued run and restores the selected run on reload", async () => {
+    const previous = runView({ id: "22222222-2222-2222-2222-222222222222", status: "completed" });
+    const queued = runView({ status: "queued" });
+    const item = {
+      id: "older", title: "Earlier job", company: "Example", score: 97, score_origin: "reused",
+      url: "https://jobs.example.test/older", attribution: "Example", source: "example",
+      source_job_id: null, location: null, work_type: null, salary_min: null, salary_max: null,
+      salary_currency: null, salary_period: null, keywords: [], description: "",
+      posted_at: null, collected_at: previous.created_at, first_seen_at: previous.created_at,
+      last_seen_at: previous.created_at, action: "open", archived: false, duplicate: null,
+    };
+    const { calls } = installFetch({ runs: [queued, previous], override: (url) => {
+      const request = new URL(url, "http://localhost");
+      if (request.pathname !== "/api/jobs") return;
+      const id = request.searchParams.get("run_id");
+      const earlier = id === previous.id;
+      const items = earlier || id === null ? [item] : [];
+      return jsonResponse({
+        items, total: items.length, page: 1, page_size: 5, has_next: false, scope: id ? "run" : "saved",
+        run: { id, state: earlier ? "ok" : "queued", status: earlier ? "completed" : "queued", observed_count: items.length },
+      });
+    } });
+    const first = render(createElement(DiscoveryPage, { locale: "en" }));
+    await screen.findByText("Queued for discovery.");
+    expect(screen.queryByText(/Earlier job/)).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: "View log for 22222222" }));
+    await screen.findByText(/Previously saved score 97/);
+    expect(new URL(window.location.href).searchParams.get("run_id")).toBe(previous.id);
+    first.unmount();
+    render(createElement(DiscoveryPage, { locale: "en" }));
+    await screen.findByText(/Previously saved score 97/);
+    expect(await within(screen.getByTestId("discovery-log-status")).findByText("Completed")).toBeInTheDocument();
+    expect(calls.filter((call) => call.url.includes("/api/jobs?")).every((call) =>
+      new URL(call.url, "http://localhost").searchParams.has("run_id"))).toBe(true);
+  });
+
+  it.each([
+    ["completed", "completed_at"],
+    ["failed", "stopped_at"],
+  ] as const)("ends the %s timeline at the persisted timestamp", async (status, field) => {
+    const ended = "2026-12-08T08:07:00Z";
+    installFetch({ runs: [{ ...runView({ status }), [field]: ended }] });
+    render(createElement(DiscoveryPage, { locale: "en" }));
+    const current = await screen.findByTestId("discovery-current");
+    await waitFor(() => expect(current.querySelector(`time[datetime="${ended}"]`)).toBeInTheDocument());
+  });
+
   it("test_loads_the_real_run_with_usage_against_its_own_limits", async () => {
     const { fetchMock } = installFetch({
       events: { [BASE_RUN.id]: [eventView(1), eventView(2, { kind: "usage" })] },

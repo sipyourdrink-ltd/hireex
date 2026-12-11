@@ -841,7 +841,11 @@ class DiscoveryService:
             result = await ingest.ingest(
                 user_id,
                 batch,
-                IngestRun(observed_at=self.clock(), failures=tuple(progress.failures)),
+                IngestRun(
+                    observed_at=self.clock(),
+                    failures=tuple(progress.failures),
+                    discovery_run_id=run_id,
+                ),
             )
         except Exception:
             run = await self._fail(user_id, run_id, "ingest failed")
@@ -862,6 +866,7 @@ class DiscoveryService:
                 "accepted": progress.accepted,
                 "collected": progress.raw_count,
                 "requests_made": progress.requests_made,
+                "invalid": result.invalid,
                 "failures": [
                     {
                         "source": failure.source,

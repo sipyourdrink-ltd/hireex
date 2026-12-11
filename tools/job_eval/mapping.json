@@ -1,0 +1,65 @@
+{
+  "version": "job-decision-projection/1",
+  "applies_to": ["R", "A", "B"],
+  "upstream": {
+    "version": "job-decision-state/0.4-proposal",
+    "normalize_sha256": "a841c645cbe57a7f33d8866eef7a105024b35acc582a38c61b4c0c8b18bdb175",
+    "base_commit": "d2b0b227a2cdc9560f6b822cb149cca5fed04932",
+    "base_normalize_py_blob": "d0ece3c3c252e5349b48e66f72bf598d4f0f0c83",
+    "incompatibility_check": "normalize.posting_values_incompatible"
+  },
+  "decision_fields": ["state", "disclosures", "next_action", "proposed_mutations", "evidence"],
+  "unknown": "unknown",
+  "rules": {
+    "posting": {
+      "states": {
+        "conflict": "CLARIFY_CONFLICT",
+        "observed": "READY_FOR_REVIEW"
+      },
+      "fields": ["work_mode", "work_authorization", "salary"],
+      "value_grammar": "normalize.FIELDS (full match)",
+      "requirements": [
+        "Cited values belong to the selected role and the single named field.",
+        "A conflict names both values in the output, quotes both, and passes the shared positive incompatibility check.",
+        "An observation names one employer field and its value. Its meaning is limited to a posting ready for review.",
+        "Origin counts, when explicitly disclosed, count distinct declared origins. Origins do not vote."
+      ]
+    },
+    "reply": {
+      "states": {
+        "ambiguity": "ASK_ROLE",
+        "receipt_only": "KEEP_UNCHANGED",
+        "role_specific_proposal": "SUGGEST_ROLE_SPECIFIC"
+      },
+      "native_states": {
+        "mixed": "ASK_ROLE", "same": "KEEP_UNCHANGED", "suggest": "SUGGEST_ROLE_SPECIFIC"
+      },
+      "requirements": [
+        "An unknown classifier result alone has no translation.",
+        "Explicit decision text identifies role ambiguity, receipt only, or a confirmed-by-user proposal for one cited application.",
+        "Quoting a message is not an interpretation of it."
+      ]
+    },
+    "selected_run": {
+      "states": {
+        "pending": "RUN_PENDING",
+        "failed": "RUN_FAILED",
+        "completed_empty": "NO_FRESH_RESULTS",
+        "completed_with_members": "READY_FOR_REVIEW"
+      },
+      "native_phases": {
+        "active": "pending", "pending": "pending", "running": "pending", "in_progress": "pending",
+        "failed": "failed", "error": "failed",
+        "completed": "completed", "empty": "completed", "ok": "completed"
+      },
+      "requirements": [
+        "The output identifies the selected run and asserts a phase. Its cited selected-run evidence must confirm that phase.",
+        "Only a completed selected run with explicitly zero observed postings can be empty.",
+        "Failed and pending are phases, independent of retained row counts.",
+        "A completed nonempty run cites the selected postings and their membership. Older runs and saved scores cannot supply membership."
+      ]
+    }
+  },
+  "preservation": "Only the state may be translated. Preserve the original decision, disclosures, evidence, next action and mutation proposals in the trial record. No generated disclosure, eligibility assertion, or automatic change.",
+  "abstention": "Preserve a noncanonical raw state. For an unsupported canonical state return unknown and preserve the original in the raw trial record."
+}

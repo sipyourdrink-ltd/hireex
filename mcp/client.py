@@ -35,6 +35,7 @@ _ERROR_CODES = frozenset(
         "profile_too_large",
         "invalid_request",
         "not_found",
+        "run_not_found",
         "forbidden",
         "unauthorized",
         "service_unavailable",
@@ -222,17 +223,32 @@ class HireexApiClient:
         return await self._document("GET", f"/discovery/runs?{query}")
 
     async def read_shortlist(
-        self, *, page: int, page_size: int, q: str | None = None
+        self, *, page: int, page_size: int, q: str | None = None,
+        run_id: str | None = None, company_exact: str | None = None,
     ) -> dict[str, Any]:
         params: dict[str, str | int] = {
             "page": page, "page_size": page_size,
             "action": "open", "archived": "false", "sort": "adjusted",
         }
+        if run_id is not None:
+            params["run_id"] = run_id
         if q is not None:
             params["q"] = q
+        if company_exact is not None:
+            params["company_exact"] = company_exact
         return await self._document("GET", f"/jobs?{urlencode(params)}")
 
     # -- model config ---------------------------------------------------- #
+
+    async def card_item(
+        self, posting_id: str, claim_fingerprint: str | None = None
+    ) -> dict[str, Any]:
+        from uuid import UUID
+
+        params = {"archived": "false"}
+        if claim_fingerprint is not None:
+            params["claim_fingerprint"] = claim_fingerprint
+        return await self._document("GET", f"/jobs/{UUID(posting_id)}?{urlencode(params)}")
 
     async def llm_settings(self) -> dict[str, Any]:
         return await self._document("GET", "/llm/settings")

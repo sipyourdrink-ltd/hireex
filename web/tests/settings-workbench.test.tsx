@@ -231,8 +231,9 @@ describe("local AI provider settings", () => {
     render(<SettingsWorkbench locale="en" />);
     const cloudModel = await screen.findByLabelText("Model");
     await user.clear(cloudModel);
-    await user.type(cloudModel, "custom/cloud-model");
-    await user.type(screen.getByLabelText("API key"), "private-draft-key");
+    await user.paste("custom/cloud-model");
+    await user.click(screen.getByLabelText("API key"));
+    await user.paste("private-draft-key");
 
     await chooseProvider(user, "Local (Ollama)");
     await screen.findByRole("option", { name: /Balanced · qwen3:4b-instruct/ });
@@ -242,7 +243,7 @@ describe("local AI provider settings", () => {
     await user.selectOptions(screen.getByLabelText("Model"), "qwen3:4b-instruct");
     const address = screen.getByLabelText("Local model address");
     await user.clear(address);
-    await user.type(address, "http://192.168.1.44:11434");
+    await user.paste("http://192.168.1.44:11434");
 
     await chooseProvider(user, "On-device (Apple)");
     expect(await screen.findByText(/Turn on Apple Intelligence in the Mac’s System Settings/)).toBeInTheDocument();

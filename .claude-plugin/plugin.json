@@ -1,7 +1,7 @@
 {
   "name": "hireex",
-  "version": "0.1.0",
-  "description": "Local Hireex job-search assistant: check the install, pick a local model, set up the CV profile, choose job sources and start discovery. Runs entirely on the user's own computer; the web cannot install the local app or reach the local server.",
+  "version": "0.1.2",
+  "description": "Review collected roles and choose one next check, or explicitly set up a local Hireex workspace.",
   "author": {
     "name": "Hireex contributors"
   },

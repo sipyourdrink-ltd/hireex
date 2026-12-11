@@ -45,9 +45,14 @@ def run() -> int:
         help="serve loopback HTTP on 127.0.0.1:8765 instead of stdio",
     )
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--review-only", action="store_true",
+        help="expose only find_jobs_to_review for locally collected open roles",
+    )
     args = parser.parse_args()
     try:
         context = _context()
+        context.review_only = args.review_only
     except ValueError as error:
         print(f"hireex-mcp: {error}", file=sys.stderr)
         return 1

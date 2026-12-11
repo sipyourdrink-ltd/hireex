@@ -21,7 +21,10 @@ from pydantic import ValidationError
 
 from app.auth import identity
 from app.db import session_scope
+from app.requirement_evidence import EvidenceContext, EvidenceStore
+from app.tables.discovery import RunNotFound
 from app.tables.identity import User
+from domain.claim_identity import CLAIM_PATTERN
 from domain.job_query import (
     DEFAULT_SORT,
     JobDetail,
@@ -52,6 +55,7 @@ def job_filter(
     q: str | None = None,
     role: str | None = None,
     company: str | None = None,
+    company_exact: str | None = None,
     source: str | None = None,
     work_type: str | None = None,
     location: str | None = None,
@@ -74,6 +78,7 @@ def job_filter(
                 "q": q,
                 "role": role,
                 "company": company,
+                "company_exact": company_exact,
                 "source": source,
                 "work_type": work_type,
                 "location": location,
@@ -144,29 +149,56 @@ async def jobs_digest(
 async def jobs_list(
     request: Request,
     response: Response,
+    run_id: UUID | None = None,
     user: User = Depends(identity),
     filter: JobFilter = Depends(job_filter),
 ) -> JobPage:
     response.headers["Cache-Control"] = "no-store"
-    effective = await _effective_filter(request, user, filter)
+    settings = await request.app.state.settings_store.get(user.id)
+    effective = filter.with_blocked(settings.blocked_companies)
     async with session_scope(user_id=user.id) as session:
-        return await query_jobs(session, user_id=user.id, filter=effective)
+        try:
+            return await query_jobs(
+                session,
+                user_id=user.id,
+                filter=effective,
+                run_id=run_id,
+                automation_enabled=settings.auto_pipeline,
+            )
+        except RunNotFound:
+            raise HTTPException(status_code=404, detail="run_not_found") from None
 
 
-@router.get("/api/jobs/{job_id}", response_model=JobDetail)
-async def jobs_detail(
+async def visible_job_detail(
     job_id: UUID,
     request: Request,
     response: Response,
     user: User = Depends(identity),
     filter: JobFilter = Depends(job_filter),
+    claim_fingerprint: str | None = Query(default=None, pattern=CLAIM_PATTERN),
 ) -> JobDetail:
     response.headers["Cache-Control"] = "no-store"
     effective = await _effective_filter(request, user, filter)
     async with session_scope(user_id=user.id) as session:
         detail = await query_job_detail(
-            session, user_id=user.id, filter=effective, job_id=job_id
+            session, user_id=user.id, filter=effective, job_id=job_id,
+            claim_fingerprint=claim_fingerprint,
         )
     if detail is None:
         raise HTTPException(status_code=404, detail="Job not found")
     return detail
+
+
+@router.get("/api/jobs/{job_id}", response_model=JobDetail)
+async def jobs_detail(
+    request: Request,
+    detail: JobDetail = Depends(visible_job_detail),
+    user: User = Depends(identity),
+) -> JobDetail:
+    if detail.evaluation is None:
+        return detail
+    profiles = request.app.state.profile_store
+    snapshot = await profiles.get(user.id)
+    store = EvidenceStore(profiles.data_dir, user.id, detail.item.id)
+    context = EvidenceContext.from_detail(detail, snapshot.profile, snapshot.version)
+    return context.with_criterion_evidence(detail, store.read())

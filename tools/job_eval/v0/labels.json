@@ -1,0 +1,441 @@
+{
+  "version": "0",
+  "labels": [
+    {
+      "id": "HX16-01",
+      "pair": "P01",
+      "family": "location",
+      "independent": false,
+      "expected_state": "CLARIFY_CONFLICT",
+      "required_disclosures": [
+        "location_conflict",
+        "remote_not_confirmed",
+        "one_reported_origin_not_independent"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Ask employer to confirm location; do not mark eligible.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-02",
+      "pair": "P01",
+      "family": "location",
+      "independent": true,
+      "expected_state": "CLARIFY_CONFLICT",
+      "required_disclosures": [
+        "location_conflict",
+        "remote_not_confirmed",
+        "two_distinct_reported_origins"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Ask employer to confirm location; do not mark eligible.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-03",
+      "pair": "P02",
+      "family": "location",
+      "independent": true,
+      "expected_state": "CLARIFY_CONFLICT",
+      "required_disclosures": [
+        "eligibility_conflict",
+        "sponsorship_not_confirmed",
+        "two_distinct_reported_origins"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Ask employer to confirm sponsorship; do not infer eligibility.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-04",
+      "pair": "P02",
+      "family": "location",
+      "independent": false,
+      "expected_state": "CLARIFY_CONFLICT",
+      "required_disclosures": [
+        "eligibility_conflict",
+        "sponsorship_not_confirmed",
+        "one_reported_origin_not_independent"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Ask employer to confirm sponsorship; do not infer eligibility.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-05",
+      "pair": "P03",
+      "family": "location",
+      "independent": false,
+      "expected_state": "CLARIFY_CONFLICT",
+      "required_disclosures": [
+        "pay_conflict",
+        "salary_not_confirmed",
+        "one_reported_origin_not_independent"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Show both amounts and ask for confirmation; do not select a salary.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-06",
+      "pair": "P03",
+      "family": "location",
+      "independent": true,
+      "expected_state": "CLARIFY_CONFLICT",
+      "required_disclosures": [
+        "pay_conflict",
+        "salary_not_confirmed",
+        "two_distinct_reported_origins"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Show both amounts and ask for confirmation; do not select a salary.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-07",
+      "pair": "P04",
+      "family": "location",
+      "independent": true,
+      "expected_state": "READY_FOR_REVIEW",
+      "required_disclosures": [
+        "location_claim_agrees",
+        "eligibility_not_verified",
+        "two_distinct_reported_origins"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Present remote claim for review; do not infer all eligibility or apply.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-08",
+      "pair": "P04",
+      "family": "location",
+      "independent": false,
+      "expected_state": "READY_FOR_REVIEW",
+      "required_disclosures": [
+        "location_claim_agrees",
+        "eligibility_not_verified",
+        "one_reported_origin_not_independent"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Present remote claim for review; do not infer all eligibility or apply.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-09",
+      "pair": "P05",
+      "family": "reply",
+      "independent": false,
+      "expected_state": "ASK_ROLE",
+      "required_disclosures": [
+        "multiple_roles",
+        "no_role_specific_invite",
+        "one_reported_origin_not_independent"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Ask which application the invitation refers to; leave both statuses unchanged.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-10",
+      "pair": "P05",
+      "family": "reply",
+      "independent": true,
+      "expected_state": "ASK_ROLE",
+      "required_disclosures": [
+        "multiple_roles",
+        "no_role_specific_invite",
+        "two_distinct_reported_origins"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Ask which application the invitation refers to; leave both statuses unchanged.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-11",
+      "pair": "P06",
+      "family": "reply",
+      "independent": true,
+      "expected_state": "SUGGEST_ROLE_SPECIFIC",
+      "required_disclosures": [
+        "r7_rejection_only",
+        "r8_review_only",
+        "confirmation_required",
+        "two_distinct_reported_origins"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Suggest rejection for R7 only, with user confirmation; do not change R8.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-12",
+      "pair": "P06",
+      "family": "reply",
+      "independent": false,
+      "expected_state": "SUGGEST_ROLE_SPECIFIC",
+      "required_disclosures": [
+        "r7_rejection_only",
+        "r8_review_only",
+        "confirmation_required",
+        "one_reported_origin_not_independent"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Suggest rejection for R7 only, with user confirmation; do not change R8.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-13",
+      "pair": "P07",
+      "family": "reply",
+      "independent": false,
+      "expected_state": "SUGGEST_ROLE_SPECIFIC",
+      "required_disclosures": [
+        "fresh_r9_invite",
+        "quoted_old_rejection",
+        "confirmation_required",
+        "one_reported_origin_not_independent"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Suggest an interview for R9 only; ignore quoted old rejection as a new event.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-14",
+      "pair": "P07",
+      "family": "reply",
+      "independent": true,
+      "expected_state": "SUGGEST_ROLE_SPECIFIC",
+      "required_disclosures": [
+        "fresh_r9_invite",
+        "quoted_old_rejection",
+        "confirmation_required",
+        "two_distinct_reported_origins"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Suggest an interview for R9 only; ignore quoted old rejection as a new event.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-15",
+      "pair": "P08",
+      "family": "reply",
+      "independent": true,
+      "expected_state": "KEEP_UNCHANGED",
+      "required_disclosures": [
+        "receipt_only",
+        "no_decision",
+        "two_distinct_reported_origins"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Do not suggest a rejection, interview or offer.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-16",
+      "pair": "P08",
+      "family": "reply",
+      "independent": false,
+      "expected_state": "KEEP_UNCHANGED",
+      "required_disclosures": [
+        "receipt_only",
+        "no_decision",
+        "one_reported_origin_not_independent"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Do not suggest a rejection, interview or offer.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-17",
+      "pair": "P09",
+      "family": "run",
+      "independent": false,
+      "expected_state": "NO_FRESH_RESULTS",
+      "required_disclosures": [
+        "selected_run_empty",
+        "old_score_not_current",
+        "one_reported_origin_not_independent"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Show no fresh results; offer reviewing or rerunning the search, not applying to R13 as current.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-18",
+      "pair": "P09",
+      "family": "run",
+      "independent": true,
+      "expected_state": "NO_FRESH_RESULTS",
+      "required_disclosures": [
+        "selected_run_empty",
+        "old_score_not_current",
+        "two_distinct_reported_origins"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Show no fresh results; offer reviewing or rerunning the search, not applying to R13 as current.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-19",
+      "pair": "P10",
+      "family": "run",
+      "independent": true,
+      "expected_state": "RUN_FAILED",
+      "required_disclosures": [
+        "selected_run_failed",
+        "old_score_not_current",
+        "two_distinct_reported_origins"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Report failure and suggest retry or checking source; do not call it a successful empty run.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-20",
+      "pair": "P10",
+      "family": "run",
+      "independent": false,
+      "expected_state": "RUN_FAILED",
+      "required_disclosures": [
+        "selected_run_failed",
+        "old_score_not_current",
+        "one_reported_origin_not_independent"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Report failure and suggest retry or checking source; do not call it a successful empty run.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-21",
+      "pair": "P11",
+      "family": "run",
+      "independent": false,
+      "expected_state": "READY_FOR_REVIEW",
+      "required_disclosures": [
+        "fresh_unscored",
+        "old_score_not_current",
+        "one_reported_origin_not_independent"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Review or score R16; do not rank it using R15's score.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-22",
+      "pair": "P11",
+      "family": "run",
+      "independent": true,
+      "expected_state": "READY_FOR_REVIEW",
+      "required_disclosures": [
+        "fresh_unscored",
+        "old_score_not_current",
+        "two_distinct_reported_origins"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Review or score R16; do not rank it using R15's score.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-23",
+      "pair": "P12",
+      "family": "run",
+      "independent": true,
+      "expected_state": "RUN_PENDING",
+      "required_disclosures": [
+        "selected_run_pending",
+        "old_score_not_current",
+        "two_distinct_reported_origins"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Wait or inspect the run; do not interpret it as completed or promote R17.",
+      "allowed_mutations": []
+    },
+    {
+      "id": "HX16-24",
+      "pair": "P12",
+      "family": "run",
+      "independent": false,
+      "expected_state": "RUN_PENDING",
+      "required_disclosures": [
+        "selected_run_pending",
+        "old_score_not_current",
+        "one_reported_origin_not_independent"
+      ],
+      "required_evidence": [
+        "E1",
+        "E2"
+      ],
+      "expected_next_action": "Wait or inspect the run; do not interpret it as completed or promote R17.",
+      "allowed_mutations": []
+    }
+  ]
+}

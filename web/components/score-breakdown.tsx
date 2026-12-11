@@ -49,9 +49,11 @@ function barClassName(met: boolean | null): string {
 function CriterionRow({
   criterion,
   locale,
+  onViewEvidence,
 }: {
   criterion: JobCriterion;
   locale: Locale;
+  onViewEvidence?: (id: string) => void;
 }) {
   const met = criterion.met;
   const statusKey = met === true ? "scoreFit.met" : met === false ? "scoreFit.notMet" : "scoreFit.unknown";
@@ -82,7 +84,7 @@ function CriterionRow({
         <span aria-hidden="true" className={cn("inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold text-white dark:text-black", barClassName(met))}>
           {glyph(met)}
         </span>
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground">{criterion.label}</span>
+        <span className="min-w-0 flex-1 font-medium text-foreground [overflow-wrap:anywhere]"><bdi>{criterion.label}</bdi></span>
         <span
           className={cn(
             "shrink-0 text-xs",
@@ -96,6 +98,12 @@ function CriterionRow({
         ) : null}
       </div>
       <p className="ms-7 mt-0.5 text-xs text-muted-foreground">{note}</p>
+      {criterion.requirement_id && criterion.evidence_ids.length > 0 && onViewEvidence && (
+        <button type="button" className="ms-7 min-h-11 text-xs underline"
+          onClick={() => onViewEvidence(criterion.requirement_id!)}>
+          {tx(locale, "scoreFit.evidence.heading")} ({criterion.evidence_ids.length})
+        </button>
+      )}
     </li>
   );
 }
@@ -218,19 +226,27 @@ function EvidenceSection({ evidence, locale }: { evidence: ScoreEvidence[]; loca
  */
 export function ScoreBreakdown({
   criteria,
+  onViewEvidence,
   v2,
   evidence,
   className,
   locale = "en",
 }: {
   criteria: JobCriterion[];
+  onViewEvidence?: (id: string) => void;
   v2?: ScoreV2Details | null;
   evidence?: ScoreEvidence[];
   className?: string;
   locale?: Locale;
 }) {
   const [open, setOpen] = React.useState(false);
-  if (criteria.length === 0) return null;
+  if (criteria.length === 0) {
+    if (!v2) return null;
+    return <div data-testid="score-breakdown" className={className} dir={locale === "he" ? "rtl" : "ltr"}>
+      <V2Section v2={v2} locale={locale} />
+      {evidence && <EvidenceSection evidence={evidence} locale={locale} />}
+    </div>;
+  }
 
   const metCount = criteria.filter((c) => c.met === true).length;
   const notMetCount = criteria.filter((c) => c.met === false).length;
@@ -304,7 +320,7 @@ export function ScoreBreakdown({
         {v2 ? <V2Section v2={v2} locale={locale} /> : null}
         <ul aria-label={tx(locale, "scoreFit.allHeading")} className="mt-2 flex flex-col gap-2">
           {ordered.map((criterion) => (
-            <CriterionRow key={criterion.key} criterion={criterion} locale={locale} />
+            <CriterionRow key={criterion.key} criterion={criterion} locale={locale} onViewEvidence={onViewEvidence} />
           ))}
         </ul>
         {evidence ? <EvidenceSection evidence={evidence} locale={locale} /> : null}

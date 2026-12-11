@@ -1,22 +1,29 @@
 import { useEffect, useId, useRef, useState } from "react";
 
+import { MixedReplyReview } from "@/components/mixed-reply-review";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { t, type Locale } from "@/i18n";
-import { getJobState, type JobAction, type JobPostingDTO } from "@/lib/jobs-api";
-import { reviewReply, type ReplyReview } from "@/lib/reply-suggestion";
+import { TodayFollowup, TodayReplyButton } from "@/components/today-reminders";
+import { getJobState, type JobAction, type JobPostingDTO, type ReviewedJobState } from "@/lib/jobs-api";
+import { mixedReplySignals, reviewReply, type ReplyEvent, type ReplyReview } from "@/lib/reply-suggestion";
 import copy from "@/messages/lanes/reply-suggestion.json";
 
+type Target = Pick<JobPostingDTO, "id" | "title" | "company" | "action">;
+
+const REVIEW_WINDOW_MS = 10 * 60_000;
+
 type Props = {
+  ownerId?: string;
   locale: Locale;
-  job: Pick<JobPostingDTO, "id" | "title" | "company" | "action">;
-  onConfirm: (action: JobAction) => void;
+  job: Target;
+  onConfirm: (action: JobAction, selected: JobPostingDTO | undefined, expected: ReviewedJobState) => void;
 };
 type Review = Exclude<ReplyReview, { kind: "suggest" }> |
-  { kind: "error" | "changed" } |
-  (Extract<ReplyReview, { kind: "suggest" }> & { version: string | null });
+  { kind: "error" | "changed" | "expired" } |
+  (Extract<ReplyReview, { kind: "suggest" }> & { version: string | null; expiresAt: number; target: Target; selected?: JobPostingDTO });
 
-export function ReplySuggestion({ locale, job, onConfirm }: Props) {
+export function ReplySuggestion({ locale, job, onConfirm, ownerId }: Props) {
   const text = copy[locale];
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -38,30 +45,42 @@ export function ReplySuggestion({ locale, job, onConfirm }: Props) {
     trigger.current?.focus();
   }
 
-  async function review(confirm: boolean) {
+  function reviewText() {
     if (request.current || !message.trim()) return;
     const suggestion = reviewReply(message, job.action);
     if (suggestion.kind !== "suggest") {
       setResult(suggestion);
       return;
     }
+    void checkTarget(suggestion.action, suggestion.evidence);
+  }
+
+  async function checkTarget(action: ReplyEvent, evidence: string, selected?: JobPostingDTO,
+    confirmation?: Extract<Review, { kind: "suggest" }>) {
+    if (request.current) return;
+    const target = selected ?? job;
     const controller = new AbortController();
     request.current = controller;
     setChecking(true);
     try {
-      // The two reads only carry the posting ID. Keep the pasted text out of API calls.
-      const state = await getJobState(job.id, { signal: controller.signal });
+      // Both reads carry only the exact posting ID. Neither sends the pasted reply.
+      const state = await getJobState(target.id, { signal: controller.signal });
       if (controller.signal.aborted) return;
-      if (state.archived || state.action !== job.action) {
+      if (confirmation && Date.now() >= confirmation.expiresAt) {
+        setResult({ kind: "expired" });
+      } else if (state.archived || state.action !== target.action ||
+                 (confirmation && (confirmation.target.id !== target.id ||
+                                    confirmation.version !== state.updated_at))) {
         setResult({ kind: "changed" });
-      } else if (!confirm) {
-        setResult({ ...suggestion, version: state.updated_at });
-      } else if (result?.kind !== "suggest" || result.version !== state.updated_at ||
-                 result.action !== suggestion.action) {
-        setResult({ kind: "changed" });
+      } else if (!confirmation) {
+        setResult({ kind: "suggest", action, evidence, target, selected,
+          version: state.updated_at, expiresAt: Date.now() + REVIEW_WINDOW_MS });
       } else {
         close();
-        onConfirm(suggestion.action);
+        onConfirm(action, selected, {
+          updated_at: confirmation.version,
+          expires_at: new Date(confirmation.expiresAt).toISOString(),
+        });
       }
     } catch {
       if (!controller.signal.aborted) setResult({ kind: "error" });
@@ -73,8 +92,11 @@ export function ReplySuggestion({ locale, job, onConfirm }: Props) {
     }
   }
 
+  const signals = result?.kind === "mixed" ? mixedReplySignals(message) : [];
+
   return (
-    <div className="space-y-2">
+    <div className="space-y-2" id="reply-review">
+      <TodayFollowup ownerId={ownerId} job={job} locale={locale} />
       <Button ref={trigger} type="button" variant="outline" className="min-h-11"
         aria-expanded={open} aria-controls={open ? id : undefined}
         onClick={() => open ? close() : setOpen(true)}>
@@ -92,7 +114,7 @@ export function ReplySuggestion({ locale, job, onConfirm }: Props) {
           <div className="flex flex-wrap gap-2">
             <Button type="button" className="h-auto min-h-11 whitespace-normal"
               disabled={!message.trim() || checking || result?.kind === "changed" || result?.kind === "suggest"}
-              onClick={() => void review(false)}>
+              onClick={reviewText}>
               {checking && result?.kind !== "suggest" ? text.checking : text.check}
             </Button>
             <Button type="button" className="h-auto min-h-11 whitespace-normal" variant="ghost" onClick={close}>
@@ -104,15 +126,20 @@ export function ReplySuggestion({ locale, job, onConfirm }: Props) {
               <>
                 <strong>{text[result.action]}</strong>
                 <p><q dir="auto">{result.evidence}</q></p>
-                <p>{text.suggest} · {t(locale, `jobs.status.${job.action}`)} → {t(locale, `jobs.status.${result.action}`)}</p>
+                <p>{text.suggest} · {t(locale, `jobs.status.${result.target.action}`)} → {t(locale, `jobs.status.${result.action}`)}</p>
                 <p>{text.verify}</p>
-                <p className="font-medium"><bdi>{job.company}</bdi> · <bdi>{job.title}</bdi></p>
+                <p className="font-medium"><bdi>{result.target.company}</bdi> · <bdi>{result.target.title}</bdi></p>
               </>
             ) : result ? <p>{text[result.kind]}</p> : null}
           </div>
+          {result?.kind === "suggest" && <TodayReplyButton ownerId={ownerId} jobId={result.target.id} locale={locale} />}
+          {signals.length > 0 && (
+            <MixedReplyReview locale={locale} company={job.company} signals={signals} busy={checking}
+              onReview={(target, action, evidence) => void checkTarget(action, evidence, target)} />
+          )}
           {result?.kind === "suggest" && (
             <Button type="button" className="h-auto min-h-11 whitespace-normal"
-              disabled={checking} onClick={() => void review(true)}>
+              disabled={checking} onClick={() => void checkTarget(result.action, result.evidence, result.selected, result)}>
               {checking ? text.checking : text.apply}
             </Button>
           )}

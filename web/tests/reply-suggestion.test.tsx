@@ -99,7 +99,7 @@ it("confirms the selected status once, never sends the text and clears the draft
   expect(onConfirm).not.toHaveBeenCalled();
   expect(screen.getByText("Example")).toBeTruthy();
   await act(async () => { fireEvent.click(confirm); fireEvent.click(confirm); });
-  expect(onConfirm.mock.calls).toEqual([["rejected"]]);
+  expect(onConfirm.mock.calls).toEqual([["rejected", undefined, { updated_at: state.updated_at, expires_at: expect.any(String) }]]);
   expect(read.mock.calls).toEqual([
     ["a", { signal: expect.any(AbortSignal) }], ["a", { signal: expect.any(AbortSignal) }],
   ]);

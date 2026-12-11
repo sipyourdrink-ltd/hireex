@@ -347,7 +347,7 @@ async def test_boot_is_host_safe_and_truthful(
                 assert ready.json() == {
                     "status": "ready",
                     "ready": True,
-                    "build": {"version": "0.2.0", "sha": "dev"},
+                    "build": {"version": _installed_version(), "sha": "dev"},
                     "checks": {
                         "migrations": True,
                         "database": True,
@@ -509,10 +509,17 @@ def _build_meta() -> dict[str, str]:
     return build_metadata()
 
 
+def _installed_version() -> str:
+    # The release bump changes pyproject; the readiness payload must follow it.
+    import importlib.metadata
+
+    return importlib.metadata.version("hireex")
+
+
 def test_health_build_metadata_dev_fallback() -> None:
     meta = _build_meta()
     assert meta["sha"] == "dev"
-    assert meta["version"] == "0.2.0"
+    assert meta["version"] == _installed_version()
 
 
 def test_health_build_metadata_uses_env_override(monkeypatch: pytest.MonkeyPatch) -> None:

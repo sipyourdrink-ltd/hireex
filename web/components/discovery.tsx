@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarClock,
@@ -59,6 +60,7 @@ import {
 import { formatDate, formatNumber, localePath, type Locale, type MessageValues } from "@/i18n";
 import { useAccount } from "@/lib/account";
 import { API_BASE } from "@/lib/api-base";
+import { listRunJobs, type RunJobPage } from "@/lib/jobs-api";
 
 const PAGE_SIZE = 10;
 const RUN_POLL_MS = 5_000;
@@ -312,7 +314,7 @@ function parseRun(value: unknown): RunView | null {
     created_at: value.created_at,
     updated_at: value.updated_at,
     started_at: optionalString(value.started_at),
-    finished_at: optionalString(value.finished_at),
+    finished_at: optionalString(value.completed_at) ?? optionalString(value.stopped_at) ?? optionalString(value.finished_at),
     heartbeat_at: optionalString(value.heartbeat_at),
   };
 }
@@ -418,7 +420,7 @@ function parseEvents(value: unknown): RunEventsView | null {
   const events: EventView[] = [];
   for (const entry of value.events) {
     const event = parseEvent(entry);
-    if (!event) {
+    if (!event || event.run_id !== run.id) {
       return null;
     }
     events.push(event);
@@ -597,14 +599,14 @@ function MeterRing({
         aria-label={ariaLabel}
         className="relative grid place-items-center rounded-full"
         style={{
-          width: 96,
-          height: 96,
+          width: "min(100%, 6rem)",
+          aspectRatio: "1",
           background: `conic-gradient(var(${token}) 0 ${percent * 3.6}deg, var(--border) ${percent * 3.6}deg 360deg)`,
         }}
       >
         <div
           className="grid place-items-center rounded-full bg-card shadow-[inset_0_0_0_1px_var(--border)]"
-          style={{ width: 78, height: 78 }}
+          style={{ width: "81.25%", aspectRatio: "1" }}
         >
           <span className="text-lg font-semibold tabular-nums text-foreground">
             {Math.round(percent)}%
@@ -776,6 +778,72 @@ const EVENT_DOT: Record<string, string> = {
 };
 
 
+function SelectedRunJobs({ runId, locale, revision }: { runId: string; locale: Locale; revision: string }) {
+  const [page, setPage] = useState(1);
+  const [retry, setRetry] = useState(0);
+  const [data, setData] = useState<RunJobPage | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function read() {
+      try {
+        const next = await listRunJobs(runId, page, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        setData(next);
+        setFailed(false);
+        if (next.run.status === "queued" || next.run.status === "active") {
+          timer = setTimeout(read, RUN_POLL_MS);
+        }
+      } catch {
+        if (!controller.signal.aborted) setFailed(true);
+      }
+    }
+    void read();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [runId, page, retry, revision]);
+
+  const visible = data?.page === page ? data : null;
+  return (
+    <section className="grid gap-2" aria-label={tc(locale, "discovery.resultsTitle")}>
+      <h3 className="font-semibold">{tc(locale, "discovery.resultsTitle")}</h3>
+      {failed ? (
+        <Button variant="outline" onClick={() => setRetry((value) => value + 1)}>
+          {tc(locale, "discovery.resultsRetry")}
+        </Button>
+      ) : visible ? (
+        <>
+          <p role="status">{tc(locale, `discovery.results.${visible.run.state}`)}</p>
+          {visible.total === 0 && visible.run.observed_count > 0 && (
+            <p>{tc(locale, "discovery.resultsFiltered")}</p>
+          )}
+          <ul className="grid gap-2">
+            {visible.items.map((job) => (
+              <li key={job.id}>
+                <Link className="underline" href={localePath(locale, `/jobs?job=${encodeURIComponent(job.id)}`)}>
+                  <bdi>{job.title} · {job.company}</bdi>
+                </Link>
+                {job.score !== null && (
+                  <span> · {tc(locale, job.score_origin === "reused" ? "discovery.reusedScore" : "discovery.savedScore",
+                    { score: formatNumber(locale, job.score) })}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+          {(page > 1 || visible.has_next) && (
+            <div className="flex gap-2">
+              <Button variant="outline" disabled={page === 1} onClick={() => setPage(page - 1)}>{tc(locale, "discovery.previous")}</Button>
+              <Button variant="outline" disabled={!visible.has_next} onClick={() => setPage(page + 1)}>{tc(locale, "discovery.next")}</Button>
+            </div>
+          )}
+        </>
+      ) : <Skeleton className="h-5 w-32" />}
+      <Link className="underline" href={localePath(locale, "/jobs")}>{tc(locale, "discovery.savedJobs")}</Link>
+    </section>
+  );
+}
+
 export default function DiscoveryPage({
   locale,
   embedded = false,
@@ -815,6 +883,12 @@ export default function DiscoveryPage({
 
   const [logRunId, setLogRunId] = useState<string | null>(null);
   const [logRun, setLogRun] = useState<RunView | null>(null);
+  function selectLogRun(id: string) {
+    const url = new URL(window.location.href);
+    url.searchParams.set("run_id", id);
+    window.history.replaceState(window.history.state, "", url);
+    setLogRunId(id);
+  }
   const [events, setEvents] = useState<EventView[]>([]);
   const [logState, setLogState] = useState<LogState>("idle");
   const [eventRunId, setEventRunId] = useState<string | null>(null);
@@ -886,7 +960,10 @@ export default function DiscoveryPage({
           const next = pickCurrent(nextHistory.items);
           if (next) applyRun(next);
         }
-        setLogRunId((previous) => previous ?? pickCurrent(nextHistory.items)?.id ?? null);
+        const linked = new URLSearchParams(window.location.search).get("run_id");
+        const linkedRun = linked && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(linked)
+          ? linked : null;
+        setLogRunId((previous) => previous ?? linkedRun ?? pickCurrent(nextHistory.items)?.id ?? null);
         setSchedule(nextSchedule);
         setScheduleEnabled(nextSchedule.enabled);
         setScheduleMode(nextSchedule.mode);
@@ -995,7 +1072,7 @@ export default function DiscoveryPage({
           { signal: controller.signal },
         );
         const view = parseEvents(body);
-        if (!view) {
+        if (!view || view.run.id !== logRunId) {
           throw new Error("malformed events response");
         }
         if (cancelled) {
@@ -1005,7 +1082,10 @@ export default function DiscoveryPage({
         if (view.events.length > 0) {
           setEvents((previous) => [...previous, ...view.events]);
         }
-        setLogRun((previous) => (previous?.id === view.run.id ? view.run : previous));
+        setLogRun((previous) =>
+          previous?.id === view.run.id && Date.parse(previous.updated_at) > Date.parse(view.run.updated_at)
+            ? previous : view.run,
+        );
         setLogState("live");
         if (isTerminal(view.run.status)) {
           return;
@@ -1133,7 +1213,7 @@ export default function DiscoveryPage({
       }
       if (request.signal.aborted || commandVersion.current !== version) return;
       applyRun(run);
-      setLogRunId(run.id);
+      selectLogRun(run.id);
       setLogRun(run);
       setStartState("idle");
       setControlError(null);
@@ -1379,7 +1459,7 @@ export default function DiscoveryPage({
 
                     <div className="grid gap-3">
                       <h3 className="text-sm font-medium">{tc(locale, "discovery.usageTitle")}</h3>
-                      <div className="grid gap-3 sm:grid-cols-3">
+                      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-3">
                         {usageRows.map((row) => (
                           <MeterRing
                             key={row.key}
@@ -1687,7 +1767,7 @@ export default function DiscoveryPage({
                                 aria-pressed={logRunId === run.id}
                                 aria-controls="discovery-logs"
                                 onClick={() => {
-                                  setLogRunId(run.id);
+                                  selectLogRun(run.id);
                                   document.getElementById("discovery-logs")?.focus();
                                 }}
                               >
@@ -1738,6 +1818,10 @@ export default function DiscoveryPage({
                 <CardDescription>{tc(locale, "discovery.logsDescription")}</CardDescription>
               </CardHeader>
               <CardContent className="grid gap-4">
+                {logRunId && (
+                  <SelectedRunJobs key={logRunId} runId={logRunId} locale={locale}
+                    revision={logRun?.id === logRunId ? logRun.updated_at : ""} />
+                )}
                 {logRunId ? (
                   <div className="flex flex-wrap items-center gap-2" data-testid="discovery-log-status">
                     {logState === "offline" ? (

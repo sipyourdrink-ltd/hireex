@@ -80,7 +80,7 @@ _CODE_GROUP = "|".join(_CURRENCY_CODES)
 _SYMBOL_GROUP = "".join(re.escape(symbol) for symbol in _CURRENCY_SYMBOLS)
 _MONEY = re.compile(
     rf"(?<![\w.])(?:"
-    rf"(?P<code>\b(?:{_CODE_GROUP})\b|(?P<sym>[{_SYMBOL_GROUP}]))\s*"
+    rf"(?:(?P<code>\b(?:{_CODE_GROUP})\b)|(?P<sym>[{_SYMBOL_GROUP}]))\s*"
     rf"(?P<amount>{_AMOUNT})(?P<k>[kK])?(?![\w])"
     rf"|(?P<amount2>{_AMOUNT})(?P<k2>[kK])?\s*"
     rf"(?:\b(?P<code2>{_CODE_GROUP})\b|(?P<sym2>[{_SYMBOL_GROUP}]))"
