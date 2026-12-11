@@ -281,9 +281,21 @@ export function OfferReview({ locale }: { locale: Locale }) {
   );
 }
 
+export function OfferReviewGate({ locale, status, query = "" }: {
+  locale: Locale;
+  status: ApplicationStatus | string;
+  query?: string;
+}) {
+  const resolved = isApplicationStatus(status) ? status : "next";
+  const view = new URLSearchParams(query).get("view");
+  const visible = view === null ? resolved === "offer" : view === "offer";
+  return visible ? <OfferReview locale={locale} /> : null;
+}
+
 export function Applications({
   locale,
   status,
+  query = "",
   pageSize = 20,
 }: ApplicationsProps) {
   const resolved = isApplicationStatus(status) ? status : "next";
@@ -295,7 +307,7 @@ export function Applications({
       rootPath="/jobs"
       pageSize={pageSize}
     >
-      {resolved === "offer" && <OfferReview locale={locale} />}
+      <OfferReviewGate locale={locale} status={resolved} query={query} />
     </JobsWorkbench>
   );
 }

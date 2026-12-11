@@ -1,13 +1,14 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { OfferReview } from "@/components/applications";
+import { OfferReview, OfferReviewGate } from "@/components/applications";
 import {
   compareOffers,
   monthlyGross,
   outcomeSummary,
   readOfferReview,
   STORAGE_KEY,
+  writeOfferReview,
   type OfferReviewState,
 } from "@/lib/offer-review";
 
@@ -92,6 +93,28 @@ it("saves locally, makes no network request, and deletes data while explaining e
     "Local worksheet deleted. Exported copies are not affected.",
   );
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it("gates both URLs on the active Offer view and retains the saved worksheet on reload", () => {
+  writeOfferReview(localStorage, {
+    ...base,
+    offers: [{ ...base.offers[0], amount: 360000 }, base.offers[1]],
+  });
+  const view = render(<OfferReviewGate locale="en" status="offer" query="" />);
+  expect(screen.getByLabelText("Offer A gross base")).toHaveValue(360000);
+
+  view.rerender(<OfferReviewGate locale="en" status="offer" query="view=applied" />);
+  expect(screen.queryByLabelText("Offer A gross base")).not.toBeInTheDocument();
+  expect(readOfferReview(localStorage)?.offers[0].amount).toBe(360000);
+
+  view.rerender(<OfferReviewGate locale="en" status="next" query="view=offer" />);
+  expect(screen.getByLabelText("Offer A gross base")).toHaveValue(360000);
+  view.unmount();
+  const reloaded = render(<OfferReviewGate locale="en" status="next" query="view=offer" />);
+  expect(screen.getByLabelText("Offer A gross base")).toHaveValue(360000);
+
+  reloaded.rerender(<OfferReviewGate locale="en" status="applied" query="" />);
+  expect(screen.queryByLabelText("Offer A gross base")).not.toBeInTheDocument();
 });
 
 it("shows a mixed-currency warning instead of a ranking", () => {
