@@ -687,7 +687,9 @@ function BuildFooter({ locale }: { locale: Locale }) {
 
   if (!build) return null;
   const short = build.sha === "dev" ? "dev" : build.sha.slice(0, 7);
-  const href = `https://github.com/sipyourdrink-ltd/hireex/tree/${build.sha}`;
+  const href = build.sha === "dev"
+    ? "https://github.com/sipyourdrink-ltd/hireex"
+    : `https://github.com/sipyourdrink-ltd/hireex/tree/${build.sha}`;
   return (
     <a data-testid="shell-build-footer" className="shell-build-footer" href={href} target="_blank" rel="noopener noreferrer" title={t(locale, "shell.build")}>
       GH · {build.version} · {short}
