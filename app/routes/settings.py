@@ -9,6 +9,7 @@ server-side value.
 from __future__ import annotations
 
 from typing import Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, StrictBool, ValidationError
@@ -16,9 +17,10 @@ from pydantic import BaseModel, ConfigDict, StrictBool, ValidationError
 from app.auth import identity
 from app.demo import require_not_demo
 from app.pack_subscription import PackSubscriptionConfig, PackSubscriptionStatus
-from app.services.pack_subscriptions import PackSubscriptions
+from app.services.pack_subscriptions import PackSubscriptionConflict, PackSubscriptions
 from app.settings_store import SettingsPatch, SettingsStore, SourceBoardsConflict, UserSettings
 from app.tables.identity import User
+from domain.packs.index import Fingerprint
 from domain.sources.registry import list_adapters
 
 router = APIRouter()
@@ -136,6 +138,12 @@ class RemovePackSubscription(BaseModel):
     keep_imported: StrictBool
 
 
+class ConfirmPackSubscription(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirm_publisher_key: Fingerprint
+    preview_id: UUID
+
+
 @router.get("/api/settings/pack-subscription", response_model=PackSubscriptionStatus | None)
 async def read_pack_subscription(
     request: Request,
@@ -166,10 +174,36 @@ async def refresh_pack_subscription(
     request: Request,
     response: Response,
     user: User = Depends(identity),
+    confirmation: ConfirmPackSubscription | None = None,
 ) -> PackSubscriptionStatus | None:
     require_not_demo(request)
     response.headers["Cache-Control"] = "no-store"
-    return await _subscriptions(request).refresh(user.id)
+    service = _subscriptions(request)
+    if confirmation is None:
+        return await service.refresh(user.id)
+    try:
+        return await service.refresh(
+            user.id,
+            confirm_publisher_key=confirmation.confirm_publisher_key,
+            preview_id=confirmation.preview_id,
+        )
+    except PackSubscriptionConflict as error:
+        raise HTTPException(
+            status_code=409, detail=str(error), headers={"Cache-Control": "no-store"}
+        ) from error
+
+
+@router.delete(
+    "/api/settings/pack-subscription/preview", response_model=PackSubscriptionStatus | None
+)
+async def cancel_pack_subscription_preview(
+    request: Request,
+    response: Response,
+    user: User = Depends(identity),
+) -> PackSubscriptionStatus | None:
+    require_not_demo(request)
+    response.headers["Cache-Control"] = "no-store"
+    return await _subscriptions(request).cancel_preview(user.id)
 
 
 @router.delete("/api/settings/pack-subscription", status_code=204)
