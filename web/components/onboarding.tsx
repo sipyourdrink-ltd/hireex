@@ -2497,7 +2497,7 @@ export default function Onboarding({ locale }: { locale: Locale }) {
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
                     type="button"
-                    className="min-h-11 min-w-11 whitespace-normal"
+                    className="min-h-11 min-w-11 whitespace-normal transition-none!"
                     onClick={() => void handleExtract(true)}
                     aria-busy={busy === "extract" ? "true" : undefined}
                     disabled={busy !== null || (!optedOut && storedModelLoading)}
