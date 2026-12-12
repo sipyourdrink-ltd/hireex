@@ -1,6 +1,6 @@
 [project]
 name = "hireex"
-version = "0.4.0"
+version = "0.5.0"
 description = "Self-hosted job-search workspace"
 requires-python = ">=3.12"
 license = "LicenseRef-Hireex-JSL-1.0"
