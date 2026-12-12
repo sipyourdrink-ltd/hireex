@@ -2,7 +2,7 @@
 # Hireex Lite installer.
 #
 #   sh install.sh
-#   HIREEX_VERSION=v0.4.0 sh install.sh
+#   HIREEX_VERSION=v0.5.0 sh install.sh
 #
 # Requirements: a running local Docker engine (Docker Desktop or Docker Engine)
 # and curl. The installer never overwrites an existing container, and never
@@ -15,7 +15,7 @@
 #
 # Environment:
 #   HIREEX_IMAGE            image name (default ghcr.io/sipyourdrink-ltd/hireex-oss)
-#   HIREEX_VERSION          image tag (default v0.4.0; ignored with an archive)
+#   HIREEX_VERSION          image tag (default v0.5.0; ignored with an archive)
 #   HIREEX_PLATFORM         amd64|arm64 (default from uname -m; override for tests)
 #   HIREEX_IMAGE_DIGEST     expected platform or multi-arch manifest digest;
 #                           must be exactly "sha256:" + 64 lowercase hex chars.
@@ -38,7 +38,7 @@
 set -eu
 
 IMAGE=${HIREEX_IMAGE:-ghcr.io/sipyourdrink-ltd/hireex-oss}
-VERSION=${HIREEX_VERSION:-v0.4.0}
+VERSION=${HIREEX_VERSION:-v0.5.0}
 PORT=${HIREEX_PORT:-8080}
 CONTAINER=${HIREEX_CONTAINER:-hireex}
 VOLUME=${HIREEX_VOLUME:-hireex-lite-data}
