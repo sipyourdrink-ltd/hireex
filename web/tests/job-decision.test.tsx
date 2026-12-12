@@ -1,11 +1,14 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import type { JobCriterion, JobDrawerDetails } from "@/components/job-drawer";
 import { DecisionPanel } from "@/components/job-decision";
-import { jobDecision, relevantRoles } from "@/lib/job-decision";
+import { jobDecision, relevantRoles, similarJobsAtOtherEmployers } from "@/lib/job-decision";
 import copy from "@/messages/lanes/job-decision.json";
 import { posting, evidence, requirement, conflictingRegion, employerRegion } from "./fixtures/review-jobs";
+import {
+  adjacent, comparisonAnchor, comparisonFilter, comparisonJob, comparisonPool, competitor, sameEmployerJobs,
+} from "./fixtures/other-employers";
 
 const c = copy.en;
 const detail: JobDrawerDetails = { criteria: [], evidence: [{ id: "q", label: "Posting", section: null, quote: "Actual excerpt" }], tailoring_hint: null };
@@ -94,4 +97,161 @@ it("does not reopen a cited employer restriction or treat an expired or copied c
   for (const row of [{ ...source, fresh: false }, { ...source, kind: "syndicated" as const }]) {
     expect(jobDecision(job, saved, new Set(), null, { ...employerRegion, sources: [row] }).question).toBe("review");
   }
+});
+
+it("filters employer identity, duplicates and known conflicts from the full pool before the five-card cap", () => {
+  const candidates = Array.from({ length: 6 }, (_, i) => comparisonJob(`good-${i}`, `Employer ${i}`));
+  const titleMismatch = comparisonJob("unrelated", "Different Industry", { title: "Sales Manager", keywords: ["CRM"] });
+  const pool = [...comparisonPool, titleMismatch, ...candidates];
+  expect(similarJobsAtOtherEmployers(comparisonAnchor, pool, comparisonFilter).map(({ id }) => id))
+    .toEqual([competitor.id, "unconfirmed", "good-0", "good-1", "good-2"]);
+  expect(similarJobsAtOtherEmployers(comparisonAnchor, pool, comparisonFilter, true).map(({ id }) => id))
+    .toEqual([competitor.id, "unconfirmed", adjacent.id, "good-0", "good-1"]);
+  expect(similarJobsAtOtherEmployers({ ...comparisonAnchor, company: "Unknown" }, pool, comparisonFilter)).toEqual([]);
+  expect(similarJobsAtOtherEmployers(comparisonAnchor, [...Array(50).fill(sameEmployerJobs[0]), competitor], comparisonFilter))
+    .toEqual([]);
+});
+
+it("groups duplicate links through the selected posting and a shared off-pool ID", () => {
+  const link = (duplicate_of: string) => ({ duplicate_of, similarity: 0.99 });
+  const first = comparisonJob("first", "First Employer", { duplicate: link("canonical") });
+  const shared = comparisonJob("shared", "Shared Mirror", { duplicate: link("canonical") });
+  const anchorCopy = comparisonJob("anchor-copy", "Anchor Mirror", { duplicate: link(comparisonAnchor.id) });
+  const trackingCopy = comparisonJob("url-copy", "URL Mirror", { source: "ashby", url: first.url });
+  const linkedSelected = { ...comparisonAnchor, duplicate: link("off-page") };
+  const throughSelected = comparisonJob("through-selected", "Other Mirror", { duplicate: link("off-page") });
+  expect(similarJobsAtOtherEmployers(linkedSelected, [anchorCopy, throughSelected, first, shared, trackingCopy], comparisonFilter))
+    .toEqual([first]);
+});
+
+it("treats the Airtable missing-company fallback as uncertain on either side", () => {
+  const missing = comparisonJob("missing-airtable", "Airtable", { source: "airtable" });
+  const known = comparisonJob("known-company", "Airtable", { source: "greenhouse" });
+  for (const widen of [false, true]) {
+    expect(similarJobsAtOtherEmployers(comparisonAnchor, [missing, known], {}, widen)).toEqual([known]);
+    expect(similarJobsAtOtherEmployers(missing, [competitor], {}, widen)).toEqual([]);
+  }
+});
+
+it("folds full employer labels without conflating distinct accented names", () => {
+  const selected = { ...comparisonAnchor, company: "Straße GmbH" };
+  const same = comparisonJob("same-label", "  STRASSE　GmbH  ");
+  const distinct = comparisonJob("distinct-label", "Strásse GmbH");
+  for (const widen of [false, true]) {
+    expect(similarJobsAtOtherEmployers(selected, [same, distinct], {}, widen)).toEqual([distinct]);
+  }
+});
+
+it("ignores boundary BOMs in both employer labels while keeping real names", () => {
+  const blank = comparisonJob("bom-only", " \uFEFF ");
+  const same = comparisonJob("bom-prefixed", " \uFEFF Synthetic Anchor\uFEFF ");
+  const named = comparisonJob("bom-named", "\uFEFF Synthetic Rival ");
+  const selected = { ...comparisonAnchor, company: "\uFEFF Synthetic Anchor " };
+
+  for (const widen of [false, true]) {
+    expect(similarJobsAtOtherEmployers(selected, [blank, same, named], {}, widen)).toEqual([named]);
+    expect(similarJobsAtOtherEmployers(comparisonAnchor, [same, named], {}, widen)).toEqual([named]);
+    expect(similarJobsAtOtherEmployers(selected, [comparisonJob("plain", "Synthetic Anchor")], {}, widen))
+      .toEqual([]);
+    expect(similarJobsAtOtherEmployers(blank, [named], {}, widen)).toEqual([]);
+  }
+});
+
+it("joins URL, source ID and persisted duplicate links before excluding or capping matches", () => {
+  const bridge = comparisonJob("bridge", "Confidential", {
+    url: comparisonAnchor.url, source: "lever", source_job_id: "shared-lever-id",
+  });
+  const sameSourceId = comparisonJob("same-source-id", "Confidential", {
+    source: bridge.source, source_job_id: bridge.source_job_id,
+  });
+  const copy = comparisonJob("copy", "Synthetic Different Label", {
+    source: "ashby", duplicate: { duplicate_of: sameSourceId.id, similarity: 0.99 },
+  });
+  const rivalCopy = comparisonJob("rival-copy", "Synthetic Rival Copy", {
+    source: "ashby", duplicate: { duplicate_of: "excluded-twin", similarity: 0.99 },
+  });
+  const rivalTwin = comparisonJob("excluded-twin", "Confidential", { url: competitor.url });
+  const otherSource = comparisonJob("other-source", "Synthetic Other Source", {
+    source: "ashby", source_job_id: bridge.source_job_id,
+  });
+  for (const widen of [false, true]) {
+    for (const copies of [[bridge, sameSourceId, copy], [copy, sameSourceId, bridge]]) {
+      expect(similarJobsAtOtherEmployers(
+        comparisonAnchor, [...copies, competitor, rivalCopy, rivalTwin, otherSource], {}, widen,
+      )).toEqual([competitor, otherSource]);
+    }
+  }
+});
+
+function compareResponse(items = comparisonPool) {
+  return vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    return Response.json(url.pathname.endsWith("/jobs")
+      ? { items, total: items.length, page: 1, page_size: 50, has_next: true }
+      : { profile_version: 2, requirements: [], links: [] });
+  });
+}
+
+it("keeps the default comparison and reuses one request for the separate keyboard-invoked alternatives", async () => {
+  const fetchMock = compareResponse();
+  const open = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  render(<DecisionPanel job={comparisonAnchor} details={detail} locale="en" originalFilter={comparisonFilter} onOpenComparedJob={open} />);
+  const user = userEvent.setup();
+  expect(screen.queryByRole("button", { name: c.otherEmployers })).not.toBeInTheDocument();
+  const compare = screen.getByRole("button", { name: c.compareRoles });
+  compare.focus();
+  await user.keyboard("{Enter}");
+  for (const row of sameEmployerJobs) {
+    expect(await screen.findByRole("link", { name: new RegExp(row.title) })).toBeVisible();
+  }
+  const alternatives = screen.getByRole("button", { name: c.otherEmployers });
+  alternatives.focus();
+  await user.keyboard("{Enter}");
+  expect(alternatives).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("button", { name: /Synthetic Competitor/ })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Cross-board Mirror|Location Conflict|Work Type Conflict|Status Conflict|Score Conflict|Archive Conflict|Without Employer|Platform Neighbors/ })).not.toBeInTheDocument();
+  const uncertain = screen.getByRole("button", { name: /Synthetic Unconfirmed/ });
+  expect(within(uncertain.closest("li")!).getByText(c.eligibilityUnconfirmed)).toBeVisible();
+  const widen = screen.getByRole("button", { name: c.widenOtherEmployers });
+  await user.click(widen);
+  expect(widen).toHaveAttribute("aria-pressed", "true");
+  const target = screen.getByRole("button", { name: /Platform Neighbors/ });
+  target.focus();
+  await user.keyboard("{Enter}");
+  expect(open).toHaveBeenCalledExactlyOnceWith(adjacent.id);
+  const calls = fetchMock.mock.calls.map(([input]) => new URL(String(input), "http://localhost"));
+  const list = calls.filter((url) => url.pathname.endsWith("/jobs"));
+  expect(list).toHaveLength(1);
+  expect(Object.fromEntries(list[0].searchParams.entries())).toMatchObject({
+    q: "Platform", location: "Haifa", work_type: "hybrid", action: "applied", archived: "false",
+    sort: "posted", direction: "asc", min_score: "80", page_size: "50",
+  });
+});
+
+it("keeps an explicit archive filter in the sole comparable list request", async () => {
+  const anchor = { ...comparisonAnchor, archived: true };
+  const rival = { ...competitor, archived: true };
+  const fetchMock = compareResponse([rival]);
+  vi.stubGlobal("fetch", fetchMock);
+  render(<DecisionPanel job={anchor} details={detail} locale="en" originalFilter={{ archived: true }} onOpenComparedJob={vi.fn()} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: c.compareRoles }));
+  await user.click(await screen.findByRole("button", { name: c.otherEmployers }));
+  await user.click(screen.getByRole("button", { name: c.widenOtherEmployers }));
+  expect(screen.getByRole("button", { name: /Synthetic Competitor/ })).toBeVisible();
+  const list = fetchMock.mock.calls.map(([input]) => new URL(String(input), "http://localhost"))
+    .filter((url) => url.pathname.endsWith("/jobs"));
+  expect(list).toHaveLength(1);
+  expect(list[0].searchParams.get("archived")).toBe("true");
+  expect(list[0].searchParams.get("page_size")).toBe("50");
+});
+
+it("states that no other employers were found in the results checked", async () => {
+  vi.stubGlobal("fetch", compareResponse(sameEmployerJobs));
+  render(<DecisionPanel job={comparisonAnchor} details={detail} locale="en" originalFilter={comparisonFilter} onOpenComparedJob={vi.fn()} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: c.compareRoles }));
+  await user.click(await screen.findByRole("button", { name: c.otherEmployers }));
+  expect(screen.getByText("None in the results checked")).toBeVisible();
 });
