@@ -743,6 +743,9 @@ describe("settings workbench search, deep links, validation and reset", () => {
         index_url: "https://publisher.example.invalid/index.json",
         regions: ["eu"], role_families: ["engineering"], interval_hours: null,
       },
+      pinned_publisher_key: "1".repeat(64),
+      pending_publisher_key: null,
+      pending_preview_id: null,
       paused: false,
     };
     const { fetchMock, putBodies } = installFetch({
@@ -756,7 +759,10 @@ describe("settings workbench search, deep links, validation and reset", () => {
       sources: () => jsonResponse(sourceList({ greenhouse: true })),
       packSubscription: (method) => {
         if (method === "POST") refreshed = true;
-        return jsonResponse(subscription);
+        return jsonResponse({
+          ...subscription,
+          last_success_at: refreshed ? "2026-12-12T01:00:00Z" : "2026-12-12T00:00:00Z",
+        });
       },
     });
     render(<SettingsWorkbench locale="en" />);

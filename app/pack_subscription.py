@@ -20,6 +20,8 @@ class PackSubscriptionStatus(BaseModel):
 
     config: PackSubscriptionConfig
     pinned_publisher_key: Fingerprint | None = None
+    pending_publisher_key: Fingerprint | None = None
+    pending_preview_id: UUID | None = None
     last_success_at: AwareDatetime | None = None
     last_attempt_at: AwareDatetime | None = None
     last_error: str | None = None

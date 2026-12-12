@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,12 +20,17 @@ from app.services.pack_downloads import PackUnavailable, download_pack_document
 from app.services.pack_jobs import JobImportCounts, fetch_job_postings
 from app.settings_store import MAX_BOARD_TOKENS, SettingsStore, UserSettings
 from domain.packs.format import JobEntry, PackError
-from domain.packs.index import Download, fetch_snapshot
+from domain.packs.index import Download, PublisherKeyChanged, fetch_index, fetch_snapshot
 from domain.packs.sources import Selection, inspect_sources
 from domain.sources.base import RawPosting
 
 JobReader = Callable[[list[JobEntry]], Awaitable[tuple[list[RawPosting], JobImportCounts]]]
 logger = logging.getLogger("hireex.pack_subscriptions")
+_CLEAR_PREVIEW = {"pending_publisher_key": None, "pending_preview_id": None}
+
+
+class PackSubscriptionConflict(ValueError):
+    pass
 
 
 def _now() -> datetime:
@@ -35,8 +40,10 @@ def _now() -> datetime:
 def _due(subscription: PackSubscription, now: datetime) -> bool:
     interval = subscription.config.interval_hours
     last_attempt = subscription.last_attempt_at
-    return interval is not None and (
-        last_attempt is None or now >= last_attempt + timedelta(hours=interval)
+    return (
+        subscription.pinned_publisher_key is not None
+        and interval is not None
+        and (last_attempt is None or now >= last_attempt + timedelta(hours=interval))
     )
 
 
@@ -107,30 +114,85 @@ class PackSubscriptions:
             previous = settings.pack_subscription
             if previous is None:
                 subscription = PackSubscription(config=config, last_attempt_at=self.clock())
+            elif previous.config == config:
+                return settings
             else:
-                subscription = previous.model_copy(update={"config": config})
+                subscription = previous.model_copy(update={"config": config, **_CLEAR_PREVIEW})
             return settings.model_copy(update={"pack_subscription": subscription})
 
         result = await self.store.mutate(user, change, skip_unchanged=True)
         assert result.pack_subscription is not None
         return result.pack_subscription
 
-    async def refresh(self, user: UUID, *, scheduled: bool = False) -> PackSubscription | None:
-        previous = await self.get(user)
-        if previous is None or previous.paused or (scheduled and not _due(previous, self.clock())):
-            return previous
+    async def cancel_preview(self, user: UUID) -> PackSubscription | None:
+        def change(settings: UserSettings) -> UserSettings:
+            current = settings.pack_subscription
+            if current is None:
+                return settings
+            return settings.model_copy(
+                update={"pack_subscription": current.model_copy(update=_CLEAR_PREVIEW)}
+            )
+
+        return (await self.store.mutate(user, change, skip_unchanged=True)).pack_subscription
+
+    async def refresh(
+        self,
+        user: UUID,
+        *,
+        scheduled: bool = False,
+        confirm_publisher_key: str | None = None,
+        preview_id: UUID | None = None,
+    ) -> PackSubscription | None:
+        confirming = confirm_publisher_key is not None or preview_id is not None
+        if not confirming:
+            previous = await self.get(user)
+            if (
+                previous is None
+                or previous.paused
+                or (scheduled and not _due(previous, self.clock()))
+            ):
+                return previous
+
+        conflict: PackSubscriptionConflict | None = None
 
         async def change(session: AsyncSession, settings: UserSettings) -> UserSettings:
+            nonlocal conflict
             current = settings.pack_subscription
             attempt = self.clock()
+            if confirming and (
+                scheduled
+                or current is None
+                or current.paused
+                or current.pinned_publisher_key is not None
+                or confirm_publisher_key is None
+                or preview_id is None
+                or current.pending_publisher_key != confirm_publisher_key
+                or current.pending_preview_id != preview_id
+            ):
+                conflict = PackSubscriptionConflict("The publisher preview is no longer current.")
+                return settings
             if current is None or current.paused or (scheduled and not _due(current, attempt)):
                 return settings
+            previewing = current.pinned_publisher_key is None and not confirming
             try:
                 async with asyncio.timeout(60):
+                    if previewing:
+                        publisher, _ = await fetch_index(
+                            current.config.index_url, current.config, None, self.download
+                        )
+                        preview = current.model_copy(
+                            update={
+                                "pending_publisher_key": publisher.public_key,
+                                "pending_preview_id": uuid4(),
+                                "last_attempt_at": attempt,
+                                "last_error": None,
+                            }
+                        )
+                        return settings.model_copy(update={"pack_subscription": preview})
                     snapshot = await fetch_snapshot(
                         current.config.index_url,
                         current.config,
-                        current.pinned_publisher_key,
+                        current.pinned_publisher_key or confirm_publisher_key,
                         self.download,
                     )
                     desired: dict[str, set[str]] = defaultdict(set)
@@ -143,29 +205,21 @@ class PackSubscriptions:
                             if isinstance(pointer, JobEntry):
                                 jobs[pointer.url] = pointer
                     postings, job_counts = await self.read_jobs(list(jobs.values()))
-            except (PackUnavailable, TimeoutError):
-                return settings.model_copy(
+            except (PackError, TimeoutError) as error:
+                temporary = isinstance(error, (PackUnavailable, TimeoutError))
+                if confirming and isinstance(error, PublisherKeyChanged):
+                    conflict = PackSubscriptionConflict(str(error))
+                failure = current.model_copy(
                     update={
-                        "pack_subscription": current.model_copy(
-                            update={
-                                "last_attempt_at": attempt,
-                                "last_error": "The pack update could not finish.",
-                            }
-                        )
+                        "last_attempt_at": attempt,
+                        "last_error": "The pack update could not finish."
+                        if temporary
+                        else str(error),
+                        "paused": not temporary and current.pinned_publisher_key is not None,
+                        **(_CLEAR_PREVIEW if previewing or not temporary else {}),
                     }
                 )
-            except PackError as error:
-                return settings.model_copy(
-                    update={
-                        "pack_subscription": current.model_copy(
-                            update={
-                                "last_attempt_at": attempt,
-                                "last_error": str(error),
-                                "paused": True,
-                            }
-                        )
-                    }
-                )
+                return settings.model_copy(update={"pack_subscription": failure})
 
             document = settings.model_dump()
             managed, managed_flags = _boards(document, current, desired)
@@ -180,6 +234,7 @@ class PackSubscriptions:
             document["pack_subscription"] = current.model_copy(
                 update={
                     "pinned_publisher_key": snapshot.publisher.public_key,
+                    **_CLEAR_PREVIEW,
                     "last_attempt_at": attempt,
                     "last_success_at": self.clock(),
                     "last_error": "Some job origins could not be reached."
@@ -192,9 +247,10 @@ class PackSubscriptions:
             )
             return UserSettings.model_validate(document)
 
-        return (
-            await self.store.mutate_in_transaction(user, change, skip_unchanged=True)
-        ).pack_subscription
+        result = await self.store.mutate_in_transaction(user, change, skip_unchanged=True)
+        if conflict is not None:
+            raise conflict
+        return result.pack_subscription
 
     async def remove(self, user: UUID, *, keep_imported: bool) -> None:
         async def change(session: AsyncSession, settings: UserSettings) -> UserSettings:

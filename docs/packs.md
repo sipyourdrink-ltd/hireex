@@ -61,17 +61,21 @@ A partial result or an absent posting in a rolling feed may be inconclusive.
 
 In **Settings → Sources → Pack subscription**, enter your publisher's HTTPS
 index URL and the region and role-family labels to follow. Spell the labels
-as the publisher does. Capitalization does not affect matching. You can run
-**Update now** or set an interval in hours. A fresh install has no subscription
-and makes no pack requests. The index and pack hosts can see your IP address
-and which files you request.
+as the publisher does. Capitalization does not affect matching. A fresh
+install has no subscription and makes no pack requests. The index and pack
+hosts can see your IP address and which files you request.
 
-The first verified update pins the publisher's Ed25519 public key. Compare the
-key displayed in Settings with the public key obtained from the publisher
-through a trusted channel. An invalid signature, mismatched pack, or changed
-key pauses the subscription before import. If a host cannot be reached, the
-last successful update remains visible. To follow a replacement key after
-independently verifying it, remove the subscription and configure it again.
+Preview the publisher before the first import. Hireex verifies the signed
+index and shows the publisher's Ed25519 public key. Compare it with the key
+you obtained from the publisher through a trusted channel, then explicitly
+confirm the import. Cancelling clears the preview. Scheduled updates wait
+until the first import has been confirmed and the key pinned.
+
+After the first import, use **Update now** or set an interval in hours. A
+changed key, invalid signature or mismatched pack pauses an established
+subscription before import. If a host cannot be reached, the last successful
+update remains visible. To follow a replacement key, remove the subscription,
+configure it again and confirm the new key after verifying it independently.
 
 Each verified update replaces the list of boards supplied by the subscription.
 Boards present before subscription remain in Settings. Removing a subscription

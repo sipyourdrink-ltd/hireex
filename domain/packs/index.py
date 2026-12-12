@@ -84,9 +84,14 @@ class Snapshot:
     packs: tuple[Pack, ...]
 
 
-async def fetch_snapshot(
+class PublisherKeyChanged(PackError):
+    pass
+
+
+async def fetch_index(
     url: str, scope: ScopeSelection, pinned_key: str | None, download: Download
-) -> Snapshot:
+) -> tuple[Publisher, list[IndexPack]]:
+    """Verify the signed index and scope without fetching the selected packs."""
     raw = read_document(await download(url, MAX_BYTES))
     try:
         index = PackIndex.model_validate(raw)
@@ -94,7 +99,7 @@ async def fetch_snapshot(
         raise PackError("Index has an unknown field or an invalid field value.") from None
     verify_document(raw, index.publisher, index.signature)
     if pinned_key is not None and index.publisher.public_key != pinned_key:
-        raise PackError("The publisher key changed.")
+        raise PublisherKeyChanged("The publisher key changed.")
     if len({entry.url for entry in index.packs}) != len(index.packs):
         raise PackError("Index contains a repeated pack URL.")
     selected = [entry for entry in index.packs if scope.includes(entry.scope)]
@@ -103,16 +108,22 @@ async def fetch_snapshot(
         or sum(entry.size for entry in selected) > MAX_SNAPSHOT_BYTES
     ):
         raise PackError("Selected packs exceed the update limit.")
+    return index.publisher, selected
 
+
+async def fetch_snapshot(
+    url: str, scope: ScopeSelection, pinned_key: str | None, download: Download
+) -> Snapshot:
+    publisher, selected = await fetch_index(url, scope, pinned_key, download)
     packs = []
     for entry in selected:
         data = await download(entry.url, entry.size)
         if len(data) != entry.size or sha256(data).hexdigest() != entry.sha256:
             raise PackError("A pack does not match the signed index size or hash.")
         pack = read_pack_bytes(data)
-        if pack.publisher != index.publisher:
+        if pack.publisher != publisher:
             raise PackError("A pack does not match the signed index publisher.")
         if pack.scope != entry.scope or pack.created != entry.created:
             raise PackError("A pack does not match the signed index scope or date.")
         packs.append(pack)
-    return Snapshot(index.publisher, tuple(packs))
+    return Snapshot(publisher, tuple(packs))
