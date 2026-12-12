@@ -6,17 +6,21 @@ import { localePath, type Locale } from "@/i18n";
 import { Button } from "@/components/ui/button";
 import type { JobDrawerDetails } from "@/components/job-drawer";
 import { readEvidence, type EvidenceSnapshot } from "@/lib/job-evidence";
-import { jobDecision, relevantRoles } from "@/lib/job-decision";
+import { COMPARISON_POOL_SIZE, jobDecision, relevantRoles, similarJobsAtOtherEmployers } from "@/lib/job-decision";
 import { listJobs, type JobFilter, type JobPostingDTO, type PublicJobCard } from "@/lib/jobs-api";
 import copy from "@/messages/lanes/job-decision.json";
 
-export function DecisionPanel({ job, details, locale, originalFilter, publicCheck }: {
+export function DecisionPanel({ job, details, locale, originalFilter, publicCheck, onOpenComparedJob }: {
   job: JobPostingDTO; details: JobDrawerDetails | null; locale: Locale; originalFilter?: JobFilter;
   publicCheck?: PublicJobCard | null;
+  onOpenComparedJob?: (id: string) => void;
 }) {
   const labels = copy[locale];
   const [waived, setWaived] = useState<Set<string>>(new Set());
-  const [comparison, setComparison] = useState<{ kind: "roles" | "offers"; items: JobPostingDTO[]; widened: boolean } | null>(null);
+  const [comparison, setComparison] = useState<{
+    kind: "roles" | "offers"; items: JobPostingDTO[]; widened: boolean; otherEmployerPool?: JobPostingDTO[];
+  } | null>(null);
+  const [otherEmployers, setOtherEmployers] = useState<"related" | "wider" | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const request = useRef<AbortController | null>(null);
@@ -30,6 +34,9 @@ export function DecisionPanel({ job, details, locale, originalFilter, publicChec
     return () => controller.abort();
   }, [job.id]);
   const decision = jobDecision(job, details, waived, linked, publicCheck);
+  const otherEmployerJobs = comparison?.otherEmployerPool && otherEmployers
+    ? similarJobsAtOtherEmployers(job, comparison.otherEmployerPool, originalFilter, otherEmployers === "wider")
+    : [];
   const sourceRows = publicCheck?.sources.filter((row) => row.fresh && row.field === decision.sourceField) ?? [];
   const criteria = details?.criteria ?? [];
   const requirements = criteria.filter((c) => c.kind === "requirement");
@@ -43,16 +50,22 @@ export function DecisionPanel({ job, details, locale, originalFilter, publicChec
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
-    setBusy(true); setFailed(false); setComparison(null);
+    const originalRolePool = comparison?.otherEmployerPool;
+    setBusy(true); setFailed(false); setComparison(null); setOtherEmployers(null);
     try {
       // Comparison is requested explicitly. The active search and its saved filters stay in place.
-      const filter: JobFilter = { ...originalFilter, page: 1, page_size: 50, archived: false };
-      if (kind === "offers") filter.action = "offer";
+      const filter: JobFilter = { ...originalFilter, page: 1, page_size: COMPARISON_POOL_SIZE };
+      if (kind === "offers") {
+        filter.action = "offer";
+        filter.archived = false;
+      }
       if (widen) { delete filter.q; delete filter.role; }
       const result = await listJobs(filter, { signal: controller.signal });
       if (controller.signal.aborted) return;
       const items = relevantRoles(job, result.items, originalFilter?.q ?? originalFilter?.role, widen);
-      setComparison({ kind, items, widened: widen });
+      // Other employers always uses the first roles response, even after the existing widening action.
+      const otherEmployerPool = kind === "roles" ? (widen ? originalRolePool : result.items) : undefined;
+      setComparison({ kind, items, widened: widen, otherEmployerPool });
     } catch { if (!controller.signal.aborted) setFailed(true); }
     finally { if (!controller.signal.aborted) setBusy(false); }
   }
@@ -124,6 +137,31 @@ export function DecisionPanel({ job, details, locale, originalFilter, publicChec
             {comparison.kind === "offers" && <span> · <bdi>{item.salary_min ?? "?"}–{item.salary_max ?? "?"} {item.salary_currency ?? "?"} / {item.salary_period ?? "?"}</bdi></span>}
           </li>)}</ul> : labels.noComparable)}
       </div>
+      {comparison?.otherEmployerPool && onOpenComparedJob && (
+        <div className="space-y-2">
+          <Button type="button" variant="outline" className="min-h-11 max-w-full whitespace-normal" aria-expanded={otherEmployers !== null}
+            onClick={() => setOtherEmployers(otherEmployers ? null : "related")}>
+            {labels.otherEmployers}
+          </Button>
+          {otherEmployers && <div className="space-y-2">
+            <Button type="button" variant="ghost" className="min-h-11 max-w-full whitespace-normal" aria-pressed={otherEmployers === "wider"}
+              onClick={() => setOtherEmployers(otherEmployers === "related" ? "wider" : "related")}>
+              {labels.widenOtherEmployers}
+            </Button>
+            <div aria-live="polite">
+              {otherEmployerJobs.length ? <ul className="space-y-1">
+                {otherEmployerJobs.map((item) => <li key={item.id}>
+                  <Button type="button" variant="link" className="h-auto min-h-11 max-w-full justify-start whitespace-normal px-0 text-start [overflow-wrap:anywhere]"
+                    onClick={() => onOpenComparedJob(item.id)}>
+                    <bdi>{item.title} · {item.company}</bdi>
+                  </Button>
+                  <p className="text-xs text-muted-foreground">{labels.eligibilityUnconfirmed}</p>
+                </li>)}
+              </ul> : labels.noOtherEmployers}
+            </div>
+          </div>}
+        </div>
+      )}
     </section>
   );
 }

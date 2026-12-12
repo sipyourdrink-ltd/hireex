@@ -493,6 +493,7 @@ export function JobDrawer({
   feedback,
 }: JobDrawerProps) {
   const evidenceTab = React.useRef<HTMLButtonElement>(null);
+  const drawerTitle = React.useRef<HTMLHeadingElement>(null);
   const [evidenceTarget, setEvidenceTarget] = React.useState<string | null>(null);
   const desktop = useDesktopViewport();
   const { mode: experienceMode } = useExperience();
@@ -641,7 +642,7 @@ export function JobDrawer({
                 <bdi>{job.company}</bdi> · <bdi>{job.location ?? "—"}</bdi> · <bdi>{formatDate(locale, job.posted_at)}</bdi>
               </p>
             ) : null}
-            <DialogTitle className="mt-1.5 text-balance [overflow-wrap:anywhere] text-2xl font-semibold leading-tight tracking-tight text-foreground">
+            <DialogTitle ref={drawerTitle} tabIndex={-1} className="mt-1.5 text-balance [overflow-wrap:anywhere] text-2xl font-semibold leading-tight tracking-tight text-foreground">
               <bdi>{job?.title ?? ""}</bdi>
             </DialogTitle>
           </div>
@@ -878,7 +879,11 @@ export function JobDrawer({
 
               </TabsContent>
               <TabsContent value="match" className="space-y-6">
-                <DecisionPanel key={job.id} job={job} details={details} locale={locale} originalFilter={originalFilter} publicCheck={publicCheck} />
+                <DecisionPanel key={job.id} job={job} details={details} locale={locale} originalFilter={originalFilter} publicCheck={publicCheck}
+                  onOpenComparedJob={(id) => {
+                    drawerTitle.current?.focus({ preventScroll: true });
+                    onOpenJobChange(id);
+                  }} />
                 <section className="jobs-why" aria-label={copy.explanation}>
                   <div>
                     <ScoreBadge locale={locale} score={displayScore} />
