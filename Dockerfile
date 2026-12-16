@@ -50,6 +50,8 @@ RUN printf '%s %s %s\n' \
 # PostgreSQL 17 and pgvector come from the official PGDG suite for bookworm;
 # Redis is the Debian bookworm package. gosu drops the application process to
 # the unprivileged runtime user after the embedded services start.
+# Refresh inherited Bookworm packages and fail if the configured repositories
+# cannot provide the reviewed security fixes.
 RUN set -eux; \
     printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d; \
     chmod 0755 /usr/sbin/policy-rc.d; \
@@ -60,6 +62,23 @@ RUN set -eux; \
         attempt=$((attempt + 1)); \
         [ "$attempt" -ge 5 ] && exit 1; \
         sleep 3; \
+    done; \
+    apt-get install -y --no-install-recommends --only-upgrade \
+        libpam-modules libpam-modules-bin libpam-runtime libpam0g \
+        libzstd1 login passwd zlib1g; \
+    for requirement in \
+        libpam-modules=1.5.2-6+deb12u3 \
+        libpam-modules-bin=1.5.2-6+deb12u3 \
+        libpam-runtime=1.5.2-6+deb12u3 \
+        libpam0g=1.5.2-6+deb12u3 \
+        libzstd1=1.5.4+dfsg2-5+deb12u1 \
+        login=1:4.13.1+dfsg1-0+deb12u1 \
+        passwd=1:4.13.1+dfsg1-0+deb12u1 \
+        zlib1g=1:1.2.13.dfsg-1+deb12u1; do \
+        package="${requirement%%=*}"; \
+        minimum="${requirement#*=}"; \
+        installed="$(dpkg-query -W -f='${Version}' "$package")"; \
+        dpkg --compare-versions "$installed" ge "$minimum"; \
     done; \
     apt-get install -y --no-install-recommends \
         ca-certificates curl gnupg gosu util-linux; \
