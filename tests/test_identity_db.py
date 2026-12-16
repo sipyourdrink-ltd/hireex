@@ -757,10 +757,15 @@ async def test_installed_wheel_runs_migrations(postgres_database: str, tmp_path:
         text=True,
         check=False,
     )
-    if installed.returncode != 0 and "No solution found" in installed.stderr:
+    if (
+        installed.returncode != 0
+        and "No solution found" in installed.stderr
+        and os.environ.get("HIREEX_REQUIRE_OFFLINE_WHEEL") != "1"
+    ):
         pytest.skip(
             "installed-wheel offline resolution unavailable in this host cache; "
-            "run with dependencies cached (CI does)"
+            "run with dependencies cached or set HIREEX_REQUIRE_OFFLINE_WHEEL=1 "
+            "to require this check"
         )
     assert installed.returncode == 0, installed.stderr[-2000:]
 

@@ -187,11 +187,9 @@ test("desktop 1400: rail persistence, role, health, theme, locale and screenshot
   await expect(page).toHaveURL(/\/he$/);
   await expect(page.locator("html")).toHaveAttribute("lang", "he");
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
-  const railIconTransform = await page
-    .getByRole("button", { name: /כיווץ הניווט|הרחבת הניווט/ })
-    .locator("svg")
-    .evaluate((element) => getComputedStyle(element).transform);
-  expect(railIconTransform).toContain("-1");
+  await expect(
+    page.getByRole("button", { name: /כיווץ הניווט|הרחבת הניווט/ }).locator("svg"),
+  ).toHaveCSS("transform", "matrix(-1, 0, 0, 1, 0, 0)");
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("lang", "he");
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
