@@ -120,8 +120,36 @@ jobs:
         run: uv run ruff check app domain tests scripts
       - name: Mypy
         run: uv run mypy app domain
+      - name: Warm the installed-wheel offline dependency cache
+        run: |
+          HIREEX_WHEEL_REQUIREMENTS="$RUNNER_TEMP/hireex-wheel-requirements.txt"
+          HIREEX_WHEEL_PRIME_DIR="$RUNNER_TEMP/hireex-wheel-prime"
+          test ! -e "$HIREEX_WHEEL_PRIME_DIR"
+          uv export --frozen --no-dev --no-emit-project --output-file "$HIREEX_WHEEL_REQUIREMENTS" > /dev/null
+          uv venv --python .venv/bin/python "$HIREEX_WHEEL_PRIME_DIR"
+          uv pip install --python "$HIREEX_WHEEL_PRIME_DIR/bin/python" --require-hashes -r "$HIREEX_WHEEL_REQUIREMENTS"
       - name: Pytest
-        run: uv run --frozen pytest -q
+        env:
+          HIREEX_REQUIRE_OFFLINE_WHEEL: "1"
+        run: |
+          uv run --frozen pytest -q --junitxml="$RUNNER_TEMP/backend-test-results.xml"
+          .venv/bin/python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          report = Path(os.environ["RUNNER_TEMP"]) / "backend-test-results.xml"
+          cases = [
+              node for node in ElementTree.parse(report).iter("testcase")
+              if node.get("name") == "test_installed_wheel_runs_migrations"
+              and node.get("classname", "").split(".")[-1] == "test_identity_db"
+          ]
+          if len(cases) != 1:
+              raise SystemExit("Expected exactly one installed-wheel migration result")
+          if any(cases[0].find(kind) is not None for kind in ("skipped", "failure", "error")):
+              raise SystemExit("Installed-wheel migrations must pass without a skip")
+          print("Installed-wheel migration proof: 1 passed, 0 skipped")
+          PY
       - name: Local Claude plugin contract (no model calls)
         run: .venv/bin/python plugins/hireex/scripts/check.py --receipt "$RUNNER_TEMP/hireex-plugin-check.json"
       - name: Save the local plugin check receipt
