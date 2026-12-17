@@ -14,7 +14,7 @@ You choose the AI model, or leave AI off. Your installation holds your data.
 
 ## Set up with Claude Code
 
-Open Claude Code (or another local coding agent) on your computer, paste this, and answer its questions:
+**We recommend Claude Code.** Paste the prompt into Claude Code or another local coding agent on your computer and answer its questions.
 
 ```text
 Set up Hireex for me from https://github.com/sipyourdrink-ltd/hireex and use it to find me a good job.

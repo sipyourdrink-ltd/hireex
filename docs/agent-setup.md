@@ -3,7 +3,7 @@
 Source repository: https://github.com/sipyourdrink-ltd/hireex.
 
 Hireex exposes MCP tools for setup, discovery and reading saved results.
-Use a local client that can start an MCP process. A browser-only assistant on the
+We recommend Claude Code for setup. You can also use another local client that can start an MCP process. A browser-only assistant on the
 web cannot install or operate the Hireex installation on your computer.
 
 ## Start Hireex
