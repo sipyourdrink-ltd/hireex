@@ -12,6 +12,7 @@ import json
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from mcp.protocol import CACHE_FIELDS
 from mcp.server import SERVER_VERSION, _response, handle_message, is_error_result
 from mcp.tools import REVIEW_TOOL, TOOL_DEFINITIONS, McpContext, ToolError, call_tool
 
@@ -96,12 +97,19 @@ async def handle_review_request(
             return review_error(identifier, -32602, "invalid client information")
 
     if method == "server/discover":
-        return _complete(identifier, supportedVersions=[MODERN_VERSION], capabilities={"tools": {}})
+        return _complete(
+            identifier,
+            supportedVersions=[MODERN_VERSION],
+            capabilities={"tools": {}},
+            **CACHE_FIELDS,
+        )
     if method == "tools/list":
         if "cursor" in params:  # One page only. This server never issues a cursor.
             return review_error(identifier, -32602, "invalid cursor")
         return _complete(
-            identifier, tools=[t for t in TOOL_DEFINITIONS if t["name"] == REVIEW_TOOL]
+            identifier,
+            tools=[t for t in TOOL_DEFINITIONS if t["name"] == REVIEW_TOOL],
+            **CACHE_FIELDS,
         )
     if method != "tools/call":
         # Neither initialize nor ping exists in the per-request protocol.

@@ -106,14 +106,18 @@ omits job descriptions, notes, CV, profile, account IDs and run history.
 
 ## Tested boundaries
 
-- Default server paths retain the existing initialize handshake
-  (`2024-11-05`). The one-tool stdio process also accepts inline
+- The setup server, local HTTP listener, synthetic demo and one-tool stdio
+  process accept inline
   [2026-07-28 discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover),
   `tools/list` and `tools/call` with the required
   [per-request metadata](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning).
   Other modern versions receive an explicit version error. Modern responses
   include structured data and a JSON text representation. Legacy responses
-  carry JSON text. No streaming, extensions or modern HTTP negotiation.
+  carry JSON text. Legacy clients retain initialization with revisions from
+  `2024-11-05` through `2025-11-25`. HTTP calls mirror the version, method and
+  applicable name in their headers. Discovery and listings include explicit
+  private, zero-lifetime cache fields. There is no streaming or extension
+  support. Each adapter keeps its existing tool scope and access checks.
 - Run the project tests with the documented disposable services. The tests
   in `tests/test_review_protocol.py` include subprocesses with a synthetic
   loopback app. `tests/test_mcp.py` covers owner scope. The separate nested

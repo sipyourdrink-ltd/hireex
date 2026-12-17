@@ -595,7 +595,7 @@ def create_app(
         from mcp.demo import DEMO_MAX_BODY_BYTES, DEMO_MCP_PATH
 
         @app.post(DEMO_MCP_PATH)
-        async def demo_mcp(request: Request) -> JSONResponse:
+        async def demo_mcp(request: Request) -> Response:
             """Remote demo MCP: synthetic postings only, demo mode only.
 
             The route is registered exclusively under validated demo mode;
@@ -606,6 +606,7 @@ def create_app(
 
             from mcp.demo import McpContext as DemoMcpContext
             from mcp.demo import handle_demo_message
+            from mcp.protocol import MODERN_VERSION, http_error, protocol_error, response_status
 
             content_length = request.headers.get("content-length")
             if content_length is not None:
@@ -633,6 +634,12 @@ def create_app(
             try:
                 message = json.loads(body.decode("utf-8"))
             except (UnicodeDecodeError, ValueError):
+                if request.headers.get("MCP-Protocol-Version") == MODERN_VERSION:
+                    return JSONResponse(
+                        protocol_error(None, -32700, "parse error"),
+                        status_code=400,
+                        headers={"Cache-Control": "no-store"},
+                    )
                 return JSONResponse(
                     {
                         "jsonrpc": "2.0",
@@ -641,10 +648,20 @@ def create_app(
                     },
                     headers={"Cache-Control": "no-store"},
                 )
+            invalid = http_error(message, request.headers, origin=str(request.base_url).rstrip("/"))
+            if invalid is not None:
+                status, reply = invalid
+                return JSONResponse(
+                    reply, status_code=status, headers={"Cache-Control": "no-store"}
+                )
             response = await handle_demo_message(DemoMcpContext(), message)
             if response is None:
-                return JSONResponse(None, status_code=204, headers={"Cache-Control": "no-store"})
-            return JSONResponse(response, headers={"Cache-Control": "no-store"})
+                return Response(status_code=202, headers={"Cache-Control": "no-store"})
+            return JSONResponse(
+                response,
+                status_code=response_status(message, response),
+                headers={"Cache-Control": "no-store"},
+            )
 
     @app.get("/api/healthz")
     async def readiness_check() -> JSONResponse:

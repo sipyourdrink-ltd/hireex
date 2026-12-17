@@ -393,6 +393,59 @@ async def test_demo_mcp_endpoint_present_only_in_demo_mode(tmp_path: Path):
         assert unknown.json()["result"]["isError"] is True
 
 
+async def test_demo_mcp_modern_discovery_and_inline_listing(tmp_path: Path):
+    from mcp.protocol import CAPABILITIES_KEY, MODERN_VERSION, VERSION_KEY
+
+    app = create_app(_demo_settings(tmp_path), require_web=False)
+
+    def message(method: str, **params: Any) -> dict[str, Any]:
+        return {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": method,
+            "params": {
+                "_meta": {VERSION_KEY: MODERN_VERSION, CAPABILITIES_KEY: {}},
+                **params,
+            },
+        }
+
+    headers = {
+        "Accept": "application/json, text/event-stream",
+        "MCP-Protocol-Version": MODERN_VERSION,
+    }
+    async with _client(app, "demo.hireex.ai") as client:
+        for method in ("tools/list", "server/discover"):
+            response = await client.post(
+                "/mcp/demo",
+                json=message(method),
+                headers={
+                    **headers,
+                    "Mcp-Method": method,
+                },
+            )
+            assert response.status_code == 200
+            result = response.json()["result"]
+            assert result["resultType"] == "complete"
+            assert result["ttlMs"] == 0 and result["cacheScope"] == "private"
+            assert "Mcp-Session-Id" not in response.headers
+            if method == "tools/list":
+                assert {tool["name"] for tool in result["tools"]} == {
+                    "demo_status",
+                    "list_demo_jobs",
+                    "get_demo_job",
+                }
+        missing = await client.post("/mcp/demo", json=message("tools/list"), headers=headers)
+        assert missing.status_code == 400 and missing.json()["error"]["code"] == -32020
+        ping = await client.post(
+            "/mcp/demo", json=message("ping"), headers={**headers, "Mcp-Method": "ping"}
+        )
+        assert ping.status_code == 404 and ping.json()["error"]["code"] == -32601
+        notified = await client.post(
+            "/mcp/demo", json={"jsonrpc": "2.0", "method": "notifications/initialized"}
+        )
+        assert notified.status_code == 202 and notified.content == b""
+
+
 async def test_demo_mcp_rejects_oversized_body(tmp_path: Path):
     from mcp.demo import DEMO_MAX_BODY_BYTES
 

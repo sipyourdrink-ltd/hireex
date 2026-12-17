@@ -29,6 +29,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+from mcp.protocol import (
+    CACHE_FIELDS,
+    LEGACY_VERSIONS,
+    MODERN_VERSION,
+    SERVER_KEY,
+    SUPPORTED_VERSIONS,
+    http_error,
+    metadata_error,
+    modern_request,
+    protocol_error,
+    response_status,
+)
 from mcp.tools import REVIEW_TOOL, TOOL_DEFINITIONS, McpContext, ToolError, call_tool
 
 from app.config import Settings, load_settings
@@ -79,7 +91,8 @@ async def handle_message(context: McpContext, message: object) -> dict[str, Any]
 
     visible = (
         [t for t in TOOL_DEFINITIONS if t["name"] == REVIEW_TOOL]
-        if context.review_only else TOOL_DEFINITIONS
+        if context.review_only
+        else TOOL_DEFINITIONS
     )
     return await handle_jsonrpc(
         message,
@@ -138,49 +151,76 @@ async def handle_jsonrpc(
 
     if not isinstance(message, dict):
         return _error(None, -32600, "invalid request")
+    modern = modern_request(message)
+    error_response = protocol_error if modern else _error
     identifier = message.get("id")
     if message.get("jsonrpc") != "2.0" or not isinstance(message.get("method"), str):
-        return _error(identifier, -32600, "invalid request")
+        return error_response(identifier, -32600, "invalid request")
     method = message["method"]
     params = message.get("params", {})
     if params is None:
         params = {}
     if not isinstance(params, dict):
-        return _error(identifier, -32602, "params must be an object")
+        return error_response(identifier, -32602, "params must be an object")
 
     if identifier is None and method.startswith("notifications/"):
         return None
-    if method == "initialize":
+    if modern:
+        invalid = metadata_error(message)
+        if invalid is not None:
+            return invalid
+
+    def success(result: dict[str, Any]) -> dict[str, Any]:
+        if modern:
+            result = {
+                **result,
+                "resultType": "complete",
+                "_meta": {SERVER_KEY: {"name": server_name, "version": server_version}},
+            }
+        return _response(identifier, result)
+
+    if method == "server/discover" and modern:
+        return success(
+            {
+                "supportedVersions": list(SUPPORTED_VERSIONS),
+                "capabilities": {"tools": {}},
+                **CACHE_FIELDS,
+                **({"instructions": instructions} if instructions else {}),
+            }
+        )
+    if method == "initialize" and not modern:
+        requested = params.get("protocolVersion")
         return _response(
             identifier,
             {
-                "protocolVersion": protocol_version,
+                "protocolVersion": requested if requested in LEGACY_VERSIONS else protocol_version,
                 **({"instructions": instructions} if instructions else {}),
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": server_name, "version": server_version},
             },
         )
-    if method == "ping":
+    if method == "ping" and not modern:
         return _response(identifier, {})
     if method == "tools/list":
-        return _response(identifier, {"tools": tools})
+        if modern and "cursor" in params:
+            return error_response(identifier, -32602, "invalid cursor")
+        return success({"tools": tools, **(CACHE_FIELDS if modern else {})})
     if method == "tools/call":
         name = params.get("name")
         arguments = params.get("arguments", {})
+        if modern and (
+            not isinstance(name, str)
+            or name not in {tool["name"] for tool in tools}
+            or not isinstance(arguments, dict)
+        ):
+            return error_response(identifier, -32602, "unknown tool or malformed call")
         try:
             result = await call_tool(name, arguments)
         except ToolError as error:
-            return _response(
-                identifier,
-                is_error_result({"error": error.code, "message": error.message}),
-            )
+            return success(is_error_result({"error": error.code, "message": error.message}))
         except Exception:
-            return _response(
-                identifier,
-                is_error_result({"error": "tool_failed"}),
-            )
-        return _response(
-            identifier,
+            return success(is_error_result({"error": "tool_failed"}))
+        return success(
             {
                 "content": [
                     {
@@ -188,10 +228,11 @@ async def handle_jsonrpc(
                         "text": json.dumps(result, ensure_ascii=False, sort_keys=True),
                     }
                 ],
+                **({"structuredContent": result} if modern and isinstance(result, dict) else {}),
                 "isError": False,
             },
         )
-    return _error(identifier, -32601, "method not found")
+    return error_response(identifier, -32601, "method not found")
 
 
 def handle_message_sync(
@@ -274,13 +315,30 @@ def _handler_for(context: McpContext, loop: _HttpLoop) -> type[BaseHTTPRequestHa
                 self.send_error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
                 return
             payload = self.rfile.read(length)
+            try:
+                message = json.loads(payload.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                if self.headers.get("MCP-Protocol-Version") == MODERN_VERSION:
+                    self._send_json(400, protocol_error(None, -32700, "parse error"))
+                    return
+                message = None
+            invalid = http_error(
+                message, dict(self.headers.items()), origin=f"http://{self.headers.get('Host', '')}"
+            )
+            if invalid is not None:
+                status, response = invalid
+                self._send_json(status, response)
+                return
             response = loop.run(_stdio_message(context, payload))
             if response is None:
-                self.send_response(HTTPStatus.NO_CONTENT)
+                self.send_response(HTTPStatus.ACCEPTED)
                 self.end_headers()
                 return
+            self._send_json(response_status(message, response), response)
+
+        def _send_json(self, status: int, response: dict[str, Any]) -> None:
             encoded = json.dumps(response, ensure_ascii=False).encode("utf-8")
-            self.send_response(HTTPStatus.OK)
+            self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(encoded)))

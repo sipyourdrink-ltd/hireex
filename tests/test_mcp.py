@@ -9,14 +9,17 @@ tool converge on the same open run id.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import pytest
+from mcp.protocol import CAPABILITIES_KEY, MODERN_VERSION, SERVER_KEY, VERSION_KEY
 from mcp.server import (
     create_server,
+    handle_jsonrpc,
     handle_message,
     handle_message_sync,
     is_loopback_address,
@@ -37,6 +40,140 @@ from test_identity_db import identity_database as identity_database
 from test_identity_db import postgres_database as postgres_database
 
 SECRET = "sk-mcp-secret-never-echoed-0123456789"
+
+
+def _modern_message(method: str, **params: Any) -> dict[str, Any]:
+    return {
+        "jsonrpc": "2.0",
+        "id": 0,
+        "method": method,
+        "params": {"_meta": {VERSION_KEY: MODERN_VERSION, CAPABILITIES_KEY: {}}, **params},
+    }
+
+
+async def test_modern_setup_discovery_preserves_tools_and_legacy_negotiation(
+    tmp_path: Path,
+) -> None:
+    context = _context(tmp_path)
+    listing = await handle_message(context, _modern_message("tools/list"))
+    assert listing is not None
+    assert {tool["name"] for tool in listing["result"]["tools"]} == EXPECTED_TOOLS
+    assert listing["result"]["resultType"] == "complete"
+    assert listing["result"]["ttlMs"] == 0
+    assert listing["result"]["cacheScope"] == "private"
+    discovery = await handle_message(context, _modern_message("server/discover"))
+    assert discovery is not None
+    assert MODERN_VERSION in discovery["result"]["supportedVersions"]
+    assert discovery["result"]["_meta"][SERVER_KEY]["name"] == "hireex-setup"
+    for version in ("2024-11-05", "2025-11-25"):
+        reply = await handle_message(
+            context,
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": version},
+            },
+        )
+        assert reply is not None and reply["result"]["protocolVersion"] == version
+        assert "resultType" not in reply["result"]
+
+
+async def test_modern_inline_calls_validate_metadata_and_return_complete_results() -> None:
+    seen = []
+
+    async def tool(name: Any, arguments: Any) -> dict[str, Any]:
+        seen.append(name)
+        return {"value": arguments["value"]}
+
+    async def send(message: object) -> dict[str, Any]:
+        reply = await handle_jsonrpc(
+            message,
+            tools=[{"name": "echo"}],
+            call_tool=tool,
+            server_name="fixture",
+            server_version="1",
+            protocol_version="2024-11-05",
+        )
+        assert reply is not None
+        return reply
+
+    good = await send(_modern_message("tools/call", name="echo", arguments={"value": "hello"}))
+    assert good["result"]["resultType"] == "complete"
+    assert good["result"]["structuredContent"] == {"value": "hello"}
+    assert json.loads(good["result"]["content"][0]["text"]) == good["result"]["structuredContent"]
+    unknown = await send(_modern_message("tools/call", name="other", arguments={}))
+    assert unknown["error"]["code"] == -32602
+    missing = await send(_modern_message("tools/list", _meta={VERSION_KEY: MODERN_VERSION}))
+    assert missing["error"]["code"] == -32602
+    unsupported = await send(
+        _modern_message(
+            "tools/list",
+            _meta={
+                VERSION_KEY: "2099-01-01",
+                CAPABILITIES_KEY: {},
+            },
+        )
+    )
+    assert unsupported["error"]["code"] == -32022
+    assert unsupported["error"]["data"]["supported"] == [MODERN_VERSION]
+    assert (await send(_modern_message("ping")))["error"]["code"] == -32601
+    assert seen == ["echo"]
+
+
+def test_modern_loopback_http_has_matching_metadata_and_legacy_notifications(
+    tmp_path: Path,
+) -> None:
+    from threading import Thread
+
+    import httpx
+
+    with create_server(_context(tmp_path)) as server:
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        thread.start()
+        try:
+            with httpx.Client(
+                base_url=f"http://127.0.0.1:{server.server_port}", trust_env=False
+            ) as client:
+                headers = {
+                    "Accept": "application/json, text/event-stream",
+                    "MCP-Protocol-Version": MODERN_VERSION,
+                    "Mcp-Method": "tools/list",
+                }
+                listing = client.post("/mcp", json=_modern_message("tools/list"), headers=headers)
+                assert listing.status_code == 200
+                assert listing.json()["result"]["resultType"] == "complete"
+                assert "Mcp-Session-Id" not in listing.headers
+                uri = "resource://пример"
+                encoded = "=?base64?" + base64.b64encode(uri.encode()).decode() + "?="
+                unknown = client.post(
+                    "/mcp",
+                    json=_modern_message("resources/read", uri=uri),
+                    headers={
+                        **headers,
+                        "Mcp-Method": "resources/read",
+                        "Mcp-Name": encoded,
+                    },
+                )
+                assert unknown.status_code == 404 and unknown.json()["error"]["code"] == -32601
+                missing = client.post(
+                    "/mcp",
+                    json=_modern_message("tools/list"),
+                    headers={
+                        "Accept": "application/json, text/event-stream",
+                        "MCP-Protocol-Version": MODERN_VERSION,
+                    },
+                )
+                assert missing.status_code == 400 and missing.json()["error"]["code"] == -32020
+                notified = client.post(
+                    "/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}
+                )
+                assert notified.status_code == 202 and notified.content == b""
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+
 EXPECTED_TOOLS = {
     "status",
     "hardware_check",

@@ -171,7 +171,7 @@ The [client index][agent-plugins-clients] lists 14 product families. All list sk
 
 - The 0.5.1 snapshot has two Claude plugins marked 0.1.2. The [root launcher](../.mcp.json) starts the full loopback API client. The [nested plugin](../plugins/hireex/README.md) uses the local owner’s database context. Neither launcher sets the one-tool restriction. Their Claude-specific files do not substitute for portable manifests.
 - Verify the selected manifest in any mixed package. [Devin CLI][devin-cli] checks the Devin and Claude layouts before root `plugin.json`. [OpenHands][openhands] checks the root first. Inspect a standalone portable export and confirm what actually loaded before sharing any data.
-- Check the protocol separately. At this revision the [default server](../mcp/server.py) uses the legacy `2024-11-05` handshake. The [one-tool stdio route](../mcp/review_protocol.py) also handles [2026-07-28 per-request versioning][mcp-versioning]. The local HTTP listener has no equivalent modern negotiation. A client’s HTTP label alone cannot establish interoperability.
+- Check the protocol separately. The [default server](../mcp/server.py), local HTTP listener, synthetic demo and [one-tool stdio route](../mcp/review_protocol.py) handle [2026-07-28 per-request versioning][mcp-versioning] alongside the existing legacy initialization path. Modern HTTP requests require matching version, method and applicable name headers. Each adapter retains its existing tools and access checks; the separate remote review component remains unmounted. A client’s HTTP label alone cannot establish interoperability.
 
 ## Evidence to keep after a test
 

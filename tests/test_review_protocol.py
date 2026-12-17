@@ -45,6 +45,7 @@ async def test_discovery_and_legacy_are_independent() -> None:
     assert result["resultType"] == "complete"
     assert result["supportedVersions"] == ["2026-07-28"]
     assert result["capabilities"] == {"tools": {}}
+    assert result["ttlMs"] == 0 and result["cacheScope"] == "private"
     assert result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "hireex-review"
     legacy = {"jsonrpc": "2.0", "id": 0, "method": "initialize"}
     assert (await send(legacy, context))["result"]["protocolVersion"] == "2024-11-05"
@@ -57,6 +58,7 @@ async def test_discovery_and_legacy_are_independent() -> None:
     )
     listed = (await send(request("tools/list"), context))["result"]
     assert listed["resultType"] == "complete"
+    assert listed["ttlMs"] == 0 and listed["cacheScope"] == "private"
     (tool,) = listed["tools"]
     assert tool["name"] == REVIEW_TOOL
     assert tool["inputSchema"]["additionalProperties"] is False
@@ -65,13 +67,18 @@ async def test_discovery_and_legacy_are_independent() -> None:
     assert old == {"tools": [tool]}
 
 
-async def test_discovery_is_not_available_on_setup_or_http() -> None:
+async def test_review_adapter_stays_restricted_while_setup_and_http_support_discovery() -> None:
     message = request("server/discover")
     with pytest.raises(ValueError, match="review-only"):
         await handle_review_stdio(McpContext(), message)
-    assert (await send(message, McpContext()))["error"]["code"] == -32601
+    assert (await send(message, McpContext()))["result"]["capabilities"] == {"tools": {}}
     reply = await _stdio_message(McpContext(review_only=True), json.dumps(message).encode())
-    assert reply is not None and reply["error"]["code"] == -32601
+    assert reply is not None and reply["result"]["capabilities"] == {"tools": {}}
+    listing = await _stdio_message(
+        McpContext(review_only=True), json.dumps(request("tools/list")).encode()
+    )
+    assert listing is not None
+    assert [tool["name"] for tool in listing["result"]["tools"]] == [REVIEW_TOOL]
 
 
 @pytest.mark.parametrize("method", ["server/discover", "tools/list", "tools/call"])
