@@ -48,13 +48,13 @@ Start throwaway services and point the run at them:
 
 ```bash
 docker run --rm -d --name hx-test-redis -p 127.0.0.1:56379:6379 redis:7-alpine
-docker run --rm -d --name hx-test-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=hireex_test \
+docker run --rm -d --tmpfs /var/lib/postgresql/data --name hx-test-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=hireex_test \
   -p 127.0.0.1:55432:5432 pgvector/pgvector:pg15
 export REDIS_URL=redis://127.0.0.1:56379/0
 export HIREEX_DATABASE__URL=postgresql+asyncpg://postgres:test@127.0.0.1:55432/hireex_test
 uv run alembic upgrade head
 uv run pytest
-docker rm -f hx-test-redis hx-test-pg
+docker rm -fv hx-test-redis hx-test-pg
 ```
 
 Tests that use fakeredis or mocks need no Redis server; the app's Redis
