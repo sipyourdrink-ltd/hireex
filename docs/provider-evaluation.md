@@ -39,6 +39,27 @@ Primary references:
 - [Workers AI JSON mode](https://developers.cloudflare.com/workers-ai/features/json-mode/)
 - [GitHub Models retirement](https://docs.github.com/en/github-models)
 
+## First-party Anthropic Messages version
+
+For `https://api.anthropic.com` (including the optional `/v1` suffix and
+explicit standard HTTPS port), the Anthropic-compatible client sends
+`anthropic-version: 2026-10-21`. It omits sampling parameters because this
+API version rejects `temperature`, `top_p` and `top_k`. Older models that
+supported a custom temperature now use the provider's sampling defaults.
+Other configured Messages endpoints keep their `2023-06-01` header and
+existing temperature field.
+
+The first-party wire version is part of the configuration fingerprint.
+After this upgrade, an earlier model-test receipt or score-cache entry for
+that route does not verify the changed request. Run the existing explicit
+model test before treating the new configuration as verified. This does not
+change credential scopes, consent, the selected model, or the single-attempt
+transport. Refusals and truncated responses still fail before a score can be
+accepted. Regression tests use synthetic HTTP responses; no live model call
+is implied.
+
+Reference: [Anthropic API migration to 2026-10-21](https://platform.claude.com/docs/en/api/migration-2026-10-21#sampling-parameters-are-removed).
+
 ## Transport and credential boundaries
 
 The compatible providers share a bounded HTTP transport implemented with the

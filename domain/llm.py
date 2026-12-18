@@ -1170,29 +1170,42 @@ class CloudflareWorkersAiClient(OpenAiCompatibleClient):
         self._endpoint = _cloudflare_endpoint(account_id)
 
 
+_ANTHROPIC_MESSAGES_VERSION = "2026-10-21"
+
+
+def _anthropic_api_version(base_url: str) -> str:
+    canonical = validate_custom_base_url(base_url)
+    if canonical in {"https://api.anthropic.com", "https://api.anthropic.com/v1"}:
+        return _ANTHROPIC_MESSAGES_VERSION
+    return "2023-06-01"
+
+
 class AnthropicCompatibleClient(OpenAiCompatibleClient):
     provider: ProviderName = "anthropic_compatible"
 
     def __init__(self, api_key: str, base_url: str, **kwargs: Any) -> None:
         super().__init__(api_key, base_url, **kwargs)
         self._endpoint = self._base_url.removesuffix("/v1") + "/v1/messages"
+        self._api_version = _anthropic_api_version(self._base_url)
 
     def _payload(self, request: ModelRequest, model: str) -> dict[str, Any]:
         if request.json_object_mode or request.reasoning != "off":
             raise ModelConfigurationError(
                 "this provider does not support JSON or reasoning controls"
             )
-        return {
+        payload = {
             "model": model,
             "max_tokens": request.max_output_tokens,
-            "temperature": request.temperature,
             "stream": False,
             "system": "\n\n".join(m.content for m in request.messages if m.role == "system"),
             "messages": [m.model_dump() for m in request.messages if m.role != "system"],
         }
+        if self._api_version == "2023-06-01":
+            payload["temperature"] = request.temperature
+        return payload
 
     def _headers(self) -> dict[str, str]:
-        return {"x-api-key": self._api_key, "anthropic-version": "2023-06-01"}
+        return {"x-api-key": self._api_key, "anthropic-version": self._api_version}
 
     def _result(self, data: dict[str, Any], model: str, latency_ms: float) -> ModelResult:
         if data.get("type") == "error" or data.get("error") is not None:
@@ -1600,6 +1613,10 @@ def model_configuration_fingerprint(settings: LlmStoredSettings) -> str:
         credential_scope(settings),
         configured_api_key(settings),
     ]
+    if settings.provider == "anthropic_compatible" and settings.custom_base_url:
+        version = _anthropic_api_version(settings.custom_base_url)
+        if version != "2023-06-01":
+            configuration.extend(["anthropic-messages-api", version])
     return hashlib.sha256(json.dumps(configuration).encode()).hexdigest()
 
 
