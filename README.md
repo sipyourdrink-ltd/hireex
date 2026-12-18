@@ -234,6 +234,7 @@ For connection instructions and the setup prompt, see [Assisted setup](docs/agen
 Python 3.12/FastAPI, PostgreSQL 17 with pgvector, Redis, and a Next.js static export.
 The local Docker image runs these services together and serves the UI and API from the same application.
 
+- [Help maintain Hireex](CONTRIBUTING.md#help-maintain-hireex) — reproduce an issue, submit a fix or review a release
 - [CI checks](.github/workflows/ci.yml) — backend, frontend, migrations, provenance and native adapter validation
 - [Image checks](.github/workflows/image.yml) — AMD64/ARM64 builds and smoke tests, without registry publication
 - [Lite release workflow](.github/workflows/release.yml) — publishes `hireex-oss` after release checks.
