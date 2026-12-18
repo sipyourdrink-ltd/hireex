@@ -26,9 +26,10 @@ import hashlib
 import json
 import logging
 import os
-from pathlib import Path
 import re
+import tempfile
 import time
+from pathlib import Path
 from typing import Any
 
 CHECKPOINT_DIR = Path(".hireex")
@@ -174,8 +175,9 @@ class IngestCheckpoint:
         filters: dict[str, Any],
     ) -> None:
         """Record that a combination has been successfully scraped."""
-        self.done.add(_combo_key(query, location, filters))
-        self._atomic_write()
+        pending = self.done | {_combo_key(query, location, filters)}
+        self._atomic_write(pending)
+        self.done = pending
 
     def reset(self) -> None:
         """Clear the in-memory set and remove the checkpoint file."""
@@ -185,12 +187,13 @@ class IngestCheckpoint:
             with contextlib.suppress(FileNotFoundError):
                 self.path.unlink()
 
-    def _atomic_write(self) -> None:
-        """Write the current set to disk via tempfile + rename."""
+    def _atomic_write(self, pending: set[str]) -> None:
+        """Publish a complete snapshot using a separate file for each writer."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-        tmp.write_text(
-            json.dumps({"done": sorted(self.done)}, indent=2),
-            encoding="utf-8",
-        )
-        tmp.replace(self.path)
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=self.path.parent, delete_on_close=False
+        ) as tmp:
+            json.dump({"done": sorted(pending)}, tmp, indent=2)
+            # Close before replacement on Windows. The context cleans up on failure.
+            tmp.close()
+            Path(tmp.name).replace(self.path)
