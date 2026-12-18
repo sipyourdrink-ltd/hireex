@@ -120,6 +120,8 @@ jobs:
         run: uv run ruff check app domain tests scripts
       - name: Mypy
         run: uv run mypy app domain
+      - name: Offline review grader tests
+        run: uv run --frozen --no-sync python -m unittest discover -v -s tools/review_eval -p test_grade.py
       - name: Warm the installed-wheel offline dependency cache
         run: |
           HIREEX_WHEEL_REQUIREMENTS="$RUNNER_TEMP/hireex-wheel-requirements.txt"
