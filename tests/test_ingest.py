@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -27,6 +28,33 @@ from test_job_persistence import jobs_database as jobs_database
 
 NOW = datetime(2026, 12, 8, 9, tzinfo=UTC)
 COLLECTED = datetime(2026, 12, 8, 8, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [b"\xff", b"null", b"[]", b'{"done":null}', b'{"done":42}', b'{"done":"bad"}'],
+)
+def test_checkpoint_recovers_from_invalid_bytes_or_shape(tmp_path: Path, payload: bytes) -> None:
+    path = tmp_path / "checkpoint.json"
+    path.write_bytes(payload)
+    checkpoint = IngestCheckpoint(path).load()
+    assert checkpoint.done == set()
+    assert path.read_bytes() == payload
+    checkpoint.mark_done("saved", "Remote", {})
+    assert IngestCheckpoint(path).load().is_done("saved", "Remote", {})
+
+
+def test_checkpoint_only_accepts_string_entries_in_a_list(tmp_path: Path) -> None:
+    path = tmp_path / "checkpoint.json"
+    checkpoint = IngestCheckpoint(path)
+    checkpoint.mark_done("saved", "Remote", {})
+    key = next(iter(checkpoint.done))
+
+    path.write_text(json.dumps({"done": {key: False}}), encoding="utf-8")
+    assert not IngestCheckpoint(path).load().is_done("saved", "Remote", {})
+
+    path.write_text(json.dumps({"done": [key, None, 42, {}]}), encoding="utf-8")
+    assert IngestCheckpoint(path).load().done == {key}
 
 
 def test_checkpoint_failed_publish_does_not_mark_or_leak_into_next_save(tmp_path: Path) -> None:
