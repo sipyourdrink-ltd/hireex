@@ -29,10 +29,10 @@ This is a proposal for maintainers. GitHub settings and the existing
 - Flag changes to workflows, installers, packaging and deployment for owner
   review. Record the impact on documentation, the demo and the public site,
   including “none” when appropriate. The owner handles any private follow-up.
-- Before publishing, request two independent decisions for the exact release
-  commit, version and destination. Record the artifact digest before promotion
-  and repeat approval if the candidate changes. Keep owner authorization and
-  rollback checks separate. Cover both the [Lite release](.github/workflows/release.yml)
+- Before publishing, obtain and record two independent approvals for the exact
+  release commit, version and destination. Record the artifact digest before
+  promotion. If the candidate changes, obtain both approvals again. Keep owner
+  authorization and rollback checks separate. Cover both the [Lite release](.github/workflows/release.yml)
   and the [manual image build](.github/workflows/docker.yml).
 
 ## Licensing of contributions
