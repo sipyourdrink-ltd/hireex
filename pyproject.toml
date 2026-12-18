@@ -108,6 +108,7 @@ python_files = [
     "test_cv_integration.py",
     "test_deploy_contract.py",
     "test_discovery.py",
+    "test_discovery_event_stream.py",
     "test_identity_db.py",
     "test_ingest.py",
     "test_ingest_route.py",
