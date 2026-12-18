@@ -550,8 +550,11 @@ def test_dockerfile_and_ci_forward_sha() -> None:
     root = PROJECT_ROOT
     docker = (root / "Dockerfile").read_text()
     assert docker.count("ARG HIREEX_BUILD_SHA") == 2
-    assert "FROM ${PYTHON_IMAGE} AS runtime\nARG HIREEX_BUILD_SHA=dev" in docker
-    assert "HIREEX_BUILD_SHA=${HIREEX_BUILD_SHA:-dev}" in docker
+    shared, api_and_runtime = docker.split("FROM python-app AS api\n", 1)
+    python_app = shared.split("FROM ${PYTHON_IMAGE} AS python-app\n", 1)[1]
+    assert python_app.startswith("ARG HIREEX_BUILD_SHA=dev\n")
+    assert "HIREEX_BUILD_SHA=${HIREEX_BUILD_SHA:-dev}" in python_app
+    assert "FROM python-app AS runtime\n" in api_and_runtime
     image = (root / ".github/workflows/image.yml").read_text()
     assert "${{ github.sha }}" in image and "HIREEX_BUILD_SHA" in image
     release = (root / ".github/workflows/release.yml").read_text()
