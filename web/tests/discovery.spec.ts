@@ -114,6 +114,7 @@ type Options = {
   schedule?: ReturnType<typeof scheduleView>;
   events?: Record<string, EventView[]>;
   eventsFailures?: number;
+  eventsPageSize?: number;
   override?: (
     url: string,
     method: string,
@@ -159,11 +160,13 @@ function installFetch(options: Options = {}) {
       if (!run) {
         return jsonResponse({ detail: "missing" }, 404);
       }
-      const all = (events[runId] ?? []).filter((entry) => entry.sequence > after);
+      const page = (events[runId] ?? [])
+        .filter((entry) => entry.sequence > after)
+        .slice(0, options.eventsPageSize);
       return jsonResponse({
         run,
-        events: all,
-        latest_sequence: all.length > 0 ? all[all.length - 1].sequence : after,
+        events: page,
+        latest_sequence: page.at(-1)?.sequence ?? after,
         poll_interval_ms: 250,
       });
     }
@@ -791,6 +794,34 @@ describe("discovery runs", () => {
     expect(
       calls.filter((call) => call.url.includes("/events")).length,
     ).toBeGreaterThanOrEqual(2);
+  });
+
+  it("loads every page of a completed run log before stopping", async () => {
+    vi.useFakeTimers();
+    const { calls } = installFetch({
+      runs: [runView({ status: "completed", finished_at: "2026-12-08T08:07:00Z" })],
+      events: {
+        [BASE_RUN.id]: [eventView(1), eventView(2), eventView(3, { to_status: "completed" })],
+      },
+      eventsPageSize: 1,
+    });
+    render(createElement(DiscoveryPage, { locale: "en" }));
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+
+    const log = within(screen.getByTestId("discovery-events"));
+    expect(log.getAllByTestId("discovery-event-sequence").map((entry) => entry.textContent))
+      .toEqual(["#1", "#2", "#3"]);
+    expect(
+      calls
+        .filter((call) => call.url.includes("/events?"))
+        .map((call) => new URL(call.url, "http://localhost").searchParams.get("after")),
+    ).toEqual(["0", "1", "2", "3"]);
   });
 
   it("test_schedule_toggle_and_cadence_are_written_to_the_schedule_endpoint", async () => {

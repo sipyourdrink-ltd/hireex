@@ -1100,10 +1100,12 @@ export default function DiscoveryPage({
             ? previous : view.run,
         );
         setLogState("live");
-        if (isTerminal(view.run.status)) {
+        const terminal = isTerminal(view.run.status);
+        // A terminal run can still have more event pages after this cursor.
+        if (terminal && view.events.length === 0) {
           return;
         }
-        const delay = Math.max(MIN_EVENT_POLL_MS, view.poll_interval_ms);
+        const delay = terminal ? 0 : Math.max(MIN_EVENT_POLL_MS, view.poll_interval_ms);
         timer = setTimeout(tick, delay);
       } catch (error) {
         if (cancelled || isAbort(error)) {
