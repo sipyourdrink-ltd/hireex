@@ -112,7 +112,7 @@ jobs. Frontend CI runs the unit tests. Record the browser suite separately.
 | DIS-02 | Run states, actor and lease recovery | `domain/run_state.py`, `/api/discovery/runs/{run_id}/{pause,resume,stop}` | Covered |
 | DIS-03 | Time/network/token bounds | `app/services/discovery.py`, `web/components/discovery.tsx` | Covered |
 | DIS-04 | Attempt history, ordered events, Logs view | `/api/discovery/runs`, `/api/discovery/runs/{run_id}/events`, `web/components/discovery.tsx` | Covered |
-| DIS-05 | Event stream with polling fallback | `/api/discovery/runs/{run_id}/events/stream` (SSE), `/api/discovery/runs/{run_id}/events` | Covered |
+| DIS-05 | Ordered event stream with cursor replay and polling fallback | `/api/discovery/runs/{run_id}/events/stream` (SSE), `/api/discovery/runs/{run_id}/events`, `tests/test_discovery_event_stream.py` | Covered |
 | DIS-06 | Schedule enable/cadence/trigger history | `/api/discovery/schedule`, `/api/discovery/schedule/triggers`, `app/services/scheduler.py` | Covered |
 | DIS-07 | [Registered adapters](ingestion.md), off by default, with availability and board type | `domain/sources/registry.py`, `app/routes/settings.py`, `/api/sources` | Covered |
 | DIS-08 | Robots/refusal semantics, per-source isolation | `domain/sources/base.py`, `app/services/discovery.py` | Covered |
