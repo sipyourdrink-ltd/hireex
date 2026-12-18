@@ -17,7 +17,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
+from core.cache.redis_helper import _SF_PUBLISH, _SF_RELEASE
 from core.cache.redis_helper import cache as _redis_cache
 from flows.ingest import (
     _shared_fetch_cache_key,
@@ -26,12 +26,7 @@ from flows.ingest import (
 
 
 class _InMemoryRedis:
-    """Minimal stand-in for ``redis.asyncio.Redis`` covering single_flight.
-
-    Implements ``get`` / ``set(..., ex, nx)`` / ``delete`` with the same
-    return-shape contract the helper relies on. Async because the real
-    client is async.
-    """
+    """In-memory Redis for cache reads and lease-checked writes and releases."""
 
     def __init__(self) -> None:
         self.store: dict[str, str] = {}
@@ -55,6 +50,22 @@ class _InMemoryRedis:
 
     async def delete(self, key: str) -> int:
         return 1 if self.store.pop(key, None) is not None else 0
+
+    async def eval(self, script: str, numkeys: int, lock_key: str, *args: str | int) -> int:
+        if script == _SF_PUBLISH and numkeys == 2:
+            cache_key, token, value, ttl = args
+            assert isinstance(cache_key, str) and isinstance(value, str)
+            assert isinstance(ttl, int) and ttl > 0
+            if self.store.get(lock_key) != token:
+                return 0
+            await self.set(cache_key, value, ex=ttl)
+            return 1
+        if script == _SF_RELEASE and numkeys == 1:
+            (token,) = args
+            if self.store.get(lock_key) != token:
+                return 0
+            return await self.delete(lock_key)
+        raise AssertionError("unexpected Redis script")
 
 
 @pytest.fixture

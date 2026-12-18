@@ -101,6 +101,7 @@ python_files = [
     "test_automation_master_switch.py",
     "test_automation_provenance.py",
     "test_boot.py",
+    "test_cache_lease.py",
     "test_clean_room_scanner.py",
     "test_company_packs.py",
     "test_company_seed_validation.py",
