@@ -15,16 +15,21 @@ from uuid import uuid4
 import httpx
 import pytest
 
+import domain.llm as llm
 from domain.llm import (
     AnthropicCompatibleClient,
     LlmSettingsPatch,
     LlmSettingsStore,
+    LlmStoredSettings,
     ModelConfigurationError,
     ModelMessage,
     ModelRequest,
     ModelResponseError,
     ModelUnavailable,
     OpenAiCompatibleClient,
+    build_configured_client,
+    model_configuration_fingerprint,
+    model_configuration_verified,
     validate_custom_base_url,
 )
 
@@ -224,6 +229,160 @@ async def test_anthropic_client_posts_messages_with_api_key_header() -> None:
     assert result.usage.total_tokens == 12
     assert result.usage.measured is True
     assert result.finish_reason == "end_turn"
+
+
+def _anthropic_settings(base_url: str) -> LlmStoredSettings:
+    return LlmStoredSettings(
+        provider="anthropic_compatible",
+        model="synthetic-model",
+        custom_base_url=base_url,
+        api_key=ANTHROPIC_KEY,
+        api_key_scope=f"anthropic_compatible:{validate_custom_base_url(base_url)}",
+    )
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "https://api.anthropic.com",
+        "https://api.anthropic.com/v1",
+        "https://API.ANTHROPIC.COM:443/v1/",
+    ],
+)
+async def test_official_anthropic_uses_current_wire_without_sampling(base_url: str) -> None:
+    transport = RecordingTransport(_responder(200, _anthropic_payload()))
+    client = build_configured_client(
+        _anthropic_settings(base_url),
+        local_single_user=False,
+        transport=transport,
+        resolver=_public_resolver,
+    )
+    try:
+        result = await client.complete(
+            _request(
+                messages=[
+                    ModelMessage(role="system", content="Be brief."),
+                    ModelMessage(role="user", content="Say hello"),
+                ],
+                temperature=0.7,
+                max_output_tokens=256,
+            )
+        )
+    finally:
+        await client.aclose()
+
+    assert transport.calls == 1
+    sent = transport.requests[0]
+    assert sent.method == "POST"
+    assert sent.url == httpx.URL("https://8.8.8.8:443/v1/messages")
+    assert sent.headers["host"] == "api.anthropic.com"
+    assert sent.extensions["sni_hostname"] == "api.anthropic.com"
+    assert sent.headers["x-api-key"] == ANTHROPIC_KEY
+    assert sent.headers["anthropic-version"] == "2026-10-21"
+    assert transport.bodies[0] == {
+        "model": "custom-model-1",
+        "max_tokens": 256,
+        "stream": False,
+        "system": "Be brief.",
+        "messages": [{"role": "user", "content": "Say hello"}],
+    }
+    assert result.content == "hello"
+    assert result.usage.total_tokens == 12
+    assert result.usage.measured is True
+
+
+@pytest.mark.parametrize(
+    "base_url", ["https://api.example.com/v1", "https://api.anthropic.com:8443/v1"]
+)
+async def test_custom_anthropic_endpoint_keeps_legacy_wire(base_url: str) -> None:
+    transport = RecordingTransport(_responder(200, _anthropic_payload()))
+    client = build_configured_client(
+        _anthropic_settings(base_url),
+        local_single_user=False,
+        transport=transport,
+        resolver=_public_resolver,
+    )
+    try:
+        await client.complete(_request(temperature=0.7))
+    finally:
+        await client.aclose()
+
+    assert transport.calls == 1
+    assert transport.requests[0].headers["anthropic-version"] == "2023-06-01"
+    assert transport.bodies[0]["temperature"] == 0.7
+
+
+@pytest.mark.parametrize("stop_reason", ["refusal", "max_tokens"])
+async def test_first_party_refusal_or_truncation_never_returns_a_model_result(
+    stop_reason: str,
+) -> None:
+    transport = RecordingTransport(_responder(200, _anthropic_payload(stop_reason=stop_reason)))
+    client = build_configured_client(
+        _anthropic_settings("https://api.anthropic.com"),
+        local_single_user=False,
+        transport=transport,
+        resolver=_public_resolver,
+    )
+    try:
+        with pytest.raises(ModelResponseError):
+            await client.complete(_request())
+    finally:
+        await client.aclose()
+    assert transport.calls == 1
+
+
+@pytest.mark.parametrize(
+    "base_url,previous_fingerprint,changed",
+    [
+        (
+            "https://api.anthropic.com",
+            "f383c3a96b69a746ad2cf0393134cc09f9536d245c270a3c60138808eeec0cc6",
+            True,
+        ),
+        (
+            "https://api.anthropic.com/v1",
+            "49cd34a0ed96e1b0f7563303c04f948635bb533f7ce150827d8efef834a96ea0",
+            True,
+        ),
+        (
+            "https://api.example.com/v1",
+            "bf2fb1de1256044798953f9463c0be1004f824b7dc10092e427f8ab1b9369512",
+            False,
+        ),
+        (
+            "https://api.anthropic.com:8443/v1",
+            "7891190b143fe6f4addb2e4a936d9add6f68c026d1a0fcc85a8a797c7cf11e75",
+            False,
+        ),
+    ],
+)
+def test_anthropic_wire_fingerprints_invalidate_only_changed_requests(
+    base_url: str, previous_fingerprint: str, changed: bool
+) -> None:
+    # Captured from the pre-migration implementation with these synthetic settings.
+    settings = _anthropic_settings(base_url).model_copy(
+        update={"verified_fingerprint": previous_fingerprint}
+    )
+    current = model_configuration_fingerprint(settings)
+    assert (current != previous_fingerprint) is changed
+    assert model_configuration_verified(settings) is not changed
+    assert model_configuration_verified(
+        settings.model_copy(update={"verified_fingerprint": current})
+    )
+
+
+def test_configuration_fingerprint_binds_first_party_wire_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    official = _anthropic_settings("https://api.anthropic.com")
+    custom = _anthropic_settings("https://api.example.com/v1")
+    before_official = model_configuration_fingerprint(official)
+    before_custom = model_configuration_fingerprint(custom)
+
+    monkeypatch.setattr(llm, "_ANTHROPIC_MESSAGES_VERSION", "2099-01-01")
+
+    assert model_configuration_fingerprint(official) != before_official
+    assert model_configuration_fingerprint(custom) == before_custom
 
 
 async def test_anthropic_client_reads_text_blocks_and_no_fake_scores() -> None:
