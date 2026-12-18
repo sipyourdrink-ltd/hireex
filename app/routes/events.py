@@ -1,9 +1,10 @@
 """Ordered per-run event polling and server-sent event streaming.
 
 Polling returns an ordered page after a sequence cursor. The stream sends the
-same records with an ``id:`` per sequence and a ``retry:`` hint. It sends
-``end`` after delivering the terminal run's history. When the caller's deadline
-ends the stream, clients can reconnect with their last received sequence.
+same records with an ``id:`` per sequence and a ``retry:`` hint. Reconnects
+resume after the later of ``after`` and ``Last-Event-ID``. After observing a
+terminal status, the stream sends ``end`` when it reaches the last available
+page. Events recorded after that read are available through polling.
 """
 
 from __future__ import annotations
@@ -75,12 +76,13 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-def _after(request: Request, after: int) -> int:
-    if after > 0:
-        return after
-    header = request.headers.get("last-event-id")
-    if header is not None and header.isdigit():
-        return int(header)
+def _last_event_id(request: Request) -> int:
+    header = request.headers.get("last-event-id", "")
+    if header.isascii() and header.isdecimal():
+        try:
+            return int(header)
+        except ValueError:
+            return 0
     return 0
 
 
@@ -108,7 +110,7 @@ async def poll_events(
     if run is None:
         raise HTTPException(status_code=404, detail=f"discovery run {run_id} does not exist")
     try:
-        events = await service.events(user.id, run_id, after=_after(request, after))
+        events = await service.events(user.id, run_id, after=after or _last_event_id(request))
     except RunNotFound:
         raise HTTPException(
             status_code=404, detail=f"discovery run {run_id} does not exist"
@@ -138,7 +140,7 @@ async def stream_events(
     if run is None:
         raise HTTPException(status_code=404, detail=f"discovery run {run_id} does not exist")
 
-    cursor = _after(request, after)
+    cursor = max(after, _last_event_id(request))
     sleep = _sleep_for(request)
     poll_seconds = float(
         getattr(request.app.state, "discovery_stream_poll_seconds", DEFAULT_POLL_SECONDS)
