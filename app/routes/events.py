@@ -1,11 +1,10 @@
 """Ordered per-run event polling and server-sent event streaming.
 
-Polling is the compatible fallback: it returns every event after a sequence
-cursor, so a client that hid the tab, lost the stream or reloaded the page can
-resume without gaps or duplicates. The stream sends the same records with an
-``id:`` per sequence, a ``retry:`` hint and a terminal ``end`` event. A run that
-is still open ends its stream at the caller's deadline so the client reconnects;
-nothing claims success that the run does not have.
+Polling returns an ordered page after a sequence cursor. The stream sends the
+same records with an ``id:`` per sequence and a ``retry:`` hint. Reconnects
+resume after the later of ``after`` and ``Last-Event-ID``. After observing a
+terminal status, the stream sends ``end`` when it reaches the last available
+page. Events recorded after that read are available through polling.
 """
 
 from __future__ import annotations
@@ -24,6 +23,7 @@ from pydantic import BaseModel
 
 from app.auth import identity
 from app.routes.discovery import RunView, service_for
+from app.services.discovery import MAX_EVENT_PAGE
 from app.tables.discovery import RunNotFound
 from app.tables.identity import User
 from domain.run_state import TERMINAL_RUN_STATUSES, RunEvent
@@ -76,12 +76,13 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-def _after(request: Request, after: int) -> int:
-    if after > 0:
-        return after
-    header = request.headers.get("last-event-id")
-    if header is not None and header.isdigit():
-        return int(header)
+def _last_event_id(request: Request) -> int:
+    header = request.headers.get("last-event-id", "")
+    if header.isascii() and header.isdecimal():
+        try:
+            return int(header)
+        except ValueError:
+            return 0
     return 0
 
 
@@ -109,7 +110,7 @@ async def poll_events(
     if run is None:
         raise HTTPException(status_code=404, detail=f"discovery run {run_id} does not exist")
     try:
-        events = await service.events(user.id, run_id, after=_after(request, after))
+        events = await service.events(user.id, run_id, after=after or _last_event_id(request))
     except RunNotFound:
         raise HTTPException(
             status_code=404, detail=f"discovery run {run_id} does not exist"
@@ -139,7 +140,7 @@ async def stream_events(
     if run is None:
         raise HTTPException(status_code=404, detail=f"discovery run {run_id} does not exist")
 
-    cursor = _after(request, after)
+    cursor = max(after, _last_event_id(request))
     sleep = _sleep_for(request)
     poll_seconds = float(
         getattr(request.app.state, "discovery_stream_poll_seconds", DEFAULT_POLL_SECONDS)
@@ -151,29 +152,34 @@ async def stream_events(
         yield f"retry: {SSE_RETRY_MILLISECONDS}\n\n"
         try:
             while True:
+                # A terminal status and its event commit together. Reading
+                # the status first ensures the following history read can
+                # observe that terminal event.
                 try:
+                    current = await service.get_run(user.id, run_id)
+                    if current is None:
+                        raise RunNotFound(run_id)
                     events = await service.events(user.id, run_id, after=last)
                 except RunNotFound:
-                    yield "event: error\ndata: {\"reason\": \"run removed\"}\n\n"
+                    yield 'event: error\ndata: {"reason": "run removed"}\n\n'
                     return
                 for event in events:
                     last = event.sequence
                     yield _sse(EventView.from_event(event))
-                current = await service.get_run(user.id, run_id)
-                if current is None:
-                    yield "event: error\ndata: {\"reason\": \"run removed\"}\n\n"
-                    return
-                if current.status in TERMINAL_RUN_STATUSES:
+                has_full_page = len(events) == MAX_EVENT_PAGE
+                if current.status in TERMINAL_RUN_STATUSES and not has_full_page:
                     payload = json.dumps(
                         {"run_id": str(run_id), "status": current.status}, sort_keys=True
                     )
                     yield f"event: end\ndata: {payload}\n\n"
                     return
-                if time.monotonic() >= deadline:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
                     return
                 if await request.is_disconnected():
                     return
-                await sleep(poll_seconds)  # type: ignore[misc]
+                if not has_full_page:
+                    await sleep(min(poll_seconds, remaining))  # type: ignore[misc]
         except asyncio.CancelledError:
             raise
 
