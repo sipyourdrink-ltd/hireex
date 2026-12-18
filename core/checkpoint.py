@@ -149,14 +149,18 @@ class IngestCheckpoint:
                     return self
             try:
                 data = json.loads(self.path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
                 # Corrupt or unreadable checkpoint: treat as empty rather
                 # than blocking ingest. The next successful mark_done will
                 # overwrite it atomically.
                 self.done = set()
                 return self
             raw = data.get("done", []) if isinstance(data, dict) else []
-            self.done = {str(k) for k in raw}
+            # Only a list can carry completion markers. Iterating a damaged
+            # object would silently treat its keys as completed queries.
+            if not isinstance(raw, list):
+                raw = []
+            self.done = {key for key in raw if isinstance(key, str)}
         return self
 
     def is_done(
