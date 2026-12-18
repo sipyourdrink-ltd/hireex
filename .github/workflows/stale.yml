@@ -35,7 +35,7 @@ jobs:
           close-pr-message: "Closing as stale due to inactivity."
           stale-issue-label: stale
           stale-pr-label: stale
-          exempt-issue-labels: "pinned,security,help-wanted,blocked"
+          exempt-issue-labels: "pinned,security,help wanted,blocked"
           exempt-pr-labels: "pinned,work-in-progress,do-not-close,security"
           # Free Actions tier — keep operations bounded so a backlog spike
           # can't drain a daily run's minutes budget.
