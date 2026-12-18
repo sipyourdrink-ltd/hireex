@@ -39,7 +39,8 @@ def _docker(*arguments: str) -> subprocess.CompletedProcess[str]:
 
 
 def _remove_container(name: str) -> None:
-    _docker("rm", "-f", name)
+    # -v: a bare force-remove leaks the image's anonymous PGDATA volume.
+    _docker("rm", "-f", "-v", name)
 
 
 def _ensure_image() -> None:
@@ -113,6 +114,9 @@ def boot_postgres() -> Iterator[str]:
         "run",
         "-d",
         "--rm",
+        # PGDATA on tmpfs: the image VOLUME never creates an anonymous volume.
+        "--tmpfs",
+        "/var/lib/postgresql/data",
         "--name",
         name,
         "-e",
