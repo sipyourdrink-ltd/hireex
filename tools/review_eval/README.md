@@ -2,6 +2,8 @@
 
 This offline grader scores human annotations. It does not run Claude or validate operator testimony. The self-tests exercise the grader on artificial observations only. No result for a live client is included.
 
+Backend CI runs these self-tests in a dedicated Python process.
+
 ## Run
 
 From this directory with Python 3.12 and its standard library, run
