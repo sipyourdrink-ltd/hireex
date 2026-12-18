@@ -24,19 +24,19 @@ public + dev compose) — pinned by ``tests/unit/test_compose_redis_persistence.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+import contextlib
+import json
 import logging
 import os
+import secrets
 import time
+from collections.abc import Awaitable, Callable
+from hashlib import sha1
 from typing import TypeVar
 
 import redis.asyncio as redis
 
 logger = logging.getLogger(__name__)
-
-import contextlib
-from hashlib import sha1
-import json
 
 T = TypeVar("T")
 
@@ -47,6 +47,23 @@ T = TypeVar("T")
 _SF_LOCK_TTL_SECONDS: int = 30
 _SF_POLL_INTERVAL_SECONDS: float = 0.1
 _SF_POLL_TIMEOUT_SECONDS: float = 3.0
+
+# Cache publication and release each require the lease held by this caller.
+# This helper uses the documented standalone Redis cache database, so both
+# keys can be checked in one server-side operation.
+_SF_PUBLISH = """
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then
+    return 0
+end
+redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
+return 1
+"""
+_SF_RELEASE = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('DEL', KEYS[1])
+end
+return 0
+"""
 
 
 class RedisCache:
@@ -241,7 +258,8 @@ class RedisCache:
             duration = time.time() - start_time
 
             logger.info(
-                f"💾 Redis CACHED: {len(hashes)} job hashes (TTL: {ttl}s) in {duration * 1000:.1f}ms"
+                f"💾 Redis CACHED: {len(hashes)} job hashes (TTL: {ttl}s) "
+                f"in {duration * 1000:.1f}ms"
             )
         except Exception as e:
             logger.warning(f"❌ Redis cache failed: {e}")
@@ -255,7 +273,8 @@ class RedisCache:
         if len(cached_hashes) > 0:  # Only log if we have cache
             job_title = job.get("title", "Unknown")[:50]
             logger.debug(
-                f"🔍 Content check: '{job_title}' -> hash={job_hash[:8]}... duplicate={is_duplicate}"
+                f"🔍 Content check: '{job_title}' -> hash={job_hash[:8]}... "
+                f"duplicate={is_duplicate}"
             )
 
         return is_duplicate
@@ -474,10 +493,12 @@ class RedisCache:
         """Single-flight cold-miss compute (MT-595).
 
         Read ``cache_key``; on hit, decode + return. On miss, attempt
-        ``SET <cache_key>:lock 'lock' NX EX lock_ttl``:
+        ``SET <cache_key>:lock <unique token> NX EX lock_ttl``:
 
         * Lock acquired → run ``compute_fn``, encode + persist under
-          ``cache_key`` with ``ttl``, release the lock, return result.
+          ``cache_key`` with ``ttl`` while the token still owns the lease,
+          release only that lease, and return the result. A computed value
+          remains usable by its caller if the best-effort lease has expired.
         * Lock not acquired → poll ``cache_key`` every
           ``poll_interval`` for up to ``poll_timeout`` seconds. If a
           peer's write lands, decode + return it. If the poll times
@@ -510,12 +531,13 @@ class RedisCache:
         Returns:
             Decoded cached value or freshly-computed value.
         """
-        if not self.client or not self.connected:
+        client = self.client
+        if client is None or not self.connected:
             return await compute_fn()
 
         # Cache hit fast-path.
         try:
-            raw = await self.client.get(cache_key)
+            raw = await client.get(cache_key)
         except Exception as exc:
             logger.debug("single_flight.get_failed key=%s err=%s", cache_key, exc)
             return await compute_fn()
@@ -534,10 +556,11 @@ class RedisCache:
                 # Treat malformed payload as a miss; fall through.
 
         lock_key = f"{cache_key}:lock"
+        token = secrets.token_hex(16)
         acquired = False
         try:
             acquired = bool(
-                await self.client.set(lock_key, "1", ex=lock_ttl, nx=True),
+                await client.set(lock_key, token, ex=lock_ttl, nx=True),
             )
         except Exception as exc:
             logger.debug(
@@ -553,7 +576,7 @@ class RedisCache:
             while time.monotonic() < deadline:
                 await asyncio.sleep(poll_interval)
                 try:
-                    raw = await self.client.get(cache_key)
+                    raw = await client.get(cache_key)
                 except Exception:
                     return await compute_fn()
                 if raw is not None:
@@ -575,7 +598,9 @@ class RedisCache:
             should_cache = cache_predicate is None or bool(cache_predicate(value))
             if should_cache:
                 try:
-                    await self.client.set(cache_key, encode(value), ex=ttl)
+                    await client.eval(
+                        _SF_PUBLISH, 2, lock_key, cache_key, token, encode(value), ttl
+                    )
                 except Exception as exc:
                     logger.debug(
                         "single_flight.set_failed key=%s err=%s",
@@ -585,7 +610,7 @@ class RedisCache:
             return value
         finally:
             try:
-                await self.client.delete(lock_key)
+                await client.eval(_SF_RELEASE, 1, lock_key, token)
             except Exception as exc:
                 logger.debug(
                     "single_flight.unlock_failed key=%s err=%s",
