@@ -10,6 +10,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from core.checkpoint import IngestCheckpoint
 from sqlalchemy import select, text
 
 from app.db import session_scope
@@ -26,6 +27,31 @@ from test_job_persistence import jobs_database as jobs_database
 
 NOW = datetime(2026, 12, 8, 9, tzinfo=UTC)
 COLLECTED = datetime(2026, 12, 8, 8, tzinfo=UTC)
+
+
+def test_checkpoint_failed_publish_does_not_mark_or_leak_into_next_save(tmp_path: Path) -> None:
+    path = tmp_path / "checkpoint.json"
+    checkpoint = IngestCheckpoint(path)
+    path.mkdir()  # A directory prevents replacement after the temporary write.
+    with pytest.raises(OSError):
+        checkpoint.mark_done("failed", "Remote", {})
+    assert not checkpoint.is_done("failed", "Remote", {})
+    assert list(tmp_path.iterdir()) == [path]
+
+    path.rmdir()
+    checkpoint.mark_done("other", "Remote", {})
+    reloaded = IngestCheckpoint(path).load()
+    assert reloaded.is_done("other", "Remote", {})
+    assert not reloaded.is_done("failed", "Remote", {})
+
+
+def test_checkpoint_does_not_reuse_another_writers_temp_file(tmp_path: Path) -> None:
+    path = tmp_path / "checkpoint.json"
+    sibling = tmp_path / "checkpoint.json.tmp"
+    sibling.write_bytes(b"another writer")
+    IngestCheckpoint(path).mark_done("saved", "Remote", {})
+    assert IngestCheckpoint(path).load().is_done("saved", "Remote", {})
+    assert sibling.read_bytes() == b"another writer"
 
 
 def _raw(
