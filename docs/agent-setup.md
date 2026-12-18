@@ -57,6 +57,12 @@ with its `hireex-setup` and `job-search` skills. An unrelated package named `mcp
 Ollama's address comes from the app's saved model configuration. The standalone
 entry point does not read `HIREEX_MCP_OLLAMA_URL`.
 
+**Windows:** the native `hireex-mcp.exe` from `uv sync --frozen` does not start, because
+`domain/llm.py` imports the POSIX-only `fcntl` module. Run the MCP process in WSL 2 or
+inside the container instead, for example
+`docker exec -i -e HIREEX_MCP_API_URL=http://127.0.0.1:8080/api hireex /app/.venv/bin/hireex-mcp --review-only`.
+Clone with LF line endings; `.gitattributes` keeps shell scripts LF under `core.autocrlf=true`.
+
 Stdio is the default transport. `hireex-mcp --http` exposes the same tools at
 `http://127.0.0.1:8765/mcp`; `--port` changes that loopback port.
 
