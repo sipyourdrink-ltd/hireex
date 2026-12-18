@@ -87,6 +87,43 @@ def _compose(path: Path) -> dict[str, Any]:
     return document
 
 
+def test_legacy_api_producer_and_source_build_use_the_api_target() -> None:
+    workflow = _compose(ROOT / ".github/workflows/docker.yml")
+    build = next(
+        step["with"]
+        for step in workflow["jobs"]["api"]["steps"]
+        if step.get("uses", "").startswith("docker/build-push-action@")
+    )
+    assert build["file"] == "Dockerfile"
+    assert build.get("target") == "api"
+
+    services = _compose(ROOT / "docker-compose.yml")["services"]
+    for name in ("api", "api-worker"):
+        assert services[name]["build"].get("target") == "api"
+
+
+def test_api_target_uses_external_services_and_lite_stays_the_default() -> None:
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    stages = re.findall(
+        r"^FROM [^\n]+ AS ([\w-]+)\n(.*?)(?=^FROM |\Z)",
+        dockerfile,
+        re.MULTILINE | re.DOTALL,
+    )
+    assert stages[-1][0] == "runtime"
+    api = dict(stages)["api"]
+    assert "COPY api ./api" in api
+    assert "COPY core ./core" in api
+    assert "EXPOSE 8000" in api
+    assert 'CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]' in api
+    assert not re.search(r"^ENTRYPOINT ", api, re.MULTILINE)
+    assert "/usr/local/bin/hireex-entrypoint" in dict(stages)["runtime"]
+
+
+def test_legacy_public_compose_supplies_the_api_database_setting() -> None:
+    env = _compose(ROOT / "compose.public.yml")["services"]["api"]["environment"]
+    assert env["HIREEX_DATABASE__URL"] == env["DATABASE_URL"]
+
+
 class _Recorder:
     def __init__(self) -> None:
         self.calls: list[tuple[list[str], str | None]] = []
