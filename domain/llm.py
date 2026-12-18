@@ -1616,7 +1616,7 @@ def model_configuration_fingerprint(settings: LlmStoredSettings) -> str:
     if settings.provider == "anthropic_compatible" and settings.custom_base_url:
         version = _anthropic_api_version(settings.custom_base_url)
         if version != "2023-06-01":
-            configuration.append(["anthropic-messages-api", version])
+            configuration.extend(["anthropic-messages-api", version])
     return hashlib.sha256(json.dumps(configuration).encode()).hexdigest()
 
 
