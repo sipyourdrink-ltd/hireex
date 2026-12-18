@@ -222,7 +222,7 @@ For connection instructions and the setup prompt, see [Assisted setup](docs/agen
 
 - For a new local install, [pull the released Lite image](#one-line-install) or [build from source](#start-with-docker) with `compose.lite.yml`.
 - Keep data from the older `docker-compose.yml` and `compose.public.yml` setups separate. Lite does not migrate their volumes.
-  The `compose.public.yml` setup requires a private API image and a checkout to build the web app.
+  The older source build uses the Dockerfile's `api` target for the API and worker. The `compose.public.yml` setup requires a private API image and a checkout to build the web app.
 - Email delivery needs explicit SMTP configuration; a green test does not establish real mail delivery.
 - Synthetic demo mode has isolated one-hour identities, session reuse, expiry cleanup and a global 1,000-identity cap. Public demo deployment is a separate step.
 - Remote multi-user hosting requires authenticated mode and operator configuration. Do not expose the passwordless local mode.
@@ -237,7 +237,7 @@ The local Docker image runs these services together and serves the UI and API fr
 - [CI checks](.github/workflows/ci.yml) — backend, frontend, migrations, provenance and native adapter validation
 - [Image checks](.github/workflows/image.yml) — AMD64/ARM64 builds and smoke tests, without registry publication
 - [Lite release workflow](.github/workflows/release.yml) — publishes `hireex-oss` after release checks.
-  The manual `docker.yml` workflow targets the private `hireex-api` and `hireex-web` packages referenced by `deploy/vps/compose.yaml`.
+  The manual `docker.yml` workflow publishes the private `hireex-api` from the `api` target and `hireex-web` from the web Dockerfile for `deploy/vps/compose.yaml`.
 - [Score explanation](docs/score-explained.md) — inputs, calculation and interpretation
 - [Release plan](docs/release-plan.md) — release and deployment gates
 

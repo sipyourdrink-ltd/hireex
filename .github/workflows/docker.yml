@@ -1,8 +1,7 @@
 name: Build and push image
 
-# Manual-only (``workflow_dispatch``): builds the API image and pushes
-# it to the GitHub Container Registry of the repository owner. The web
-# image job is removed with the web app (see the note at the end).
+# Manual-only builds for the private multi-container API and web packages.
+# The public Lite image is published separately by release.yml.
 on:
   workflow_dispatch:
 
@@ -52,6 +51,7 @@ jobs:
         with:
           context: .
           file: Dockerfile
+          target: api
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

@@ -33,7 +33,7 @@ COPY web/scripts ./scripts
 COPY docs/legal /docs/legal
 RUN pnpm build:static
 
-FROM ${PYTHON_IMAGE} AS runtime
+FROM ${PYTHON_IMAGE} AS python-app
 ARG HIREEX_BUILD_SHA=dev
 ARG UV_VERSION=0.11.3
 ARG DEBIAN_FRONTEND=noninteractive
@@ -47,16 +47,11 @@ RUN printf '%s %s %s\n' \
     && pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/uv-requirements.txt \
     && rm /tmp/uv-requirements.txt
 
-# PostgreSQL 17 and pgvector come from the official PGDG suite for bookworm;
-# Redis is the Debian bookworm package. gosu drops the application process to
-# the unprivileged runtime user after the embedded services start.
 # Refresh inherited Bookworm packages and fail if the configured repositories
 # cannot provide the reviewed security fixes.
 RUN set -eux; \
     printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d; \
     chmod 0755 /usr/sbin/policy-rc.d; \
-    mkdir -p /etc/postgresql-common; \
-    printf 'create_main_cluster = false\n' > /etc/postgresql-common/createcluster.conf; \
     attempt=0; \
     until apt-get -o Acquire::Retries=3 update; do \
         attempt=$((attempt + 1)); \
@@ -80,8 +75,50 @@ RUN set -eux; \
         installed="$(dpkg-query -W -f='${Version}' "$package")"; \
         dpkg --compare-versions "$installed" ge "$minimum"; \
     done; \
-    apt-get install -y --no-install-recommends \
-        ca-certificates curl gnupg gosu util-linux; \
+    apt-get install -y --no-install-recommends ca-certificates curl; \
+    rm -rf /var/lib/apt/lists/*
+
+ENV UV_PROJECT_ENVIRONMENT=/app/.venv \
+    HIREEX_BUILD_SHA=${HIREEX_BUILD_SHA:-dev} \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    PATH=/app/.venv/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+
+WORKDIR /app
+# Every copy carries the license and the required notices (LICENSE section 12).
+COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md ./
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
+COPY app ./app
+COPY domain ./domain
+COPY mcp ./mcp
+COPY migrations ./migrations
+COPY alembic.ini ./
+RUN uv sync --frozen --no-dev
+
+# API and worker for Compose deployments with separate PostgreSQL and Redis.
+# A Compose command can replace the default API command with the worker.
+FROM python-app AS api
+COPY api ./api
+COPY core ./core
+COPY flows ./flows
+COPY utils ./utils
+COPY config/*.example.toml config/settings.toml config/job_filter.toml ./config/
+COPY prompts/*.md ./prompts/
+COPY prompts/archetypes ./prompts/archetypes
+COPY prompts/system ./prompts/system
+COPY prompts/user/overrides.md.example ./prompts/user/overrides.md.example
+EXPOSE 8000
+CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+# Default Lite image with embedded services and a bundled static export.
+FROM python-app AS runtime
+# PostgreSQL 17 and pgvector come from the official PGDG suite for bookworm;
+# Redis is the Debian bookworm package. gosu drops the application process to
+# the unprivileged runtime user after the embedded services start.
+RUN set -eux; \
+    mkdir -p /etc/postgresql-common; \
+    printf 'create_main_cluster = false\n' > /etc/postgresql-common/createcluster.conf; \
     install -d /usr/share/postgresql-common/pgdg; \
     curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
         -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc; \
@@ -94,7 +131,7 @@ RUN set -eux; \
         sleep 3; \
     done; \
     apt-get install -y --no-install-recommends \
-        postgresql-17 postgresql-17-pgvector redis-server; \
+        gnupg gosu util-linux postgresql-17 postgresql-17-pgvector redis-server; \
     apt-get purge -y --auto-remove gnupg; \
     rm -rf /var/lib/apt/lists/* /var/lib/postgresql/17/main; \
     groupadd --gid 10001 hireex; \
@@ -105,27 +142,11 @@ RUN set -eux; \
     chown -R postgres:postgres /data/pg; \
     chown -R redis:redis /data/redis
 
-ENV UV_PROJECT_ENVIRONMENT=/app/.venv \
-    HIREEX_BUILD_SHA=${HIREEX_BUILD_SHA:-dev} \
-    UV_COMPILE_BYTECODE=1 \
-    UV_LINK_MODE=copy \
-    PATH=/app/.venv/bin:/usr/lib/postgresql/17/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+ENV PATH=/app/.venv/bin:/usr/lib/postgresql/17/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     HIREEX_PORT=8080 \
     HIREEX_DATA_DIR=/data/hireex \
     HIREEX_ALLOWED_HOSTS=localhost,127.0.0.1
 
-WORKDIR /app
-# Every copy of the image carries the license, its required notices and the
-# third-party notices (LICENSE section 12).
-COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md ./
-COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
-COPY app ./app
-COPY domain ./domain
-COPY mcp ./mcp
-COPY migrations ./migrations
-COPY alembic.ini ./
-RUN uv sync --frozen --no-dev
 COPY --from=web /web/out ./app/web-dist
 COPY deploy/lite/entrypoint.sh /usr/local/bin/hireex-entrypoint
 RUN chmod 0755 /usr/local/bin/hireex-entrypoint \
