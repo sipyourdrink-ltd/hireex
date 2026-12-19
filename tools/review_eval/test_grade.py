@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from unittest.mock import patch
 
 import grade
 
@@ -57,6 +58,17 @@ class TestScoring(unittest.TestCase):
                 result = self.score()
                 self.assertEqual(set(result["failed_ids"]), expected)
                 self.assertEqual(result["skill_recall"]["rate"], 1)
+
+    def test_reject_employer_drift_in_each_translation(self):
+        original = grade.CASES.read_text()
+        for column, lang in enumerate(grade.LANGS, start=2):
+            with self.subTest(lang=lang), patch.object(grade, "CASES") as cases:
+                rows = json.loads(original)
+                employer = next(row for row in rows if row[1] == {"company": "Atlas"})
+                employer[column] = employer[column].replace("Atlas", "AtlasForge")
+                cases.read_text.return_value = json.dumps(rows)
+                with self.assertRaisesRegex(ValueError, "employer"):
+                    grade.fixture()
 
     def test_no_free_text_in_employer_annotations(self):
         for field in ("company", "q"):
