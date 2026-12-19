@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -29,7 +30,13 @@ def fixture():
         Counter(row[0] for row in specs) == {"generic": 4, "named": 2, "setup": 2, "abstain": 4}
     )
     for bucket, args, en, ru, he in specs:
-        for lang, prompt in zip(LANGS, [en, ru, he], strict=True):
+        prompts = (en, ru, he)
+        if "company" in args:
+            require(
+                args["company"] == "Atlas" and all(re.search(r"\bAtlas\b", p) for p in prompts),
+                "employer prompts must name Atlas in every language",
+            )
+        for lang, prompt in zip(LANGS, prompts, strict=True):
             key = hashlib.sha256(prompt.encode()).hexdigest()[:10]
             require(prompt.strip() and key not in rows)
             rows[key] = (lang, prompt, bucket, args)

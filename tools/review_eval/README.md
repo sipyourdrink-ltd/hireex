@@ -34,6 +34,8 @@ Use exactly these six fields. This example illustrates the format. Replace the I
 
 ## Compare employer filters across builds
 
+Before emitting prompts or scoring observations, the grader checks that each translation of the employer case names `Atlas` as a whole word. For example, changing one translation to `AtlasForge` invalidates the fixture and exits with code 2.
+
 Use this grader for both builds. The 36 prompts and their IDs are unchanged. The three translations asking about roles at Atlas now require `{"company":"Atlas"}`. The older `{"q":"Atlas"}` remains valid observation data. That general search can match a title at an unrelated employer, so it fails exact matching on all three cases. Recording both fields also fails. Keep the original field names when rescoring historical annotations. A filter mismatch alone leaves skill selection metrics unchanged.
 
 ## Interpret the output
