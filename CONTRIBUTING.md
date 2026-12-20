@@ -2,6 +2,23 @@
 
 See [development and checks](README.md#development-and-deeper-documentation) for setup.
 
+## Run Python tests
+
+From the repository root, install the development dependencies and run the
+unit tests with [the test launcher](scripts/run_tests.py).
+
+```sh
+uv sync --frozen --extra dev
+uv run --frozen python scripts/run_tests.py --unit -q
+```
+
+Use `--integration` for integration tests or omit the suite flag to run both
+directories. The launcher forwards pytest options such as `-q` and `-k`.
+
+End-to-end tests require a separate run with `--e2e`. Use a disposable
+database only. If the launcher stops at the database check, follow its
+setup instructions before retrying. Never point it at your working database.
+
 ## Help maintain Hireex
 
 Pick one public issue and check for an existing PR. You can reproduce a bug,
