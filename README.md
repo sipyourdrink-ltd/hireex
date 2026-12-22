@@ -16,8 +16,8 @@ You choose the AI model, or leave AI off. Your installation holds your data.
 
 <a href="https://claude.com/">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hireex-recommends-claude-dark.svg">
-    <img src="docs/assets/hireex-recommends-claude-light.svg" width="209" height="20" alt="Hireex recommends Claude">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hireex-recommends-claude-dark.svg?v=editorial-2">
+    <img src="docs/assets/hireex-recommends-claude-light.svg?v=editorial-2" width="157" height="20" alt="Hireex recommends Claude">
   </picture>
 </a>
 
