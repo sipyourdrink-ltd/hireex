@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
   "repository": "sipyourdrink-ltd/design",
-  "ref": "783264509887579f1bb9c2066781811767b8250c",
+  "ref": "2c1077076b49f99725dc12b20b42d53fc8614aab",
   "files": {
     "docs/assets/hireex-recommends-claude-light.svg": {
       "upstream": "v1/recommendations/hireex-recommends-claude-light.svg",
-      "sha256": "278107aec92a0e268ab593c53109b1c60b0e07d00e2e11f45fa1e1c844e89feb"
+      "sha256": "e3ca980e0b5558d9a7fb6619576b272168101101597507a606812c17162530af"
     },
     "docs/assets/hireex-recommends-claude-dark.svg": {
       "upstream": "v1/recommendations/hireex-recommends-claude-dark.svg",
-      "sha256": "e274e10e060221f207bd13b0a159ba956ea7356e95e1f74b07474f2d2e4fae34"
+      "sha256": "36622d3d102d259c765f66bed525a88581e65e7857dbeb73e978b08417ae97ae"
     }
   }
 }
