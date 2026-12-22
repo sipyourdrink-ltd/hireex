@@ -14,12 +14,7 @@ You choose the AI model, or leave AI off. Your installation holds your data.
 
 ## Set up with Claude Code
 
-<a href="https://claude.com/">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hireex-recommends-claude-dark.svg?v=editorial-2">
-    <img src="docs/assets/hireex-recommends-claude-light.svg?v=editorial-2" width="157" height="20" alt="Hireex recommends Claude">
-  </picture>
-</a>
+<a href="https://claude.com/#gh-light-mode-only"><img src="docs/assets/hireex-recommends-claude-light.svg?v=editorial-2#gh-light-mode-only" width="157" height="20" alt="Hireex recommends Claude"></a><a href="https://claude.com/#gh-dark-mode-only"><img src="docs/assets/hireex-recommends-claude-dark.svg?v=editorial-2#gh-dark-mode-only" width="157" height="20" alt="Hireex recommends Claude"></a>
 
 **We recommend Claude Code.** Paste the prompt into Claude Code or another local coding agent on your computer and answer its questions.
 
