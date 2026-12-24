@@ -1,6 +1,6 @@
 // @vitest-environment-options {"url":"https://demo.hireex.ai/"}
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
@@ -38,11 +38,12 @@ function json(body: unknown, status = 200) {
   });
 }
 
-function installFetch(availability: "available" | "503" | "rejected") {
+function installFetch(availability: "available" | "503" | "rejected" | Promise<Response>) {
   const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async (input) => {
     const url = String(input);
     if (url === "/api/account") return json({}, 401);
     if (url === "/api/demo/status") {
+      if (typeof availability !== "string") return availability;
       if (availability === "rejected") throw new TypeError("Status unavailable");
       return availability === "available" ? json({ available: true }) : json({}, 503);
     }
@@ -74,14 +75,43 @@ afterEach(() => {
 });
 
 describe("public demo guest recovery", () => {
+  it.each([true, false])("waits for the demo availability response (available=%s)", async (available) => {
+    let respond!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { respond = resolve; });
+    const fetchMock = installFetch(pending);
+    render(<Home locale="en" />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/demo/status", expect.any(Object)));
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Checking the demo…");
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "View the fictional Job Check" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("home-demo-entry")).not.toBeInTheDocument();
+    expectNoEditing();
+
+    await act(async () => { respond(available ? json({ available: true }) : json({}, 503)); });
+    if (available) {
+      expect(screen.getByRole("button", { name: "Enter the synthetic demo" })).toBeVisible();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "View the fictional Job Check" })).not.toBeInTheDocument();
+    } else {
+      expect(screen.getByRole("alert")).toHaveTextContent("Could not open the demo.");
+      expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+      expect(screen.getByRole("link", { name: "View the fictional Job Check" })).toHaveAttribute("href", "https://hireex.ai/check/");
+    }
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/demo/status")).toHaveLength(1);
+  });
+
   it.each(["503", "rejected"] as const)("offers Retry when the guest availability check is %s", async (availability) => {
     const fetchMock = installFetch(availability);
     render(<Home locale="en" />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/demo/status", expect.any(Object)));
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("The demo is unavailable right now");
+    expect(alert).toHaveTextContent("Could not open the demo.");
     expect(alert).toHaveAttribute("aria-busy", "false");
     expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "View the fictional Job Check" })).toHaveAttribute("href", "https://hireex.ai/check/");
     expect(screen.queryByTestId("home-demo-entry")).not.toBeInTheDocument();
     expectNoEditing();
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
@@ -95,6 +125,7 @@ describe("public demo guest recovery", () => {
     expect(screen.getByRole("button", { name: "Enter the synthetic demo" })).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "View the fictional Job Check" })).not.toBeInTheDocument();
     expectNoEditing();
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
   });

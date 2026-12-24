@@ -96,7 +96,7 @@ export type AppShellProps = {
   locale: Locale;
   user: ShellUser | null;
   accountStatus?: AccountStatus;
-  demoLanding?: boolean;
+  demoLanding?: "demo" | "signed-out";
   showPipeline?: boolean;
   currentPath?: string;
   navigate?: (href: string) => void;
@@ -395,17 +395,30 @@ function HealthIndicator({ locale }: { locale: Locale }) {
   );
 }
 
-function useDemoAvailable(eligible: boolean) {
-  const [available, setAvailable] = useState(false);
+type DemoAvailability = "checking" | "available" | "unavailable";
+
+function useDemoAvailability(eligible: boolean): DemoAvailability {
+  const [availability, setAvailability] = useState<DemoAvailability>("checking");
+  if (!eligible && availability !== "checking") setAvailability("checking");
   useEffect(() => {
     if (!eligible) return;
     const controller = new AbortController();
     getDemoStatus(controller.signal)
-      .then((value) => { if (!controller.signal.aborted) setAvailable(value); })
-      .catch(() => { if (!controller.signal.aborted) setAvailable(false); });
+      .then((value) => { if (!controller.signal.aborted) setAvailability(value ? "available" : "unavailable"); })
+      .catch(() => { if (!controller.signal.aborted) setAvailability("unavailable"); });
     return () => controller.abort();
   }, [eligible]);
-  return eligible && available;
+  return eligible ? availability : "checking";
+}
+
+export function DemoJobCheckLink({ locale }: { locale: Locale }) {
+  return (
+    <Button asChild variant="link" className="min-h-11 max-w-full whitespace-normal text-start underline">
+      <a href={`https://hireex.ai/check/${locale === "en" ? "" : locale}`}>
+        {demoCopyFor(locale, "demo.entry.jobCheck")}
+      </a>
+    </Button>
+  );
 }
 
 function DemoEntry({ locale, standalone = false }: { locale: Locale; standalone?: boolean }) {
@@ -440,7 +453,7 @@ function DemoEntry({ locale, standalone = false }: { locale: Locale; standalone?
           {demoCopyFor(locale, "demo.entry.error")}
         </p>
       ) : null}
-      <div>
+      <div className="flex flex-wrap items-center gap-x-2">
         <Button variant="outline"
           type="button"
           className="min-h-11"
@@ -455,6 +468,7 @@ function DemoEntry({ locale, standalone = false }: { locale: Locale; standalone?
               ? demoCopyFor(locale, "demo.entry.retry")
               : demoCopyFor(locale, "demo.entry.cta")}
         </Button>
+        {failed ? <DemoJobCheckLink locale={locale} /> : null}
       </div>
     </div>
   );
@@ -750,7 +764,7 @@ function BuildFooter({ locale, collapsed = false }: { locale: Locale; collapsed?
 export function AppShell({
   user,
   accountStatus = "ready",
-  demoLanding = false,
+  demoLanding,
   showPipeline = true,
   currentPath,
   navigate,
@@ -787,7 +801,9 @@ export function AppShell({
   const experience = useExperience();
   const demoMode = useDemoMode();
   // Signed-out visitors receive 401 from settings even when demo entry is available.
-  const demoAvailable = useDemoAvailable(user === null && accountStatus === "unavailable");
+  const demoAvailability = useDemoAvailability(user === null && accountStatus === "unavailable");
+  const demoAvailable = demoAvailability === "available";
+  const demoChecking = demoLanding === "demo" && demoAvailability === "checking";
   const items = useMemo(() => navigationFor(user), [user]);
   const shortcuts = useMemo(() => navigationShortcuts(user), [user]);
   const go = useCallback(
@@ -966,13 +982,19 @@ export function AppShell({
     go(href);
   };
 
-  // Only replace a signed-out Home after the host confirms demo mode.
-  if (demoLanding && demoAvailable) {
+  // On a recognized demo host, give the availability probe time to finish.
+  if (demoLanding && (demoAvailable || demoChecking)) {
     return (
       <main id="main-content" className="mx-auto grid min-h-dvh max-w-lg content-center gap-4 p-5">
         <div className="shell-brand-name">{t(locale, "app.name")}</div>
-        <DemoEntry locale={locale} standalone />
-        <DemoLocalRegistry locale={locale} />
+        {demoChecking ? (
+          <p role="status" className="text-sm text-muted-foreground">{demoCopyFor(locale, "demo.entry.checking")}</p>
+        ) : (
+          <>
+            <DemoEntry locale={locale} standalone />
+            <DemoLocalRegistry locale={locale} />
+          </>
+        )}
       </main>
     );
   }

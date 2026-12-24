@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, ChevronDown, CircleAlert, Inbox, LoaderCircle, RefreshCw } from "lucide-react";
 
-import { AppShell } from "@/components/app-shell";
+import { AppShell, DemoJobCheckLink } from "@/components/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -371,7 +371,7 @@ export default function Home({ locale }: { locale: Locale }) {
       locale={locale}
       user={account.user}
       accountStatus={account.status}
-      demoLanding={demoSignedOut}
+      demoLanding={demoSignedOut ? "demo" : undefined}
       showPipeline={false}
       currentPath={localePath(locale, "/")}
     >
@@ -379,10 +379,13 @@ export default function Home({ locale }: { locale: Locale }) {
         <h1 className="text-2xl font-semibold tracking-tight" id="today-heading">{t(locale, "home.title")}</h1>
         <div role={showRetry ? "alert" : "status"} aria-busy={!showRetry}>
           <p>{fallbackMessage}</p>
-          {showRetry ? (
-            <Button onClick={() => window.location.reload()}>{t(locale, "home.retry")}</Button>
-          ) : null}
         </div>
+        {showRetry ? (
+          <div className="flex flex-wrap items-center gap-x-2">
+            <Button onClick={() => window.location.reload()}>{t(locale, "home.retry")}</Button>
+            {demoSignedOut ? <DemoJobCheckLink locale={locale} /> : null}
+          </div>
+        ) : null}
       </div>
     </AppShell>
   );
@@ -798,7 +801,7 @@ function RegularHome({ locale, account }: { locale: Locale; account: AccountStat
       locale={locale}
       user={account.user}
       accountStatus={account.status}
-      demoLanding={landing === "signed-out"}
+      demoLanding={landing === "signed-out" ? "signed-out" : undefined}
       currentPath={localePath(locale, "/")}
     >
       <div className="today-workspace" data-experience-mode={experience.mode}>
