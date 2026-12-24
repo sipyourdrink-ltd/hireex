@@ -19,6 +19,7 @@ vi.mock("next/link", () => ({
 import { AppShell } from "@/components/app-shell";
 import Home from "@/components/home";
 import * as demoClient from "@/lib/demo-client";
+import { demoCopyFor } from "@/lib/demo-copy";
 import { ExperienceProvider } from "@/lib/use-experience";
 import type { ShellUser } from "@/components/navigation";
 
@@ -160,7 +161,7 @@ describe("synthetic demo entry", () => {
     await user.click(screen.getByRole("button", { name: "Enter the synthetic demo" }));
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("The demo is unavailable right now");
+    expect(alert).toHaveTextContent("Could not open the demo.");
     expect(demoClient.openDemoPage).not.toHaveBeenCalled();
     expect(routerRefresh).not.toHaveBeenCalled();
     expect(routerPush).not.toHaveBeenCalled();
@@ -172,6 +173,69 @@ describe("synthetic demo entry", () => {
     await waitFor(() => expect(demoClient.openDemoPage).toHaveBeenCalledWith("/jobs"));
     expect(attempts).toBe(2);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { locale: "en", prefix: "", message: "Could not open the demo.", example: "View the fictional Job Check" },
+    { locale: "ru", prefix: "/ru", message: "Не удалось открыть демо.", example: "Открыть вымышленный пример проверки вакансии" },
+    { locale: "he", prefix: "/he", message: "לא הצלחנו לפתוח את הדמו.", example: "פתחו בדיקת משרה בדיונית לדוגמה" },
+  ] as const)("recovers the $locale entry after the session response times out", async ({ locale, prefix, message, example }) => {
+    let attempts = 0;
+    fetchMock.mockImplementation((url, init) => {
+      if (String(url) === "/api/demo/status") {
+        return Promise.resolve(jsonResponse({ available: true }));
+      }
+      if (String(url) === "/api/demo/session" && init?.method === "POST") {
+        attempts += 1;
+        if (attempts === 1) {
+          return new Promise<Response>((_, reject) => {
+            init.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+          });
+        }
+        return Promise.resolve(jsonResponse({ role: "member" }));
+      }
+      return Promise.resolve(jsonResponse({}, 404));
+    });
+    renderShell({ locale, currentPath: prefix || "/" });
+    const entry = within(await screen.findByTestId("demo-entry"));
+    expect(entry.queryByRole("link", { name: example })).not.toBeInTheDocument();
+
+    const keyboard = userEvent.setup();
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    try {
+      entry.getByRole("button").focus();
+      await keyboard.keyboard("{Enter}");
+      const post = fetchMock.mock.calls.find(([, options]) => options?.method === "POST");
+      expect(String(post?.[0])).toBe("/api/demo/session");
+      expect(post?.[1]?.signal?.aborted).toBe(false);
+      const deadline = timers.mock.calls.find(([, delay]) => delay === 8_000)?.[0];
+      expect(deadline).toBeTypeOf("function");
+      await act(async () => { deadline?.(); });
+      expect(post?.[1]?.signal?.aborted).toBe(true);
+      expect(entry.getByRole("alert").textContent).toBe(message);
+      expect(demoClient.openDemoPage).not.toHaveBeenCalled();
+      expect(attempts).toBe(1);
+    } finally {
+      timers.mockRestore();
+    }
+
+    const retry = entry.getByRole("button", { name: demoCopyFor(locale, "demo.entry.retry") });
+    const fallback = entry.getByRole("link", { name: example });
+    expect(fallback).toHaveAttribute("href", `https://hireex.ai/check${prefix || "/"}`);
+    const activateFallback = vi.fn((event: MouseEvent) => event.preventDefault());
+    fallback.addEventListener("click", activateFallback, { once: true });
+    retry.focus();
+    await keyboard.tab();
+    expect(fallback).toHaveFocus();
+    await keyboard.keyboard("{Enter}");
+    expect(activateFallback).toHaveBeenCalledTimes(1);
+    expect(attempts).toBe(1);
+
+    await keyboard.tab({ shift: true });
+    expect(retry).toHaveFocus();
+    await keyboard.keyboard("{Enter}");
+    await waitFor(() => expect(demoClient.openDemoPage).toHaveBeenCalledWith(`${prefix}/jobs`));
+    expect(attempts).toBe(2);
   });
 
   it("test_demo_status_probe_is_read_only_when_unavailable", async () => {

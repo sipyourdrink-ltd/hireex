@@ -227,6 +227,7 @@ For connection instructions and the setup prompt, see [Assisted setup](docs/agen
   The older source build uses the Dockerfile's `api` target for the API and worker. The `compose.public.yml` setup requires a private API image and a checkout to build the web app.
 - Email delivery needs explicit SMTP configuration; a green test does not establish real mail delivery.
 - Synthetic demo mode has isolated one-hour identities, session reuse, expiry cleanup and a global 1,000-identity cap. Public demo deployment is a separate step.
+  If the hosted demo fails to open, use **Try again** or open the [fictional Job Check](https://hireex.ai/check/) without an account. A retry can reuse a still-valid demo session.
 - Remote multi-user hosting requires authenticated mode and operator configuration. Do not expose the passwordless local mode.
 - There is no billing: no plans, checkout or payment details. Model calls run on your own provider key or a local model.
 - Scores help you review jobs; they do not guarantee suitability or an offer.
