@@ -1517,13 +1517,22 @@ test("test_initial_status_timeout_is_retryable_on_home_and_onboarding", async ({
   await page.route("**/api/onboarding/draft", () => new Promise(() => undefined));
   await page.clock.install();
 
+  // The shared loading copy can appear before RegularHome starts its timeout.
+  const landingDraft = page.waitForRequest(
+    (request) => request.method() === "GET" && new URL(request.url()).pathname === "/api/onboarding/draft",
+  );
   await page.goto("/");
+  await landingDraft;
   await expect(page.getByText("Loading your workspace")).toBeVisible();
   await page.clock.fastForward(16_000);
   await expect(page.getByTestId("landing-error")).toBeVisible();
   await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
 
+  const onboardingDraft = page.waitForRequest(
+    (request) => request.method() === "GET" && new URL(request.url()).pathname === "/api/onboarding/draft",
+  );
   await page.goto("/onboarding");
+  await onboardingDraft;
   await expect(page.getByText("Loading your saved answers")).toBeVisible();
   await page.clock.fastForward(16_000);
   await expect(page.getByTestId("onboarding-load-error")).toBeVisible();
@@ -1587,3 +1596,4 @@ test("test_onboarding_responsive_localized_accessible: 375/1400, EN/RU/HE, light
     fullPage: true,
   });
 });
+

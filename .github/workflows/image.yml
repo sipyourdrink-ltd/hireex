@@ -50,6 +50,7 @@ jobs:
           persist-credentials: false
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f  # v3
       - name: Build image for ${{ matrix.platform }}
+        id: image
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8  # v6
         with:
           context: .
@@ -75,3 +76,53 @@ jobs:
           RUNNER_KIND: ${{ runner.environment }}
           ARCH: ${{ matrix.arch }}
         run: python3 -ESu -m scripts.candidate_release | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Export successful AMD64 candidate
+        if: matrix.arch == 'amd64'
+        shell: bash
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          BUILD_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          mkdir -p candidate
+          docker save hireex:ci-amd64 | gzip -1 > candidate/hireex-linux-amd64.tar.gz
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          image, = json.loads(subprocess.check_output(["docker", "image", "inspect", "hireex:ci-amd64"]))
+          assert (image["Os"], image["Architecture"]) == ("linux", "amd64")
+          source_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          assert source_sha == os.environ["GITHUB_SHA"]
+          receipt = {
+              "source_sha": source_sha,
+              "source_tree": subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip(),
+              "workflow_sha": os.environ["WORKFLOW_SHA"],
+              "workflow_ref": os.environ["WORKFLOW_REF"],
+              "run_url": f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
+              "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "platform": "linux/amd64",
+              "image_id": image["Id"],
+              "build_manifest_digest": os.environ["BUILD_DIGEST"],
+              "archive": "hireex-linux-amd64.tar.gz",
+              "installer_sha256": hashlib.sha256(Path("install.sh").read_bytes()).hexdigest(),
+              "registry_published": False,
+              "validation": "lite_smoke and candidate_release passed; archive exported from the same image",
+          }
+          Path("candidate/provenance.json").write_text(json.dumps(receipt, indent=2) + "\n")
+          PY
+          cd candidate
+          sha256sum hireex-linux-amd64.tar.gz provenance.json > SHA256SUMS
+      - name: Retain successful AMD64 candidate
+        if: matrix.arch == 'amd64'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: hireex-candidate-${{ github.sha }}-amd64-${{ github.run_attempt }}
+          path: candidate/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
