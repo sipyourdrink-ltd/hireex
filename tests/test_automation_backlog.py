@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from sqlalchemy import select
 
 from app.db import session_scope
@@ -139,6 +141,43 @@ async def test_removed_board_does_not_consume_the_only_scoring_slot(
     await runner.tick(user_id=user)
     assert await _score_count(user) == 1
     assert await runner._unscored_backlog(user, limit=1) == []
+
+
+async def test_closed_and_skipped_backlog_do_not_consume_the_only_scoring_slot(
+    discovery_database: str, tmp_path
+) -> None:
+    from app.tables.jobs import PostingClosureRow, UserJobStateRow
+    from test_scoring import _seed_posting as _newer_posting
+
+    clock = FakeClock()
+    user = await _new_user()
+    store = SettingsStore(tmp_path / "closed")
+    await _setup(user, store, score_limit=1)
+    live = await _seed_posting(user, "backlog-live")
+    # Both newer postings would outrank the live one before eligibility filtering.
+    closed = await _newer_posting(source_job_id="backlog-closed")
+    skipped = await _newer_posting(source_job_id="backlog-skipped")
+    async with session_scope(user_id=user) as session:
+        session.add_all([
+            UserJobStateRow(user_id=user, posting_id=live),
+            UserJobStateRow(user_id=user, posting_id=closed),
+            UserJobStateRow(user_id=user, posting_id=skipped, action="skipped"),
+            PostingClosureRow(posting_id=closed, closes_at=datetime(2026, 1, 1, tzinfo=UTC)),
+        ])
+
+    fake = CountingClient(content=_valid_content())
+    runner = _runner(store, _service(store, clock, FakeRegistry(clock)), clock, fake)
+    assert await runner._unscored_backlog(user, limit=1) == [live]
+    await runner.tick(user_id=user)
+    assert fake.calls == 1
+    assert await runner._unscored_backlog(user, limit=1) == []
+    async with session_scope(user_id=user) as session:
+        scores = await session.scalars(
+            select(JobScoreRow.posting_id).where(JobScoreRow.user_id == user)
+        )
+        assert list(scores) == [live]
+        state = await session.get(UserJobStateRow, (user, skipped))
+        assert state is not None and state.action == "skipped"
 
 
 async def test_score_limit_zero_scores_all_eligible(

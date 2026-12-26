@@ -14,10 +14,10 @@ One runner owns the background lifecycle that the lifespan starts and stops:
   route makes — so pause/stop is honored at every checkpoint;
 * after a run that reaches ``completed`` AND was actually executed by this
   caller (``outcome.executed``), Match scores only ``outcome.posting_ids``
-  — the exact canonical ids this execution ingested — that still have no
-  score row for this user, capped at ``MAX_SCORE_BATCH``. This is run
-  provenance, not a global corpus diff: a posting re-collected by this run
-  *is* eligible when still unscored (the canonical corpus is shared; each
+  — the exact canonical ids this execution ingested — that are still listed,
+  unexpired, unskipped and unscored for this user, capped at ``MAX_SCORE_BATCH``.
+  This is run provenance, not a global corpus diff: a posting re-collected by
+  this run *is* eligible when still unscored (the canonical corpus is shared; each
   run contributes its own ingest IDs). Only when the caller's
   provider+model is explicitly free (``local``/``apple_local`` or an
   ``own_key`` model ending ``:free``): paid models and non-``:free``
@@ -46,7 +46,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import exists, select
+from sqlalchemy import Select, and_, select
 
 from app.db import session_scope
 from app.profile_store import ProfileStore
@@ -62,9 +62,9 @@ from app.services.scoring import (
 )
 from app.settings_store import SettingsStore
 from app.tables.identity import User
-from app.tables.jobs import JobPostingRow
+from app.tables.jobs import JobPostingRow, UserJobStateRow
 from app.tables.scoring import JobScoreRow
-from domain.job_query import listed_conditions
+from domain.job_query import closed_expression, listed_conditions
 from domain.llm import LlmSettingsStore, LlmStoredSettings
 from domain.scoring import FORMULA_VERSION_V2, MissingScoreModel, MissingScoreProfile
 
@@ -77,6 +77,32 @@ logger = logging.getLogger("hireex.automation")
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+def _unscored_postings(user_id: UUID) -> Select[UUID]:
+    """Apply automatic eligibility before either path takes its scoring batch."""
+    scored = (
+        select(JobScoreRow.posting_id)
+        .where(JobScoreRow.user_id == user_id, JobScoreRow.posting_id == JobPostingRow.id)
+        .exists()
+    )
+    return (
+        select(JobPostingRow.id)
+        .outerjoin(
+            UserJobStateRow,
+            and_(
+                UserJobStateRow.user_id == user_id,
+                UserJobStateRow.posting_id == JobPostingRow.id,
+            ),
+        )
+        .where(
+            ~scored,
+            ~closed_expression(JobPostingRow.id),
+            *listed_conditions(JobPostingRow),
+            # A fresh discovery result need not have a user state yet.
+            UserJobStateRow.action.is_distinct_from("skipped"),
+        )
+    )
 
 
 def is_free_local_provider(provider: str) -> bool:
@@ -366,21 +392,14 @@ class AutomationRunner:
         user who has not ingested it. ``job_scores`` row existence is the
         unscored marker.
         """
-        from app.tables.jobs import UserJobStateRow
-
-        scored_subq = select(JobScoreRow.posting_id).where(JobScoreRow.user_id == user_id)
-        seen_subq = select(UserJobStateRow.posting_id).where(UserJobStateRow.user_id == user_id)
+        statement = (
+            _unscored_postings(user_id)
+            .where(UserJobStateRow.posting_id.is_not(None))
+            .order_by(JobPostingRow.collected_at.desc(), JobPostingRow.id.desc())
+            .limit(limit)
+        )
         async with session_scope(user_id=user_id) as session:
-            rows = (
-                await session.execute(
-                    select(JobPostingRow.id)
-                    .where(~exists(scored_subq.where(JobScoreRow.posting_id == JobPostingRow.id)))
-                    .where(JobPostingRow.id.in_(seen_subq), *listed_conditions(JobPostingRow))
-                    .order_by(JobPostingRow.collected_at.desc(), JobPostingRow.id.desc())
-                    .limit(limit)
-                )
-            ).all()
-            return [row[0] for row in rows]
+            return list(await session.scalars(statement))
 
     async def _execute_one(self, *, user_id: UUID | None) -> ExecutionOutcome | None:
         if user_id is not None and not await self._is_eligible(user_id):
@@ -414,7 +433,7 @@ class AutomationRunner:
     # -------------------------------------------------------------- auto-match
 
     async def _auto_match(self, outcome: ExecutionOutcome) -> None:
-        """Score only postings this run ingested, still unscored for this user."""
+        """Score eligible postings in the order this run ingested them."""
 
         user_id = outcome.run.user_id
         candidates = await self._unscored_among(outcome.posting_ids, user_id)
@@ -553,24 +572,17 @@ class AutomationRunner:
                     await aclose()
 
     async def _unscored_among(self, posting_ids: tuple[UUID, ...], user_id: UUID) -> list[UUID]:
-        """Filter provenance IDs to those with no score row for this user.
+        """Preserve run order when filtering to eligible unscored postings.
 
         Empty provenance yields no query and no scoring.
         """
 
         if not posting_ids:
             return []
+        statement = _unscored_postings(user_id).where(JobPostingRow.id.in_(posting_ids))
         async with session_scope(user_id=user_id) as session:
-            rows = (
-                await session.execute(
-                    select(JobScoreRow.posting_id).where(
-                        JobScoreRow.user_id == user_id,
-                        JobScoreRow.posting_id.in_(list(dict.fromkeys(posting_ids))),
-                    )
-                )
-            ).all()
-            scored = {row[0] for row in rows}
-        return [pid for pid in posting_ids if pid not in scored]
+            eligible = set(await session.scalars(statement))
+        return [pid for pid in posting_ids if pid in eligible]
 
 
 def runner_for(request: object) -> AutomationRunner | None:  # pragma: no cover - helper

@@ -469,7 +469,9 @@ def closed_expression(posting_id: Any) -> Any:
 def _conditions(filter: JobFilter) -> list[Any]:
     conditions: list[Any] = listed_conditions(_JOBS.c)
     closed = closed_expression(_JOBS.c.id)
-    if filter.closed is False:
+    # "Open" is the default action even for a scored job that has expired.
+    # Keep that score in history without treating the listing as active.
+    if filter.closed is False or (filter.closed is None and filter.action == "open"):
         conditions.append(not_(closed))
     else:
         # A closed posting stays only where the user has a record of it.
@@ -770,7 +772,7 @@ async def query_execution_matches(
         return []
     statement = (
         _list_statement(user_id, filter)
-        .where(_JOBS.c.id.in_(posting_ids))
+        .where(_JOBS.c.id.in_(posting_ids), not_(closed_expression(_JOBS.c.id)))
         .limit(filter.page_size)
     )
     rows = (await session.execute(statement)).mappings().all()
@@ -1204,7 +1206,11 @@ async def query_stats(session: AsyncSession, *, user_id: UUID, filter: JobFilter
 async def query_digest(
     session: AsyncSession, *, user_id: UUID, filter: JobFilter, limit: int = 10
 ) -> JobDigest:
-    open_only = [_action_expression() == "open", _archived_expression() == False]  # noqa: E712
+    open_only = [
+        _action_expression() == "open",
+        not_(_archived_expression()),
+        not_(closed_expression(_JOBS.c.id)),
+    ]
     total = int(
         (await session.execute(_count_statement(user_id, filter, open_only))).scalar_one()
     )

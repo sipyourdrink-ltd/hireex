@@ -29,7 +29,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import identity
@@ -38,7 +38,7 @@ from app.tables.discovery import DiscoveryRunRow
 from app.tables.identity import User
 from app.tables.jobs import JobPostingRow, UserJobStateRow
 from app.tables.scoring import JobScoreRow
-from domain.job_query import listed_conditions
+from domain.job_query import closed_expression, listed_conditions
 
 router = APIRouter()
 
@@ -182,7 +182,8 @@ async def _jobs_section(
                     ),
                 )
             )
-            .where(*conditions)
+            # An expired job still contributes to the historic source total.
+            .where(*conditions, or_(actions != "open", ~closed_expression(_JOBS.c.id)))
             .group_by(actions)
             .order_by(func.count().desc(), actions)
         )

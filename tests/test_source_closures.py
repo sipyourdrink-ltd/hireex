@@ -12,17 +12,29 @@ import pytest
 from sqlalchemy import text
 
 from app.db import session_scope
+from app.routes.stats import _jobs_section
 from app.services.actions import record_note
 from app.services.ingest import IngestRun, IngestService
+from app.services.notifications import NotificationService
 from app.services.pack_jobs import export_jobs
+from app.services.scoring import UnknownScoreJob, score_posting
 from app.settings_store import SettingsStore
 from app.tables.scoring import JobScoreRow
-from domain.job_query import JobFilter, query_job_detail, query_jobs
+from domain.job_query import (
+    JobFilter,
+    query_digest,
+    query_execution_matches,
+    query_job_detail,
+    query_jobs,
+    query_stats,
+)
 from domain.packs.format import PackError
+from domain.profile import CandidateProfile
 from domain.sources import FetchRequest, RawPosting, build_registry
 from test_discovery import _new_user
 from test_discovery import discovery_database as discovery_database
 from test_identity_db import postgres_database as postgres_database
+from test_scoring import CountingClient, _own_key_settings
 
 NOW = datetime.now(UTC)
 
@@ -156,9 +168,46 @@ async def test_closed_posting_keeps_a_score_without_requiring_a_saved_action(
             detail = await query_job_detail(
                 session, user_id=user, filter=JobFilter(), job_id=posting
             )
+            active = JobFilter(action="open")
+            assert (await query_jobs(session, user_id=user, filter=active)).total == 0
+            assert (await query_stats(session, user_id=user, filter=active)).total == 0
+            digest = await query_digest(session, user_id=user, filter=JobFilter())
+            assert not digest.items and digest.total == 0
+            assert not await query_execution_matches(
+                session, user_id=user, filter=JobFilter(), posting_ids=(posting,)
+            )
+            history = await query_jobs(
+                session, user_id=user, filter=JobFilter(action="open", closed=True)
+            )
+            assert history.total == int(user == owner)
             if user == owner:
                 assert [item.closed for item in page.items] == [True]
                 assert detail is not None
             else:
                 assert not page.items
                 assert detail is None
+
+    # A scored but expired job cannot displace a live job on a one-row page.
+    live = await service.ingest(owner, await _jobicy(None, 2), IngestRun(NOW))
+    active_id = live.postings[0].posting_id
+    async with session_scope(user_id=owner) as session:
+        active = JobFilter(action="open", page_size=1, sort="adjusted")
+        page = await query_jobs(session, user_id=owner, filter=active)
+        assert page.total == 1 and [row.id for row in page.items] == [active_id]
+        digest = await query_digest(session, user_id=owner, filter=JobFilter(), limit=1)
+        assert digest.total == 1 and [row.id for row in digest.items] == [active_id]
+        stats = await _jobs_section(session, user_id=owner, since=None)
+        assert stats.total == 2
+        assert {row.action: row.count for row in stats.by_action} == {"open": 1}
+        model = CountingClient()
+        with pytest.raises(UnknownScoreJob):
+            await score_posting(
+                session, user_id=owner, posting_id=posting, profile=CandidateProfile(),
+                profile_version=1, settings=_own_key_settings(tmp_path / "keys", owner),
+                client=model,
+            )
+        assert model.calls == 0
+    notice = await NotificationService("synthetic-test-notices").record_good_match(
+        owner, posting_id=posting, title="Expired", company="Example", score=90, threshold=80,
+    )
+    assert notice.status == "closed" and notice.notification_id is None

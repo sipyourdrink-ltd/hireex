@@ -45,7 +45,7 @@ from app.tables.notifications import (
     NotificationPreferencesRow,
     NotificationRow,
 )
-from domain.job_query import listed_conditions
+from domain.job_query import closed_expression, listed_conditions
 from domain.search_brief import source_name
 
 Topic = Literal["good_match", "alerts", "digest"]
@@ -241,6 +241,7 @@ class RecordOutcome:
         "duplicate",
         "opted_out",
         "below_threshold",
+        "closed",
     ]
     notification_id: UUID | None = None
     delivery_state: str | None = None
@@ -598,6 +599,8 @@ class NotificationService:
         body = f"A posting at {company} reached your match threshold."
         async with session_scope(user_id=user_id) as session:
             posting = await session.get(JobPostingRow, posting_id)
+            if posting is not None and await session.scalar(select(closed_expression(posting_id))):
+                return RecordOutcome(status="closed")
         if posting is not None:
             body = _truncate(body, MAX_BODY // 2) + (
                 f" Source: {source_name(posting.source)} {posting.url}"
