@@ -76,7 +76,7 @@ export interface JobsTableProps {
   jobs: JobPostingDTO[];
   total: number;
   presentation: JobPresentation;
-  sort: JobSort;
+  sort: JobSort | null;
   direction: SortDirection | null;
   onSortChange: (sort: JobSort, direction: SortDirection | null) => void;
   selection: string[];
@@ -749,10 +749,16 @@ export function JobsTable(props: JobsTableProps) {
       }
     }
     if (drawerVisible && !returnFocusRef.current?.isConnected) {
-      returnFocusRef.current = rootRef.current?.querySelector<HTMLElement>(`[data-row-index="${activeRowIndex}"]`) ?? rootRef.current;
+      // Crossing a page can unmount the trigger. Keep the roving tab stop
+      // and the drawer's return target on the displayed job when rendered.
+      const index = jobs.findIndex((job) => job.id === openJobId);
+      const row = index < 0 ? null : rootRef.current?.querySelector<HTMLElement>(`[data-row-index="${index}"]`);
+      returnFocusRef.current = row ??
+        rootRef.current?.querySelector<HTMLElement>(`[data-row-index="${activeRowIndex}"]`) ?? rootRef.current;
+      if (row && index !== activeRowIndex) setActiveIndex(index);
     }
     wasVisibleRef.current = drawerVisible;
-  }, [drawerVisible, activeRowIndex, jobs]);
+  }, [drawerVisible, activeRowIndex, jobs, openJobId]);
 
   function resetAnchor() {
     anchorIndexRef.current = null;

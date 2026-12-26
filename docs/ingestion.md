@@ -45,7 +45,10 @@ no directory of real employers.
 
 The [demo catalog](../web/components/local-registry.tsx) shows four fictional
 examples for browsing only. The [demo seed](../deploy/demo-seed/jobs.json)
-contains three separate synthetic job postings. Demo mode blocks collection.
+contains 100 fictional postings across 68 countries. Open Jobs to see 20 at a
+time. Reload or choose **Shuffle examples** for another mix. Opening a job or
+turning a page keeps the order. Search and explicit sorts take precedence.
+Demo mode blocks collection. The examples never enter a live search.
 The examples do not verify live source access or deployment.
 
 ## Run and read the result

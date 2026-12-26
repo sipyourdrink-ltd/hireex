@@ -33,6 +33,7 @@ import {
   parseJobEvaluation,
   parseScoreResult,
   type JobPostingDTO,
+  type PublicJobCard,
 } from "@/lib/jobs-api";
 
 function posting(overrides: Partial<JobPostingDTO> & Pick<JobPostingDTO, "id" | "title">): JobPostingDTO {
@@ -64,6 +65,15 @@ function posting(overrides: Partial<JobPostingDTO> & Pick<JobPostingDTO, "id" | 
 
 const first = posting({ id: "j-1", title: "Senior Frontend Engineer" });
 const second = posting({ id: "j-2", title: "Staff Platform Engineer", action: "saved" });
+const demoCatalog = Array.from({ length: 100 }, (_, index) => posting({
+  id: `example-${String(index).padStart(2, "0")}`, source: "demo-seed", title: `Example role ${index}`, score: null,
+  work_type: (["remote", "onsite", "hybrid"] as const)[index % 3],
+}));
+
+function visibleIds() {
+  return Array.from(screen.getByTestId("jobs-table").querySelectorAll<HTMLElement>("[data-job-id]"),
+    (row) => row.dataset.jobId!);
+}
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -124,6 +134,7 @@ function installFetch(
       previous_id: string | null;
       next_id: string | null;
       evaluation?: unknown;
+      public_check?: PublicJobCard;
     } | "404";
     detailPendingId?: string;
     detailMap?: Record<
@@ -277,14 +288,141 @@ async function clickRowApplied(
 }
 
 describe("jobs page", () => {
+  it("mixes all 100 examples across five local pages and reshuffles without an API call", async () => {
+    const calls = installFetch({ demoStatus: json({ available: true }), items: demoCatalog });
+    const user = userEvent.setup();
+    const view = renderPage();
+    const shuffle = await screen.findByRole("button", { name: "Shuffle examples" });
+    const request = new URL(calls.list.at(-1)!, "http://localhost");
+    expect(request.searchParams.get("source")).toBe("demo-seed");
+    expect(request.searchParams.get("page_size")).toBe("100");
+    const before = visibleIds();
+    expect(before).toHaveLength(20);
+    expect(screen.getByTestId("jobs-table").querySelector('[aria-sort="descending"]')).toBeNull();
+    const requests = vi.mocked(fetch).mock.calls.length;
+    shuffle.focus();
+    await user.keyboard("{Enter}");
+    expect(shuffle).toHaveFocus();
+    const after = visibleIds();
+    expect(after).toHaveLength(20);
+    expect(after.some((id) => before.includes(id))).toBe(false);
+    expect(navigation.replace).not.toHaveBeenCalled();
+    const seen = new Set(after);
+    for (let page = 2; page <= 5; page++) {
+      await user.click(screen.getByRole("button", { name: "Next page" }));
+      navigation.params = new URL(navigation.replace.mock.calls.at(-1)![0], "http://localhost").searchParams;
+      expect(navigation.params.get("page")).toBe(String(page));
+      view.rerender(<JobsPage locale="en" />);
+      const ids = visibleIds();
+      expect(ids).toHaveLength(20);
+      expect(new Set(demoCatalog.filter((job) => ids.includes(job.id)).map((job) => job.work_type)).size).toBe(3);
+      ids.forEach((id) => seen.add(id));
+    }
+    expect(screen.getByRole("button", { name: "Next page" })).toBeDisabled();
+    expect(seen).toEqual(new Set(demoCatalog.map((job) => job.id)));
+    navigation.params = new URLSearchParams();
+    view.rerender(<JobsPage locale="en" />);
+    expect(visibleIds()).toEqual(after);
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(requests);
+  });
+
+  it("keeps the mixed order and restores keyboard focus across a drawer page boundary", async () => {
+    const detailMap = Object.fromEntries(demoCatalog.map((item) =>
+      [item.id, { item, previous_id: null, next_id: null }]));
+    const calls = installFetch({ demoStatus: json({ available: true }), items: demoCatalog, detailMap });
+    const user = userEvent.setup();
+    const view = renderPage();
+    const shuffle = await screen.findByRole("button", { name: "Shuffle examples" });
+    const rows = () => screen.getByTestId("jobs-table").querySelectorAll<HTMLElement>("[data-job-id]");
+    const firstPage = visibleIds();
+    const lists = calls.list.length;
+    navigation.params = new URLSearchParams("page=2");
+    view.rerender(<JobsPage locale="en" />);
+    const nextId = visibleIds()[0];
+    const selected = firstPage[19];
+    navigation.params = new URLSearchParams();
+    view.rerender(<JobsPage locale="en" />);
+    rows()[0].focus();
+    await user.keyboard("{End}{Enter}");
+    navigation.params = new URL(navigation.replace.mock.calls.at(-1)![0], "http://localhost").searchParams;
+    expect(navigation.params.get("job")).toBe(selected);
+    view.rerender(<JobsPage locale="en" />);
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText(detailMap[selected].item.title);
+    expect(shuffle).toBeDisabled();
+    fireEvent.click(shuffle);
+    expect(visibleIds()).toEqual(firstPage);
+    fireEvent.keyDown(dialog, { key: "j" });
+    const params = new URL(navigation.replace.mock.calls.at(-1)![0], "http://localhost").searchParams;
+    expect(params.get("job")).toBe(nextId);
+    expect(params.get("page")).toBe("2");
+    navigation.params = params;
+    view.rerender(<JobsPage locale="en" />);
+    await within(dialog).findByText(detailMap[nextId].item.title);
+    await user.keyboard("{Escape}");
+    navigation.params = new URL(navigation.replace.mock.calls.at(-1)![0], "http://localhost").searchParams;
+    view.rerender(<JobsPage locale="en" />);
+    await waitFor(() => expect(rows()[0]).toHaveFocus());
+    expect(rows()[0]).toHaveAttribute("tabindex", "0");
+    expect(rows()[19]).toHaveAttribute("tabindex", "-1");
+    await user.keyboard("{ArrowDown}");
+    expect(rows()[1]).toHaveFocus();
+    expect(calls.list).toHaveLength(lists);
+    expect(calls.actions).toEqual([]);
+  });
+
+  it.each(["q=Example", "work_type=remote", "view=saved", "sort=adjusted", "sort=posted&direction=asc"])(
+    "keeps the server order and paging in the demo with %s", async (query) => {
+      navigation.params = new URLSearchParams(query);
+      const items = demoCatalog.slice(0, 3);
+      const calls = installFetch({ demoStatus: json({ available: true }), items });
+      renderPage();
+      await screen.findByText(/Read-only demo/);
+      await screen.findByText(items[0].title);
+      expect(visibleIds()).toEqual(items.map((job) => job.id));
+      expect(screen.queryByRole("button", { name: "Shuffle examples" })).toBeNull();
+      expect(calls.list).toHaveLength(1);
+      expect(calls.list[0]).not.toContain("page_size=100");
+    },
+  );
+
+  it("preserves server pagination when a demo deployment has extra rows", async () => {
+    const calls = installFetch({ demoStatus: json({ available: true }), items: demoCatalog.slice(0, 20), total: 101 });
+    renderPage();
+    await waitFor(() => expect(calls.list.some((url) => url.includes("page_size=100"))).toBe(true));
+    await waitFor(() => expect(calls.list.at(-1)).not.toContain("page_size=100"));
+    expect(await screen.findByRole("button", { name: "Next page" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Shuffle examples" })).toBeNull();
+  });
+
+  it.each([["ru", "Перемешать вакансии"], ["he", "ערבוב הדוגמאות"]] as const)(
+    "localizes the read-only demo shuffle in %s", async (locale, label) => {
+      installFetch({ demoStatus: json({ available: true }), items: demoCatalog.slice(0, 3) });
+      render(<JobsPage locale={locale} />);
+      expect(await screen.findByRole("button", { name: label })).toBeEnabled();
+      expect(screen.queryByRole("checkbox")).toBeNull();
+    },
+  );
+
   it.each([
     ["en", "Read-only demo", "Install for free"],
     ["ru", "Демо только для просмотра", "Установить бесплатно"],
     ["he", "הדמו מיועד לצפייה בלבד", "התקנה בחינם"],
   ] as const)("keeps the demo list and details read-only in %s", async (locale, text, install) => {
-    const item = { ...first, company: "Fjord Example", source: "demo-seed", score: null };
+    const paragraphs = [
+      "Fictional job for the Hireex demo. Software · Senior · Full-time.",
+      "Build the workspace with keyboard access across all screens.",
+      "Ask before applying — How often does the team test the interface?",
+    ];
+    const item = { ...first, company: "Fjord Example", source: "demo-seed", score: null,
+      url: "https://boards.example.test/demo/fictional", description: paragraphs.join("\n\n"),
+      attribution: "Synthetic demo feed" };
     installFetch({ demoStatus: json({ available: true }), items: [item],
-      detail: { item, previous_id: null, next_id: "j-2" } });
+      detail: { item, previous_id: null, next_id: "j-2", public_check: {
+        status: "unknown", last_checked: null, fields: { work_mode: "remote" }, conflicts: {},
+        sources: [{ field: "work_mode", quote: "Fully remote", source: item.url,
+          observed_at: item.collected_at, kind: "listing", fresh: false }],
+      } } });
     const user = userEvent.setup();
     const view = render(<JobsPage locale={locale} />);
     const title = await screen.findByRole("button", { name: item.title });
@@ -304,12 +442,23 @@ describe("jobs page", () => {
     view.rerender(<JobsPage locale={locale} />);
     const drawer = await screen.findByRole("dialog");
     expect(await within(drawer).findByText(text, { exact: false })).toBeVisible();
+    expect(within(drawer).getByRole("tab", { name: drawerCopy[locale]["drawer.tabs.posting"] }))
+      .toHaveAttribute("aria-selected", "true");
+    expect(within(drawer).getAllByRole("tab")).toHaveLength(2);
+    const article = within(drawer).getByRole("article");
+    for (const paragraph of paragraphs) expect(within(article).getByText(paragraph)).toBeVisible();
+    expect(within(article).getByText(item.attribution)).toBeVisible();
+    expect(drawer.querySelector("[data-open-original], a[href*='example.test']")).toBeNull();
+    expect(within(drawer).queryByTestId("drawer-copy-summary")).toBeNull();
+    expect(within(drawer).queryByTestId("drawer-unscored")).toBeNull();
     expect(within(drawer).getByRole("link", { name: install })).toHaveAttribute("href", "https://hireex.ai/#setup");
     expect(drawer.querySelector("[data-job-action], .jobs-reply")).toBeNull();
     expect(within(drawer).queryByTestId("jobs-edit-note")).not.toBeInTheDocument();
     expect(within(drawer).queryByTestId("drawer-score")).not.toBeInTheDocument();
     for (const key of "nasioru") fireEvent.keyDown(drawer, { key });
     await user.click(within(drawer).getByRole("tab", { name: drawerCopy[locale]["drawer.tabs.evidence"] }));
+    expect(within(drawer).getByText("Fully remote")).toBeInTheDocument();
+    expect(drawer.querySelector("a[href*='example.test']")).toBeNull();
     const links = await within(drawer).findByTestId("requirement-evidence");
     expect(await within(links).findByText(evidence.source_label)).toBeVisible();
     expect(within(links).queryByRole("button")).not.toBeInTheDocument();
@@ -349,6 +498,8 @@ describe("jobs page", () => {
     expect(await screen.findByText("Senior Frontend Engineer")).toBeInTheDocument();
     expect(screen.getByText("Staff Platform Engineer")).toBeInTheDocument();
     expect(calls.list[0]).toContain("/jobs");
+    expect(calls.list[0]).not.toContain("page_size=100");
+    expect(screen.queryByRole("button", { name: "Shuffle examples" })).toBeNull();
     expect(screen.queryByTestId("jobs-empty")).not.toBeInTheDocument();
   });
 
