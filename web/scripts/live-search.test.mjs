@@ -11,7 +11,7 @@ const row = (id,title,location,extra={})=>({
 function transport(jobs,requests) {
   return async (url,options)=>{
     requests.push([url,options]);
-    if(url.includes("/monzo/jobs/")) return Response.json({...jobs.find(job=>url.endsWith("/"+job.id)),content:"Python and Kubernetes"});
+    if(url.includes("/monzo/jobs/")) return Response.json({content:"Python and Kubernetes",...jobs.find(job=>url.endsWith("/"+job.id))});
     if(url.includes("/monzo/")) return Response.json({jobs});
     if(url.includes("/stripe/")) return new Response(null,{status:503});
     return Response.json({jobs:[]});
@@ -115,5 +115,84 @@ test("additional titles stay separate and never trigger extra detail requests",a
   assert.equal(run.other.length,4);
   assert.equal(new Set([...run.jobs,...run.other].map(job=>job.id)).size,9);
   assert.ok(run.other.every(job=>!job.reasons && !job.score));
+  assert.equal(calls.length,11);
+});
+
+test("city matches survive both the six detail checks and skill scoring when remote is optional",async()=>{
+  const calls=[];
+  const p=profile("Account executive in New York, US. Hybrid in NYC or remote. B2B SaaS CRM Salesforce.");
+  const rows=[
+    ...Array.from({length:7},(_,i)=>row(10+i,"Account Executive, territory "+i,"United States (Remote)",
+      {first_published:new Date(Date.now()-86400000).toISOString(),content:"B2B SaaS CRM Salesforce"})),
+    row(20,"Account Executive, Commercial","New York, NY"),
+    row(21,"Account Executive, Mid-Market","Chicago, NYC, San Francisco"),
+  ];
+  const run=await search(p,{fetch:transport(rows,calls)});
+  assert.deepEqual(run.jobs.slice(0,2).map(job=>job.id),["monzo-20","monzo-21"]);
+  assert.equal(run.jobs.length,5);
+  assert.match(run.jobs[2].reasons.join(" "),/Salesforce/);
+  assert.equal(calls.length,11);
+});
+
+test("postings through day 90 beat older or undated matches before and after detail scoring",async t=>{
+  const now=Date.parse("2026-12-26T12:00:00Z");
+  t.mock.method(Date,"now",()=>now);
+  const daysAgo=days=>new Date(now-days*86400000).toISOString();
+  const calls=[];
+  const rows=[
+    ...[91,100,200,300,379,null].map((age,i)=>row(10+i,"Backend Engineer, team "+i,"London (remote)",{
+      first_published:age===null?null:daysAgo(age),updated_at:daysAgo(1),
+    })),
+    row(20,"Backend Engineer, API","London",{first_published:daysAgo(90),content:""}),
+    row(21,"Backend Engineer, Data","London",{first_published:daysAgo(89),content:""}),
+  ];
+  const run=await search(candidate,{fetch:transport(rows,calls)});
+  assert.deepEqual(run.jobs.map(job=>job.id),["monzo-21","monzo-20","monzo-10","monzo-11","monzo-12"]);
+  assert.deepEqual(run.other.map(job=>job.id),["monzo-13","monzo-14","monzo-15"]);
+  assert.equal(calls.length,11);
+});
+
+test("remote-only and country-wide searches still prioritize stronger remote matches",async()=>{
+  const rows=[
+    row(10,"Backend Engineer","London, UK (remote)",{content:""}),
+    row(11,"Backend Engineer","Remote UK"),
+    row(12,"Backend Engineer","London, UK"),
+  ];
+  for (const text of ["Remote only, London UK","Remote UK"]) {
+    const p=profile("Backend engineer, Python. "+text);
+    const run=await search(p,{fetch:transport(rows,[])});
+    assert.deepEqual(run.jobs.map(job=>job.id),p.remoteOnly ?
+      ["monzo-11","monzo-10"] : ["monzo-11","monzo-10","monzo-12"]);
+  }
+});
+
+test("one opening per title, employer and location comes first, with repeated postings still available",async()=>{
+  const calls=[];
+  const rows=[
+    ...Array.from({length:7},(_,i)=>row(10+i,"Backend Engineer","London")),
+    row(20,"Backend Engineer, Payments","London"),
+    row(21,"Backend Engineer, Data","London"),
+    row(22,"Backend Engineer","Remote UK"),
+    row(23,"Backend Engineer, Infrastructure","Remote UK"),
+  ];
+  const run=await search(candidate,{fetch:transport(rows,calls)});
+  assert.deepEqual(run.jobs.map(job=>job.id),["monzo-10","monzo-20","monzo-21","monzo-22","monzo-23"]);
+  assert.deepEqual(run.other.map(job=>job.id),rows.slice(1,7).map(job=>"monzo-"+job.id));
+  assert.equal(calls.length,11);
+});
+
+test("the same title and location at a different employer is a distinct opportunity",async()=>{
+  const calls=[];
+  const rows=Array.from({length:7},(_,i)=>row(10+i,"Backend Engineer","London"));
+  const fake=transport(rows,calls);
+  const job=row(30,"Backend Engineer","London",{
+    absolute_url:"https://job-boards.greenhouse.io/figma/jobs/30",
+  });
+  const run=await search(candidate,{fetch:async(url,options)=>{
+    if(!url.includes("/figma/")) return fake(url,options);
+    calls.push([url,options]);
+    return Response.json(url.endsWith("/30")?{...job,content:""}:{jobs:[job]});
+  }});
+  assert.deepEqual(run.jobs.slice(0,2).map(job=>job.id),["monzo-10","figma-30"]);
   assert.equal(calls.length,11);
 });
