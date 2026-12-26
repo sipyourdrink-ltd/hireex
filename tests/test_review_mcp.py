@@ -140,13 +140,17 @@ async def test_only_one_bounded_get_and_no_private_fields() -> None:
             "raw_score": 65,
             "score": None,
             "collected_at": "2026-10-02T09:00:00Z",
-            "url": "https://example.org/?id=never-expose",
+            "url": "https://example.org/?token=never-expose",
         }
         rows = [
             {**row, "id": str(i), "work_type": mode}
             for i, mode in enumerate(["onsite", None, "remote"])
         ]
-        rows[1].update(source="airtable", attribution="Airtable shared view never-expose")
+        rows[1].update(
+            source="airtable",
+            attribution="Airtable shared view never-expose",
+            url="https://example.org/?id=never-expose",
+        )
         return httpx.Response(
             200,
             json={

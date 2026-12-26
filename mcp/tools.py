@@ -58,7 +58,7 @@ from domain.llm import LlmSettingsStore
 from domain.local_models import _hardware, _recommendation
 from domain.onboarding import MAX_FILE_BYTES, MAX_TEXT_BYTES, SUPPORTED_MEDIA_TYPES
 from domain.profile import CandidateProfile
-from domain.search_brief import MAX_EXAMINED, build_search_brief
+from domain.search_brief import MAX_EXAMINED, build_search_brief, shown_credit, shown_link
 from domain.sources.registry import adapter_names
 
 if TYPE_CHECKING:
@@ -1237,7 +1237,12 @@ async def _check_job(context: McpContext, args: JobCheck) -> dict[str, Any]:
             if item.id != args.posting_id or item.archived or item.action not in {"open", "saved"}:
                 raise ToolError("not_found", "saved job unavailable")
             canonical = public_card.get("canonical_url") or item.url
-            saved = {"source": item.source, "attribution": item.attribution, "url": item.url}
+            link = shown_link(item.source, item.url)
+            saved = {
+                "source": item.source,
+                "attribution": shown_credit(item.source, item.attribution, item.company, link),
+                "url": link,
+            }
             from domain.job_card import listing_observations
 
             observations.extend(history or listing_observations(item))
