@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, ChevronDown, CircleAlert, Inbox, LoaderCircle, RefreshCw } from "lucide-react";
 
+import { AiLabel } from "@/components/ai-label";
 import { AppShell, DemoJobCheckLink } from "@/components/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -42,6 +43,7 @@ import {
 } from "@/lib/jobs-api";
 import { TodayActionCard, useTodayAction } from "@/components/today-action";
 import { getOnboardingStatus, OnboardingRequestError, type OnboardingStatus } from "@/lib/onboarding";
+import { SourceCredit } from "@/components/source-credit";
 
 type Landing = "loading" | "redirecting" | "error" | "signed-out" | "today";
 
@@ -276,12 +278,16 @@ function MatchCard({
         <h3>
           <Link href={jobsHref}><bdi>{job.title}</bdi></Link>
         </h3>
-        <p><bdi>{job.company}</bdi> · <bdi>{job.location ?? t(locale, "home.locationUnknown")}</bdi></p>
+        <p>
+          <bdi>{job.company}</bdi> · <bdi>{job.location ?? t(locale, "home.locationUnknown")}</bdi> ·{" "}
+          <SourceCredit source={job.source} url={job.url} />
+        </p>
         {score !== null && reason ? (
           <p className="today-reason" data-testid="match-reason">
             <span className="sr-only">{copy.criterion} </span>
             <bdi>{reason.name}</bdi>
             {reason.note && reason.note !== reason.name ? <> · <bdi>{reason.note}</bdi></> : null}
+            {" "}<AiLabel locale={locale} />
           </p>
         ) : null}
       </div>

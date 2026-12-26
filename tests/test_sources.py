@@ -37,10 +37,13 @@ from domain.sources.base import (
     HttpFetcher,
     PoliteLimiter,
     amount_value,
+    release_version,
 )
 
+pytestmark = pytest.mark.usefixtures("reopened_sources")
+
 CONTACT = "ops@hireex.example"
-UA = f"Hireex/0.1 (contact: {CONTACT})"
+UA = f"Hireex/{release_version()} (+{CONTACT})"
 GREENHOUSE_JOBS_URL = (
     "https://boards-api.greenhouse.io/v1/boards/Acme-Labs/jobs"
     "?content=true&pay_transparency=true"
@@ -418,6 +421,50 @@ async def test_dotted_ashby_slug_is_length_capped() -> None:
         await registry.collect([FetchRequest(source="ashby", slug=slug)])
 
     assert web.requests == []
+
+
+@pytest.mark.parametrize(
+    ("location", "mode"),
+    [
+        ("Canada (Remote)", "remote"),
+        ("Remote - US", "remote"),
+        ("Home based - Worldwide", "remote"),
+        ("Home Based - Americas; Home based - EMEA", "remote"),
+        ("Office Based - London, UK", "onsite"),
+        ("London (Hybrid)", "hybrid"),
+        # A place without a stated mode, or two different modes, is a question.
+        ("Home based - EMEA; Office Based - London, UK", None),
+        ("London or Remote", None),
+        ("Remote-Friendly (Travel-Required) | San Francisco, CA", None),
+        ("San Francisco, CA (remote possible)", None),
+        ("Berlin, non-remote", None),
+        ("Hybrid remote, Dublin", None),
+        ("Remoteville", None),
+        ("London", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_a_mode_is_read_only_from_the_boards_own_location_wording(
+    location: str | None, mode: str | None
+) -> None:
+    from domain.sources.ats import stated_location_mode
+
+    assert stated_location_mode(location) == mode
+
+
+async def test_greenhouse_keeps_the_mode_its_location_states() -> None:
+    web = FakeWeb()
+    rows = [greenhouse_row(1001), greenhouse_row(1002)]
+    rows[0]["location"] = {"name": "Home based - EMEA"}
+    rows[1].update(location={"name": "Remote - US"}, workplace_type="hybrid")
+    web.route(GREENHOUSE_JOBS_URL, {"jobs": rows})
+    registry = make_registry(web, FakeClock())
+
+    report = await registry.collect([FetchRequest(source="greenhouse", slug="Acme-Labs")])
+
+    # An explicit field from the board wins over the location wording.
+    assert [posting.work_type for posting in report.postings] == ["remote", "hybrid"]
 
 
 async def test_greenhouse_maps_original_fields_and_skips_bad_rows() -> None:

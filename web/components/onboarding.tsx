@@ -28,6 +28,7 @@ import {
   LLM_PROVIDERS,
   ONBOARDING_STEPS,
   SOURCE_NAMES,
+  UNAVAILABLE_SOURCES,
   SUPPORTED_EXTENSIONS,
   OnboardingRequestError,
   commitOnboarding,
@@ -2455,6 +2456,12 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                 <p className="onboarding-hint" id="cv-paste-hint">
                   {t(locale, "onboarding.pasteHint")}
                 </p>
+                <p className="onboarding-hint">
+                  {/* A new tab keeps the pasted CV on this step. */}
+                  <Link className="underline" href={localePath(locale, "/legal/privacy")} target="_blank" rel="noopener">
+                    {onboardingPathCopy[locale]["onboardingPath.privacy"]}
+                  </Link>
+                </p>
                 {files.length === 0 && !pasteText.trim() && profileIsEmpty(profileNow) && !status?.profile ? (
                   <ProfileHelp locale={locale} />
                 ) : null}
@@ -2734,12 +2741,18 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                     <label key={source} className="onboarding-checkbox">
                       <Checkbox
                         checked={sources[source]}
+                        disabled={UNAVAILABLE_SOURCES.has(source) && !sources[source]}
                         onCheckedChange={(checked) => {
                           setSourcesTouched(true);
                           setSources({ ...sources, [source]: checked === true });
                         }}
                       />
-                      <span>{t(locale, SOURCE_LABEL_KEYS[source])}</span>
+                      <span>
+                        {t(locale, SOURCE_LABEL_KEYS[source])}
+                        {UNAVAILABLE_SOURCES.has(source) ? (
+                          <span className="onboarding-hint"> · {t(locale, "onboarding.source.ashbyUnavailable")}</span>
+                        ) : null}
+                      </span>
                     </label>
                   ))}
                 </div>

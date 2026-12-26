@@ -24,7 +24,8 @@
     "onboardingPath.modelsTitle": "Free models with tool support",
     "onboardingPath.recommended": "Recommended for scoring",
     "onboardingPath.context": "{count} tokens of context",
-    "onboardingPath.ready": "Ready. Continue when you are."
+    "onboardingPath.ready": "Ready. Continue when you are.",
+    "onboardingPath.privacy": "How your data is handled"
   },
   "ru": {
     "onboardingPath.title": "\u041d\u0430\u0447\u043d\u0438\u0442\u0435 \u0441 \u0431\u0435\u0441\u043f\u043b\u0430\u0442\u043d\u043e\u0439 \u043c\u043e\u0434\u0435\u043b\u0438",
@@ -51,7 +52,8 @@
     "onboardingPath.modelsTitle": "\u0411\u0435\u0441\u043f\u043b\u0430\u0442\u043d\u044b\u0435 \u043c\u043e\u0434\u0435\u043b\u0438 \u0441 \u043f\u043e\u0434\u0434\u0435\u0440\u0436\u043a\u043e\u0439 \u0438\u043d\u0441\u0442\u0440\u0443\u043c\u0435\u043d\u0442\u043e\u0432",
     "onboardingPath.recommended": "\u0420\u0435\u043a\u043e\u043c\u0435\u043d\u0434\u0443\u0435\u0442\u0441\u044f \u0434\u043b\u044f \u043e\u0446\u0435\u043d\u043a\u0438",
     "onboardingPath.context": "\u041a\u043e\u043d\u0442\u0435\u043a\u0441\u0442 {count} \u0442\u043e\u043a\u0435\u043d\u043e\u0432",
-    "onboardingPath.ready": "\u0413\u043e\u0442\u043e\u0432\u043e. \u041f\u0440\u043e\u0434\u043e\u043b\u0436\u0430\u0439\u0442\u0435, \u043a\u043e\u0433\u0434\u0430 \u0443\u0434\u043e\u0431\u043d\u043e."
+    "onboardingPath.ready": "\u0413\u043e\u0442\u043e\u0432\u043e. \u041f\u0440\u043e\u0434\u043e\u043b\u0436\u0430\u0439\u0442\u0435, \u043a\u043e\u0433\u0434\u0430 \u0443\u0434\u043e\u0431\u043d\u043e.",
+    "onboardingPath.privacy": "Как обрабатываются ваши данные"
   },
   "he": {
     "onboardingPath.title": "\u05dc\u05d4\u05ea\u05d7\u05d9\u05dc \u05e2\u05dd \u05de\u05d5\u05d3\u05dc \u05d7\u05d9\u05e0\u05de\u05d9",
@@ -78,6 +80,7 @@
     "onboardingPath.modelsTitle": "\u05de\u05d5\u05d3\u05dc\u05d9\u05dd \u05d7\u05d9\u05e0\u05de\u05d9\u05d9\u05dd \u05e2\u05dd \u05ea\u05de\u05d9\u05db\u05d4 \u05d1\u05db\u05dc\u05d9\u05dd",
     "onboardingPath.recommended": "\u05de\u05d5\u05de\u05dc\u05e5 \u05dc\u05d3\u05d9\u05e8\u05d5\u05d2",
     "onboardingPath.context": "\u05d4\u05e7\u05e9\u05e8 \u05e9\u05dc {count} \u05d8\u05d5\u05e7\u05e0\u05d9\u05dd",
-    "onboardingPath.ready": "\u05de\u05d5\u05db\u05df. \u05d4\u05de\u05e9\u05d9\u05db\u05d5 \u05db\u05e9\u05e0\u05d5\u05d7."
+    "onboardingPath.ready": "\u05de\u05d5\u05db\u05df. \u05d4\u05de\u05e9\u05d9\u05db\u05d5 \u05db\u05e9\u05e0\u05d5\u05d7.",
+    "onboardingPath.privacy": "איך הנתונים שלכם מטופלים"
   }
 }

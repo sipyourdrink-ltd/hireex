@@ -19,6 +19,7 @@ from app.settings_store import MAX_BOARD_TOKENS, SettingsStore, SourceBoards, Us
 from app.tables.identity import User
 from domain.packs.format import Pack, PackError, SourceEntry
 from domain.sources.registry import get_adapter
+from domain.sources.removed import removal_list
 
 
 @dataclass
@@ -75,6 +76,8 @@ async def resolve_user(identifier: UUID | None) -> UUID:
 def _valid_board(adapter: str, slug: str) -> bool:
     entry = get_adapter(adapter)
     if entry is None or not entry.available or entry.slug_pattern is None:
+        return False
+    if removal_list().board(adapter, slug):
         return False
     if re.fullmatch(entry.slug_pattern, slug) is None:
         return False

@@ -16,6 +16,7 @@ Contents:
 3. Python dependencies
 4. Node dependencies of `web/`
 5. Web fonts
+6. Operating-system packages in the container image
 
 ## 1. shadcn/ui
 
@@ -4987,715 +4988,245 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## 4. Node dependencies of `web/`
 
-Only the static export of `web/` enters the image; it bundles client code from the
-production dependency closure below. Development and build tools are not shipped.
-Native platform packages in 4.1 are those of the host that generated this file; their
-counterparts for other platforms are listed in 4.2.
+The Lite image contains only the static export of `web/`, which bundles client code
+from part of the set below; the separate web image (`web/Dockerfile`) also carries
+server packages. The whole production set of `web/pnpm-lock.yaml` is listed, for
+every platform, so the list may name more than one image holds. Development
+dependencies that put nothing into the built UI are not distributed and not listed.
 
-### 4.1 Production dependency closure (74)
+### 4.1 Production dependency closure (145)
 
 | Package | Version | Licence | Homepage | Licence text |
 |---|---|---|---|---|
-| @babel/code-frame | 7.29.7 | MIT | https://babel.dev/docs/en/next/babel-code-frame | JS-1 |
-| @babel/compat-data | 7.29.7 | MIT | https://github.com/babel/babel#readme | JS-1 |
-| @babel/core | 7.29.16 | MIT | https://babel.dev/docs/en/next/babel-core | JS-1 |
-| @babel/generator | 7.29.16 | MIT | https://babel.dev/docs/en/next/babel-generator | JS-1 |
-| @babel/helper-compilation-targets | 7.29.13 | MIT | https://github.com/babel/babel#readme | JS-1 |
-| @babel/helper-globals | 7.29.7 | MIT | https://github.com/babel/babel#readme | JS-1 |
-| @babel/helper-module-imports | 7.29.7 | MIT | https://babel.dev/docs/en/next/babel-helper-module-imports | JS-1 |
-| @babel/helper-module-transforms | 7.29.16 | MIT | https://babel.dev/docs/en/next/babel-helper-module-transforms | JS-1 |
-| @babel/helper-string-parser | 7.29.15 | MIT | https://babel.dev/docs/en/next/babel-helper-string-parser | JS-1 |
-| @babel/helper-validator-identifier | 7.29.7 | MIT | https://github.com/babel/babel#readme | JS-1 |
-| @babel/helper-validator-option | 7.29.7 | MIT | https://github.com/babel/babel#readme | JS-1 |
-| @babel/helpers | 7.29.16 | MIT | https://babel.dev/docs/en/next/babel-helpers | JS-2 |
-| @babel/parser | 7.29.15 | MIT | https://babel.dev/docs/en/next/babel-parser | JS-3 |
-| @babel/runtime | 7.29.16 | MIT | https://babel.dev/docs/en/next/babel-runtime | JS-1 |
-| @babel/template | 7.29.7 | MIT | https://babel.dev/docs/en/next/babel-template | JS-1 |
-| @babel/traverse | 7.29.16 | MIT | https://babel.dev/docs/en/next/babel-traverse | JS-1 |
-| @babel/types | 7.29.15 | MIT | https://babel.dev/docs/en/next/babel-types | JS-1 |
-| @base-ui/react | 1.9.0 | MIT | https://base-ui.com | JS-4 |
-| @base-ui/utils | 0.5.0 | MIT | https://github.com/mui/base-ui#readme | JS-4 |
+| @babel/code-frame | 7.29.17 | MIT | https://babel.dev/docs/en/next/babel-code-frame | JS-1 |
+| @babel/compat-data | 7.29.17 | MIT | https://github.com/babel/babel.git | JS-1 |
+| @babel/core | 7.29.17 | MIT | https://babel.dev/docs/en/next/babel-core | JS-1 |
+| @babel/generator | 7.29.17 | MIT | https://babel.dev/docs/en/next/babel-generator | JS-1 |
+| @babel/helper-compilation-targets | 7.29.17 | MIT | https://github.com/babel/babel.git | JS-1 |
+| @babel/helper-globals | 7.29.17 | MIT | https://github.com/babel/babel.git | JS-1 |
+| @babel/helper-module-imports | 7.29.17 | MIT | https://babel.dev/docs/en/next/babel-helper-module-imports | JS-1 |
+| @babel/helper-module-transforms | 7.29.17 | MIT | https://babel.dev/docs/en/next/babel-helper-module-transforms | JS-1 |
+| @babel/helper-string-parser | 7.29.17 | MIT | https://babel.dev/docs/en/next/babel-helper-string-parser | JS-1 |
+| @babel/helper-validator-identifier | 7.29.17 | MIT | https://github.com/babel/babel.git | JS-1 |
+| @babel/helper-validator-option | 7.29.17 | MIT | https://github.com/babel/babel.git | JS-1 |
+| @babel/helpers | 7.29.17 | MIT | https://babel.dev/docs/en/next/babel-helpers | JS-2 |
+| @babel/parser | 7.29.17 | MIT | https://babel.dev/docs/en/next/babel-parser | JS-3 |
+| @babel/template | 7.29.17 | MIT | https://babel.dev/docs/en/next/babel-template | JS-1 |
+| @babel/traverse | 7.29.17 | MIT | https://babel.dev/docs/en/next/babel-traverse | JS-1 |
+| @babel/types | 7.29.17 | MIT | https://babel.dev/docs/en/next/babel-types | JS-1 |
+| @emnapi/runtime | 1.11.3 | MIT | https://github.com/toyobayashi/emnapi#readme | JS-4 |
 | @floating-ui/core | 1.8.0 | MIT | https://floating-ui.com | JS-5 |
 | @floating-ui/dom | 1.8.0 | MIT | https://floating-ui.com | JS-5 |
 | @floating-ui/react-dom | 2.1.9 | MIT | https://floating-ui.com/docs/react-dom | JS-5 |
 | @floating-ui/utils | 0.2.12 | MIT | https://floating-ui.com | JS-5 |
-| @img/colour | 1.1.0 | MIT | https://github.com/lovell/colour#readme | JS-6 |
-| @img/sharp-darwin-arm64 | 0.35.6 | Apache-2.0 | https://sharp.pixelplumbing.com | JS-7 |
-| @img/sharp-libvips-darwin-arm64 | 1.3.5 | LGPL-3.0-or-later | https://sharp.pixelplumbing.com | not shipped in the package |
+| @img/colour | 1.1.0 | MIT | https://github.com/lovell/colour.git | JS-6 |
+| @img/sharp-wasm32 | 0.35.6 | Apache-2.0 AND LGPL-3.0-or-later AND MIT | https://sharp.pixelplumbing.com | JS-7 |
 | @jridgewell/gen-mapping | 0.3.13 | MIT | https://github.com/jridgewell/sourcemaps/tree/main/packages/gen-mapping | JS-8 |
 | @jridgewell/remapping | 2.3.5 | MIT | https://github.com/jridgewell/sourcemaps/tree/main/packages/remapping | JS-8 |
-| @jridgewell/resolve-uri | 3.1.3 | MIT | https://github.com/jridgewell/resolve-uri#readme | JS-9 |
+| @jridgewell/resolve-uri | 3.1.3 | MIT | https://github.com/jridgewell/resolve-uri | JS-9 |
 | @jridgewell/sourcemap-codec | 1.6.0 | MIT | https://github.com/jridgewell/sourcemaps/tree/main/packages/sourcemap-codec | JS-8 |
 | @jridgewell/trace-mapping | 0.3.31 | MIT | https://github.com/jridgewell/sourcemaps/tree/main/packages/trace-mapping | JS-8 |
-| @next/env | 16.5.0 | MIT | https://github.com/vercel/next.js#readme | JS-10 |
+| @next/env | 16.5.0 | MIT | https://github.com/vercel/next.js | JS-10 |
 | @next/safe-image-optimization | 0.0.5 | MIT | https://github.com/vercel-labs/next-safe-image-optimization#readme | JS-11 |
-| @next/safe-image-optimization-darwin-arm64 | 0.0.5 | MIT | https://github.com/vercel-labs/next-safe-image-optimization#readme | JS-11 |
-| @next/swc-darwin-arm64 | 16.5.0 | MIT | https://github.com/vercel/next.js#readme | JS-10 |
-| @swc/helpers | 0.5.24 | Apache-2.0 | https://swc.rs | JS-12 |
-| baseline-browser-mapping | 2.11.41 | Apache-2.0 | https://github.com/web-platform-dx/baseline-browser-mapping#readme | JS-13 |
-| browserslist | 4.29.6 | MIT | https://github.com/browserslist/browserslist#readme | JS-14 |
-| caniuse-lite | 1.0.30001829 | CC-BY-4.0 | https://github.com/browserslist/caniuse-lite#readme | JS-15 |
-| class-variance-authority | 0.7.1 | Apache-2.0 | https://github.com/joe-bell/cva#readme | JS-16 |
-| client-only | 0.0.1 | MIT | https://reactjs.org/ | not shipped in the package |
-| clsx | 2.1.1 | MIT | https://github.com/lukeed/clsx#readme | JS-17 |
-| cn | 0.5.2 | MIT | https://github.com/shadcn-ui/cn#readme | JS-18 |
-| convert-source-map | 2.0.0 | MIT | https://github.com/thlorenz/convert-source-map | JS-19 |
-| debug | 4.4.3 | MIT | https://github.com/debug-js/debug#readme | JS-20 |
-| detect-libc | 2.1.2 | Apache-2.0 | https://github.com/lovell/detect-libc#readme | JS-21 |
-| electron-to-chromium | 1.5.496 | ISC | https://github.com/Kilian/electron-to-chromium#readme | JS-22 |
-| escalade | 3.2.0 | MIT | https://github.com/lukeed/escalade#readme | JS-17 |
-| gensync | 1.0.0-beta.2 | MIT | https://github.com/loganfsmyth/gensync | JS-23 |
-| js-tokens | 4.0.0 | MIT | https://github.com/lydell/js-tokens#readme | JS-24 |
-| jsesc | 3.1.0 | MIT | https://mths.be/jsesc | JS-25 |
-| json5 | 2.2.3 | MIT | http://json5.org/ | JS-26 |
-| lru-cache | 5.1.1 | ISC | https://github.com/isaacs/node-lru-cache#readme | JS-27 |
-| lucide-react | 1.86.0 | ISC | https://lucide.dev | JS-28 |
-| ms | 2.1.3 | MIT | https://github.com/vercel/ms#readme | JS-29 |
-| nanoid | 3.3.20 | MIT | https://github.com/ai/nanoid#readme | JS-30 |
-| next | 16.5.0 | MIT | https://nextjs.org | JS-10 |
-| node-releases | 2.0.66 | MIT | https://github.com/chicoxyzzy/node-releases#readme | JS-31 |
-| picocolors | 1.1.1 | ISC | https://github.com/alexeyraspopov/picocolors#readme | JS-32 |
-| postcss | 8.5.23 | MIT | https://postcss.org/ | JS-33 |
-| react | 19.3.1 | MIT | https://react.dev/ | JS-34 |
-| react-dom | 19.3.1 | MIT | https://react.dev/ | JS-34 |
-| reselect | 5.3.0 | MIT | https://github.com/reduxjs/reselect#readme | JS-35 |
-| scheduler | 0.28.0 | MIT | https://react.dev/ | JS-34 |
-| semver | 6.3.2 | ISC | https://github.com/npm/node-semver#readme | JS-27 |
-| semver | 7.8.6 | ISC | https://github.com/npm/node-semver#readme | JS-27 |
+| @radix-ui/env-check | 0.0.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/number | 1.1.4 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/primitive | 1.2.1 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-accessible-icon | 1.2.1 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-accordion | 1.3.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-alert-dialog | 1.2.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-arrow | 1.1.18 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-aspect-ratio | 1.2.1 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-avatar | 1.3.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-checkbox | 1.4.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-collapsible | 1.2.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-collection | 1.2.1 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-compose-refs | 1.1.6 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-context-menu | 2.4.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-context | 1.3.1 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-dialog | 1.3.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-direction | 1.2.1 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-dismissable-layer | 1.2.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-dropdown-menu | 2.2.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-focus-guards | 1.2.1 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-focus-scope | 1.3.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-form | 0.3.1 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-hover-card | 1.2.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-id | 1.1.5 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-label | 2.1.18 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-menu | 2.2.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-menubar | 1.2.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-navigation-menu | 1.4.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-one-time-password-field | 0.2.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-password-toggle-field | 0.2.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-popover | 1.3.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-popper | 1.4.1 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-portal | 1.2.1 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-presence | 1.1.12 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-primitive | 2.2.1 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-progress | 1.2.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-radio-group | 1.5.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-roving-focus | 1.2.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-scroll-area | 1.4.1 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-select | 2.4.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-separator | 1.2.1 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-slider | 1.6.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-slot | 1.5.1 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-switch | 1.4.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-tabs | 1.2.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-toast | 1.3.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-toggle-group | 1.2.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-toggle | 1.2.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-toolbar | 1.2.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-tooltip | 1.4.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-use-callback-ref | 1.1.6 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-use-controllable-state | 1.3.1 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-use-effect-event | 0.0.6 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-use-escape-keydown | 1.1.7 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-use-is-hydrated | 0.1.4 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-use-layout-effect | 1.1.5 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-use-previous | 1.1.5 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-use-rect | 1.1.5 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-use-size | 1.1.6 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/react-visually-hidden | 1.2.14 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @radix-ui/rect | 1.1.4 | MIT | https://radix-ui.com/primitives | JS-12 |
+| @swc/helpers | 0.5.24 | Apache-2.0 | https://swc.rs | JS-13 |
+| @tanstack/react-store | 0.11.4 | MIT | https://tanstack.com/store | JS-14 |
+| @tanstack/react-table | 9.0.0 | MIT | https://tanstack.com/table | JS-15 |
+| @tanstack/store | 0.11.3 | MIT | https://tanstack.com/store | JS-14 |
+| @tanstack/table-core | 9.0.0 | MIT | https://tanstack.com/table | JS-15 |
+| baseline-browser-mapping | 2.11.42 | Apache-2.0 | https://github.com/web-platform-dx/baseline-browser-mapping.git | JS-16 |
+| browserslist | 4.29.6 | MIT | browserslist/browserslist | JS-17 |
+| caniuse-lite | 1.0.30001830 | CC-BY-4.0 | browserslist/caniuse-lite | JS-18 |
+| class-variance-authority | 0.7.1 | Apache-2.0 | https://github.com/joe-bell/cva#readme | JS-19 |
+| client-only | 0.0.1 | MIT | https://reactjs.org/ | — |
+| clsx | 2.1.1 | MIT | lukeed/clsx | JS-20 |
+| cn | 0.5.2 | MIT | https://github.com/shadcn-ui/cn.git | JS-21 |
+| convert-source-map | 2.0.0 | MIT | https://github.com/thlorenz/convert-source-map | JS-22 |
+| debug | 4.4.3 | MIT | git://github.com/debug-js/debug.git | JS-23 |
+| detect-libc | 2.1.2 | Apache-2.0 | git://github.com/lovell/detect-libc.git | JS-24 |
+| detect-node-es | 1.1.0 | MIT | https://github.com/thekashey/detect-node | JS-25 |
+| electron-to-chromium | 1.5.501 | ISC | https://github.com/Kilian/electron-to-chromium.git | JS-26 |
+| escalade | 3.2.0 | MIT | lukeed/escalade | JS-20 |
+| gensync | 1.0.0-beta.2 | MIT | https://github.com/loganfsmyth/gensync | JS-27 |
+| get-nonce | 1.0.1 | MIT | https://github.com/theKashey/get-nonce | JS-28 |
+| has-flag | 4.0.0 | MIT | sindresorhus/has-flag | JS-29 |
+| js-tokens | 4.0.0 | MIT | lydell/js-tokens | JS-30 |
+| jsesc | 3.1.0 | MIT | https://mths.be/jsesc | JS-31 |
+| json5 | 2.2.3 | MIT | http://json5.org/ | JS-32 |
+| lru-cache | 5.1.1 | ISC | git://github.com/isaacs/node-lru-cache.git | JS-33 |
+| lucide-react | 1.88.0 | ISC | https://lucide.dev | JS-34 |
+| ms | 2.1.3 | MIT | vercel/ms | JS-35 |
+| nanoid | 3.3.20 | MIT | ai/nanoid | JS-36 |
+| next-themes | 0.4.6 | MIT | https://github.com/pacocoursey/next-themes.git | JS-37 |
+| next | 16.5.0 | MIT | https://nextjs.org | JS-38 |
+| node-releases | 2.0.67 | MIT | https://github.com/chicoxyzzy/node-releases.git | JS-39 |
+| picocolors | 1.1.1 | ISC | alexeyraspopov/picocolors | JS-40 |
+| postcss | 8.5.23 | MIT | https://postcss.org/ | JS-41 |
+| radix-ui | 1.8.2 | MIT | https://radix-ui.com/primitives | JS-12 |
+| react-dom | 19.3.1 | MIT | https://react.dev/ | JS-42 |
+| react-remove-scroll-bar | 2.3.8 | MIT | https://github.com/theKashey/react-remove-scroll-bar | — |
+| react-remove-scroll | 2.7.2 | MIT | https://github.com/theKashey/react-remove-scroll | JS-43 |
+| react-style-singleton | 2.2.3 | MIT | https://github.com/theKashey/react-style-singleton#readme | JS-43 |
+| react | 19.3.1 | MIT | https://react.dev/ | JS-42 |
+| scheduler | 0.28.0 | MIT | https://react.dev/ | JS-42 |
+| semver | 6.3.2 | ISC | https://github.com/npm/node-semver.git | JS-33 |
+| semver | 7.8.6 | ISC | https://github.com/npm/node-semver.git | JS-33 |
 | sharp | 0.35.6 | Apache-2.0 | https://sharp.pixelplumbing.com | JS-7 |
-| source-map-js | 1.3.0 | BSD-3-Clause | https://github.com/7rulnik/source-map-js | JS-36 |
-| styled-jsx | 5.1.6 | MIT | https://github.com/vercel/styled-jsx#readme | JS-37 |
-| tailwind-merge | 3.7.3 | MIT | https://github.com/dcastil/tailwind-merge | JS-38 |
-| tw-animate-css | 1.4.0 | MIT | https://github.com/Wombosvideo/tw-animate-css#readme | JS-39 |
-| update-browserslist-db | 1.4.0 | MIT | https://github.com/browserslist/update-db#readme | JS-40 |
-| use-sync-external-store | 1.7.0 | MIT | https://github.com/react/react#readme | JS-34 |
-| yallist | 3.1.1 | ISC | https://github.com/isaacs/yallist#readme | JS-27 |
+| sonner | 2.0.8 | MIT | https://sonner.emilkowal.ski/ | JS-44 |
+| source-map-js | 1.3.0 | BSD-3-Clause | https://github.com/7rulnik/source-map-js | JS-45 |
+| styled-jsx | 5.1.6 | MIT | vercel/styled-jsx | JS-46 |
+| supports-color | 7.2.0 | MIT | chalk/supports-color | JS-29 |
+| tslib | 2.9.1 | 0BSD | https://www.typescriptlang.org/ | JS-47 |
+| tw-animate-css | 1.4.0 | MIT | https://github.com/Wombosvideo/tw-animate-css#readme | JS-48 |
+| update-browserslist-db | 1.4.0 | MIT | browserslist/update-db | JS-49 |
+| use-callback-ref | 1.3.3 | MIT | https://github.com/theKashey/use-callback-ref/ | JS-43 |
+| use-sidecar | 1.1.3 | MIT | https://github.com/theKashey/use-sidecar | JS-43 |
+| use-sync-external-store | 1.7.0 | MIT | https://github.com/react/react.git | JS-42 |
+| yallist | 3.1.1 | ISC | https://github.com/isaacs/yallist.git | JS-33 |
 
-Packages that ship no licence file (2): @img/sharp-libvips-darwin-arm64, client-only.
+### 4.2 Platform-specific production packages (44)
 
-### 4.2 Platform-specific optional packages in the lockfile (98)
+Native binaries; a build installs only those that match its operating system and CPU.
 
-Native binaries for other operating systems and CPUs; the package manager installs only the
-one matching the build host. Licence names are from the npm registry metadata.
+| Package | Version | Licence | Homepage | Licence text |
+|---|---|---|---|---|
+| @img/sharp-darwin-arm64 | 0.35.6 | Apache-2.0 | https://sharp.pixelplumbing.com | JS-7 |
+| @img/sharp-darwin-x64 | 0.35.6 | Apache-2.0 | https://sharp.pixelplumbing.com | JS-7 |
+| @img/sharp-freebsd-wasm32 | 0.35.6 | Apache-2.0 | https://sharp.pixelplumbing.com | JS-7 |
+| @img/sharp-libvips-darwin-arm64 | 1.3.5 | LGPL-3.0-or-later | https://sharp.pixelplumbing.com | — |
+| @img/sharp-libvips-darwin-x64 | 1.3.5 | LGPL-3.0-or-later | https://sharp.pixelplumbing.com | — |
+| @img/sharp-libvips-linux-arm64 | 1.3.5 | LGPL-3.0-or-later | https://sharp.pixelplumbing.com | — |
+| @img/sharp-libvips-linux-arm | 1.3.5 | LGPL-3.0-or-later | https://sharp.pixelplumbing.com | — |
+| @img/sharp-libvips-linux-ppc64 | 1.3.5 | LGPL-3.0-or-later | https://sharp.pixelplumbing.com | — |
+| @img/sharp-libvips-linux-riscv64 | 1.3.5 | LGPL-3.0-or-later | https://sharp.pixelplumbing.com | — |
+| @img/sharp-libvips-linux-s390x | 1.3.5 | LGPL-3.0-or-later | https://sharp.pixelplumbing.com | — |
+| @img/sharp-libvips-linux-x64 | 1.3.5 | LGPL-3.0-or-later | https://sharp.pixelplumbing.com | — |
+| @img/sharp-libvips-linuxmusl-arm64 | 1.3.5 | LGPL-3.0-or-later | https://sharp.pixelplumbing.com | — |
+| @img/sharp-libvips-linuxmusl-x64 | 1.3.5 | LGPL-3.0-or-later | https://sharp.pixelplumbing.com | — |
+| @img/sharp-linux-arm64 | 0.35.6 | Apache-2.0 | https://sharp.pixelplumbing.com | JS-7 |
+| @img/sharp-linux-arm | 0.35.6 | Apache-2.0 | https://sharp.pixelplumbing.com | JS-7 |
+| @img/sharp-linux-ppc64 | 0.35.6 | Apache-2.0 | https://sharp.pixelplumbing.com | JS-7 |
+| @img/sharp-linux-riscv64 | 0.35.6 | Apache-2.0 | https://sharp.pixelplumbing.com | JS-7 |
+| @img/sharp-linux-s390x | 0.35.6 | Apache-2.0 | https://sharp.pixelplumbing.com | JS-7 |
+| @img/sharp-linux-x64 | 0.35.6 | Apache-2.0 | https://sharp.pixelplumbing.com | JS-7 |
+| @img/sharp-linuxmusl-arm64 | 0.35.6 | Apache-2.0 | https://sharp.pixelplumbing.com | JS-7 |
+| @img/sharp-linuxmusl-x64 | 0.35.6 | Apache-2.0 | https://sharp.pixelplumbing.com | JS-7 |
+| @img/sharp-webcontainers-wasm32 | 0.35.6 | Apache-2.0 | https://sharp.pixelplumbing.com | JS-7 |
+| @img/sharp-win32-arm64 | 0.35.6 | Apache-2.0 AND LGPL-3.0-or-later | https://sharp.pixelplumbing.com | JS-7 |
+| @img/sharp-win32-ia32 | 0.35.6 | Apache-2.0 AND LGPL-3.0-or-later | https://sharp.pixelplumbing.com | JS-7 |
+| @img/sharp-win32-x64 | 0.35.6 | Apache-2.0 AND LGPL-3.0-or-later | https://sharp.pixelplumbing.com | JS-7 |
+| @next/safe-image-optimization-darwin-arm64 | 0.0.5 | MIT | https://github.com/vercel-labs/next-safe-image-optimization#readme | JS-11 |
+| @next/safe-image-optimization-darwin-x64 | 0.0.5 | MIT | https://github.com/vercel-labs/next-safe-image-optimization#readme | JS-11 |
+| @next/safe-image-optimization-freebsd-wasm | 0.0.5 | MIT | https://github.com/vercel-labs/next-safe-image-optimization#readme | JS-11 |
+| @next/safe-image-optimization-linux-arm64-gnu | 0.0.5 | MIT | https://github.com/vercel-labs/next-safe-image-optimization#readme | JS-11 |
+| @next/safe-image-optimization-linux-arm64-musl | 0.0.5 | MIT | https://github.com/vercel-labs/next-safe-image-optimization#readme | JS-11 |
+| @next/safe-image-optimization-linux-riscv64-gnu | 0.0.5 | MIT | https://github.com/vercel-labs/next-safe-image-optimization#readme | JS-11 |
+| @next/safe-image-optimization-linux-x64-gnu | 0.0.5 | MIT | https://github.com/vercel-labs/next-safe-image-optimization#readme | JS-11 |
+| @next/safe-image-optimization-linux-x64-musl | 0.0.5 | MIT | https://github.com/vercel-labs/next-safe-image-optimization#readme | JS-11 |
+| @next/safe-image-optimization-webcontainers-wasm | 0.0.5 | MIT | https://github.com/vercel-labs/next-safe-image-optimization#readme | JS-11 |
+| @next/safe-image-optimization-win32-arm64-msvc | 0.0.5 | MIT | https://github.com/vercel-labs/next-safe-image-optimization#readme | JS-11 |
+| @next/safe-image-optimization-win32-x64-msvc | 0.0.5 | MIT | https://github.com/vercel-labs/next-safe-image-optimization#readme | JS-11 |
+| @next/swc-darwin-arm64 | 16.5.0 | MIT | https://github.com/vercel/next.js | JS-10 |
+| @next/swc-darwin-x64 | 16.5.0 | MIT | https://github.com/vercel/next.js | JS-10 |
+| @next/swc-linux-arm64-gnu | 16.5.0 | MIT | https://github.com/vercel/next.js | JS-10 |
+| @next/swc-linux-arm64-musl | 16.5.0 | MIT | https://github.com/vercel/next.js | JS-10 |
+| @next/swc-linux-x64-gnu | 16.5.0 | MIT | https://github.com/vercel/next.js | JS-10 |
+| @next/swc-linux-x64-musl | 16.5.0 | MIT | https://github.com/vercel/next.js | JS-10 |
+| @next/swc-win32-arm64-msvc | 16.5.0 | MIT | https://github.com/vercel/next.js | JS-10 |
+| @next/swc-win32-x64-msvc | 16.5.0 | MIT | https://github.com/vercel/next.js | JS-10 |
 
-| Package | Version | Licence |
-|---|---|---|
-| @emnapi/runtime | 1.11.3 | MIT |
-| @img/sharp-darwin-x64 | 0.35.6 | Apache-2.0 |
-| @img/sharp-freebsd-wasm32 | 0.35.6 | Apache-2.0 |
-| @img/sharp-libvips-darwin-x64 | 1.3.5 | LGPL-3.0-or-later |
-| @img/sharp-libvips-linux-arm | 1.3.5 | LGPL-3.0-or-later |
-| @img/sharp-libvips-linux-arm64 | 1.3.5 | LGPL-3.0-or-later |
-| @img/sharp-libvips-linux-ppc64 | 1.3.5 | LGPL-3.0-or-later |
-| @img/sharp-libvips-linux-riscv64 | 1.3.5 | LGPL-3.0-or-later |
-| @img/sharp-libvips-linux-s390x | 1.3.5 | LGPL-3.0-or-later |
-| @img/sharp-libvips-linux-x64 | 1.3.5 | LGPL-3.0-or-later |
-| @img/sharp-libvips-linuxmusl-arm64 | 1.3.5 | LGPL-3.0-or-later |
-| @img/sharp-libvips-linuxmusl-x64 | 1.3.5 | LGPL-3.0-or-later |
-| @img/sharp-linux-arm | 0.35.6 | Apache-2.0 |
-| @img/sharp-linux-arm64 | 0.35.6 | Apache-2.0 |
-| @img/sharp-linux-ppc64 | 0.35.6 | Apache-2.0 |
-| @img/sharp-linux-riscv64 | 0.35.6 | Apache-2.0 |
-| @img/sharp-linux-s390x | 0.35.6 | Apache-2.0 |
-| @img/sharp-linux-x64 | 0.35.6 | Apache-2.0 |
-| @img/sharp-linuxmusl-arm64 | 0.35.6 | Apache-2.0 |
-| @img/sharp-linuxmusl-x64 | 0.35.6 | Apache-2.0 |
-| @img/sharp-wasm32 | 0.35.6 | Apache-2.0 AND LGPL-3.0-or-later AND MIT |
-| @img/sharp-webcontainers-wasm32 | 0.35.6 | Apache-2.0 |
-| @img/sharp-win32-arm64 | 0.35.6 | Apache-2.0 AND LGPL-3.0-or-later |
-| @img/sharp-win32-ia32 | 0.35.6 | Apache-2.0 AND LGPL-3.0-or-later |
-| @img/sharp-win32-x64 | 0.35.6 | Apache-2.0 AND LGPL-3.0-or-later |
-| @next/safe-image-optimization-darwin-x64 | 0.0.5 | MIT |
-| @next/safe-image-optimization-freebsd-wasm | 0.0.5 | MIT |
-| @next/safe-image-optimization-linux-arm64-gnu | 0.0.5 | MIT |
-| @next/safe-image-optimization-linux-arm64-musl | 0.0.5 | MIT |
-| @next/safe-image-optimization-linux-riscv64-gnu | 0.0.5 | MIT |
-| @next/safe-image-optimization-linux-x64-gnu | 0.0.5 | MIT |
-| @next/safe-image-optimization-linux-x64-musl | 0.0.5 | MIT |
-| @next/safe-image-optimization-webcontainers-wasm | 0.0.5 | MIT |
-| @next/safe-image-optimization-win32-arm64-msvc | 0.0.5 | MIT |
-| @next/safe-image-optimization-win32-x64-msvc | 0.0.5 | MIT |
-| @next/swc-darwin-x64 | 16.5.0 | MIT |
-| @next/swc-linux-arm64-gnu | 16.5.0 | MIT |
-| @next/swc-linux-arm64-musl | 16.5.0 | MIT |
-| @next/swc-linux-x64-gnu | 16.5.0 | MIT |
-| @next/swc-linux-x64-musl | 16.5.0 | MIT |
-| @next/swc-win32-arm64-msvc | 16.5.0 | MIT |
-| @next/swc-win32-x64-msvc | 16.5.0 | MIT |
-| @rolldown/binding-android-arm-eabi | 1.3.4 | MIT |
-| @rolldown/binding-android-arm64 | 1.3.4 | MIT |
-| @rolldown/binding-darwin-x64 | 1.3.4 | MIT |
-| @rolldown/binding-freebsd-x64 | 1.3.4 | MIT |
-| @rolldown/binding-linux-arm-gnueabihf | 1.3.4 | MIT |
-| @rolldown/binding-linux-arm64-gnu | 1.3.4 | MIT |
-| @rolldown/binding-linux-arm64-musl | 1.3.4 | MIT |
-| @rolldown/binding-linux-ppc64-gnu | 1.3.4 | MIT |
-| @rolldown/binding-linux-s390x-gnu | 1.3.4 | MIT |
-| @rolldown/binding-linux-x64-gnu | 1.3.4 | MIT |
-| @rolldown/binding-linux-x64-musl | 1.3.4 | MIT |
-| @rolldown/binding-openharmony-arm64 | 1.3.4 | MIT |
-| @rolldown/binding-wasm32-wasi | 1.3.4 | MIT |
-| @rolldown/binding-win32-arm64-msvc | 1.3.4 | MIT |
-| @rolldown/binding-win32-x64-msvc | 1.3.4 | MIT |
-| @tailwindcss/oxide-android-arm64 | 4.3.5 | MIT |
-| @tailwindcss/oxide-darwin-x64 | 4.3.5 | MIT |
-| @tailwindcss/oxide-freebsd-x64 | 4.3.5 | MIT |
-| @tailwindcss/oxide-linux-arm-gnueabihf | 4.3.5 | MIT |
-| @tailwindcss/oxide-linux-arm64-gnu | 4.3.5 | MIT |
-| @tailwindcss/oxide-linux-arm64-musl | 4.3.5 | MIT |
-| @tailwindcss/oxide-linux-x64-gnu | 4.3.5 | MIT |
-| @tailwindcss/oxide-linux-x64-musl | 4.3.5 | MIT |
-| @tailwindcss/oxide-win32-arm64-msvc | 4.3.5 | MIT |
-| @tailwindcss/oxide-win32-x64-msvc | 4.3.5 | MIT |
-| @unrs/resolver-binding-android-arm-eabi | 1.13.0 | MIT |
-| @unrs/resolver-binding-android-arm64 | 1.13.0 | MIT |
-| @unrs/resolver-binding-darwin-x64 | 1.13.0 | MIT |
-| @unrs/resolver-binding-freebsd-x64 | 1.13.0 | MIT |
-| @unrs/resolver-binding-linux-arm-gnueabihf | 1.13.0 | MIT |
-| @unrs/resolver-binding-linux-arm-musleabihf | 1.13.0 | MIT |
-| @unrs/resolver-binding-linux-arm64-gnu | 1.13.0 | MIT |
-| @unrs/resolver-binding-linux-arm64-musl | 1.13.0 | MIT |
-| @unrs/resolver-binding-linux-loong64-gnu | 1.13.0 | MIT |
-| @unrs/resolver-binding-linux-loong64-musl | 1.13.0 | MIT |
-| @unrs/resolver-binding-linux-ppc64-gnu | 1.13.0 | MIT |
-| @unrs/resolver-binding-linux-riscv64-gnu | 1.13.0 | MIT |
-| @unrs/resolver-binding-linux-riscv64-musl | 1.13.0 | MIT |
-| @unrs/resolver-binding-linux-s390x-gnu | 1.13.0 | MIT |
-| @unrs/resolver-binding-linux-x64-gnu | 1.13.0 | MIT |
-| @unrs/resolver-binding-linux-x64-musl | 1.13.0 | MIT |
-| @unrs/resolver-binding-openharmony-arm64 | 1.13.0 | MIT |
-| @unrs/resolver-binding-win32-arm64-msvc | 1.13.0 | MIT |
-| @unrs/resolver-binding-win32-ia32-msvc | 1.13.0 | MIT |
-| @unrs/resolver-binding-win32-x64-msvc | 1.13.0 | MIT |
-| lightningcss-android-arm64 | 1.33.0 | MPL-2.0 |
-| lightningcss-darwin-x64 | 1.33.0 | MPL-2.0 |
-| lightningcss-freebsd-x64 | 1.33.0 | MPL-2.0 |
-| lightningcss-linux-arm-gnueabihf | 1.33.0 | MPL-2.0 |
-| lightningcss-linux-arm64-gnu | 1.33.0 | MPL-2.0 |
-| lightningcss-linux-arm64-musl | 1.33.0 | MPL-2.0 |
-| lightningcss-linux-x64-gnu | 1.33.0 | MPL-2.0 |
-| lightningcss-linux-x64-musl | 1.33.0 | MPL-2.0 |
-| lightningcss-win32-arm64-msvc | 1.33.0 | MPL-2.0 |
-| lightningcss-win32-x64-msvc | 1.33.0 | MPL-2.0 |
-| napi-windows-process-start-time | 0.1.0 | MIT |
+### 4.3 Build tools and embedded code present in the built UI (3)
 
-### 4.3 Development and build-only packages (507)
+Development dependencies whose CSS is written into the UI, and code that Next.js
+embeds in its own package.
 
-| Package | Version | Licence |
-|---|---|---|
-| @adobe/css-tools | 4.5.0 | MIT |
-| @alloc/quick-lru | 5.3.0 | MIT |
-| @axe-core/playwright | 4.14.1 | MPL-2.0 |
-| @babel/helper-annotate-as-pure | 7.29.7 | MIT |
-| @babel/helper-create-class-features-plugin | 7.29.16 | MIT |
-| @babel/helper-member-expression-to-functions | 7.29.14 | MIT |
-| @babel/helper-optimise-call-expression | 7.29.7 | MIT |
-| @babel/helper-plugin-utils | 7.29.7 | MIT |
-| @babel/helper-replace-supers | 7.29.16 | MIT |
-| @babel/helper-skip-transparent-expression-wrappers | 7.29.13 | MIT |
-| @babel/plugin-syntax-jsx | 7.29.7 | MIT |
-| @babel/plugin-syntax-typescript | 7.29.7 | MIT |
-| @babel/plugin-transform-modules-commonjs | 7.29.16 | MIT |
-| @babel/plugin-transform-typescript | 7.29.16 | MIT |
-| @babel/preset-typescript | 7.29.16 | MIT |
-| @cacheable/memory | 2.2.0 | MIT |
-| @cacheable/utils | 2.5.0 | MIT |
-| @dotenvx/dotenvx | 1.75.1 | BSD-3-Clause |
-| @dotenvx/primitives | 0.8.0 | BSD-3-Clause |
-| @eslint-community/eslint-utils | 4.10.1 | MIT |
-| @eslint-community/eslint-utils | 4.9.1 | MIT |
-| @eslint-community/regexpp | 4.12.4 | MIT |
-| @eslint/config-array | 0.23.7 | Apache-2.0 |
-| @eslint/config-helpers | 0.7.0 | Apache-2.0 |
-| @eslint/core | 1.2.1 | Apache-2.0 |
-| @eslint/object-schema | 3.0.5 | Apache-2.0 |
-| @eslint/plugin-kit | 0.7.3 | Apache-2.0 |
-| @exodus/bytes | 1.16.0 | MIT |
-| @humanfs/core | 0.19.2 | Apache-2.0 |
-| @humanfs/node | 0.16.8 | Apache-2.0 |
-| @humanfs/types | 0.15.0 | Apache-2.0 |
-| @humanwhocodes/module-importer | 1.0.1 | Apache-2.0 |
-| @humanwhocodes/retry | 0.4.3 | Apache-2.0 |
-| @isaacs/nonrecursive-glob-match | 1.1.0 | BlueOak-1.0.0 |
-| @keyv/bigmap | 1.3.1 | MIT |
-| @keyv/serialize | 1.1.1 | MIT |
-| @modelcontextprotocol/core | 2.4.0 | Apache-2.0 |
-| @modelcontextprotocol/server | 2.4.0 | Apache-2.0 |
-| @next/eslint-plugin-next | 16.5.0 | MIT |
-| @nodelib/fs.scandir | 2.1.5 | MIT |
-| @nodelib/fs.stat | 2.0.5 | MIT |
-| @nodelib/fs.walk | 1.2.8 | MIT |
-| @nolyfill/is-core-module | 1.0.39 | MIT |
-| @oxc-project/types | 0.160.0 | MIT |
-| @playwright/test | 1.65.2 | Apache-2.0 |
-| @rolldown/binding-darwin-arm64 | 1.3.4 | MIT |
-| @rolldown/pluginutils | 1.1.1 | MIT |
-| @rtsao/scc | 1.1.0 | MIT |
-| @sec-ant/readable-stream | 0.4.1 | MIT |
-| @shadcn/registry | 0.2.2 | MIT |
-| @sindresorhus/merge-streams | 4.0.0 | MIT |
-| @tailwindcss/node | 4.3.5 | MIT |
-| @tailwindcss/oxide | 4.3.5 | MIT |
-| @tailwindcss/oxide-darwin-arm64 | 4.3.5 | MIT |
-| @tailwindcss/oxide-wasm32-wasi | 4.3.5 | MIT |
-| @tailwindcss/postcss | 4.3.5 | MIT |
-| @testing-library/dom | 10.4.2 | MIT |
-| @testing-library/jest-dom | 8.0.0 | MIT |
-| @testing-library/react | 16.3.3 | MIT |
-| @testing-library/user-event | 14.6.14 | MIT |
-| @ts-morph/common | 0.29.1 | MIT |
-| @types/aria-query | 5.0.4 | MIT |
-| @types/chai | 5.2.3 | MIT |
-| @types/deep-eql | 4.0.2 | MIT |
-| @types/esrecurse | 4.3.1 | MIT |
-| @types/estree | 1.0.11 | MIT |
-| @types/json-schema | 7.0.15 | MIT |
-| @types/json5 | 0.0.29 | MIT |
-| @types/node | 26.6.11 | MIT |
-| @types/react | 19.3.3 | MIT |
-| @types/react-dom | 19.3.0 | MIT |
-| @types/validate-npm-package-name | 4.0.2 | MIT |
-| @typescript-eslint/eslint-plugin | 8.74.0 | MIT |
-| @typescript-eslint/parser | 8.74.0 | MIT |
-| @typescript-eslint/project-service | 8.74.0 | MIT |
-| @typescript-eslint/scope-manager | 8.74.0 | MIT |
-| @typescript-eslint/tsconfig-utils | 8.74.0 | MIT |
-| @typescript-eslint/type-utils | 8.74.0 | MIT |
-| @typescript-eslint/types | 8.74.0 | MIT |
-| @typescript-eslint/typescript-estree | 8.74.0 | MIT |
-| @typescript-eslint/utils | 8.74.0 | MIT |
-| @typescript-eslint/visitor-keys | 8.74.0 | MIT |
-| @unrs/resolver-binding-darwin-arm64 | 1.13.0 | MIT |
-| @vitejs/plugin-react | 6.3.1 | MIT |
-| @vitest/mocker | 5.1.2 | MIT |
-| @vitest/spy | 5.1.2 | MIT |
-| acorn | 8.19.0 | MIT |
-| acorn-jsx | 5.3.2 | MIT |
-| ajv | 6.15.0 | MIT |
-| ajv | 8.20.0 | MIT |
-| ajv-formats | 2.1.1 | MIT |
-| ansi-colors | 4.1.3 | MIT |
-| ansi-regex | 5.0.1 | MIT |
-| ansi-regex | 6.6.0 | MIT |
-| ansi-styles | 5.2.0 | MIT |
-| aria-query | 5.3.0 | Apache-2.0 |
-| aria-query | 5.3.2 | Apache-2.0 |
-| array-buffer-byte-length | 1.0.2 | MIT |
-| array-includes | 3.2.0 | MIT |
-| array.prototype.findlast | 1.2.5 | MIT |
-| array.prototype.findlastindex | 1.2.6 | MIT |
-| array.prototype.flat | 1.3.3 | MIT |
-| array.prototype.flatmap | 1.3.3 | MIT |
-| array.prototype.tosorted | 1.1.4 | MIT |
-| arraybuffer.prototype.slice | 1.0.4 | MIT |
-| assertion-error | 2.0.1 | MIT |
-| ast-types | 0.16.3 | MIT |
-| ast-types-flow | 0.0.8 | MIT |
-| async-function | 1.0.0 | MIT |
-| atomically | 1.7.0 | MIT |
-| available-typed-arrays | 1.0.7 | MIT |
-| axe-core | 4.14.1 | MPL-2.0 |
-| axobject-query | 4.1.0 | Apache-2.0 |
-| balanced-match | 1.0.2 | MIT |
-| balanced-match | 4.0.4 | MIT |
-| bcp-47 | 2.1.2 | MIT |
-| bcp-47-match | 2.0.3 | MIT |
-| brace-expansion | 1.1.22 | MIT |
-| brace-expansion | 5.1.2 | MIT |
-| braces | 3.0.3 | MIT |
-| bundle-name | 4.1.1 | MIT |
-| cacheable | 2.5.0 | MIT |
-| call-bind | 1.0.9 | MIT |
-| call-bind-apply-helpers | 1.0.2 | MIT |
-| call-bound | 1.0.4 | MIT |
-| chai | 6.3.0 | MIT |
-| chalk | 5.6.2 | MIT |
-| cli-cursor | 5.0.0 | MIT |
-| cli-spinners | 2.9.2 | MIT |
-| cn | 0.2.6 | MIT |
-| code-block-writer | 13.0.3 | MIT |
-| commander | 11.1.0 | MIT |
-| commander | 14.0.3 | MIT |
-| concat-map | 0.0.1 | MIT |
-| conf | 10.2.0 | MIT |
-| cross-spawn | 7.1.2 | MIT |
-| css.escape | 1.5.1 | MIT |
-| csstype | 3.2.4 | MIT |
-| damerau-levenshtein | 1.0.8 | BSD-2-Clause |
-| data-urls | 8.0.0 | MIT |
-| data-view-buffer | 1.0.2 | MIT |
-| data-view-byte-length | 1.0.2 | MIT |
-| data-view-byte-offset | 1.0.1 | MIT |
-| debounce-fn | 4.0.0 | MIT |
-| debug | 3.2.7 | MIT |
-| decimal.js | 10.6.0 | MIT |
-| dedent | 1.7.2 | MIT |
-| deep-is | 0.1.4 | MIT |
-| deepmerge | 4.3.1 | MIT |
-| default-browser | 5.5.1 | MIT |
-| default-browser-id | 5.0.1 | MIT |
-| define-data-property | 1.1.4 | MIT |
-| define-lazy-prop | 2.0.0 | MIT |
-| define-lazy-prop | 3.0.0 | MIT |
-| define-properties | 1.2.1 | MIT |
-| dequal | 2.0.3 | MIT |
-| diff | 8.0.4 | BSD-3-Clause |
-| doctrine | 2.1.0 | Apache-2.0 |
-| dom-accessibility-api | 0.5.16 | MIT |
-| dom-accessibility-api | 0.6.3 | MIT |
-| dot-prop | 6.0.1 | MIT |
-| dotenv | 17.4.2 | BSD-2-Clause |
-| dunder-proto | 1.0.1 | MIT |
-| emoji-regex | 10.6.0 | MIT |
-| emoji-regex | 9.2.2 | MIT |
-| enhanced-resolve | 5.27.1 | MIT |
-| enquirer | 2.4.1 | MIT |
-| entities | 9.0.0 | BSD-2-Clause |
-| env-paths | 2.2.1 | MIT |
-| es-abstract | 1.24.2 | MIT |
-| es-abstract-get | 1.0.0 | MIT |
-| es-define-property | 1.0.1 | MIT |
-| es-errors | 1.3.0 | MIT |
-| es-iterator-helpers | 1.4.0 | MIT |
-| es-module-lexer | 2.3.2 | MIT |
-| es-object-atoms | 1.1.2 | MIT |
-| es-set-tostringtag | 2.1.0 | MIT |
-| es-shim-unscopables | 1.1.0 | MIT |
-| es-to-primitive | 1.3.4 | MIT |
-| escape-string-regexp | 4.0.0 | MIT |
-| eslint | 10.16.0 | MIT |
-| eslint-config-next | 16.5.0 | MIT |
-| eslint-import-resolver-node | 0.3.10 | MIT |
-| eslint-import-resolver-typescript | 3.10.1 | ISC |
-| eslint-module-utils | 2.14.0 | MIT |
-| eslint-plugin-import | 2.32.0 | MIT |
-| eslint-plugin-jsx-a11y | 6.10.2 | MIT |
-| eslint-plugin-react | 7.37.5 | MIT |
-| eslint-plugin-react-hooks | 7.1.1 | MIT |
-| eslint-scope | 9.1.2 | BSD-2-Clause |
-| eslint-visitor-keys | 3.4.3 | Apache-2.0 |
-| eslint-visitor-keys | 5.0.1 | Apache-2.0 |
-| espree | 11.2.0 | BSD-2-Clause |
-| esprima | 4.0.1 | BSD-2-Clause |
-| esquery | 1.7.0 | BSD-3-Clause |
-| esrecurse | 4.3.0 | BSD-2-Clause |
-| estraverse | 5.3.0 | BSD-2-Clause |
-| estree-walker | 3.0.3 | MIT |
-| esutils | 2.0.3 | BSD-2-Clause |
-| execa | 5.1.1 | MIT |
-| execa | 9.6.1 | MIT |
-| expect-type | 1.4.0 | Apache-2.0 |
-| fast-deep-equal | 3.1.3 | MIT |
-| fast-glob | 3.3.1 | MIT |
-| fast-glob | 3.3.3 | MIT |
-| fast-json-stable-stringify | 2.1.0 | MIT |
-| fast-levenshtein | 2.0.6 | MIT |
-| fast-uri | 3.1.9 | BSD-3-Clause |
-| fastq | 1.20.3 | ISC |
-| fdir | 6.5.0 | MIT |
-| figures | 6.1.0 | MIT |
-| file-entry-cache | 11.1.5 | MIT |
-| fill-range | 7.1.1 | MIT |
-| find-up | 3.0.0 | MIT |
-| find-up | 5.0.0 | MIT |
-| flat-cache | 6.1.23 | MIT |
-| flatted | 3.5.1 | ISC |
-| for-each | 0.3.5 | MIT |
-| fs-extra | 11.4.1 | MIT |
-| fsevents | 2.3.3 | MIT |
-| function-bind | 1.1.2 | MIT |
-| function.prototype.name | 1.2.0 | MIT |
-| functions-have-names | 1.2.3 | MIT |
-| fuzzysort | 3.1.0 | MIT |
-| generator-function | 2.0.1 | MIT |
-| get-east-asian-width | 1.7.0 | MIT |
-| get-intrinsic | 1.3.0 | MIT |
-| get-own-enumerable-keys | 1.0.0 | MIT |
-| get-proto | 1.0.1 | MIT |
-| get-stream | 6.0.1 | MIT |
-| get-stream | 9.0.1 | MIT |
-| get-symbol-description | 1.1.0 | MIT |
-| get-tsconfig | 4.14.3 | MIT |
-| glob-parent | 5.1.2 | ISC |
-| glob-parent | 6.0.2 | ISC |
-| globals | 16.4.0 | MIT |
-| globalthis | 1.0.4 | MIT |
-| gopd | 1.2.0 | MIT |
-| graceful-fs | 4.2.12 | BlueOak-1.0.0 |
-| has-bigints | 1.1.0 | MIT |
-| has-property-descriptors | 1.0.2 | MIT |
-| has-proto | 1.2.0 | MIT |
-| has-symbols | 1.1.0 | MIT |
-| has-tostringtag | 1.0.2 | MIT |
-| hashery | 1.5.1 | MIT |
-| hasown | 2.0.4 | MIT |
-| hermes-estree | 0.25.1 | MIT |
-| hermes-parser | 0.25.1 | MIT |
-| hookified | 1.15.1 | MIT |
-| hookified | 2.2.0 | MIT |
-| html-encoding-sniffer | 7.0.0 | MIT |
-| human-signals | 2.1.0 | Apache-2.0 |
-| human-signals | 8.0.1 | Apache-2.0 |
-| ignore | 5.3.2 | MIT |
-| ignore | 7.0.17 | MIT |
-| imurmurhash | 0.1.4 | MIT |
-| indent-string | 4.0.0 | MIT |
-| internal-slot | 1.1.0 | MIT |
-| ip-address | 10.7.7 | MIT |
-| is-alphabetical | 2.0.1 | MIT |
-| is-alphanumerical | 2.0.1 | MIT |
-| is-array-buffer | 3.0.5 | MIT |
-| is-async-function | 2.1.1 | MIT |
-| is-bigint | 1.1.0 | MIT |
-| is-boolean-object | 1.2.2 | MIT |
-| is-bun-module | 2.0.0 | MIT |
-| is-callable | 1.2.7 | MIT |
-| is-core-module | 2.18.0 | MIT |
-| is-data-view | 1.0.2 | MIT |
-| is-date-object | 1.1.0 | MIT |
-| is-decimal | 2.0.1 | MIT |
-| is-docker | 2.2.1 | MIT |
-| is-docker | 3.0.0 | MIT |
-| is-document.all | 1.0.0 | MIT |
-| is-extglob | 2.1.1 | MIT |
-| is-finalizationregistry | 1.1.1 | MIT |
-| is-generator-function | 1.1.2 | MIT |
-| is-glob | 4.0.3 | MIT |
-| is-in-ssh | 1.0.0 | MIT |
-| is-inside-container | 1.0.0 | MIT |
-| is-interactive | 2.0.0 | MIT |
-| is-map | 2.0.3 | MIT |
-| is-negative-zero | 2.0.3 | MIT |
-| is-number | 7.0.0 | MIT |
-| is-number-object | 1.1.1 | MIT |
-| is-obj | 2.0.0 | MIT |
-| is-obj | 3.0.0 | MIT |
-| is-plain-obj | 4.1.0 | MIT |
-| is-potential-custom-element-name | 1.0.1 | MIT |
-| is-regex | 1.2.1 | MIT |
-| is-regexp | 3.1.0 | MIT |
-| is-set | 2.0.3 | MIT |
-| is-shared-array-buffer | 1.0.4 | MIT |
-| is-stream | 2.0.1 | MIT |
-| is-stream | 4.0.1 | MIT |
-| is-string | 1.1.1 | MIT |
-| is-symbol | 1.1.1 | MIT |
-| is-typed-array | 1.1.15 | MIT |
-| is-unicode-supported | 1.3.0 | MIT |
-| is-unicode-supported | 2.1.0 | MIT |
-| is-weakmap | 2.0.2 | MIT |
-| is-weakref | 1.1.1 | MIT |
-| is-weakset | 2.0.4 | MIT |
-| is-wsl | 2.2.0 | MIT |
-| is-wsl | 3.1.1 | MIT |
-| isarray | 2.0.5 | MIT |
-| isexe | 2.0.0 | ISC |
-| isexe | 3.1.5 | BlueOak-1.0.0 |
-| iterator.prototype | 1.1.5 | MIT |
-| jiti | 2.7.0 | MIT |
-| jsdom | 31.0.1 | MIT |
-| json-schema-traverse | 0.4.1 | MIT |
-| json-schema-traverse | 1.0.0 | MIT |
-| json-schema-typed | 7.0.3 | BSD-2-Clause |
-| json-stable-stringify-without-jsonify | 1.0.1 | MIT |
-| json5 | 1.0.2 | MIT |
-| jsonfile | 6.2.1 | MIT |
-| jsx-ast-utils | 3.3.5 | MIT |
-| keyv | 5.6.0 | MIT |
-| kleur | 3.0.3 | MIT |
-| kleur | 4.1.5 | MIT |
-| language-subtag-registry | 0.3.23 | CC0-1.0 |
-| language-tags | 1.0.9 | MIT |
-| levn | 0.4.1 | MIT |
-| lightningcss | 1.33.0 | MPL-2.0 |
-| lightningcss-darwin-arm64 | 1.33.0 | MPL-2.0 |
-| locate-path | 3.0.0 | MIT |
-| locate-path | 6.0.0 | MIT |
-| log-symbols | 6.0.0 | MIT |
-| loose-envify | 1.4.0 | MIT |
-| lru-cache | 11.5.4 | BlueOak-1.0.0 |
-| lz-string | 1.5.0 | MIT |
-| magic-string | 1.4.5 | MIT |
-| math-intrinsics | 1.1.0 | MIT |
-| merge-stream | 2.0.0 | MIT |
-| merge2 | 1.4.1 | MIT |
-| micromatch | 4.0.8 | MIT |
-| mimic-fn | 2.1.0 | MIT |
-| mimic-fn | 3.1.0 | MIT |
-| mimic-function | 5.0.1 | MIT |
-| min-indent | 1.0.1 | MIT |
-| minimatch | 11.0.10 | BlueOak-1.0.0 |
-| minimatch | 3.1.5 | ISC |
-| minimist | 1.2.8 | MIT |
-| napi-postinstall | 0.3.8 | MIT |
-| natural-compare | 1.4.0 | MIT |
-| node-exports-info | 1.6.2 | MIT |
-| npm-run-path | 4.0.1 | MIT |
-| npm-run-path | 6.0.0 | MIT |
-| object-assign | 4.1.1 | MIT |
-| object-inspect | 1.14.0 | MIT |
-| object-keys | 1.1.1 | MIT |
-| object-treeify | 1.1.33 | MIT |
-| object.assign | 4.1.7 | MIT |
-| object.entries | 1.1.9 | MIT |
-| object.fromentries | 2.0.8 | MIT |
-| object.groupby | 1.0.3 | MIT |
-| object.values | 1.2.1 | MIT |
-| obug | 3.0.0 | MIT |
-| onetime | 5.1.2 | MIT |
-| onetime | 7.0.0 | MIT |
-| open | 11.0.4 | MIT |
-| open | 8.4.2 | MIT |
-| optionator | 0.9.4 | MIT |
-| ora | 8.2.0 | MIT |
-| own-keys | 1.0.2 | MIT |
-| p-limit | 2.3.0 | MIT |
-| p-limit | 3.1.0 | MIT |
-| p-locate | 3.0.0 | MIT |
-| p-locate | 5.0.0 | MIT |
-| p-try | 2.2.0 | MIT |
-| parse-ms | 4.0.0 | MIT |
-| parse5 | 8.1.1 | MIT |
-| parse5-parser-stream | 8.1.1 | MIT |
-| path-browserify | 1.0.1 | MIT |
-| path-exists | 3.0.0 | MIT |
-| path-exists | 4.0.0 | MIT |
-| path-key | 3.1.1 | MIT |
-| path-key | 4.0.0 | MIT |
-| path-parse | 1.0.7 | MIT |
-| picomatch | 2.3.2 | MIT |
-| picomatch | 4.0.7 | MIT |
-| pkg-up | 3.1.0 | MIT |
-| playwright | 1.65.2 | Apache-2.0 |
-| playwright-core | 1.65.2 | Apache-2.0 |
-| possible-typed-array-names | 1.1.0 | MIT |
-| postcss | 8.5.34 | MIT |
-| postcss-selector-parser | 7.2.1 | MIT |
-| powershell-utils | 0.2.1 | MIT |
-| prelude-ls | 1.2.1 | MIT |
-| pretty-format | 27.5.1 | MIT |
-| pretty-ms | 9.3.1 | MIT |
-| prompts | 2.4.2 | MIT |
-| prop-types | 15.8.1 | MIT |
-| punycode | 2.3.1 | MIT |
-| qified | 0.10.1 | MIT |
-| queue-microtask | 1.2.3 | MIT |
-| react-is | 16.13.1 | MIT |
-| react-is | 17.0.2 | MIT |
-| recast | 0.23.21 | MIT |
-| redent | 3.0.0 | MIT |
-| reflect.getprototypeof | 1.0.10 | MIT |
-| regexp.prototype.flags | 1.5.4 | MIT |
-| require-from-string | 2.0.2 | MIT |
-| resolve | 2.0.0-next.7 | MIT |
-| resolve-pkg-maps | 1.0.0 | MIT |
-| restore-cursor | 5.1.0 | MIT |
-| reusify | 1.1.0 | MIT |
-| rolldown | 1.3.4 | MIT |
-| run-applescript | 7.1.0 | MIT |
-| run-parallel | 1.2.0 | MIT |
-| safe-array-concat | 1.1.4 | MIT |
-| safe-push-apply | 1.0.0 | MIT |
-| safe-regex-test | 1.1.0 | MIT |
-| saxes | 6.0.0 | ISC |
-| set-function-length | 1.2.2 | MIT |
-| set-function-name | 2.0.2 | MIT |
-| set-proto | 1.0.0 | MIT |
-| shadcn | 4.23.1 | MIT |
-| shebang-command | 2.0.0 | MIT |
-| shebang-regex | 3.0.0 | MIT |
-| side-channel | 1.1.1 | MIT |
-| side-channel-list | 1.0.1 | MIT |
-| side-channel-map | 1.0.1 | MIT |
-| side-channel-weakmap | 1.0.2 | MIT |
-| signal-exit | 3.0.7 | ISC |
-| signal-exit | 4.1.0 | ISC |
-| sisteransi | 1.0.5 | MIT |
-| smart-buffer | 4.2.0 | MIT |
-| socks | 2.8.11 | MIT |
-| source-map | 0.6.1 | BSD-3-Clause |
-| stable-hash | 0.0.5 | MIT |
-| std-env | 4.3.0 | MIT |
-| stdin-discarder | 0.2.2 | MIT |
-| stop-iteration-iterator | 1.1.0 | MIT |
-| string-width | 7.2.0 | MIT |
-| string.prototype.includes | 2.0.1 | MIT |
-| string.prototype.matchall | 4.1.0 | MIT |
-| string.prototype.repeat | 1.0.0 | MIT |
-| string.prototype.trim | 1.2.11 | MIT |
-| string.prototype.trimend | 1.0.10 | MIT |
-| string.prototype.trimstart | 1.0.8 | MIT |
-| stringify-object | 5.0.0 | BSD-2-Clause |
-| strip-ansi | 6.0.1 | MIT |
-| strip-ansi | 7.2.0 | MIT |
-| strip-bom | 3.0.0 | MIT |
-| strip-final-newline | 2.0.0 | MIT |
-| strip-final-newline | 4.0.0 | MIT |
-| strip-indent | 3.0.0 | MIT |
-| supports-preserve-symlinks-flag | 1.0.0 | MIT |
-| systeminformation | 5.33.31 | MIT |
-| tailwindcss | 4.3.5 | MIT |
-| tapable | 2.3.4 | MIT |
-| tiny-invariant | 1.3.3 | MIT |
-| tinybench | 6.2.5 | MIT |
-| tinyexec | 1.4.0 | MIT |
-| tinyglobby | 0.2.17 | MIT |
-| tldts | 7.6.4 | MIT |
-| tldts-core | 7.6.4 | MIT |
-| to-regex-range | 5.0.1 | MIT |
-| tough-cookie | 6.1.0 | BSD-3-Clause |
-| tr46 | 7.0.0 | MIT |
-| ts-api-utils | 2.5.0 | MIT |
-| ts-morph | 28.0.0 | MIT |
-| tsconfig-paths | 3.15.0 | MIT |
-| tsconfig-paths | 4.2.0 | MIT |
-| tslib | 2.9.1 | 0BSD |
-| type-check | 0.4.0 | MIT |
-| type-fest | 4.41.0 | (MIT OR CC0-1.0) |
-| typed-array-buffer | 1.0.3 | MIT |
-| typed-array-byte-length | 1.0.3 | MIT |
-| typed-array-byte-offset | 1.0.5 | MIT |
-| typed-array-length | 1.0.8 | MIT |
-| typescript | 5.9.3 | Apache-2.0 |
-| typescript-eslint | 8.74.0 | MIT |
-| unbox-primitive | 1.1.0 | MIT |
-| undici | 7.30.2 | MIT |
-| undici | 8.14.0 | MIT |
-| undici-types | 8.9.0 | MIT |
-| unicorn-magic | 0.3.0 | MIT |
-| universalify | 2.0.1 | MIT |
-| unrs-resolver | 1.13.0 | MIT |
-| uri-js | 4.4.1 | BSD-2-Clause |
-| util-deprecate | 1.0.2 | MIT |
-| validate-npm-package-name | 7.0.2 | ISC |
-| vite | 8.4.0 | MIT |
-| vitest | 5.1.2 | MIT |
-| w3c-xmlserializer | 6.0.0 | MIT |
-| webidl-conversions | 8.0.1 | BSD-2-Clause |
-| whatwg-mimetype | 5.0.0 | MIT |
-| whatwg-url | 17.3.0 | MIT |
-| which | 2.0.2 | ISC |
-| which | 4.0.0 | ISC |
-| which-boxed-primitive | 1.1.1 | MIT |
-| which-builtin-type | 1.2.1 | MIT |
-| which-collection | 1.0.2 | MIT |
-| which-typed-array | 1.1.24 | MIT |
-| why-is-node-running | 3.2.1 | MIT |
-| word-wrap | 1.2.5 | MIT |
-| wsl-utils | 1.0.1 | MIT |
-| xml-name-validator | 5.0.0 | Apache-2.0 |
-| xmlchars | 2.2.0 | MIT |
-| yocto-queue | 0.1.0 | MIT |
-| yocto-spinner | 1.2.2 | MIT |
-| yoctocolors | 2.2.0 | MIT |
-| zod | 4.6.7 | MIT |
-| zod-validation-error | 4.0.2 | MIT |
+| Package | Version | Licence | Homepage | Licence text |
+|---|---|---|---|---|
+| core-js | 3.38.1 | MIT | https://github.com/zloirock/core-js.git | JS-50 |
+| shadcn | 4.23.1 | MIT | https://ui.shadcn.com | JS-51 |
+| tailwindcss | 4.3.5 | MIT | https://tailwindcss.com | JS-52 |
 
-### 4.4 Licence texts of the production closure (40 distinct texts)
+Packages whose archive ships no licence file (12). The licence named
+in the package metadata applies; see the homepage for its text.
+
+- client-only 0.0.1: MIT
+- react-remove-scroll-bar 2.3.8: MIT, author: Anton Korzunov <thekashey@gmail.com>
+- @img/sharp-libvips-darwin-arm64 1.3.5: LGPL-3.0-or-later, author: Lovell Fuller <npm@lovell.info>
+- @img/sharp-libvips-darwin-x64 1.3.5: LGPL-3.0-or-later, author: Lovell Fuller <npm@lovell.info>
+- @img/sharp-libvips-linux-arm64 1.3.5: LGPL-3.0-or-later, author: Lovell Fuller <npm@lovell.info>
+- @img/sharp-libvips-linux-arm 1.3.5: LGPL-3.0-or-later, author: Lovell Fuller <npm@lovell.info>
+- @img/sharp-libvips-linux-ppc64 1.3.5: LGPL-3.0-or-later, author: Lovell Fuller <npm@lovell.info>
+- @img/sharp-libvips-linux-riscv64 1.3.5: LGPL-3.0-or-later, author: Lovell Fuller <npm@lovell.info>
+- @img/sharp-libvips-linux-s390x 1.3.5: LGPL-3.0-or-later, author: Lovell Fuller <npm@lovell.info>
+- @img/sharp-libvips-linux-x64 1.3.5: LGPL-3.0-or-later, author: Lovell Fuller <npm@lovell.info>
+- @img/sharp-libvips-linuxmusl-arm64 1.3.5: LGPL-3.0-or-later, author: Lovell Fuller <npm@lovell.info>
+- @img/sharp-libvips-linuxmusl-x64 1.3.5: LGPL-3.0-or-later, author: Lovell Fuller <npm@lovell.info>
+
+### 4.4 Licence texts (52 distinct texts)
 
 #### Text JS-1
 
-Used by: @babel/code-frame 7.29.7, @babel/compat-data 7.29.7, @babel/core 7.29.16, @babel/generator 7.29.16, @babel/helper-compilation-targets 7.29.13, @babel/helper-globals 7.29.7, @babel/helper-module-imports 7.29.7, @babel/helper-module-transforms 7.29.16, @babel/helper-string-parser 7.29.15, @babel/helper-validator-identifier 7.29.7, @babel/helper-validator-option 7.29.7, @babel/runtime 7.29.16, @babel/template 7.29.7, @babel/traverse 7.29.16, @babel/types 7.29.15
+Used by: @babel/code-frame 7.29.17, @babel/compat-data 7.29.17, @babel/core 7.29.17, @babel/generator 7.29.17, @babel/helper-compilation-targets 7.29.17, @babel/helper-globals 7.29.17, @babel/helper-module-imports 7.29.17, @babel/helper-module-transforms 7.29.17, @babel/helper-string-parser 7.29.17, @babel/helper-validator-identifier 7.29.17, @babel/helper-validator-option 7.29.17, @babel/template 7.29.17, @babel/traverse 7.29.17, @babel/types 7.29.17
 
 `````text
 MIT License
@@ -5724,7 +5255,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 #### Text JS-2
 
-Used by: @babel/helpers 7.29.16
+Used by: @babel/helpers 7.29.17
 
 `````text
 MIT License
@@ -5754,7 +5285,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 #### Text JS-3
 
-Used by: @babel/parser 7.29.15
+Used by: @babel/parser 7.29.17
 
 `````text
 Copyright (C) 2012-2014 by various contributors (see AUTHORS)
@@ -5780,12 +5311,12 @@ THE SOFTWARE.
 
 #### Text JS-4
 
-Used by: @base-ui/react 1.9.0, @base-ui/utils 0.5.0
+Used by: @emnapi/runtime 1.11.3
 
 `````text
 MIT License
 
-Copyright (c) 2019 Material-UI SAS
+Copyright (c) 2021-present Toyobayashi
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -5924,7 +5455,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #### Text JS-7
 
-Used by: @img/sharp-darwin-arm64 0.35.6, sharp 0.35.6
+Used by: @img/sharp-wasm32 0.35.6, sharp 0.35.6, @img/sharp-darwin-arm64 0.35.6, @img/sharp-darwin-x64 0.35.6, @img/sharp-freebsd-wasm32 0.35.6, @img/sharp-linux-arm64 0.35.6, @img/sharp-linux-arm 0.35.6, @img/sharp-linux-ppc64 0.35.6, @img/sharp-linux-riscv64 0.35.6, @img/sharp-linux-s390x 0.35.6, @img/sharp-linux-x64 0.35.6, @img/sharp-linuxmusl-arm64 0.35.6, @img/sharp-linuxmusl-x64 0.35.6, @img/sharp-webcontainers-wasm32 0.35.6, @img/sharp-win32-arm64 0.35.6, @img/sharp-win32-ia32 0.35.6, @img/sharp-win32-x64 0.35.6
 
 `````text
 Apache License
@@ -6174,7 +5705,7 @@ SOFTWARE.
 
 #### Text JS-10
 
-Used by: @next/env 16.5.0, @next/swc-darwin-arm64 16.5.0, next 16.5.0
+Used by: @next/env 16.5.0, @next/swc-darwin-arm64 16.5.0, @next/swc-darwin-x64 16.5.0, @next/swc-linux-arm64-gnu 16.5.0, @next/swc-linux-arm64-musl 16.5.0, @next/swc-linux-x64-gnu 16.5.0, @next/swc-linux-x64-musl 16.5.0, @next/swc-win32-arm64-msvc 16.5.0, @next/swc-win32-x64-msvc 16.5.0
 
 `````text
 The MIT License (MIT)
@@ -6202,7 +5733,7 @@ SOFTWARE.
 
 #### Text JS-11
 
-Used by: @next/safe-image-optimization 0.0.5, @next/safe-image-optimization-darwin-arm64 0.0.5
+Used by: @next/safe-image-optimization 0.0.5, @next/safe-image-optimization-darwin-arm64 0.0.5, @next/safe-image-optimization-darwin-x64 0.0.5, @next/safe-image-optimization-freebsd-wasm 0.0.5, @next/safe-image-optimization-linux-arm64-gnu 0.0.5, @next/safe-image-optimization-linux-arm64-musl 0.0.5, @next/safe-image-optimization-linux-riscv64-gnu 0.0.5, @next/safe-image-optimization-linux-x64-gnu 0.0.5, @next/safe-image-optimization-linux-x64-musl 0.0.5, @next/safe-image-optimization-webcontainers-wasm 0.0.5, @next/safe-image-optimization-win32-arm64-msvc 0.0.5, @next/safe-image-optimization-win32-x64-msvc 0.0.5
 
 `````text
 The MIT License (MIT)
@@ -6230,10 +5761,38 @@ SOFTWARE.
 
 #### Text JS-12
 
+Used by: @radix-ui/env-check 0.0.2, @radix-ui/number 1.1.4, @radix-ui/primitive 1.2.1, @radix-ui/react-accessible-icon 1.2.1, @radix-ui/react-accordion 1.3.2, @radix-ui/react-alert-dialog 1.2.2, @radix-ui/react-arrow 1.1.18, @radix-ui/react-aspect-ratio 1.2.1, @radix-ui/react-avatar 1.3.2, @radix-ui/react-checkbox 1.4.2, @radix-ui/react-collapsible 1.2.2, @radix-ui/react-collection 1.2.1, @radix-ui/react-compose-refs 1.1.6, @radix-ui/react-context-menu 2.4.2, @radix-ui/react-context 1.3.1, @radix-ui/react-dialog 1.3.2, @radix-ui/react-direction 1.2.1, @radix-ui/react-dismissable-layer 1.2.2, @radix-ui/react-dropdown-menu 2.2.2, @radix-ui/react-focus-guards 1.2.1, @radix-ui/react-focus-scope 1.3.2, @radix-ui/react-form 0.3.1, @radix-ui/react-hover-card 1.2.2, @radix-ui/react-id 1.1.5, @radix-ui/react-label 2.1.18, @radix-ui/react-menu 2.2.2, @radix-ui/react-menubar 1.2.2, @radix-ui/react-navigation-menu 1.4.2, @radix-ui/react-one-time-password-field 0.2.2, @radix-ui/react-password-toggle-field 0.2.2, @radix-ui/react-popover 1.3.2, @radix-ui/react-popper 1.4.1, @radix-ui/react-portal 1.2.1, @radix-ui/react-presence 1.1.12, @radix-ui/react-primitive 2.2.1, @radix-ui/react-progress 1.2.2, @radix-ui/react-radio-group 1.5.2, @radix-ui/react-roving-focus 1.2.2, @radix-ui/react-scroll-area 1.4.1, @radix-ui/react-select 2.4.2, @radix-ui/react-separator 1.2.1, @radix-ui/react-slider 1.6.2, @radix-ui/react-slot 1.5.1, @radix-ui/react-switch 1.4.2, @radix-ui/react-tabs 1.2.2, @radix-ui/react-toast 1.3.2, @radix-ui/react-toggle-group 1.2.2, @radix-ui/react-toggle 1.2.2, @radix-ui/react-toolbar 1.2.2, @radix-ui/react-tooltip 1.4.2, @radix-ui/react-use-callback-ref 1.1.6, @radix-ui/react-use-controllable-state 1.3.1, @radix-ui/react-use-effect-event 0.0.6, @radix-ui/react-use-escape-keydown 1.1.7, @radix-ui/react-use-is-hydrated 0.1.4, @radix-ui/react-use-layout-effect 1.1.5, @radix-ui/react-use-previous 1.1.5, @radix-ui/react-use-rect 1.1.5, @radix-ui/react-use-size 1.1.6, @radix-ui/react-visually-hidden 1.2.14, @radix-ui/rect 1.1.4, radix-ui 1.8.2
+
+`````text
+MIT License
+
+Copyright (c) 2022 WorkOS
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+`````
+
+#### Text JS-13
+
 Used by: @swc/helpers 0.5.24
 
 `````text
-Apache License
+                              Apache License
                         Version 2.0, January 2004
                      http://www.apache.org/licenses/
 
@@ -6436,12 +5995,68 @@ See the License for the specific language governing permissions and
 limitations under the License.
 `````
 
-#### Text JS-13
+#### Text JS-14
 
-Used by: baseline-browser-mapping 2.11.41
+Used by: @tanstack/react-store 0.11.4, @tanstack/store 0.11.3
 
 `````text
-Apache License
+MIT License
+
+Copyright (c) 2021 Tanner Linsley
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+`````
+
+#### Text JS-15
+
+Used by: @tanstack/react-table 9.0.0, @tanstack/table-core 9.0.0
+
+`````text
+MIT License
+
+Copyright (c) 2016 Tanner Linsley
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+`````
+
+#### Text JS-16
+
+Used by: baseline-browser-mapping 2.11.42
+
+`````text
+                                 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
 
@@ -6644,7 +6259,7 @@ Apache License
    limitations under the License.
 `````
 
-#### Text JS-14
+#### Text JS-17
 
 Used by: browserslist 4.29.6
 
@@ -6671,9 +6286,9 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 `````
 
-#### Text JS-15
+#### Text JS-18
 
-Used by: caniuse-lite 1.0.30001829
+Used by: caniuse-lite 1.0.30001830
 
 `````text
 Attribution 4.0 International
@@ -7073,12 +6688,12 @@ public licenses.
 Creative Commons may be contacted at creativecommons.org.
 `````
 
-#### Text JS-16
+#### Text JS-19
 
 Used by: class-variance-authority 0.7.1
 
 `````text
-Apache License
+                                 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
 
@@ -7270,7 +6885,7 @@ Apache License
    limitations under the License.
 `````
 
-#### Text JS-17
+#### Text JS-20
 
 Used by: clsx 2.1.1, escalade 3.2.0
 
@@ -7286,7 +6901,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 `````
 
-#### Text JS-18
+#### Text JS-21
 
 Used by: cn 0.5.2
 
@@ -7314,7 +6929,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `````
 
-#### Text JS-19
+#### Text JS-22
 
 Used by: convert-source-map 2.0.0
 
@@ -7344,7 +6959,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 `````
 
-#### Text JS-20
+#### Text JS-23
 
 Used by: debug 4.4.3
 
@@ -7370,12 +6985,12 @@ WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN 
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 `````
 
-#### Text JS-21
+#### Text JS-24
 
 Used by: detect-libc 2.1.2
 
 `````text
-Apache License
+                                 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
 
@@ -7578,9 +7193,37 @@ Apache License
    limitations under the License.
 `````
 
-#### Text JS-22
+#### Text JS-25
 
-Used by: electron-to-chromium 1.5.496
+Used by: detect-node-es 1.1.0
+
+`````text
+MIT License
+
+Copyright (c) 2017 Ilya Kantor
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+`````
+
+#### Text JS-26
+
+Used by: electron-to-chromium 1.5.501
 
 `````text
 Copyright 2018 Kilian Valkhof
@@ -7590,7 +7233,7 @@ Permission to use, copy, modify, and/or distribute this software for any purpose
 THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 `````
 
-#### Text JS-23
+#### Text JS-27
 
 Used by: gensync 1.0.0-beta.2
 
@@ -7604,7 +7247,51 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 `````
 
-#### Text JS-24
+#### Text JS-28
+
+Used by: get-nonce 1.0.1
+
+`````text
+MIT License
+
+Copyright (c) 2020 Anton Korzunov
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+`````
+
+#### Text JS-29
+
+Used by: has-flag 4.0.0, supports-color 7.2.0
+
+`````text
+MIT License
+
+Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+`````
+
+#### Text JS-30
 
 Used by: js-tokens 4.0.0
 
@@ -7632,7 +7319,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 `````
 
-#### Text JS-25
+#### Text JS-31
 
 Used by: jsesc 3.1.0
 
@@ -7659,7 +7346,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 `````
 
-#### Text JS-26
+#### Text JS-32
 
 Used by: json5 2.2.3
 
@@ -7689,7 +7376,7 @@ SOFTWARE.
 [others]: https://github.com/json5/json5/contributors
 `````
 
-#### Text JS-27
+#### Text JS-33
 
 Used by: lru-cache 5.1.1, semver 6.3.2, semver 7.8.6, yallist 3.1.1
 
@@ -7711,9 +7398,9 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
 IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 `````
 
-#### Text JS-28
+#### Text JS-34
 
-Used by: lucide-react 1.86.0
+Used by: lucide-react 1.88.0
 
 `````text
 ISC License
@@ -7761,7 +7448,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `````
 
-#### Text JS-29
+#### Text JS-35
 
 Used by: ms 2.1.3
 
@@ -7789,7 +7476,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `````
 
-#### Text JS-30
+#### Text JS-36
 
 Used by: nanoid 3.3.20
 
@@ -7816,9 +7503,188 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 `````
 
-#### Text JS-31
+#### Text JS-37
 
-Used by: node-releases 2.0.66
+Used by: next-themes 0.4.6
+
+`````text
+MIT License
+
+Copyright (c) 2022 Paco Coursey
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+`````
+
+#### Text JS-38
+
+Used by: next 16.5.0
+
+`````text
+----- dist/compiled/process/LICENSE -----
+
+(The MIT License)
+
+Copyright (c) 2013 Roman Shtylman <shtylman@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+'Software'), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+----- dist/compiled/react-dom/LICENSE -----
+
+MIT License
+
+Copyright (c) Meta Platforms, Inc. and affiliates.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+----- dist/compiled/react-server-dom-turbopack/LICENSE -----
+
+MIT License
+
+Copyright (c) Meta Platforms, Inc. and affiliates.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+----- dist/compiled/react/LICENSE -----
+
+MIT License
+
+Copyright (c) Meta Platforms, Inc. and affiliates.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+----- dist/compiled/scheduler/LICENSE -----
+
+MIT License
+
+Copyright (c) Meta Platforms, Inc. and affiliates.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+----- license.md -----
+
+The MIT License (MIT)
+
+Copyright (c) 2025 Vercel, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+`````
+
+#### Text JS-39
+
+Used by: node-releases 2.0.67
 
 `````text
 The MIT License
@@ -7844,7 +7710,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 `````
 
-#### Text JS-32
+#### Text JS-40
 
 Used by: picocolors 1.1.1
 
@@ -7866,7 +7732,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 `````
 
-#### Text JS-33
+#### Text JS-41
 
 Used by: postcss 8.5.23
 
@@ -7893,9 +7759,9 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 `````
 
-#### Text JS-34
+#### Text JS-42
 
-Used by: react 19.3.1, react-dom 19.3.1, scheduler 0.28.0, use-sync-external-store 1.7.0
+Used by: react-dom 19.3.1, react 19.3.1, scheduler 0.28.0, use-sync-external-store 1.7.0
 
 `````text
 MIT License
@@ -7921,14 +7787,14 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `````
 
-#### Text JS-35
+#### Text JS-43
 
-Used by: reselect 5.3.0
+Used by: react-remove-scroll 2.7.2, react-style-singleton 2.2.3, use-callback-ref 1.3.3, use-sidecar 1.1.3
 
 `````text
-The MIT License (MIT)
+MIT License
 
-Copyright (c) 2015-2018 Reselect Contributors
+Copyright (c) 2017 Anton Korzunov
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -7949,7 +7815,35 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `````
 
-#### Text JS-36
+#### Text JS-44
+
+Used by: sonner 2.0.8
+
+`````text
+MIT License
+
+Copyright (c) 2023 Emil Kowalski
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+`````
+
+#### Text JS-45
 
 Used by: source-map-js 1.3.0
 
@@ -7983,7 +7877,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 `````
 
-#### Text JS-37
+#### Text JS-46
 
 Used by: styled-jsx 5.1.6
 
@@ -8011,35 +7905,26 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `````
 
-#### Text JS-38
+#### Text JS-47
 
-Used by: tailwind-merge 3.7.3
+Used by: tslib 2.9.1
 
 `````text
-MIT License
+Copyright (c) Microsoft Corporation.
 
-Copyright (c) 2021 Dany Castillo
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
 `````
 
-#### Text JS-39
+#### Text JS-48
 
 Used by: tw-animate-css 1.4.0
 
@@ -8067,7 +7952,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `````
 
-#### Text JS-40
+#### Text JS-49
 
 Used by: update-browserslist-db 1.4.0
 
@@ -8092,6 +7977,88 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+`````
+
+#### Text JS-50
+
+Used by: core-js 3.38.1
+
+`````text
+Copyright (c) 2014-2024 Denis Pushkarev
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+`````
+
+#### Text JS-51
+
+Used by: shadcn 4.23.1
+
+`````text
+MIT License
+
+Copyright (c) 2023 shadcn
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+`````
+
+#### Text JS-52
+
+Used by: tailwindcss 4.3.5
+
+`````text
+MIT License
+
+Copyright (c) Tailwind Labs, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 `````
 
 ## 5. Web fonts
@@ -8193,3 +8160,35 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 `````
+
+## 6. Operating-system packages in the container image
+
+The image is built on Debian 12 (bookworm) through the official `python:3.12-slim-bookworm`
+base image. PostgreSQL 17 and pgvector come from the PostgreSQL project's Debian repository
+(`apt.postgresql.org`, suite `bookworm-pgdg`). Redis, gosu and the other system packages
+come from Debian. Each package keeps its own licence; several use the GNU GPL or LGPL. The
+licence of this software does not apply to them.
+
+Where the copyright and licence files are, inside the image:
+
+- `/usr/share/doc/<package>/copyright` for every package installed with `apt`;
+- `/usr/share/common-licenses/` for the common licence texts those files refer to,
+  including the GPL and LGPL;
+- `/usr/local/lib/python3.12/LICENSE.txt` for CPython, which the base image builds;
+- the `dist-info` directories under `/usr/local/lib/python3.12/site-packages/` for `pip`
+  and `uv`.
+
+To list the installed packages with their source package names and versions:
+
+```
+docker run --rm --entrypoint dpkg-query IMAGE -W -f='${source:Package} ${source:Version}\n'
+```
+
+Where to get the corresponding source for an exact version:
+
+- Debian packages: `https://snapshot.debian.org/package/<source>/<version>/`, or
+  `apt-get source <source>=<version>` with `deb-src` entries for the Debian repositories;
+- PostgreSQL project packages (versions containing `pgdg`):
+  `https://apt.postgresql.org/pub/repos/apt/pool/main/`, with older versions at
+  `https://apt-archive.postgresql.org/`;
+- CPython: `https://www.python.org/downloads/source/`.

@@ -53,12 +53,12 @@ from domain.extract import (
     build_selected_extractor,
 )
 from domain.job_card import JobCheck, Observation, resolve
-from domain.job_query import JobFilter, RunResults, query_job_detail, query_jobs
+from domain.job_query import JobFilter, JobSort, RunResults, query_job_detail, query_jobs
 from domain.llm import LlmSettingsStore
 from domain.local_models import _hardware, _recommendation
 from domain.onboarding import MAX_FILE_BYTES, MAX_TEXT_BYTES, SUPPORTED_MEDIA_TYPES
 from domain.profile import CandidateProfile
-from domain.search_brief import MAX_EXAMINED, build_search_brief
+from domain.search_brief import MAX_EXAMINED, build_search_brief, shown_credit, shown_link
 from domain.sources.registry import adapter_names
 
 if TYPE_CHECKING:
@@ -1046,11 +1046,12 @@ def _api_result_page(
 
 
 async def _read_shortlist(
-    context: McpContext, args: _ReadShortlist, *, company_exact: str | None = None
+    context: McpContext, args: _ReadShortlist, *, company_exact: str | None = None,
+    sort: JobSort = "adjusted",
 ) -> dict[str, Any]:
     try:
         query = JobFilter(
-            q=args.q, company_exact=company_exact, action="open", archived=False, sort="adjusted",
+            q=args.q, company_exact=company_exact, action="open", archived=False, sort=sort,
             page=args.page, page_size=args.page_size,
         )
     except ValidationError as error:
@@ -1064,6 +1065,7 @@ async def _read_shortlist(
                 q=query.q,
                 company_exact=query.company_exact,
                 run_id=str(args.run_id) if args.run_id is not None else None,
+                sort=sort,
             )
         )
         result = _api_result_page(payload, args, _SHORTLIST_FIELDS)
@@ -1114,7 +1116,7 @@ async def _read_shortlist(
             [item.model_dump(mode="json", include=_SHORTLIST_FIELDS) for item in found.items],
             total=found.total, page=found.page, page_size=found.page_size,
         )
-    result["sort"] = "adjusted"
+    result["sort"] = sort
     result["scope"] = "run" if run else "all_saved"
     if run is not None:
         result["run"] = run.model_dump(mode="json")
@@ -1130,10 +1132,15 @@ async def _read_shortlist(
 
 
 async def _review(context: McpContext, args: _Review) -> dict[str, Any]:
-    page = await _read_shortlist(
-        context, _ReadShortlist(q=args.q, page=1, page_size=MAX_EXAMINED),
-        company_exact=args.company,
-    )
+    request = _ReadShortlist(q=args.q, page=1, page_size=MAX_EXAMINED)
+    page = await _read_shortlist(context, request, company_exact=args.company)
+    # Scored rows come first, so an unscored first row means nothing is scored.
+    # Score order is then only an id order: read the newest postings instead.
+    first = next(iter(page["items"]), None)
+    if page["total"] > MAX_EXAMINED and first and first.get("score") is None:
+        page = await _read_shortlist(
+            context, request, company_exact=args.company, sort="posted"
+        )
     try:
         return build_search_brief(page, work_type=args.work_type)
     except ValueError:
@@ -1190,6 +1197,7 @@ async def _read_history(context: McpContext, args: _ResultPage) -> dict[str, Any
 async def _check_job(context: McpContext, args: JobCheck) -> dict[str, Any]:
     canonical = args.canonical_url
     observations = list(args.observations)
+    saved: dict[str, Any] = {}
     try:
         if args.posting_id is not None:
             from domain.job_query import JobItem
@@ -1229,6 +1237,12 @@ async def _check_job(context: McpContext, args: JobCheck) -> dict[str, Any]:
             if item.id != args.posting_id or item.archived or item.action not in {"open", "saved"}:
                 raise ToolError("not_found", "saved job unavailable")
             canonical = public_card.get("canonical_url") or item.url
+            link = shown_link(item.source, item.url)
+            saved = {
+                "source": item.source,
+                "attribution": shown_credit(item.source, item.attribution, item.company, link),
+                "url": link,
+            }
             from domain.job_card import listing_observations
 
             observations.extend(history or listing_observations(item))
@@ -1236,7 +1250,7 @@ async def _check_job(context: McpContext, args: JobCheck) -> dict[str, Any]:
             raise ToolError("invalid_params", "missing role")
         return resolve(
             canonical, observations, at=datetime.now(UTC), claim_fingerprint=args.claim_fingerprint,
-        )
+        ) | saved
     except (ValueError, AttributeError, OverflowError) as exc:
         raise ToolError("invalid_params", "invalid public job observations") from exc
 

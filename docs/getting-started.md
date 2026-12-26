@@ -152,6 +152,13 @@ whose saved ID explicitly ends in `:free`. A free quota, trial credit or a
 provider name alone does not satisfy that policy. Other providers and paid
 model IDs need an explicit matching action.
 
+A `:free` OpenRouter model also needs your permission on the **Data & privacy** page
+before anything is sent automatically. Providers of free models may keep what
+you send or train on it. Changing the provider or model withdraws the
+permission. Every OpenRouter request asks for providers that do not collect
+data (`data_collection: "deny"`), so some free models may have no eligible
+provider and return an error.
+
 After a completed search, eligible automatic matching considers that run's
 collected job IDs that still have no score, up to 20. This also applies to an
 explicit manual search while Auto is off. When **Auto is on**, background work

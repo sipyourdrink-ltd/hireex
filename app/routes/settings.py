@@ -8,6 +8,7 @@ server-side value.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
 
@@ -18,6 +19,7 @@ from app.auth import identity
 from app.demo import require_not_demo
 from app.pack_subscription import PackSubscriptionConfig, PackSubscriptionStatus
 from app.services.pack_subscriptions import PackSubscriptionConflict, PackSubscriptions
+from app.services.source_sync import resting_sources
 from app.settings_store import SettingsPatch, SettingsStore, SourceBoardsConflict, UserSettings
 from app.tables.identity import User
 from domain.packs.index import Fingerprint
@@ -40,6 +42,8 @@ class SourceState(BaseModel):
     enabled: bool
     description: str = ""
     reason: str | None = None
+    # Set while the source rests after refusing a request.
+    resting_until: datetime | None = None
     enabled_by_default: bool = False
     base_url: str | None = None
     slug_pattern: str | None = None
@@ -111,6 +115,7 @@ async def list_sources(
     response.headers["Cache-Control"] = "no-store"
     settings = await _store(request).get(user.id)
     flags = settings.sources.model_dump()
+    resting = await resting_sources([entry.name for entry in list_adapters()], datetime.now(UTC))
     return [
         SourceState(
             id=entry.name,
@@ -119,6 +124,7 @@ async def list_sources(
             enabled=bool(flags.get(entry.name, entry.enabled_by_default)),
             description=entry.description,
             reason=None if entry.available else entry.unavailable_reason,
+            resting_until=resting.get(entry.name),
             enabled_by_default=entry.enabled_by_default,
             base_url=entry.base_url,
             slug_pattern=entry.slug_pattern,

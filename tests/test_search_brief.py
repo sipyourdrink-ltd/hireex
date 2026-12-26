@@ -207,3 +207,49 @@ def test_demo_is_not_a_real_opportunity() -> None:
     assert mixed["uncertain"] == 0
     assert mixed["items"][0]["attribution"] == "Remote OK"
     assert mixed["next_action"]["job_id"] == "real"
+
+
+@pytest.mark.parametrize(
+    ("url", "shown"),
+    [
+        ("https://jobs.example.test/careers?gh_jid=42", None),
+        ("https://jobs.example.test/careers?id=42&lang=en", None),
+        (
+            "https://jobs.example.test/careers?utm_source=a&id=42&gh_src=b&tracking=c",
+            "https://jobs.example.test/careers?id=42",
+        ),
+        (
+            "https://jobs.example.test/roles/42?utm_medium=a",
+            "https://jobs.example.test/roles/42",
+        ),
+    ],
+)
+def test_links_with_a_query_string_survive_without_tracking(url: str, shown: str | None) -> None:
+    result = build_search_brief(page(job(url=url)))
+    assert result["items"][0]["url"] == (shown or url)
+
+
+@pytest.mark.parametrize(
+    ("source", "query"),
+    [
+        ("airtable", "id=42"),
+        ("custom-feed", "id=42"),
+        ("greenhouse", "id=42&token=x"),
+        ("greenhouse", "id=42&X-Amz-Signature=x"),
+        ("greenhouse", "id=42&api%5Fkey=x"),
+        ("greenhouse", "id=42&sid=x"),
+    ],
+)
+def test_a_link_that_may_be_private_is_not_shown(source: str, query: str) -> None:
+    url = f"https://jobs.example.test/careers?{query}"
+    result = build_search_brief(page(job(source=source, url=url)))
+    assert result["items"][0]["url"] is None
+
+
+@pytest.mark.parametrize("source", ["remoteok", "jobicy"])
+def test_a_source_that_requires_a_link_is_not_shown_without_one(source: str) -> None:
+    linked = build_search_brief(page(job(source=source)))["items"][0]
+    assert linked["source"] == source and linked["url"]
+    assert linked["attribution"] in {"Remote OK", "Jobicy"}
+    result = build_search_brief(page(job(source=source, url=None)))
+    assert result["items"] == [] and result["excluded"] == 1

@@ -8,9 +8,11 @@ fields are mapped only when the source actually provides them.
 
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncIterator, Mapping
 from datetime import datetime
 
+from domain.jobs import WorkType
 from domain.sources.base import (
     _ASHBY_SLUG,
     _GREENHOUSE_SLUG,
@@ -38,6 +40,38 @@ from domain.sources.base import (
 def _components(row: Mapping[str, object], key: str) -> list[object]:
     value = row.get(key)
     return value if isinstance(value, list) else []
+
+
+_LOCATION_SEPARATOR = re.compile(r"[;|/\n]|\bor\b", re.IGNORECASE)
+_LOCATION_MODES: tuple[tuple[re.Pattern[str], WorkType], ...] = (
+    (re.compile(r"\b(?:remote|home[ -]based)\b", re.IGNORECASE), "remote"),
+    (re.compile(r"\bhybrid\b", re.IGNORECASE), "hybrid"),
+    (re.compile(r"\b(?:office[ -]based|on-?site|in[ -]office)\b", re.IGNORECASE), "onsite"),
+)
+_LOCATION_HEDGE = re.compile(
+    r"\b(?:no|non|not)[ -]+(?:fully[ -]+)?remote\b"
+    r"|\bremote[ -]+(?:friendly|possible|optional|eligible|ok|okay|considered)\b",
+    re.IGNORECASE,
+)
+
+
+def stated_location_mode(location: str | None) -> WorkType | None:
+    """The work mode a board wrote in its own location field, or ``None``.
+
+    Greenhouse boards publish no separate mode, but many write it in the
+    location: "Canada (Remote)", "Home based - EMEA; Office Based - London".
+    Every listed place must state the same single mode. A place without one,
+    mixed modes and hedged wording stay unknown.
+    """
+
+    if location is None or _LOCATION_HEDGE.search(location):
+        return None
+    found: set[WorkType | None] = set()
+    for place in _LOCATION_SEPARATOR.split(location):
+        if place.strip():
+            modes = [mode for pattern, mode in _LOCATION_MODES if pattern.search(place)]
+            found.add(modes[0] if len(modes) == 1 else None)
+    return found.pop() if len(found) == 1 else None
 
 
 class GreenhouseAdapter:
@@ -100,7 +134,8 @@ class GreenhouseAdapter:
             title=title,
             company=slug,
             location=location,
-            work_type=map_work_type(raw.get("workplace_type")),
+            work_type=map_work_type(raw.get("workplace_type"))
+            or stated_location_mode(location),
             salary_min=salary[0],
             salary_max=salary[1],
             salary_currency=salary[2],

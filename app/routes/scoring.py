@@ -34,6 +34,7 @@ from app.services.scoring import (
     select_token_ids,
 )
 from app.tables.identity import User
+from domain.job_query import listed_conditions
 from domain.llm import (
     LlmSettingsStore,
     ModelClient,
@@ -257,6 +258,7 @@ async def scoring_status(
                 .where(
                     ~JobPostingRow.id.in_(scored_subq),
                     JobPostingRow.id.in_(seen_subq),
+                    *listed_conditions(JobPostingRow),
                 )
             )
             or 0
@@ -270,10 +272,12 @@ async def scoring_status(
         stored = None
         skipped.append("model settings unavailable")
     if stored is not None:
-        from app.services.automation import is_free_model
+        from app.services.automation import awaiting_background_consent, is_free_model
 
         if not is_free_model(stored.provider, stored.model):
             skipped.append("paid model not auto-scored: only free/local models")
+        elif awaiting_background_consent(stored):
+            skipped.append("remote model not confirmed for background scoring")
     runner = getattr(request.app.state, "automation_runner", None)
     # Per-user accessor only: a runner that predates it (the old global
     # last_match attribute) is never read here.

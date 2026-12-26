@@ -110,7 +110,9 @@ metadata, observation dates and a content digest. The adapter has to recognize
 the URL and its board. The digest can show that the observed content changed.
 
 Inspect or preview a pack before confirming an import. A confirmed import
-reads the selected jobs through the existing source adapters. Each URL must
+reads the selected jobs through the existing source adapters. A pointer whose
+source is off is not requested; switch the source on in **Settings → Sources**
+and import again. A subscription applies the same rule. Each URL must
 match a posting returned by its origin. Hireex saves the origin's text and
 attribution using its regular ingest rules and retains existing job notes and
 status. The command counts refused and other failed reads. Source

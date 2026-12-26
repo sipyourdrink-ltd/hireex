@@ -140,13 +140,17 @@ async def test_only_one_bounded_get_and_no_private_fields() -> None:
             "raw_score": 65,
             "score": None,
             "collected_at": "2026-10-02T09:00:00Z",
-            "url": "https://example.org/?id=never-expose",
+            "url": "https://example.org/?token=never-expose",
         }
         rows = [
             {**row, "id": str(i), "work_type": mode}
             for i, mode in enumerate(["onsite", None, "remote"])
         ]
-        rows[1].update(source="airtable", attribution="Airtable shared view never-expose")
+        rows[1].update(
+            source="airtable",
+            attribution="Airtable shared view never-expose",
+            url="https://example.org/?id=never-expose",
+        )
         return httpx.Response(
             200,
             json={
@@ -189,6 +193,42 @@ async def test_only_one_bounded_get_and_no_private_fields() -> None:
     ]
     assert data["next_action"] == {"kind": "verify_location", "job_id": "2"}
     assert data["items"][0]["score"] is None and data["items"][0]["url"] is None
+
+
+@pytest.mark.parametrize(
+    ("total", "top_score", "sorts"),
+    [(80, None, ["adjusted", "posted"]), (80, 71, ["adjusted"]), (50, None, ["adjusted"])],
+)
+async def test_unscored_collections_are_read_newest_first(
+    total: int, top_score: int | None, sorts: list[str]
+) -> None:
+    seen: list[str] = []
+
+    def serve(req: httpx.Request) -> httpx.Response:
+        seen.append(req.url.params["sort"])
+        rows = [
+            {
+                "id": f"{seen[-1]}-{i}", "title": "Role", "company": "Example",
+                "source": "greenhouse", "action": "open", "archived": False,
+                "score": top_score if i == 0 else None,
+                "collected_at": "2026-10-02T09:00:00Z",
+            }
+            for i in range(50)
+        ]
+        return httpx.Response(
+            200, json={"total": total, "page_size": 50, "page": 1, "items": rows}
+        )
+
+    cli = HireexApiClient("http://127.0.0.1:8080/api", transport=httpx.MockTransport(serve))
+    try:
+        result = await _rpc(
+            McpContext(client=cli, review_only=True), "tools/call", name=NAME, arguments={}
+        )
+    finally:
+        await cli.close()
+    assert seen == sorts
+    data = json.loads(result["content"][0]["text"])
+    assert data["items"][0]["id"] == f"{sorts[-1]}-0"
 
 
 async def test_invalid_job_is_an_error_not_a_successful_empty_result() -> None:

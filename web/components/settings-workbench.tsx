@@ -204,6 +204,7 @@ type SourceState = {
   description: string;
   reason: string | null;
   enabledByDefault: boolean;
+  restingUntil: string | null;
   slugPattern: string | null;
   boardKind: "none" | "slug" | "feed";
 };
@@ -437,6 +438,7 @@ function parseSources(body: unknown): SourceState[] | null {  if (!Array.isArray
       description: typeof entry.description === "string" ? entry.description : "",
       reason: typeof entry.reason === "string" ? entry.reason : null,
       enabledByDefault: entry.enabled_by_default === true,
+      restingUntil: typeof entry.resting_until === "string" ? entry.resting_until : null,
       slugPattern: typeof entry.slug_pattern === "string" ? entry.slug_pattern : null,
       boardKind: entry.board_kind === "feed" ? "feed" : entry.board_kind === "slug" || typeof entry.slug_pattern === "string" ? "slug" : "none",
     });
@@ -2199,6 +2201,12 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                               {source.description ? (
                                 <span className="text-xs text-muted-foreground">
                                   {source.description}
+                                </span>
+                              ) : null}
+                              {source.restingUntil ? (
+                                <span className="text-xs text-destructive" data-testid={`source-resting-${source.id}`}>
+                                  {t(locale, "settings.sourceResting")}{" "}
+                                  <bdi>{new Date(source.restingUntil).toLocaleString(locale)}</bdi>
                                 </span>
                               ) : null}
                               {source.available || !source.reason ? null : (

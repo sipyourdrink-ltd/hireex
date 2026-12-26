@@ -11,7 +11,6 @@ exactly as they do in their own suites.
 from __future__ import annotations
 
 import csv
-import os
 from datetime import UTC, datetime
 from typing import Any
 
@@ -35,10 +34,10 @@ from domain.sources.airtable import (
     AirtableAdapter,
     parse_shared_view_url,
 )
+from domain.sources.base import source_contact
 
 router = APIRouter()
 
-DEFAULT_CONTACT = "https://hireex.local"
 
 
 class IngestFailureView(BaseModel):
@@ -86,7 +85,7 @@ async def run_ingest(
 
     report = None
     if requests:
-        contact = os.environ.get("HIREEX_CONTACT", DEFAULT_CONTACT)
+        contact = source_contact()
         async with build_registry(
             contact, budget=RequestBudget(max_requests=60), sync_policy=PostgresSourceSync()
         ) as registry:
@@ -134,11 +133,7 @@ async def ingest_airtable_csv(
     payload: AirtableCsvRequest,
     user: User = Depends(identity),
 ) -> IngestRunView:
-    """Import a pasted CSV or an explicitly supplied Airtable shared view URL.
-
-    CSV parsing stays local. Only the URL path uses the configured REST
-    client. Both paths use the usual ingest service for deduplication.
-    """
+    """Import a pasted CSV locally. The registry declines live shared views."""
 
     require_not_demo(request)
     response.headers["Cache-Control"] = "no-store"
@@ -204,9 +199,9 @@ async def _ingest_airtable_url(request: Request, user: User, text: str) -> Inges
 
     # Anonymous live import is not shipped: robots.txt disallows the
     # /app*/shr* shared-view page and the signed endpoint needs its policy.
-    # The keyed REST path is the only live route, and the registry surfaces
-    # the honest AIRTABLE_API_KEY failure instead of a false success.
-    contact = os.environ.get("HIREEX_CONTACT", DEFAULT_CONTACT)
+    # The registry reports that the source is unavailable even with a key.
+    # Surface its advice to paste an authorized CSV export instead.
+    contact = source_contact()
     async with build_registry(contact, budget=RequestBudget(max_requests=60)) as registry:
         report = await registry.collect([FetchRequest(source="airtable", feed=text)])
 

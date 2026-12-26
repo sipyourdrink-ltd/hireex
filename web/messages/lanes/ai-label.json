@@ -1,0 +1,14 @@
+{
+  "en": {
+    "label": "AI-generated",
+    "scores": "Scores are AI-generated."
+  },
+  "ru": {
+    "label": "Создано ИИ",
+    "scores": "Оценки выставил ИИ."
+  },
+  "he": {
+    "label": "נוצר בבינה מלאכותית",
+    "scores": "הציונים נוצרו בבינה מלאכותית."
+  }
+}

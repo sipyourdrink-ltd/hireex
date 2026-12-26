@@ -1,6 +1,6 @@
 [project]
 name = "hireex"
-version = "0.7.0"
+version = "0.8.0"
 description = "Self-hosted job-search workspace"
 requires-python = ">=3.12"
 license = "LicenseRef-Hireex-JSL-1.0"
@@ -70,6 +70,10 @@ packages = ["app", "domain", "mcp"]
 [tool.hatch.build.targets.wheel.force-include]
 "alembic.ini" = "app/alembic.ini"
 "migrations" = "app/migrations"
+# Served by /api/about (LICENSE sections 9.8 and 12).
+"LICENSE" = "app/legal/LICENSE"
+"NOTICE" = "app/legal/NOTICE"
+"THIRD_PARTY_NOTICES.md" = "app/legal/THIRD_PARTY_NOTICES.md"
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "tools/job_eval"]
@@ -159,6 +163,7 @@ python_files = [
     "test_static_export.py",
     "test_stats_route.py",
     "test_third_party_notices.py",
+    "test_about.py",
     "test_undo_selection.py",
     "test_versioning.py",
     "test_lite_image.py",
@@ -191,6 +196,17 @@ python_files = [
     "test_routes_contracts.py",
     "test_runtime_contracts.py",
     "test_service_log_contracts.py",
+    "test_account_erasure.py",
+    "test_model_data_policy.py",
+    "test_privacy_export.py",
+    "test_purge_removed_owner.py",
+    "test_scheduled_retention.py",
+    "test_scoring_privacy.py",
+    "test_source_closures.py",
+    "test_source_removal.py",
+    "test_source_rest.py",
+    "test_unavailable_sources.py",
+    "test_user_agent.py",
 ]
 
 [tool.ruff]

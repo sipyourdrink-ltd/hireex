@@ -61,6 +61,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatDate, formatNumber, localePath, type Locale, type MessageValues } from "@/i18n";
 import { useAccount } from "@/lib/account";
 import { API_BASE } from "@/lib/api-base";
+import { SourceCredit, linkRel } from "@/components/source-credit";
 
 const PAGE_LIMIT = 20;
 
@@ -2501,12 +2502,14 @@ function HuntsSection({ locale }: { locale: Locale }) {
                       <TableBody>
                         {results.items.map((result) => (
                           <TableRow key={result.id}>
-                            <TableCell data-label={tc(locale, "agent.hunts.columnSource")}>{result.source}</TableCell>
+                            <TableCell data-label={tc(locale, "agent.hunts.columnSource")}>
+                              <SourceCredit source={result.source} url={result.url} />
+                            </TableCell>
                             <TableCell data-label={tc(locale, "agent.hunts.columnUrl")}>
                               <a
                                 href={result.url}
                                 target="_blank"
-                                rel="noreferrer noopener"
+                                rel={linkRel(result.url)}
                                 className="inline-flex items-center gap-1 underline underline-offset-2"
                                 aria-label={tc(locale, "agent.hunts.openPosting", {
                                   id: shortId(result.posting_id),

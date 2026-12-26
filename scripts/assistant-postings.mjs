@@ -1,5 +1,6 @@
 // The input here is untrusted posting data. No model, profile, account,
 // stored score, action history, or employer link is consulted for a review.
+import { readFileSync } from "node:fs";
 import "../web/public/find/engine.js";
 
 const engine = globalThis.HireexSearch;
@@ -9,6 +10,27 @@ const credits = {
   jobicy: "Jobicy", lever: "Lever", remoteok: "Remote OK", rippling: "Rippling",
   smartrecruiters: "SmartRecruiters", workable: "Workable",
 };
+
+// Employers and boards can see who is asking. Same text as the Python client.
+export function userAgent() {
+  const {version} = JSON.parse(readFileSync(new URL("../web/package.json", import.meta.url), "utf8"));
+  const contact = process.env.HIREEX_CONTACT || "https://hireex.ai/employers/";
+  let usable = contact.length <= 320 && !/[\s\p{Cc}]/u.test(contact);
+  if (usable && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contact)) {
+    try {
+      const url = new URL(contact);
+      usable = ["http:", "https:"].includes(url.protocol) && Boolean(url.hostname);
+    } catch { usable = false; }
+  }
+  if (!usable) throw new Error("HIREEX_CONTACT must be an email address or http(s) URL.");
+  return `Hireex/${version} (+${contact})`;
+}
+
+export function identified(fetcher) {
+  const agent = userAgent();
+  return (url, options = {}) =>
+    fetcher(url, {...options, headers:{...options.headers, "User-Agent":agent}});
+}
 
 // Only used for display. Never dereference an arbitrary posting URL. Avoid
 // rewriting query-dependent links to a different job or exposing private links.
@@ -24,8 +46,8 @@ export function postingLink(value, source, id) {
   if (value.includes("?") && !(host === "stripe.com" && link.pathname === "/jobs/search" &&
       /^\?gh_jid=[1-9]\d*$/.test(link.search))) return null;
   if (source === "public") {
-    const match = /^(monzo|figma|canonical|grafanalabs|stripe)-([1-9]\d*)$/.exec(id);
-    if (!match) return null;
+    const match = /^([a-z\d]+)-([1-9]\d*)$/.exec(id);
+    if (!match || !Object.hasOwn(globalThis.HireexSearch.boards, match[1])) return null;
     const [, board, number] = match;
     const greenhouse = ["boards.greenhouse.io", "job-boards.greenhouse.io"].includes(host) &&
       link.pathname === "/" + board + "/jobs/" + number;
@@ -43,19 +65,23 @@ function text(value, limit) {
   return plain.slice(0, limit);
 }
 
-function excerpts(content, criteria, employer) {
-  if (typeof content !== "string") return [];
+function postingText(content) {
+  if (typeof content !== "string") return "";
   // One pass for the board's small entity vocabulary. Preserve literal
   // encoded markup as text. Only the known nested space is whitespace.
   const entities = {
     lt:"<", "#60":"<", gt:">", "#62":">", amp:"&", quot:'"', "#39":"'", "#x27":"'",
     nbsp:" ", "amp;nbsp":" ", "#160":" ", "#xa0":" ",
   };
-  const plain = content.slice(0, 80000)
+  return content.slice(0, 80000)
     .replace(/&(amp;nbsp|nbsp|amp|lt|gt|quot|#(?:60|62|160|xa0|39|x27));/gi,
       (_, name) => entities[name.toLowerCase()])
     .replace(/<\/?(?:li|p|div|br|h[1-6])\b[^<>]*>/gi, "\n")
     .replace(/<[^<>]*>/g, " ");
+}
+
+function excerpts(content, criteria, employer) {
+  const plain = postingText(content);
   const lines = new Set();
   for (const sentence of plain.split(/\n+|(?<=[.!?;])\s+/)) {
     const line = text(sentence, 220);
@@ -77,7 +103,7 @@ function excerpts(content, criteria, employer) {
     if (history && !qualification) continue;
     const years = /\b\d{1,2}\+?\s+years?\b/i.test(line) &&
       (qualification || /\b(working|building|developing|designing|managing)\b|\d\+\s+years?\b/i.test(line));
-    const restriction = /\b(?:miles?|kilometers?|kilometres?|reside|residency|work authorization|right to work|sponsorship|must be based)\b/i.test(line);
+    const restriction = /\b(?:miles?|kilometers?|kilometres?|reside|residency|work authorization|right to work|sponsorship|must be based|based remotely in)\b/i.test(line);
     const relevant = /\b(experience|proficien\w+|expertise|required|must|eligible|based in|remote|hybrid|qualifications)\b/i.test(line);
     if (skills.length || years || restriction || relevant) {
       ranked.push({line, years, restriction, weight: Number(overlap) * 4 + Number(relevant)});
@@ -115,11 +141,12 @@ function card(job, lines) {
 
 async function publicJobs(criteria, fetcher) {
   const details = new Map();
+  const read = identified(fetcher);
   // Reuse the existing search's individual detail reads. Do not clone a
   // response into an unbounded second stream, or make another request.
   const result = await engine.search(criteria, {fetch:async (url, options) => {
-    const response = await fetcher(url, options);
-    const detail = url.match(/\/boards\/([a-z]+)\/jobs\/(\d+)$/);
+    const response = await read(url, options);
+    const detail = url.match(/\/boards\/([a-z\d]+)\/jobs\/(\d+)$/);
     if (!response.ok || !detail) return response;
     const row = await boundedJSON(response);
     details.set(detail[1] + "-" + detail[2], excerpts(row?.content, criteria, detail[1]));
@@ -140,20 +167,20 @@ async function publicJobs(criteria, fetcher) {
 function localCard(row, criteria) {
   // Deliberately select fields from the actual Lite JobItem. In particular,
   // never include a private Airtable identifier or a saved match evaluation.
-  if (row?.action !== "open" || row.archived !== false || row.duplicate ||
+  if (row?.action !== "open" || row.archived !== false || row.closed === true || row.duplicate ||
       typeof row.source !== "string" || !Object.hasOwn(credits, row.source) ||
       typeof row.id !== "string" || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(row.id)) return null;
   const title = text(row.title, 140);
   if (!engine.profile(title).roles.some(role => criteria.roles.includes(role))) return null;
   const location = text(row.location, 100);
   const mode = ["hybrid","remote","onsite"].includes(row.work_type) ? row.work_type : "";
-  const place = engine.profile(location);
-  const worldwide = /\bworldwide\b/i.test(location);
-  if (criteria.remoteOnly && !(mode === "remote" || (!mode && (place.remote || worldwide)))) return null;
-  if (criteria.places.length && !place.places.some(p => criteria.places.includes(p)) &&
-      !(criteria.remote && worldwide)) return null;
+  // Lite keeps the work type beside the location; the engine reads one string.
+  if (criteria.remoteOnly && mode && mode !== "remote") return null;
+  if (!engine.fitsLocation(criteria, mode === "remote" ? location + "; Remote" : location)) return null;
+  const region = engine.remoteRegion(postingText(row.description));
+  if (region && !engine.fitsLocation(criteria, "Remote - " + region)) return null;
   return card({
-    id:row.id, title, company:row.company, location:[location, mode].filter(Boolean).join(" · "),
+    id:row.id, title, company:row.company, location:[region || location, mode].filter(Boolean).join(" · "),
     attribution:credits[row.source], published:row.posted_at, url:row.url,
   }, excerpts(row.description, criteria, row.company));
 }

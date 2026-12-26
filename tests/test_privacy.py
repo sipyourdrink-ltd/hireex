@@ -273,7 +273,10 @@ async def test_export_delete_feedback_and_retention(
         assert outcome["deleted"]["notification_preferences"] == 1
         assert outcome["deleted"]["user_settings"] == 1
         assert outcome["deleted"]["user_profiles"] == 1
-        assert set(outcome["retained"]) == {"run_events", "discovery_runs"}
+        assert outcome["deleted"]["run_events"] == 1
+        assert outcome["deleted"]["discovery_runs"] == 1
+        assert outcome["deleted"]["users"] == 1
+        assert set(outcome["retained"]) == {"privacy-audit.jsonl"}
 
     assert not (tmp_path / str(owner_id)).exists()
     for table in (JobScoreRow, UserJobStateRow, NotificationRow, NotificationPreferencesRow):
@@ -386,7 +389,7 @@ async def test_feedback_cap_and_retention_are_idempotent(
     assert first.errors == {}
     assert first.removed["read_notifications"] == 1
     assert first.removed["feedback_entries"] == 3
-    assert first.retained == ["run_events", "discovery_runs"]
+    assert first.retained == ["discovery_runs"]
     assert first.removed["onboarding_drafts"] == 0
     assert len(load_feedback(tmp_path, user_id)) == FEEDBACK_LIMIT
 
@@ -404,7 +407,7 @@ async def test_feedback_cap_and_retention_are_idempotent(
         "feedback_entries",
         "onboarding_drafts",
     }
-    assert history[0]["retained"] == ["run_events", "discovery_runs"]
+    assert history[0]["retained"] == ["discovery_runs"]
 
     assert await _count(NotificationRow, user_id) == 3
     async with session_scope(user_id=user_id) as session:

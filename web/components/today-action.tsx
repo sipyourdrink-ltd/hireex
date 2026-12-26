@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { localePath, type Locale } from "@/i18n";
 import { API_BASE } from "@/lib/api-base";
+import type { JobPostingDTO } from "@/lib/jobs-api";
 import { readEvidence } from "@/lib/job-evidence";
 import { getJobDetail, listJobs, listRunJobs } from "@/lib/jobs-api";
 import { evaluationToDrawerDetails } from "@/components/job-drawer";
@@ -12,8 +13,9 @@ import { jobDecision } from "@/lib/job-decision";
 import { alreadyDone, chooseToday, finishToday, matchesDraft, pauseToday, readToday, updateToday, type TodayPlan, type TodayRun } from "@/lib/today-action";
 import copy from "@/messages/lanes/today-action.json";
 import questionCopy from "@/messages/lanes/job-decision.json";
+import { SourceCredit } from "@/components/source-credit";
 
-type Snapshot = { owner?: string; refresh: number; plan: TodayPlan | null; done: boolean; returning: boolean; seconds: number | null };
+type Snapshot = { posting?: JobPostingDTO; owner?: string; refresh: number; plan: TodayPlan | null; done: boolean; returning: boolean; seconds: number | null };
 
 async function latestRunId(signal: AbortSignal): Promise<string | null> {
   const response = await fetch(`${API_BASE}/discovery/runs?page=1&page_size=1`, { cache: "no-store", signal });
@@ -65,7 +67,8 @@ export function useTodayAction(enabled: boolean, owner: string | undefined, loca
       } catch { /* Keep the last verified scope when history or scoped results cannot be read. */ }
       if (controller.signal.aborted) return;
       const plan = chooseToday(memory, now, selected, candidates);
-      setSnapshot({ owner, refresh, plan, done: !!plan && alreadyDone(memory, plan, now), returning, seconds: memory.firstActionSeconds });
+      const posting = candidates.find((item) => item.job.id === plan?.job)?.job;
+      setSnapshot({ owner, refresh, plan, posting, done: !!plan && alreadyDone(memory, plan, now), returning, seconds: memory.firstActionSeconds });
     }
     void load();
     return () => controller.abort();
@@ -141,7 +144,8 @@ function ActionSession({ snapshot, locale, onOpen, onDone }: CardProps) {
         <Button type="button" className="min-h-11" onClick={() => setPaused(false)}>{text.resume}</Button>
       </> : <>
       {snapshot.returning && <p>{text.returning}</p>}
-      <p className="[overflow-wrap:anywhere]">{reason}{plan.subject && <> · <bdi>{plan.subject}</bdi></>}</p>
+      <p className="[overflow-wrap:anywhere]">{reason}{plan.subject && <> · <bdi>{plan.subject}</bdi></>}
+        {plan.subject && snapshot.posting && <> · <SourceCredit source={snapshot.posting.source} url={snapshot.posting.url} /></>}</p>
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex flex-wrap items-center gap-2">
           <span>{text.budget}</span>

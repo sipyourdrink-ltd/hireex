@@ -622,6 +622,45 @@ async def test_empty_discovery_run_excludes_saved_scores(
     assert not failed and any(item["score"] == 87.5 for item in earlier["items"])
 
 
+async def test_job_check_names_the_source_without_private_details() -> None:
+    posting_id = "00000000-0000-0000-0000-000000000042"
+
+    class Client:
+        async def card_item(self, job: str, claim: str | None) -> dict[str, Any]:
+            assert (job, claim) == (posting_id, None)
+            return {
+                "public_check": {"canonical_url": "https://jobs.example.com/roles/42"},
+                "observations": [],
+                "item": {
+                    **dict.fromkeys((
+                        "source_job_id", "work_type", "salary_min", "salary_max",
+                        "salary_currency", "salary_period", "posted_at", "score", "raw_score",
+                        "duplicate",
+                    )),
+                    **dict.fromkeys(
+                        ("collected_at", "first_seen_at", "last_seen_at"), "2026-12-01T09:00:00Z"
+                    ),
+                    "id": posting_id,
+                    "source": "airtable",
+                    "attribution": "Airtable shared view never-expose",
+                    "url": "https://jobs.example.com/roles/42?tracking=never-expose",
+                    "title": "Engineer",
+                    "company": "Example",
+                    "location": "Remote",
+                    "keywords": [],
+                    "description": "Build things.",
+                    "action": "open",
+                    "archived": False,
+                },
+            }
+
+    card, failed = await _call(McpContext(client=Client()), "check_job", {"posting_id": posting_id})
+    assert not failed, card
+    assert (card["source"], card["attribution"]) == ("airtable", "Airtable shared view")
+    assert card["url"] == "https://jobs.example.com/roles/42"
+    assert "never-expose" not in json.dumps(card)
+
+
 async def test_public_job_observations(tmp_path: Path) -> None:
     from datetime import UTC, datetime, timedelta
 

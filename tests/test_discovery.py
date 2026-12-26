@@ -46,6 +46,8 @@ from domain.sources import (
 from test_identity_db import PROJECT_ROOT
 from test_identity_db import postgres_database as postgres_database
 
+pytestmark = pytest.mark.usefixtures("reopened_sources")
+
 NOW = datetime(2026, 12, 8, 9, tzinfo=UTC)
 COLLECTED = datetime(2026, 12, 8, 8, tzinfo=UTC)
 

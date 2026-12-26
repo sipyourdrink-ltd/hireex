@@ -7,6 +7,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowDown, ArrowUp, Bookmark, ChevronRight, ChevronsUpDown, Ellipsis, ExternalLink, CornerDownRight } from "lucide-react";
 
 import { useTable, type ColumnDef, type RowSelectionState, type SortingState } from "@tanstack/react-table";
+import { AiLabel } from "@/components/ai-label";
 import { DataGrid, DataGridContainer, dataGridFeatures, type DataGridFeatures } from "@/components/reui/data-grid/data-grid";
 import {
   DataGridTableBase, DataGridTableHead, DataGridTableHeadRow, DataGridTableHeadRowCell,
@@ -49,6 +50,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { UserActionBadge } from "@/components/user-action-badge";
 import laneCopy from "@/messages/lanes/wave4.json";
+import { SourceCredit, linkRel, sourceName } from "@/components/source-credit";
 
 export type JobPresentation = "table" | "cards" | "compact";
 export type JobDensity = "comfortable" | "compact";
@@ -491,6 +493,7 @@ function JobReason({ job, locale, filter, openMatch, virtual }: {
 }) {
   const labels = jobsLabels(locale);
   const [reason, setReason] = React.useState<string | null>(null);
+  const [generated, setGenerated] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
   const request = React.useRef<AbortController | null>(null);
@@ -517,6 +520,7 @@ function JobReason({ job, locale, filter, openMatch, virtual }: {
         return;
       }
       const note = evaluation?.criteria.find((criterion) => criterion.note?.trim());
+      setGenerated(Boolean(evaluation?.reasoning?.trim() || note));
       setReason(evaluation?.reasoning?.trim() || (note ? `${note.name} · ${note.note}` : labels.noReason));
     } catch {
       if (!controller.signal.aborted) setFailed(true);
@@ -537,6 +541,7 @@ function JobReason({ job, locale, filter, openMatch, virtual }: {
       </button>
       <span role="status" id={id}>
         {busy ? jobText(locale, JOB_MESSAGE_KEYS.drawerBusy) : failed ? labels.failed : reason}
+        {reason && generated && !busy && !failed ? <> <AiLabel locale={locale} /></> : null}
       </span>
       {reason || failed ? (
         <button type="button" data-touch-target="44" className="max-md:min-h-11 max-md:min-w-11" onClick={(event) => openMatch(event.currentTarget)}>{labels.details}</button>
@@ -1055,7 +1060,7 @@ export function JobsTable(props: JobsTableProps) {
             <DropdownMenuSeparator />
             <DropdownMenuItem asChild>
               <a data-open-original data-touch-target="44" href={job.url} target="_blank"
-                rel="noopener noreferrer" aria-label={`${jobText(locale, JOB_MESSAGE_KEYS.original)}: ${job.title}`}>
+                rel={linkRel(job.url)} aria-label={`${jobText(locale, JOB_MESSAGE_KEYS.original)}: ${job.title}`}>
                 <ExternalLink className="size-4" aria-hidden="true" />
                 {labels.original}
               </a>
@@ -1072,6 +1077,7 @@ export function JobsTable(props: JobsTableProps) {
         className="jobs-title max-md:min-h-11 max-md:min-w-11" data-touch-target="44" onClick={(event) => openJob(job.id, false, event.currentTarget)}>
         {job.title}
       </button>
+      {job.closed ? <span className="jobs-closed">{jobText(locale, "jobs.closedAtSource")}</span> : null}
       {workbench?.reasons ? (
         <JobReason key={`${job.id}:${job.score}`} locale={locale} job={job} filter={workbench.filter}
           virtual={virtualize} openMatch={(element) => openJob(job.id, true, element)} />
@@ -1140,6 +1146,10 @@ export function JobsTable(props: JobsTableProps) {
         return (
           <span className="flex min-w-0 items-center gap-1.5">
             {openButton(job)}
+            {/* The credit stays on the row when the Source column is hidden. */}
+            {columns.includes("source") ? null : (
+              <SourceCredit touch source={job.source} url={job.url} className="text-xs" />
+            )}
             <DupBadge locale={locale} job={job} onOpen={onOpenSimilarJob} />
           </span>
         );
@@ -1151,8 +1161,8 @@ export function JobsTable(props: JobsTableProps) {
         );
       case "source":
         return (
-          <span className="block truncate" title={job.source}>
-            {job.source}
+          <span className="block truncate" title={sourceName(job.source)}>
+            <SourceCredit touch source={job.source} url={job.url} />
           </span>
         );
       case "location":
@@ -1421,7 +1431,7 @@ export function JobsTable(props: JobsTableProps) {
                   <DupBadge locale={locale} job={job} onOpen={onOpenSimilarJob} />
                 </p>
                 <p className="text-xs">
-                  {job.source} · {formatDate(locale, job.posted_at)}
+                  <SourceCredit touch source={job.source} url={job.url} /> · {formatDate(locale, job.posted_at)}
                 </p>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {scoreButton(job)}
@@ -1469,7 +1479,7 @@ export function JobsTable(props: JobsTableProps) {
                 {rowSelectionCheckbox(job)}
                 <span className="text-sm font-medium">{openButton(job)}</span>
                 <span className="text-xs">{job.company}</span>
-                <span className="text-xs">{job.source}</span>
+                <SourceCredit touch source={job.source} url={job.url} className="text-xs" />
                 <span className="jobs-place">{job.location ?? "—"}</span>
                 {scoreButton(job)}
                 <UserActionBadge action={job.action} locale={locale} />

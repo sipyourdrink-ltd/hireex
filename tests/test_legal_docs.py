@@ -13,6 +13,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 LEGAL = PROJECT_ROOT / "docs" / "legal"
 
@@ -29,7 +31,7 @@ def _norm(text: str) -> str:
 
 
 def test_legal_docs_use_only_renderer_supported_markdown() -> None:
-    for name in ("privacy.md", "terms.md"):
+    for name in ("privacy.md", "terms.md", "demo.md"):
         text = _read(name)
         lines = text.splitlines()
         titles = [line for line in lines if line.startswith("# ")]
@@ -130,12 +132,18 @@ def test_legal_docs_carry_verified_operator_identity() -> None:
         assert "hey@sipyourdrink.ltd" in text, name
 
 
-def test_privacy_rights_section11_30d_gdpr_and_complaint_authority() -> None:
+def test_privacy_rights_section11_gdpr_and_complaint_authority() -> None:
     text = _norm(_read("privacy.md"))
     assert "section 11" in text
     assert "privacy protection law, 5741-1981" in text
     assert "gdpr" in text
-    assert "30 days" in text
+    assert "giving personal data is voluntary" in text
+    assert "purposes" in text
+    assert "recipients" in text
+    assert "access, correction or deletion" in text
+    assert "you will get a reply within 30 days" in text
+    assert "it removes old records by itself" in text
+    assert "legal review" not in text
     assert "privacy protection authority" in text
     assert "eu/eea or uk data-protection authority" in text
 
@@ -205,11 +213,13 @@ def test_readme_and_hero_state_the_license() -> None:
     hero = (PROJECT_ROOT / "docs" / "assets" / "hero.svg").read_text(encoding="utf-8")
     top = readme.split("\n## ", 1)[0]
     assert "[Hireex Job Seeker License 1.0](LICENSE)" in top
-    assert "non-profit, with custom terms" in top
+    assert "free for job seekers and not sold, with custom terms" in top
     assert "Source-available, not open source." in top
     for path, text in (("README.md", readme), ("docs/assets/hero.svg", hero)):
         assert "apache" not in text.lower(), path
-    assert "NON-PROFIT · SOURCE-AVAILABLE" in hero
+    assert "FREE FOR JOB SEEKERS · SOURCE-AVAILABLE" in hero
+    for text in (readme, hero):
+        assert "non-profit" not in text.lower()
     assert "open source" not in _norm(hero).replace("-", " ")
 
 
@@ -217,3 +227,55 @@ def test_terms_and_page_metadata_do_not_claim_open_source() -> None:
     for path in ("docs/legal/terms.md", "web/src/app/layout.tsx"):
         text = _norm((PROJECT_ROOT / path).read_text(encoding="utf-8")).replace("-", " ")
         assert "open source" not in text, path
+
+
+# --- Scope of the claims ------------------------------------------------------
+
+
+def test_privacy_scopes_the_analytics_claim_to_local_installs() -> None:
+    text = _norm(_read("privacy.md"))
+    assert "no analytics, tracking, or account system operated by the project" not in text
+    assert "hireex.ai" in text and "cookieless" in text
+    assert "demo.hireex.ai" in text and "one hour" in text
+
+
+def test_privacy_covers_contact_details_inside_postings() -> None:
+    text = _read("privacy.md")
+    assert "recruiter" in text
+    assert "https://hireex.ai/employers/" in text
+
+
+def test_operator_of_another_installation_is_not_the_maintainer() -> None:
+    for name in ("privacy.md", "terms.md"):
+        assert "about this installation" in _norm(_read(name)), name
+
+
+def test_demo_notice_states_what_the_hosted_demo_handles() -> None:
+    text = _norm(_read("demo.md"))
+    for phrase in (
+        "demo.hireex.ai",
+        "fictional",
+        "one hour",
+        "cloudflare",
+        "ip address",
+        "cv",
+        "ai model",
+        "voluntary",
+        "alex chernysh, an individual in haifa, israel",
+        "hey@sipyourdrink.ltd",
+    ):
+        assert phrase in text, phrase
+    assert "todo" not in text
+    assert "30 days" not in text
+
+
+@pytest.mark.parametrize("path", ["README.md", "docs/agent-setup.md"])
+def test_recommendation_carries_an_independence_disclosure(path: str) -> None:
+    text = (PROJECT_ROOT / path).read_text(encoding="utf-8")
+    start = text.index("We recommend Claude Code")
+    nearby = _norm(text[start : start + 900])
+    assert "hireex is independent" in nearby
+    assert "not affiliated with or endorsed by anthropic, openai, job boards or employers" in nearby
+    assert "is not paid for this recommendation" in nearby
+    assert "assistant-compatibility.md" in nearby
+    assert "ai turned off" in nearby

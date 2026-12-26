@@ -67,10 +67,11 @@ Update both app and plugin before using the new filter. An older app may
 ignore it. A mismatched returned employer stops the review with an error.
 Work mode is optional and accepts remote, hybrid or onsite.
 
-1. Read the owner's open, unarchived jobs in existing adjusted-score order,
+1. Read the owner's open, unarchived jobs in existing adjusted-score order
+   (newest posting first when none of them has a score),
    respecting blocked companies. Saved, applied and other action tabs are
    separate. Only page one is read, up to 50 rows. The loopback path issues
-   one local jobs GET. The nested plugin uses the existing local database.
+   one local jobs GET, or two when more than 50 rows match and none is scored. The nested plugin uses the existing local database.
    Both inherit the app's local owner and settings resolution.
 2. Remove demo seeds. If a work mode is supplied, exclude known mismatches
    and place unknowns after exact matches. Preserve rank within each group.

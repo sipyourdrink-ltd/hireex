@@ -8,7 +8,8 @@
   const lead = byId("lead");
   const searchKey = "hireex.find.search.v1";
   const jobsKey = "hireex.find.saved.v1";
-  const boards = ["monzo", "figma", "stripe", "grafanalabs", "canonical"];
+  // An employer removed from the engine also disappears from saved jobs here.
+  const boards = Object.keys(engine?.boards || {});
   const node = (tag, text, className) => {
     const element = document.createElement(tag);
     element.textContent = text;
@@ -106,8 +107,18 @@
   let matches = [];
   let resultTitle = "";
   let draft = 0;
+  let gap = null;
+  let refused = [];
+  // Set once the person has read that a place is unknown and searches anyway.
+  let gapSeen = false;
+  let years = null;
+  // The field can hold restored criteria instead of the person's own text.
+  let ownText = false;
+  // The last complete result stays available when a later check fails.
+  let last = null;
   const profileText = p =>
     [...p.roles, ...p.places, ...(p.remote ? [p.remoteOnly ? "Remote only" : "Remote"] : []), ...p.skills].join(", ");
+  const summary = p => p.places.length || p.remote ? profileText(p) : [...p.roles, "Any location", ...p.skills].join(", ");
   const sameCriteria = () => prior && criteria.remote === prior.criteria.remote &&
     criteria.remoteOnly === prior.criteria.remoteOnly &&
     ["roles", "places", "skills"].every(key => criteria[key].length === prior.criteria[key].length &&
@@ -117,7 +128,10 @@
   function resumeText(raw) {
     const {basics, skills} = JSON.parse(raw) || {};
     const place = basics?.location;
-    const fields = [basics?.label, basics?.summary, place?.city, place?.region, place?.countryCode];
+    const text = value => typeof value === "string" ? value.trim() : "";
+    // Keep the current location above the summary, where past cities can appear.
+    const home = [place?.city, place?.region, place?.countryCode].map(text).filter(Boolean).join(", ");
+    const fields = [basics?.label, home && "Location: " + home, basics?.summary];
     if (Array.isArray(skills)) {
       for (const item of skills) {
         fields.push(item?.name);
@@ -130,14 +144,40 @@
   }
   function preview() {
     byId("roles").textContent = criteria.roles.join(", ") || "Add a job title to begin";
-    byId("places").textContent = [...criteria.places, ...(criteria.remote ? [criteria.remoteOnly ? "Remote only" : "Remote"] : [])].join(", ") || "Any location";
+    byId("places").textContent = gap ? "“" + gap + "” isn’t recognized" :
+      [...criteria.places, ...(criteria.remote ? [criteria.remoteOnly ? "Remote only" : "Remote"] : [])].join(", ") ||
+      (ownText && criteria.roles.length && !refused.length ? "Any location. No supported place found in your text" : "Any location");
+    if (!gap && refused.length) byId("places").append(". This search can’t rule out " + refused.join(", ") + ", so check each job");
     byId("skills").textContent = criteria.skills.join(", ") || "Optional";
+    byId("yearsRow").hidden = !years;
+    byId("years").textContent = years ? years + (years === 1 ? " year" : " years") + ", as stated in your text" : "";
     byId("clear").hidden = !input.value;
     byId("forget").hidden = !memory;
     byId("search").textContent = memory && sameCriteria()
       ? "Search again" : "Search jobs";
-    notice("guidance", byId("inputError").hidden && input.value.trim() && !criteria.roles.length
-      ? "We couldn’t identify a role. See supported titles below." : "");
+    const missing = byId("inputError").hidden && input.value.trim() && !criteria.roles.length;
+    notice("guidance", missing ? unsupported : "");
+    suggestService(missing);
+  }
+  const unsupported = "No matching job title found. These five employers mostly hire for software, design, sales, support and office work.";
+  // Official job services for people this small search cannot help. Plain
+  // links, opened only by choice, with nothing attached.
+  const services = {
+    "UK": ["Find a job (GOV.UK)", "https://www.gov.uk/find-a-job"],
+    "US": ["CareerOneStop (US Department of Labor)", "https://www.careeronestop.org/"],
+    "Canada": ["Job Bank (Government of Canada)", "https://www.jobbank.gc.ca/"],
+    "Israel": ["Israeli Employment Service", "https://www.taasuka.gov.il/"],
+  };
+  const europe = ["EURES (European job mobility portal)", "https://eures.europa.eu/"];
+  function suggestService(show) {
+    const box = byId("service");
+    box.replaceChildren();
+    box.hidden = !show;
+    if (!show) return;
+    const country = criteria.places.map(place => engine.countryOf(place)).find(Boolean);
+    const choice = services[country] || (country && engine.inEurope(country) ? europe : null);
+    box.append(choice ? "For other work, try " : "For other work, try your country’s public employment service. Add your country to see a link.");
+    if (choice) box.append(link(choice[0], choice[1]), ".");
   }
   function revise() {
     draft++;
@@ -145,8 +185,16 @@
     notice("fileNote", "");
     input.removeAttribute("aria-invalid");
     const raw = input.value.trim();
+    ownText = !!raw;
+    gap = years = null;
+    refused = [];
+    gapSeen = false;
     try {
-      criteria = engine.profile(raw.startsWith("{") ? resumeText(raw) : raw);
+      const text = raw.startsWith("{") ? resumeText(raw) : raw;
+      criteria = engine.profile(text);
+      gap = engine.locationGap(text);
+      refused = engine.refusedPlaces(text);
+      years = engine.statedYears(text);
     } catch {
       criteria = engine.profile("");
       notice("inputError", "Check the JSON Resume format or paste your role and skills as text.");
@@ -255,11 +303,18 @@
   };
   fullOnce.onchange = () => {
     byId("additional").hidden = !fullOnce.checked;
-    extra.value = fullOnce.checked ? input.value : "";
+    extra.value = fullOnce.checked && ownText ? input.value : "";
+    byId("additionalNote").hidden = !fullOnce.checked || ownText;
     previewMessage();
     if (fullOnce.checked) extra.focus();
   };
   extra.oninput = previewMessage;
+  chat.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !chat.open) return;
+    event.preventDefault();
+    closeDraft();
+    chat.querySelector("summary").focus();
+  });
   byId("cancelChat").onclick = () => {
     closeDraft();
     chat.querySelector("summary").focus();
@@ -295,6 +350,7 @@
     byId(showSaved ? "savedNav" : "searchNav").setAttribute("aria-current", "page");
     for (const id of ["setup", "loading", "results"]) byId(id).hidden = active !== id;
     byId("back").hidden = !showSaved;
+    byId("recheck").hidden = !showSaved || !saved.length;
     byId("art").toggleAttribute("hidden", active !== "setup");
     byId("list").hidden = !showSaved && view !== "results";
     byId("feedback").replaceChildren();
@@ -302,8 +358,8 @@
       saved: ["Saved jobs", saved.length ? "Saved in this browser. Reopen a posting to check if it’s still available." :
         "No saved jobs yet. Choose “Save job” on a match to keep it here."],
       setup: ["Find your next role.", "Search five employer boards and review up to five matches."],
-      loading: ["Checking openings…", profileText(criteria)],
-      results: [resultTitle, profileText(criteria)],
+      loading: ["Checking openings…", summary(criteria)],
+      results: [resultTitle, summary(criteria)],
     };
     [title.textContent, lead.textContent] = headings[active];
     document.title = title.textContent + " · Hireex";
@@ -352,7 +408,11 @@
       if (limited) lines.push("A board is limiting requests. Wait before trying again.");
       else lines.push(unavailable ? "Check your connection or try again later." :
         "Some checks failed. Try again later for a full comparison.");
-    } else if (!count) lines.push("Try a broader location or edit the job title.");
+    } else if (!count) {
+      const n = run.elsewhere || 0;
+      if (n) lines.push(n + (n === 1 ? " opening matches" : " openings match") + " your job title in other places or without a listed remote option.");
+      lines.push("Try a broader location or edit the job title.");
+    }
     if (comparable) {
       const number = matches.filter(job => job.isNew).length;
       const subject = number === 1 ? "1 new match" : (number || "No") + " new matches";
@@ -376,19 +436,39 @@
       byId("sources").append(row);
     }
     byId("receiptId").textContent = "Search ID " + runId;
+    if (count) last = {criteria, matches, checkedAt, other: [...byId("otherList").children]};
+    else if (full) last = null;
     if (full) prior = {criteria, ids: matches.map(job => job.id), checkedAt};
     else if (!sameCriteria()) prior = {criteria};
     if (remember.checked) memory = write(searchKey, prior);
+  }
+  // A failed refresh must not take away the list the person was working through.
+  function keepLast() {
+    if (matches.length || !last || JSON.stringify(last.criteria) !== JSON.stringify(criteria)) return;
+    matches = last.matches.map(job => ({...job, isNew: false}));
+    byId("otherList").replaceChildren(...last.other);
+    resultTitle = "Couldn’t refresh. Your earlier matches are below.";
+    byId("outcome").textContent = "These were checked on " + date(last.checkedAt, true) + ". " + byId("outcome").textContent;
   }
   async function runSearch() {
     if (view === "loading") return;
     if (!engine.validProfile(criteria)) {
       notice("guidance", "");
       if (byId("inputError").hidden) {
-        notice("inputError", "Add a supported job title in English, such as Product designer or Backend engineer.");
+        notice("inputError", input.value.trim() ? unsupported :
+          "Add a supported job title in English, such as Product designer or Backend engineer.");
+        suggestService(!!input.value.trim());
       }
       input.setAttribute("aria-invalid", "true");
       byId("supported").open = true;
+      input.focus();
+      return;
+    }
+    if (gap && !gapSeen) {
+      // Never turn a stated place into a worldwide search without saying so.
+      gapSeen = true;
+      notice("inputError", "Hireex doesn’t recognize “" + gap + "” as a place. Add the nearest large city or your country. " + (criteria.places.length ? "To use only " + criteria.places.join(", ") : "To search everywhere") + ", press Search jobs again.");
+      input.setAttribute("aria-invalid", "true");
       input.focus();
       return;
     }
@@ -402,8 +482,10 @@
     try {
       const run = await engine.search(criteria, {
         onProgress(message) { byId("progress").textContent = message; },
+        years,
       });
       complete(run);
+      if (run.sources.length < boards.length || run.sources.some(source => source.error)) keepLast();
     } catch {
       matches = [];
       resultTitle = "Search interrupted.";
@@ -411,6 +493,7 @@
       byId("outcome").classList.add("warning");
       byId("outcome").textContent = "Check your connection, then try again. Your criteria are still here.";
       byId("receipt").hidden = true;
+      keepLast();
     }
     view = "results";
     if (!showSaved) {
@@ -452,6 +535,24 @@
     byId("feedback").replaceChildren(message + " ", undo);
     undo.focus();
   }
+  // At most ten public reads per press, one at a time.
+  const listing = new Map();
+  byId("recheck").onclick = async () => {
+    const button = byId("recheck");
+    button.disabled = true;
+    const batch = saved.filter(job => listing.get(job.id) !== "closed").slice(0, 10);
+    for (const [index, job] of batch.entries()) {
+      byId("feedback").textContent = "Checking " + (index + 1) + " of " + batch.length + "…";
+      listing.set(job.id, await engine.stillOpen(job.id));
+    }
+    button.disabled = false;
+    if (!showSaved) return;
+    renderJobs();
+    const count = state => batch.filter(job => listing.get(job.id) === state).length;
+    byId("feedback").textContent = [count("open") + " still listed", count("closed") + " no longer listed",
+      ...(count("unknown") ? [count("unknown") + " could not be checked. Try later"] : [])].join(", ") + ".";
+    button.focus();
+  };
   function markSaved(button, isSaved) {
     button.textContent = isSaved ? "Saved" : "Save job";
     button.setAttribute("aria-pressed", String(isSaved));
@@ -481,6 +582,9 @@
       card.append(meta, heading, node("p", job.location || "Location unspecified"));
       if (!showSaved) {
         card.append(node("p", job.reasons.join(" · "), "fact"), node("p", job.check, "check-next"));
+      } else if (["open", "closed"].includes(listing.get(job.id))) {
+        card.append(listing.get(job.id) === "closed" ? node("p", "No longer listed by the employer.", "check-next") :
+          node("p", "Still listed when checked just now.", "fact"));
       }
       const actions = node("div", "", "actions");
       const open = link("Open posting ↗", posting(job));
@@ -519,7 +623,8 @@
   byId("next").onclick = () => move(1);
 
   byId("roleNames").textContent = "Job titles include " + engine.roleNames.join(", ") + ".";
-  byId("placeNames").textContent = "Recognized locations include " + engine.placeNames.join(", ") + " and remote.";
+  byId("placeNames").textContent = "Recognized locations are remote, Europe, EU, EEA, EMEA, Americas, North America, LATAM, APAC, " + engine.countryNames.join(", ") +
+    ", and these cities: " + engine.cityNames.join(", ") + ".";
   byId("savedCount").textContent = saved.length;
   remember.checked = memory;
   input.value = memory ? profileText(criteria) : "";
@@ -553,6 +658,7 @@
     const age = Date.now() - request.at;
     if (age < 0 || age > 30000) return;
     criteria = request.criteria;
+    years = Number.isSafeInteger(request.years) && request.years > 0 && request.years <= 50 ? request.years : null;
     input.value = profileText(criteria);
     remember.checked = memory && sameCriteria();
     preview();
@@ -563,6 +669,7 @@
   window.addEventListener("pagehide", () => {
     draft++;
     input.value = profileText(criteria);
+    ownText = false;
     byId("file").value = "";
   });
 })();

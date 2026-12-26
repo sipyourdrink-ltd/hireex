@@ -1,9 +1,9 @@
 """Batched retention, bounded ledgers, and fit feedback storage.
 
-There is deliberately no new database table here. The coordinator owns the
-migrations, so this module keeps three small, bounded JSON line ledgers beneath
-the explicit data directory and performs retention only over records that
-already exist:
+This module keeps three small, bounded JSON line ledgers beneath the explicit
+data directory and performs retention only over records that already exist.
+Records about people are gone within 30 days: the background runner calls
+:meth:`MaintenanceService.purge_expired` with no user action. The ledgers are:
 
 * ``_meta/maintenance.jsonl`` - one observable record per retention run.
 * ``_meta/privacy-audit.jsonl`` - scoped deletion/feedback audit events. Audit
@@ -45,6 +45,9 @@ FEEDBACK_FILE = "feedback.jsonl"
 ONBOARDING_DRAFT_FILE = "onboarding.json"
 ONBOARDING_DRAFT_HOURS = 24
 FEEDBACK_LIMIT = 500
+# One day under the 30-day promise, so the purge interval never overruns it.
+# ``hireex_purge_expired`` applies the same age inside the database.
+RECORD_MAX_AGE_DAYS = 29
 MAINTENANCE_RUNS_KEPT = 200
 AUDIT_ENTRIES_KEPT = 1_000
 BATCH_SIZE = 500
@@ -52,8 +55,8 @@ MAX_BATCHES = 100
 MAX_REASON_LENGTH = 1_000
 
 RETENTION_WINDOWS: dict[str, int] = {
-    "read_notifications_days": 90,
-    "run_events_days": 180,
+    "read_notifications_days": RECORD_MAX_AGE_DAYS,
+    "run_events_days": RECORD_MAX_AGE_DAYS,
     "feedback_entries": FEEDBACK_LIMIT,
     "onboarding_draft_hours": ONBOARDING_DRAFT_HOURS,
     "maintenance_runs_kept": MAINTENANCE_RUNS_KEPT,
@@ -251,6 +254,33 @@ async def _delete_batched(
     return total
 
 
+def _expire_ledger(path: Path, key: str, cutoff: datetime, *, dry_run: bool = False) -> int:
+    """Drop ledger lines whose ``key`` timestamp is older than ``cutoff``."""
+
+    if not path.is_file() or path.is_symlink():
+        return 0
+
+    def expired(record: dict[str, Any]) -> bool:
+        try:
+            return datetime.fromisoformat(str(record[key])) < cutoff
+        except (KeyError, TypeError, ValueError):
+            return True
+
+    with _locked(path.with_name(path.name + ".lock")):
+        records = read_ledger(path, limit=None)
+        kept = [record for record in records if not expired(record)]
+        removed = len(records) - len(kept)
+        if removed and not dry_run:
+            _atomic_write(
+                path,
+                "".join(
+                    json.dumps(item, sort_keys=True, ensure_ascii=False) + "\n"
+                    for item in kept
+                ),
+            )
+    return removed
+
+
 def _timestamp(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat()
 
@@ -289,10 +319,9 @@ class MaintenanceService:
 
         if user_id is not None:
             await self._db_policies(user_id, moment, dry_run, removed, errors)
-            # ``run_events`` and the run rows it cascades from are append-only at
-            # the database level. Purging them needs the coordinator's purge
-            # function/migration; reporting them is truthful, hiding them is not.
-            retained.extend(["run_events", "discovery_runs"])
+            # A run is the caller's own history and stays until the account is
+            # deleted; its events are expired by ``purge_expired``.
+            retained.append("discovery_runs")
         await self._feedback_policy(user_id, dry_run, removed, errors)
         await self._draft_policy(user_id, moment, dry_run, removed, errors)
 
@@ -307,6 +336,62 @@ class MaintenanceService:
             retained=retained,
         )
         if not dry_run:
+            _append_bounded(
+                self.ledger_path,
+                run.model_dump(mode="json"),
+                keep=MAINTENANCE_RUNS_KEPT,
+            )
+        return run
+
+    async def purge_expired(self, *, now: datetime | None = None) -> MaintenanceRun:
+        """Delete every record that is past its age, for all accounts.
+
+        Bounded and idempotent: each step deletes at most ``BATCH_SIZE`` rows
+        per table in its own transaction, and a second run finds nothing left.
+        Database ages are judged by the database clock.
+        """
+
+        moment = now if now is not None else datetime.now(UTC)
+        started = datetime.now(UTC)
+        removed: dict[str, int] = {}
+        errors: dict[str, str] = {}
+        try:
+            for _ in range(MAX_BATCHES):
+                async with session_scope() as session:
+                    counts = await session.scalar(
+                        text("SELECT public.hireex_purge_expired(:batch)"),
+                        {"batch": BATCH_SIZE},
+                    )
+                for table, count in counts.items():
+                    removed[table] = removed.get(table, 0) + int(count)
+                if all(int(count) < BATCH_SIZE for count in counts.values()):
+                    break
+        except Exception:
+            errors["database"] = "database retention step failed"
+        await self._draft_policy(None, moment, False, removed, errors)
+        await self._feedback_policy(None, False, removed, errors)
+        try:
+            cutoff = moment - timedelta(days=RECORD_MAX_AGE_DAYS)
+            meta = _meta_directory(self._data_dir)
+            removed["privacy_audit_entries"] = _expire_ledger(meta / AUDIT_LOG, "at", cutoff)
+            removed["maintenance_entries"] = _expire_ledger(
+                meta / MAINTENANCE_LOG, "started_at", cutoff
+            )
+        except Exception:
+            errors["ledgers"] = "ledger retention step failed"
+
+        run = MaintenanceRun(
+            run_id=uuid4(),
+            started_at=started,
+            finished_at=datetime.now(UTC),
+            user_id=None,
+            dry_run=False,
+            removed=removed,
+            errors=errors,
+        )
+        # An idle pass is not recorded: hourly empty lines would push real
+        # runs out of the bounded ledger.
+        if errors or any(removed.values()):
             _append_bounded(
                 self.ledger_path,
                 run.model_dump(mode="json"),

@@ -6,6 +6,8 @@ Hireex exposes MCP tools for setup, discovery and reading saved results.
 We recommend Claude Code for setup. You can also use another local client that can start an MCP process. A browser-only assistant on the
 web cannot install or operate the Hireex installation on your computer.
 
+Hireex is independent. It is not affiliated with or endorsed by Anthropic, OpenAI, job boards or employers, and is not paid for this recommendation. Other local MCP clients can be set up too; [assistant compatibility](assistant-compatibility.md) records what has been checked, and much of it is still unknown. Hireex also runs with AI turned off.
+
 ## Find openings before installing Lite
 
 When the person wants jobs, use [the first search](live-search.md) first.
@@ -165,6 +167,7 @@ through another provider.
 
 | Tool | Result and boundary |
 | --- | --- |
+| [`check_job`](job-check.md) | Compares public observations offline, including conflicts and expiry. Use a posting ID or a public URL, never both. No employer request or profile lookup for a pasted example. |
 | `status` | App readiness and setup progress |
 | `hardware_check` | Platform, CPU count and memory visible to the MCP process; this may differ from the app or Ollama host |
 | `recommend_model` | Advisory model choice; the HTTP path uses the running app's recommendation |

@@ -2,6 +2,7 @@
   "en": {
     "demo.entry.title": "Try the synthetic demo",
     "demo.entry.lede": "Browse fictional jobs in a read-only demo. Entering starts a session lasting up to one hour or resumes your current demo session.",
+    "demo.entry.notice": "Demo privacy notice",
     "demo.entry.cta": "Enter the synthetic demo",
     "demo.entry.checking": "Checking the demo…",
     "demo.entry.entering": "Opening the demo…",
@@ -20,6 +21,7 @@
   "ru": {
     "demo.entry.title": "Попробовать синтетическое демо",
     "demo.entry.lede": "Посмотрите вымышленные вакансии в демо только для чтения. При входе начнётся новый сеанс сроком до часа или продолжится текущий демо-сеанс.",
+    "demo.entry.notice": "Как демо обращается с данными",
     "demo.entry.cta": "Войти в синтетическое демо",
     "demo.entry.checking": "Проверяем доступность демо…",
     "demo.entry.entering": "Открываем демо…",
@@ -38,6 +40,7 @@
   "he": {
     "demo.entry.title": "נסו את הדמו הסינתטי",
     "demo.entry.lede": "עיינו במשרות בדיוניות בדמו לקריאה בלבד. הכניסה יוצרת סשן דמו של עד שעה או ממשיכה את סשן הדמו הנוכחי.",
+    "demo.entry.notice": "הודעת הפרטיות של הדמו",
     "demo.entry.cta": "היכנסו לדמו הסינתטי",
     "demo.entry.checking": "בודקים אם הדמו זמין…",
     "demo.entry.entering": "פותח את הדמו…",

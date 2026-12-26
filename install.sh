@@ -2,7 +2,7 @@
 # Hireex Lite installer.
 #
 #   sh install.sh
-#   HIREEX_VERSION=v0.7.0 sh install.sh
+#   HIREEX_VERSION=v0.8.0 sh install.sh
 #
 # Requirements: a running local Docker engine (Docker Desktop or Docker Engine)
 # and curl. The installer never overwrites an existing container, and never
@@ -15,7 +15,7 @@
 #
 # Environment:
 #   HIREEX_IMAGE            image name (default ghcr.io/sipyourdrink-ltd/hireex-oss)
-#   HIREEX_VERSION          image tag (default v0.7.0; ignored with an archive)
+#   HIREEX_VERSION          image tag (default v0.8.0; ignored with an archive)
 #   HIREEX_PLATFORM         amd64|arm64 (default from uname -m; override for tests)
 #   HIREEX_IMAGE_DIGEST     expected platform or multi-arch manifest digest;
 #                           must be exactly "sha256:" + 64 lowercase hex chars.
@@ -29,6 +29,8 @@
 #   HIREEX_ARCHIVE          local image archive (.tar) for offline install
 #   HIREEX_CHECKSUM         sha256 of HIREEX_ARCHIVE (required with an archive)
 #   HIREEX_PORT             host loopback port (default 8080)
+#   HIREEX_REMOVED_BOARDS   optional board exclusions, e.g. greenhouse:example
+#   HIREEX_CONTACT          optional public operator contact sent to job boards
 #   HIREEX_CONTAINER        container name (default hireex)
 #   HIREEX_VOLUME           data volume name (default hireex-lite-data)
 #   HIREEX_REUSE_VOLUME     set to 1 to reuse an existing volume on upgrade;
@@ -38,7 +40,7 @@
 set -eu
 
 IMAGE=${HIREEX_IMAGE:-ghcr.io/sipyourdrink-ltd/hireex-oss}
-VERSION=${HIREEX_VERSION:-v0.7.0}
+VERSION=${HIREEX_VERSION:-v0.8.0}
 PORT=${HIREEX_PORT:-8080}
 CONTAINER=${HIREEX_CONTAINER:-hireex}
 VOLUME=${HIREEX_VOLUME:-hireex-lite-data}
@@ -250,6 +252,8 @@ if ! docker run -d --pull=never \
     -p "127.0.0.1:$PORT:8080" \
     -v "$VOLUME:/data" \
     -e HIREEX_PORT=8080 \
+    -e HIREEX_REMOVED_BOARDS \
+    -e HIREEX_CONTACT \
     "$PULL_REF" >/dev/null; then
     cleanup_failed_install
     die "the container could not be started"

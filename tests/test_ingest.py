@@ -379,7 +379,7 @@ async def test_ingest_migration_restores_nullable_work_type_and_links(
         return revision, nullable, tables, link_is_definer
 
     revision, nullable, tables, definer = await state()
-    assert revision == "0023_posting_observations"
+    assert revision == "0025_sources_closures"
     assert nullable == "YES"
     assert "job_duplicate_links" in tables
     assert definer is True
@@ -393,7 +393,7 @@ async def test_ingest_migration_restores_nullable_work_type_and_links(
 
     await asyncio.to_thread(_upgrade, url)
     revision, nullable, tables, definer = await state()
-    assert revision == "0023_posting_observations"
+    assert revision == "0025_sources_closures"
     assert nullable == "YES"
     assert "job_duplicate_links" in tables
     assert definer is True
@@ -612,7 +612,7 @@ async def test_null_work_type_downgrade_fails_honestly_then_recovers(
     async with session_scope() as session:
         revision = await session.scalar(text("SELECT version_num FROM alembic_version"))
         links = await session.scalar(text("SELECT count(*) FROM job_duplicate_links"))
-    assert revision == "0023_posting_observations"
+    assert revision == "0025_sources_closures"
     assert links == 1
 
     async with session_scope() as session:
@@ -630,7 +630,7 @@ async def test_null_work_type_downgrade_fails_honestly_then_recovers(
     async with session_scope() as session:
         assert (
             await session.scalar(text("SELECT version_num FROM alembic_version"))
-        ) == "0023_posting_observations"
+        ) == "0025_sources_closures"
     async with _app_role_session(jobs_database, user_id) as session:
         assert await session.scalar(
             text("SELECT public.link_job_duplicate(:a, :b, 0.995)"),

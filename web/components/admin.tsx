@@ -60,6 +60,7 @@ import {
 import { formatDate, localePath, type Locale, type MessageValues } from "@/i18n";
 import { useAccount } from "@/lib/account";
 import { API_BASE } from "@/lib/api-base";
+import { SourceCredit } from "@/components/source-credit";
 
 const PAGE_SIZE = 20;
 
@@ -201,7 +202,7 @@ type Invitation = {
 
 type InvitationResult = { invitation: Invitation; token: string; accept_path: string };
 
-type Job = { id: string; title: string; company: string; source: string; collected_at: string };
+type Job = { id: string; title: string; company: string; source: string; url: string; collected_at: string };
 
 type Run = {
   id: string;
@@ -328,6 +329,7 @@ function parseJob(value: unknown): Job | null {
     title: value.title,
     company: value.company,
     source: str(value.source) ?? "",
+    url: str(value.url) ?? "",
     collected_at: str(value.collected_at) ?? "",
   };
 }
@@ -1771,7 +1773,7 @@ function JobsPanel({ locale, onDenied }: { locale: Locale; onDenied: () => void 
                     <TableRow key={job.id}>
                       <TableCell mobileLabel={tc(locale, "admin.jobs.col.title")} className="font-medium">{job.title}</TableCell>
                       <TableCell mobileLabel={tc(locale, "admin.jobs.col.company")}>{job.company}</TableCell>
-                      <TableCell mobileLabel={tc(locale, "admin.jobs.col.source")}>{job.source}</TableCell>
+                      <TableCell mobileLabel={tc(locale, "admin.jobs.col.source")}><SourceCredit source={job.source} url={job.url} /></TableCell>
                       <TableCell mobileLabel={tc(locale, "admin.jobs.col.collected")}>{dateLabel(locale, job.collected_at)}</TableCell>
                     </TableRow>
                   ))}

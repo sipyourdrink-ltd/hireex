@@ -72,6 +72,8 @@ class RipplingAdapter:
         self, raw: Mapping[str, object], uuid: str, slug: str, collected_at: datetime
     ) -> RawPosting | None:
         detail_url = f"{BASE}/{slug}/jobs/{uuid}"
+        if not await self.runtime.robots.allows(detail_url, self.source):
+            raise SourceRefused(self.source, "robots.txt disallows the requested path")
         response = await self.runtime.fetcher.get(detail_url, self.source)
         require_ok(self.source, response)
         detail = load_json(self.source, response.body)

@@ -33,6 +33,7 @@ import { formatDate, formatNumber, localePath, t, type Locale, type MessageValue
 import { isJobAction } from "@/lib/job-filters";
 import { useAccount } from "@/lib/account";
 import { API_BASE } from "@/lib/api-base";
+import { SourceCredit } from "@/components/source-credit";
 
 const WINDOWS = ["7d", "30d", "90d", "all"] as const;
 
@@ -63,6 +64,7 @@ type ScoreReceipt = {
   title: string;
   company: string;
   source: string;
+  url: string | null;
   score: number;
   model: string;
   provider: string;
@@ -213,6 +215,7 @@ function parseStats(body: unknown): StatsPayload | null {
             title,
             company,
             source,
+            url: asString(entry.url),
             score,
             model,
             provider,
@@ -1255,7 +1258,7 @@ export function ScorePage({
                                 {receipt.company}
                               </span>
                             </TableCell>
-                            <TableCell data-label={tc(locale, "score.source")}>{receipt.source}</TableCell>
+                            <TableCell data-label={tc(locale, "score.source")}><SourceCredit source={receipt.source} url={receipt.url} /></TableCell>
                             <TableCell data-label={tc(locale, "score.score")} className="text-end tabular-nums">
                               {scoreValue(locale, receipt.score)}
                             </TableCell>

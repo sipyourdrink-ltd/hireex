@@ -14,7 +14,7 @@ from sqlalchemy import select
 from app.db import session_scope
 from app.services.actions import get_state, record_action, record_note
 from app.services.pack_jobs import fetch_job_postings, import_jobs, job_request
-from app.settings_store import SettingsStore
+from app.settings_store import SettingsPatch, SettingsStore
 from app.tables.jobs import JobPostingRow
 from domain.packs.format import JobEntry
 from domain.sources import FetchRequest, SourceRegistry, build_registry
@@ -22,6 +22,8 @@ from test_discovery import _new_user
 from test_discovery import discovery_database as discovery_database
 from test_identity_db import postgres_database as postgres_database
 from test_packs import cli, export_pack, output, seeded_store
+
+pytestmark = pytest.mark.usefixtures("reopened_sources")
 
 NOW = datetime(2026, 12, 11, tzinfo=UTC)
 DESCRIPTION = (
@@ -38,6 +40,7 @@ ORIGIN_FIELDS = {
     "first_seen",
     "last_seen",
     "content_hash",
+    "attribution",
 }
 
 
@@ -107,6 +110,23 @@ class Origin:
         )
 
 
+async def _source_on(store: SettingsStore, user: UUID, *names: str) -> None:
+    await store.update(user, SettingsPatch(sources=dict.fromkeys(names or ("greenhouse",), True)))
+
+
+async def test_pack_job_pointer_never_reads_a_source_that_is_off(
+    discovery_database: str, tmp_path: Path
+) -> None:
+    user = await _new_user()
+    origin = Origin()
+    result = await import_jobs(
+        SettingsStore(tmp_path), user, [_pointer()], registry_factory=origin.registry
+    )
+    assert (result.source_off_jobs, result.accepted_jobs, result.failed_jobs) == (1, 0, 0)
+    assert origin.requests == []
+    assert await _postings(user) == []
+
+
 async def _postings(user: UUID) -> list[JobPostingRow]:
     async with session_scope(user_id=user) as session:
         return list(await session.scalars(select(JobPostingRow)))
@@ -121,6 +141,7 @@ async def test_pack_job_import_uses_only_origin_text_and_attribution(
     from domain.packs.format import build_pack, canonical
 
     user = await _new_user()
+    await _source_on(SettingsStore(tmp_path), user)
     origin = Origin()
     pack = build_pack(
         Ed25519PrivateKey.generate(),
@@ -164,6 +185,7 @@ async def test_pack_job_refused_or_missing_creates_no_posting(
     discovery_database: str, tmp_path: Path, status: int, job_id: int, metric: str
 ) -> None:
     user = await _new_user()
+    await _source_on(SettingsStore(tmp_path), user)
     origin = Origin(status)
     result = await import_jobs(
         SettingsStore(tmp_path), user, [_pointer(job_id=job_id)], registry_factory=origin.registry
@@ -250,6 +272,7 @@ async def test_pack_job_reimport_keeps_deduplication_notes_and_status(
     discovery_database: str, tmp_path: Path
 ) -> None:
     user = await _new_user()
+    await _source_on(SettingsStore(tmp_path), user)
     store = SettingsStore(tmp_path)
     await import_jobs(store, user, [_pointer()], registry_factory=Origin().registry)
     [before] = await _postings(user)
@@ -283,6 +306,7 @@ async def test_pack_job_export_excludes_origin_text_and_contacts(
     expected_boards: list[tuple[str, str]],
 ) -> None:
     user = await _new_user()
+    await _source_on(SettingsStore(tmp_path), user)
     store = await seeded_store(tmp_path, user)
     await import_jobs(store, user, [_pointer()], registry_factory=Origin().registry)
     [posting] = await _postings(user)
@@ -297,6 +321,7 @@ async def test_pack_job_export_excludes_origin_text_and_contacts(
     )
     [entry] = [item for item in entries if item["kind"] == "job"]
     assert set(entry) == ORIGIN_FIELDS
+    assert entry["attribution"] == "Greenhouse board Synthetic-Labs"
     assert entry["title"] == "Origin title 101"
     assert entry["url"] == _pointer().url
     assert entry["content_hash"] != _pointer().content_hash
@@ -308,6 +333,7 @@ async def test_pack_jobs_observe_adapter_delay_and_never_request_foreign_host(
     discovery_database: str, tmp_path: Path
 ) -> None:
     user = await _new_user()
+    await _source_on(SettingsStore(tmp_path), user)
     origin = Origin()
     unsupported = _pointer().model_copy(update={"url": "https://foreign.example.invalid/roles/1"})
     entries = [unsupported, *(_pointer(f"Synthetic-{i}", 101 + i) for i in range(4))]
@@ -378,6 +404,7 @@ async def test_pack_jobs_does_not_infer_expiry_from_a_missing_sibling_detail(
         return httpx.Response(404)
 
     user = await _new_user()
+    await _source_on(SettingsStore(tmp_path), user, "smartrecruiters")
     entry = _pointer().model_copy(
         update={
             "adapter": "smartrecruiters",

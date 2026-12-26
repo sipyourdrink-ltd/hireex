@@ -11,9 +11,17 @@ from collections.abc import Mapping
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal, Self
-from urllib.parse import urlsplit
+from urllib.parse import unquote_plus, urlsplit
 
-from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AnyHttpUrl,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from domain.jobs import WORK_TYPES, SalaryPeriod, WorkType
 
@@ -30,6 +38,69 @@ _SOURCE_CREDITS = {
     "smartrecruiters": "SmartRecruiters",
     "workable": "Workable",
 }
+
+# These two ask for a link wherever their postings are shown.
+_LINK_REQUIRED = frozenset({"jobicy", "remoteok"})
+# Tracking and referral parameters, which never select the job.
+_TRACKING = frozenset({"gh_src", "ref", "tracking"})
+# Only a public board's link may keep its query: elsewhere it can be a private one.
+_PUBLIC_BOARDS = frozenset(_SOURCE_CREDITS) - {"airtable"}
+# A link carrying one of these is private to whoever was given it.
+_CREDENTIALS = frozenset({"auth", "code", "jwt", "key", "session", "sid", "sig"})
+_CREDENTIAL_PARTS = ("apikey", "api_key", "authorization", "credential", "passw", "secret",
+                     "signature", "token")
+
+
+def source_name(source: str) -> str:
+    """The name a source is credited by."""
+    return _SOURCE_CREDITS.get(source, source)
+
+
+def shown_link(source: str, value: str | None) -> str | None:
+    """The posting link that may leave the app, or nothing. No link is fetched.
+
+    On a public board keep every parameter that can select the job and drop only
+    tracking ones. A query from any other source hides the link.
+    """
+    if not value or not value.lower().startswith(("https://", "http://")):
+        return None
+    if any(c.isspace() or c in "\\#" or ord(c) < 32 for c in value):
+        return None
+    base, _, query = value.partition("?")
+    kept = []
+    for part in filter(None, query.split("&")):
+        name = unquote_plus(part.partition("=")[0]).casefold()
+        if name in _CREDENTIALS or any(word in name for word in _CREDENTIAL_PARTS):
+            return None
+        if not name.startswith("utm_") and name not in _TRACKING:
+            kept.append(part)
+    if kept and source.casefold() not in _PUBLIC_BOARDS:
+        return None
+    try:
+        link = AnyHttpUrl(f"{base}?{'&'.join(kept)}" if kept else base)
+    except ValueError:
+        return None
+    if link.username is not None or link.password is not None:
+        return None
+    return str(link)
+
+
+def shown_credit(source: str, attribution: str | None, company: str, url: str | None) -> str:
+    """The source credit that may leave the app; ``url`` is an already shown link."""
+    label = _SOURCE_CREDITS.get(source.casefold(), source)
+    if source.casefold() == "airtable" and attribution == "Airtable shared view CSV":
+        return attribution
+    if not attribution:
+        return label
+    provider, _, board = attribution.partition(" board ")
+    if not board or provider.casefold() != source.casefold():
+        return label
+    # A credit may repeat the company or a segment of the URL already on this card.
+    linked_board = url is not None and board in urlsplit(url).path.split("/")
+    if board.casefold() == company.casefold() or linked_board:
+        return attribution
+    return label
+
 
 # JobItem serializes decimal salary amounts as strings in JSON.
 _Amount = Annotated[Decimal, Field(strict=False, gt=0, max_digits=12, decimal_places=2)]
@@ -60,20 +131,8 @@ class _Row(BaseModel):
 
     @field_validator("url")
     @classmethod
-    def _display_link(cls, value: str | None) -> str | None:
-        # Never rewrite a signed or query-dependent job link to a different job.
-        # Fall back to the local card by ID. No link is fetched.
-        if not value or not value.lower().startswith(("https://", "http://")):
-            return None
-        if any(c.isspace() or c in "\\?#" or ord(c) < 32 for c in value):
-            return None
-        try:
-            link = AnyHttpUrl(value)
-        except ValueError:
-            return None
-        if link.username is not None or link.password is not None:
-            return None
-        return str(link)
+    def _display_link(cls, value: str | None, info: ValidationInfo) -> str | None:
+        return shown_link(str(info.data.get("source", "")), value)
 
     @model_validator(mode="after")
     def _check_row(self) -> Self:
@@ -84,20 +143,7 @@ class _Row(BaseModel):
         return self
 
     def public_attribution(self) -> str:
-        source = self.source.casefold()
-        label = _SOURCE_CREDITS.get(source, self.source)
-        if source == "airtable" and self.attribution == "Airtable shared view CSV":
-            return self.attribution
-        if not self.attribution:
-            return label
-        provider, _, board = self.attribution.partition(" board ")
-        if not board or provider.casefold() != source:
-            return label
-        # A credit may repeat the company or a segment of the URL already on this card.
-        linked_board = self.url is not None and board in urlsplit(self.url).path.split("/")
-        if board.casefold() == self.company.casefold() or linked_board:
-            return self.attribution
-        return label
+        return shown_credit(self.source, self.attribution, self.company, self.url)
 
     def next_check(self) -> _Check:
         if not self.work_type:
@@ -144,6 +190,7 @@ def build_search_brief(
 
     rows = [r for r in window.items if r.source.casefold() != "demo-seed"]
     synthetic = len(window.items) - len(rows)
+    rows = [r for r in rows if r.url or r.source.casefold() not in _LINK_REQUIRED]
     unknown = [r for r in rows if r.work_type is None]
     if work_type is not None:
         rows = [r for r in rows if r.work_type == work_type] + unknown

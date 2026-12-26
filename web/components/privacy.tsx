@@ -738,6 +738,85 @@ function FeedbackSection({ locale }: { locale: Locale }) {
 
 /* --------------------------------------------------------------- privacy page */
 
+/**
+ * The only unattended path to a remote model is a ":free" OpenRouter model,
+ * so the question is shown only when one is selected. The server forgets the
+ * answer when the provider or model changes.
+ */
+function BackgroundScoringSection({ locale }: { locale: Locale }) {
+  const [model, setModel] = useState<string | null>(null);
+  const [consent, setConsent] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  const apply = (body: unknown) => {
+    const free =
+      isRecord(body) &&
+      body.provider === "own_key" &&
+      typeof body.model === "string" &&
+      body.model.endsWith(":free");
+    setModel(free ? (body.model as string) : null);
+    setConsent(free && body.background_consent === true);
+  };
+
+  useEffect(() => {
+    let active = true;
+    fetchJson("/llm/settings")
+      .then((body) => {
+        if (active) apply(body);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (model === null) return null;
+
+  const change = async (next: boolean) => {
+    setSaving(true);
+    setFailed(false);
+    try {
+      apply(
+        await fetchJson("/llm/settings", {
+          method: "PUT",
+          body: JSON.stringify({ background_consent: next }),
+        }),
+      );
+    } catch {
+      setFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Card id="privacy-background" tabIndex={-1} data-testid="privacy-background">
+      <CardHeader>
+        <CardTitle>
+          <h2 className="text-base font-semibold">{tc(locale, "privacy.backgroundTitle")}</h2>
+        </CardTitle>
+        <CardDescription>{tc(locale, "privacy.backgroundWarning")}</CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-2">
+        <Label className="flex items-center gap-2">
+          <Checkbox
+            checked={consent}
+            disabled={saving}
+            onCheckedChange={(value) => void change(value === true)}
+          />
+          {tc(locale, "privacy.backgroundLabel", { model })}
+        </Label>
+        {failed ? (
+          <p className="text-sm text-destructive" role="alert">
+            {tc(locale, "privacy.backgroundError")}
+          </p>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}
+
 export function PrivacyPage({ locale }: { locale: Locale }) {
   const account = useAccount();
 
@@ -788,6 +867,8 @@ export function PrivacyPage({ locale }: { locale: Locale }) {
             </Link>
           </CardContent>
         </Card>
+
+        <BackgroundScoringSection locale={locale} />
 
         <FeedbackSection locale={locale} />
 

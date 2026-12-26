@@ -6,6 +6,7 @@ import logging
 import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -23,6 +24,7 @@ import app.settings_store as settings_store_module
 from app.config import Settings, load_settings
 from app.db import Database, session_scope, set_current_user, upgrade_head
 from app.main import create_app
+from app.services.source_sync import PostgresSourceSync
 from app.settings_store import (
     SettingsPatch,
     SettingsStore,
@@ -377,6 +379,7 @@ async def test_user_settings_rows_are_rls_private(settings_database: str, tmp_pa
     assert policies == {
         ("user_settings_self", "ALL"),
         ("user_settings_admin_delete", "DELETE"),
+        ("user_settings_erasure_owner", "ALL"),
     }
     assert privileges == (True, True, True, True)
 
@@ -501,7 +504,7 @@ async def test_user_settings_migration_is_reversible(settings_database: str) -> 
         return revision, tables
 
     revision, tables = await schema_state()
-    assert revision == "0023_posting_observations"
+    assert revision == "0025_sources_closures"
     assert "user_settings" in tables
 
     await asyncio.to_thread(_downgrade_to, url, "0001_identity")
@@ -512,7 +515,7 @@ async def test_user_settings_migration_is_reversible(settings_database: str) -> 
 
     await upgrade_head(url)
     revision, tables = await schema_state()
-    assert revision == "0023_posting_observations"
+    assert revision == "0025_sources_closures"
     assert "user_settings" in tables
 
 
@@ -547,8 +550,11 @@ async def test_api_settings_validation_and_setup_after_restart(
                 assert sources.headers["cache-control"] == "no-store"
                 assert [row["id"] for row in sources.json()] == list(adapter_names())
                 source_states = {row["id"]: row for row in sources.json()}
-                for name in ("greenhouse", "lever", "ashby", "remoteok", "jobicy"):
+                for name in ("greenhouse", "lever", "remoteok", "jobicy"):
                     assert source_states[name]["available"] is True
+                for name in ("ashby", "smartrecruiters", "airtable"):
+                    assert source_states[name]["available"] is False
+                    assert "robots.txt" in source_states[name]["reason"]
                 assert source_states["linkedin"]["available"] is False
                 assert "approved LinkedIn read API" in source_states["linkedin"]["reason"]
                 assert all(row["enabled"] is False for row in sources.json())
@@ -623,6 +629,11 @@ async def test_api_settings_validation_and_setup_after_restart(
             persisted_sources = await client.get("/api/sources")
             assert persisted_sources.status_code == 200
             assert persisted_sources.json()[0]["enabled"] is True
+            assert persisted_sources.json()[0]["resting_until"] is None
+            until = datetime.now(UTC) + timedelta(hours=1)
+            await PostgresSourceSync().rest("greenhouse", until)
+            resting = (await client.get("/api/sources")).json()
+            assert datetime.fromisoformat(resting[0]["resting_until"]) == until
             persisted_setup = await client.get("/api/setup/status")
             assert persisted_setup.status_code == 200
             assert persisted_setup.json() == first_status
@@ -776,6 +787,22 @@ async def test_setup_status_requires_identity_before_defaults(
     assert local.json()["first_run"] is True
     assert local.json()["ready"] is False
     assert all(source["enabled"] is False for source in local.json()["sources"])
+
+
+def test_setup_reports_effective_sources_for_an_older_installation() -> None:
+    from app.routes.setup import setup_status_from_settings
+    from app.settings_store import UserSettings
+
+    settings = UserSettings.model_validate(
+        {"sources": {"ashby": True, "smartrecruiters": True, "lever": True}}
+    )
+    status = setup_status_from_settings(settings, ready=True)
+    sources = {s.id: s for s in status.sources}
+    for name in ("ashby", "smartrecruiters"):
+        assert not sources[name].available
+        assert not sources[name].enabled
+    assert sources["lever"].available and sources["lever"].enabled
+    assert settings.sources.ashby and settings.sources.smartrecruiters
 
 
 async def _wait_for_advisory_lock_wait(url: str, *, timeout: float = 10.0) -> None:

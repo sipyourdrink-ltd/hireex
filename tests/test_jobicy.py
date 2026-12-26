@@ -31,6 +31,12 @@ class MemoryPolicy:
         self.deadlines[source] = now + timedelta(seconds=interval_seconds)
         return None
 
+    async def rest(self, source: str, until: datetime) -> None:
+        return None
+
+    async def resting_until(self, source: str) -> datetime | None:
+        return None
+
     async def defer(self, source: str, until: datetime) -> None:
         self.deadlines[source] = max(self.deadlines.get(source, until), until)
 

@@ -3,7 +3,7 @@ import { ArrowLeft, List } from "lucide-react";
 import Link from "next/link";
 import { localePath, type Locale } from "@/i18n";
 
-export const LEGAL_DOCUMENTS = ["privacy", "terms"] as const;
+export const LEGAL_DOCUMENTS = ["privacy", "terms", "demo"] as const;
 
 export type LegalDocument = (typeof LEGAL_DOCUMENTS)[number];
 
