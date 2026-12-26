@@ -297,6 +297,8 @@
   // Name a stated place the vocabulary cannot enforce, so nobody gets
   // worldwide results for a hard local constraint. Stays on the device.
   const field = /^(English|Full|Part|Contract|Permanent|Hybrid|Office|Fin[Tt]ech|Climate|Machine|Deep|Artificial|AI|ML|Data|Cloud|Cyber\w*|Security|Health\w*|Med\w*|Bio\w*|Gam(?:es|ing)|Crypto|Web3|Block[Cc]hain|E-?[Cc]ommerce|Ed[Tt]ech|Education|Bank(?:s|ing)|Payments?|Insurance|Finance|Retail|Media|Energy|Logistics|Robotics|Automotive|Marketing|Sales|Design|Engineering|Software|Technology|Tech|Computer|Agile|Scrum|Government|Public|Startups?|B2[BC]|SaaS|Any\w*|January|February|March|April|May|June|July|August|September|October|November|December)\b/;
+  const otherLetter = "(?![\\p{Script=Latin}\\p{Script=Common}])\\p{L}";
+  const otherScript = new RegExp(otherLetter+"[\\p{L}\\p{M}'’-]*(?: "+otherLetter+"[\\p{L}\\p{M}'’-]*){0,2}","u");
   function locationGap(raw) {
     const {text} = refuse(tidy(raw));
     if (profile(text).places.length) return null;
@@ -312,7 +314,9 @@
       if (found && !remoteWord.test(found) && !field.test(found) &&
           !matches(found,roles).length && !matches(found+",",skills).length) return found;
     }
-    return null;
+    // Places are matched in the Latin alphabet only, so "Backend engineer,
+    // Москва" or "… בתל אביב" would otherwise lose its place without a word.
+    return text.length <= 200 && matches(text,roles).length ? otherScript.exec(near)?.[0] || null : null;
   }
   function validProfile(p) {
     return !!p && typeof p.remote === "boolean" && typeof p.remoteOnly === "boolean" &&

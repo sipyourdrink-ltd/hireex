@@ -226,6 +226,18 @@ test("a stated place that is not recognized is reported, never widened in silenc
   assert.equal(locationGap("Previously based in Springfield. Backend engineer."), null);
 });
 
+test("a place written in another alphabet is reported too", () => {
+  assert.equal(locationGap("Backend engineer, Москва"), "Москва");
+  assert.equal(locationGap("Backend engineer. Нижний Новгород"), "Нижний Новгород");
+  assert.equal(locationGap("Backend engineer בתל אביב"), "בתל אביב");
+  assert.equal(locationGap("Backend engineer 東京"), "東京");
+  assert.equal(locationGap("Backend engineer in दिल्ली"), "दिल्ली");
+  // Nothing to report: the place is known, or no job title was read at all.
+  assert.equal(locationGap("Иван. Backend engineer in London"), null);
+  assert.equal(locationGap("מהנדס תוכנה בתל אביב"), null);
+  assert.equal(locationGap("Backend engineer, 5 µs latency, Zürich"), null);
+});
+
 // Defects an independent review found before 0.8, with the strings it used.
 const fits = (text, location) => fitsLocation(profile(text), location);
 
