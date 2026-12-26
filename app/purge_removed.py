@@ -1,9 +1,16 @@
 """Delete stored postings of removed employers: ``python -m app.purge_removed``.
 
 Reads already hide these postings. This command deletes them, together with the
-scores, actions, notes, run memberships, evidence, hunt results and match
+scores, actions, notes, run memberships, evidence, hunt results and
 notifications that point at them, in every workspace. It is safe to repeat.
 Copies outside this database (exports, backups, mail) are not reached.
+
+It connects as the schema owner. Forced row security applies to that role too,
+so the one transaction lifts FORCE on the tables it reads, under an exclusive
+lock, and restores it before committing. No other session sees the tables in
+that state, and the application role gains nothing. ``row_security = off`` makes
+PostgreSQL raise an error wherever a row would be hidden, so a role that cannot
+read everything deletes nothing and reports no counts.
 """
 
 from __future__ import annotations
@@ -14,7 +21,7 @@ import os
 import sys
 
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.config import load_settings
@@ -32,6 +39,45 @@ _REFERENCES = (
     "posting_closures",
 )
 _BATCH = 500
+_TABLES = ("job_postings", "notifications", *_REFERENCES)
+
+# A notification points at a posting through its match key, its link, or its
+# text. URLs are compared whole, so /jobs/1 does not match /jobs/12.
+_NOTICES = text(
+    """
+    DELETE FROM notifications
+    WHERE dedup_key = ANY(:keys)
+       OR link = ANY(:urls)
+       OR EXISTS (
+           SELECT 1 FROM unnest(CAST(:ids AS text[])) AS posting(id)
+           WHERE position(posting.id IN coalesce(link, '') || ' ' || body) > 0
+       )
+       OR EXISTS (
+           SELECT 1 FROM unnest(CAST(:urls AS text[])) AS posting(url)
+           WHERE position(' ' || posting.url || ' ' IN ' ' || body || ' ') > 0
+       )
+    """
+)
+
+
+async def _lift_forced_security(connection: AsyncConnection) -> list[str]:
+    """Let the owner see every row until this transaction ends."""
+
+    forced = list(
+        await connection.scalars(
+            text(
+                "SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace "
+                "AND relname = ANY(:tables) AND relforcerowsecurity ORDER BY relname"
+            ),
+            {"tables": list(_TABLES)},
+        )
+    )
+    await connection.execute(text("SET LOCAL lock_timeout = '30s'"))
+    await connection.execute(text("SET LOCAL row_security = off"))
+    for table in forced:
+        # Only the owner may do this; anyone else fails here.
+        await connection.execute(text(f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY"))
+    return forced
 
 
 async def purge(database_url: str) -> dict[str, int]:
@@ -44,16 +90,14 @@ async def purge(database_url: str) -> dict[str, int]:
     engine = create_async_engine(database_url, poolclass=NullPool)
     try:
         async with engine.begin() as connection:
-            rows = await connection.stream(
+            forced = await _lift_forced_security(connection)
+            rows = await connection.execute(
                 text("SELECT id, source, company, url FROM job_postings")
             )
-            ids = [
-                row.id
-                async for row in rows
-                if removed.posting(row.source, row.company, row.url)
-            ]
-            for start in range(0, len(ids), _BATCH):
-                batch = {"ids": ids[start : start + _BATCH]}
+            gone = [row for row in rows if removed.posting(row.source, row.company, row.url)]
+            for start in range(0, len(gone), _BATCH):
+                chunk = gone[start : start + _BATCH]
+                batch = {"ids": [row.id for row in chunk]}
                 for table in _REFERENCES:
                     counts[table] += int(
                         await connection.scalar(
@@ -63,14 +107,20 @@ async def purge(database_url: str) -> dict[str, int]:
                         or 0
                     )
                 notified = await connection.execute(
-                    text("DELETE FROM notifications WHERE dedup_key = ANY(:keys)"),
-                    {"keys": [f"good_match:{posting}" for posting in batch["ids"]]},
+                    _NOTICES,
+                    {
+                        "keys": [f"good_match:{row.id}" for row in chunk],
+                        "ids": [str(row.id) for row in chunk],
+                        "urls": [row.url for row in chunk],
+                    },
                 )
                 counts["notifications"] += notified.rowcount
                 deleted = await connection.execute(
                     text("DELETE FROM job_postings WHERE id = ANY(:ids)"), batch
                 )
                 counts["postings"] += deleted.rowcount
+            for table in forced:
+                await connection.execute(text(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY"))
     finally:
         await engine.dispose()
     return counts
@@ -79,7 +129,7 @@ async def purge(database_url: str) -> dict[str, int]:
 def main() -> int:
     try:
         maintenance = os.environ.get("HIREEX_DATABASE__MAINTENANCE_URL")
-        url =maintenance or load_settings(os.environ).database_url
+        url = maintenance or load_settings(os.environ).database_url
         counts = asyncio.run(purge(url))
     except ValueError as error:
         print(error, file=sys.stderr)
