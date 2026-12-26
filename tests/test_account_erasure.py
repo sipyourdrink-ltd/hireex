@@ -2,49 +2,110 @@
 
 Synthetic accounts against the migrated schema, running as the application role
 under row-level security, exactly as a deployment does.
+
+Each test runs twice. A superuser ignores row-level security inside ``SECURITY
+DEFINER`` functions, so a schema it owns proves nothing about a real install,
+where ``deploy/lite/entrypoint.sh`` migrates as a plain role.
 """
 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.auth import CSRF_COOKIE, CSRF_HEADER
 from app.config import Settings
-from app.db import close_database, configure_database, session_scope
+from app.db import close_database, configure_database, session_scope, upgrade_head
 from app.main import create_app
 from app.profile_store import ProfileStore
 from app.services.privacy import DELETE_CONFIRMATION, PrivacyService
 from app.settings_store import SettingsStore
-from test_identity_db import identity_database as identity_database
+from test_identity_db import _prepare_database
 from test_identity_db import postgres_database as postgres_database
 
 EMAIL = "Leaving.Person@example.test"
 OTHER = "staying.person@example.test"
 
 
-@pytest.fixture
-async def app_role_database(identity_database: str) -> AsyncIterator[str]:
-    await close_database()
-    configure_database(identity_database, runtime_role="hireex_app")
+# The application's URL for a database, mapped to the superuser's URL for it.
+_SUPERUSER_URL: dict[str, str] = {}
+
+
+async def _cluster(url: str, *statements: str) -> None:
+    engine = create_async_engine(url, poolclass=NullPool, isolation_level="AUTOCOMMIT")
     try:
-        yield identity_database
+        async with engine.connect() as connection:
+            for statement in statements:
+                await connection.exec_driver_sql(statement)
     finally:
-        await close_database()
+        await engine.dispose()
+
+
+@asynccontextmanager
+async def _lite_database(superuser_url: str) -> AsyncIterator[str]:
+    """A migrated database owned by a role provisioned as the Lite entrypoint does."""
+
+    owner = f"hireex_lite_{uuid4().hex[:12]}"
+    database = f"{owner}_test"
+    server = make_url(superuser_url)
+    app_url = server.set(username=owner, password="synthetic", database=database)
+    admin_url = server.set(database=database)
+    await _cluster(
+        superuser_url,
+        f"CREATE ROLE {owner} LOGIN CREATEDB CREATEROLE PASSWORD 'synthetic'",
+        "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'hireex_app') "
+        "THEN CREATE ROLE hireex_app NOLOGIN; END IF; END $$",
+        f"GRANT hireex_app TO {owner} WITH ADMIN OPTION, INHERIT TRUE, SET TRUE",
+        f"CREATE DATABASE {database} OWNER {owner}",
+    )
+    url = app_url.render_as_string(hide_password=False)
+    try:
+        await upgrade_head(url)
+        _SUPERUSER_URL[url] = admin_url.render_as_string(hide_password=False)
+        yield url
+    finally:
+        _SUPERUSER_URL.pop(url, None)
+        await _cluster(
+            superuser_url,
+            f"DROP DATABASE {database} WITH (FORCE)",
+            f"DROP ROLE {owner}",
+        )
+
+
+@asynccontextmanager
+async def _superuser_database(superuser_url: str) -> AsyncIterator[str]:
+    await _prepare_database(superuser_url)
+    yield superuser_url
+
+
+@pytest.fixture(params=["superuser-owner", "lite-owner"])
+async def app_role_database(
+    request: pytest.FixtureRequest, postgres_database: str
+) -> AsyncIterator[str]:
+    await close_database()
+    provision = _lite_database if request.param == "lite-owner" else _superuser_database
+    async with provision(postgres_database) as url:
+        configure_database(url, runtime_role="hireex_app")
+        try:
+            yield url
+        finally:
+            await close_database()
 
 
 async def _admin(url: str, statement: str, **params: Any) -> list[Any]:
     """Run one statement as the database superuser, bypassing row security."""
 
-    engine = create_async_engine(url, poolclass=NullPool)
+    engine = create_async_engine(_SUPERUSER_URL.get(url, url), poolclass=NullPool)
     try:
         async with engine.begin() as connection:
             result = await connection.execute(text(statement), params)
@@ -268,3 +329,46 @@ async def test_admin_purge_removes_the_address_too(app_role_database: str) -> No
     await purge_user(actor, user_id)
 
     assert await _rows_holding(url, EMAIL) == {}
+
+
+async def test_application_role_gains_nothing_from_the_erasure_flag(
+    app_role_database: str,
+) -> None:
+    url = app_role_database
+    user_id = await _user(url, EMAIL)
+    other_id = await _user(url, OTHER)
+    await _trail(url, other_id, OTHER)
+    before = await _rows_holding(url, str(other_id))
+
+    async def as_application(statement: str) -> int:
+        async with session_scope(user_id=user_id) as session:
+            await session.execute(text("SELECT set_config('app.erasure', '1', true)"))
+            result = await session.execute(text(statement))
+            return len(result.all())
+
+    for table in (
+        "users",
+        "user_login_tokens",
+        "user_sessions",
+        "discovery_runs",
+        "run_events",
+        "notification_preferences",
+        "invitations",
+        "audit_events",
+    ):
+        column = {"users": "id", "audit_events": "target_user_id"}.get(table, "user_id")
+        if table == "invitations":
+            column = "accepted_user_id"
+        where = f"WHERE {column} = '{other_id}'"
+        # Reading may be allowed by an older policy (sign-in looks tokens up
+        # before anyone is signed in); the flag must add nothing to it.
+        async with session_scope(user_id=user_id) as session:
+            without = len((await session.execute(text(f"SELECT 1 FROM {table} {where}"))).all())
+        assert await as_application(f"SELECT 1 FROM {table} {where}") == without, table
+        try:
+            deleted = await as_application(f"DELETE FROM {table} {where} RETURNING 1")
+        except Exception as error:  # noqa: BLE001
+            assert "permission denied" in str(error), table
+        else:
+            assert deleted == 0, table
+    assert await _rows_holding(url, str(other_id)) == before

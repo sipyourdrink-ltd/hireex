@@ -14,9 +14,10 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import text
 
 from app.config import Settings
-from app.db import close_database
+from app.db import close_database, session_scope
 from app.main import create_app
 from app.services import mail
 from app.services.mail import SmtpMailer, parse_smtp_url
@@ -119,6 +120,30 @@ async def test_purge_removes_expired_records_and_keeps_recent_ones(
     assert again.errors == {}
     assert not any(again.removed.values())
     assert await _counts(url) == after
+
+
+async def test_expired_demo_identities_are_removed(
+    app_role_database: str, tmp_path: Path
+) -> None:
+    url = app_role_database
+    for expires in ("now() - interval '1 minute'", "now() + interval '1 hour'"):
+        await _admin(
+            url,
+            f"INSERT INTO users (email, demo_expires_at) VALUES (NULL, {expires})",
+        )
+
+    run = await MaintenanceService(tmp_path).purge_expired()
+
+    assert run.errors == {}
+    assert run.removed["users"] == 1
+    assert (await _admin(url, "SELECT count(*) FROM users"))[0][0] == 1
+
+
+async def test_demo_session_can_still_be_created(app_role_database: str) -> None:
+    async with session_scope() as session:
+        created = await session.scalar(text("SELECT public.hireex_create_demo_user()"))
+
+    assert created is not None
 
 
 async def test_local_mode_purges_with_no_user_action(

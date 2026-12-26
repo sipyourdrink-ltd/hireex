@@ -15,6 +15,13 @@ DEFINER`` operations instead of widening grants:
 The append-only triggers still refuse every update, and refuse a delete unless
 one of these operations set ``app.erasure`` for its own transaction. The
 application role has no ``DELETE`` grant on those tables either way.
+
+Every table forces row-level security, which also filters the role that owns
+the schema and these functions. A real install migrates as a plain role
+(neither superuser nor ``BYPASSRLS``), so each table an operation touches gets
+a policy for that role only, open while ``app.erasure`` is set. Each operation
+sets it before its first read. ``hireex_app`` can set the same setting and
+gains nothing: the policy does not apply to it.
 """
 
 from __future__ import annotations
@@ -32,6 +39,7 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 APP_ROLE = "hireex_app"
+SIGNATURE = "(uuid, uuid, text)"
 SEARCH_PATH = "SET search_path = pg_catalog, public, pg_temp"
 
 # Children first, so every table reports its own count instead of cascading.
@@ -56,6 +64,10 @@ ERASE_TABLES: tuple[str, ...] = (
     "user_sessions",
     "user_login_tokens",
 )
+
+# Every table the operations read, update or delete from.
+OWNER_POLICY_TABLES: tuple[str, ...] = (*ERASE_TABLES, "users", "invitations", "audit_events")
+ERASING = "current_setting('app.erasure', true) = '1'"
 
 # (table, predicate) pairs; ``v_cutoff`` is 29 days ago.
 EXPIRED: tuple[tuple[str, str], ...] = (
@@ -105,11 +117,11 @@ def _erase_records() -> str:
         v_count bigint;
         v_table text;
     BEGIN
+        PERFORM set_config('app.erasure', '1', true);
         SELECT email INTO v_email FROM public.users WHERE id = p_user FOR UPDATE;
         IF NOT FOUND THEN
             RAISE EXCEPTION 'account not found' USING ERRCODE = 'P0002';
         END IF;
-        PERFORM set_config('app.erasure', '1', true);
         FOREACH v_table IN ARRAY ARRAY[{tables}] LOOP
             EXECUTE format('DELETE FROM public.%I WHERE user_id = $1', v_table)
             USING p_user;
@@ -149,6 +161,7 @@ BEGIN
         RAISE EXCEPTION 'authentication required' USING ERRCODE = '42501';
     END IF;
     v_counts := public.hireex_erase_records(v_user);
+    PERFORM set_config('app.erasure', '1', true);
     SELECT is_owner INTO v_owner FROM public.users WHERE id = v_user;
     SELECT count(*) INTO v_audit FROM public.audit_events
     WHERE actor_user_id = v_user OR target_user_id = v_user;
@@ -165,6 +178,7 @@ BEGIN
     IF NOT v_owner THEN
         v_counts := v_counts || jsonb_build_object('users', 1);
     END IF;
+    PERFORM set_config('app.erasure', '', true);
     RETURN jsonb_build_object(
         'deleted', v_counts, 'owner_kept', v_owner, 'audit_events', v_audit
     );
@@ -193,6 +207,7 @@ BEGIN
     IF p_actor = p_target THEN
         RAISE EXCEPTION 'administrators cannot purge their own account' USING ERRCODE = '22023';
     END IF;
+    PERFORM set_config('app.erasure', '1', true);
     SELECT * INTO v_target FROM public.users WHERE id = p_target FOR UPDATE;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'account not found' USING ERRCODE = 'P0002';
@@ -205,9 +220,39 @@ BEGIN
             USING ERRCODE = '22023';
     END IF;
     v_counts := public.hireex_erase_records(p_target);
+    PERFORM set_config('app.erasure', '1', true);
     DELETE FROM public.users WHERE id = p_target;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'account could not be erased' USING ERRCODE = '42501';
+    END IF;
+    PERFORM set_config('app.erasure', '', true);
     v_counts := v_counts || jsonb_build_object('users', 1);
     RETURN jsonb_build_object('id', p_target, 'deleted', v_counts);
+END
+$function$
+"""
+
+
+# An administrator deletes an account before purging it, and that step was
+# filtered the same way. The 0013 function keeps its body and authorization
+# checks under a new name; this opens the owner policies around it.
+SET_USER_STATE = f"""
+CREATE FUNCTION public.hireex_set_user_state(
+    p_actor uuid,
+    p_target uuid,
+    p_state text
+) RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+{SEARCH_PATH}
+AS $function$
+DECLARE
+    v_result jsonb;
+BEGIN
+    PERFORM set_config('app.erasure', '1', true);
+    v_result := public.hireex_set_user_state_rows(p_actor, p_target, p_state);
+    PERFORM set_config('app.erasure', '', true);
+    RETURN v_result;
 END
 $function$
 """
@@ -254,10 +299,25 @@ def upgrade() -> None:
             "agent_observations_append_only", "'% is append-only', TG_TABLE_NAME"
         )
     )
+    for table in OWNER_POLICY_TABLES:
+        op.execute(
+            f"CREATE POLICY {table}_erasure_owner ON public.{table} FOR ALL TO CURRENT_USER "
+            f"USING ({ERASING}) WITH CHECK ({ERASING})"
+        )
     op.execute(_erase_records())
     op.execute(ERASE_ACCOUNT)
     op.execute(PURGE_USER)
     op.execute(_purge_expired())
+    op.execute(
+        f"ALTER FUNCTION public.hireex_set_user_state{SIGNATURE} "
+        "RENAME TO hireex_set_user_state_rows"
+    )
+    op.execute(
+        f"REVOKE ALL ON FUNCTION public.hireex_set_user_state_rows{SIGNATURE} FROM {APP_ROLE}"
+    )
+    op.execute(SET_USER_STATE)
+    op.execute(f"REVOKE ALL ON FUNCTION public.hireex_set_user_state{SIGNATURE} FROM PUBLIC")
+    op.execute(f"GRANT EXECUTE ON FUNCTION public.hireex_set_user_state{SIGNATURE} TO {APP_ROLE}")
     op.execute("REVOKE ALL ON FUNCTION public.hireex_erase_records(uuid) FROM PUBLIC")
     for function in ("hireex_erase_account()", "hireex_purge_expired(integer)"):
         op.execute(f"REVOKE ALL ON FUNCTION public.{function} FROM PUBLIC")
@@ -277,12 +337,20 @@ def _auth_revision() -> ModuleType:
 
 
 def downgrade() -> None:
+    op.execute(f"DROP FUNCTION public.hireex_set_user_state{SIGNATURE}")
+    op.execute(
+        f"ALTER FUNCTION public.hireex_set_user_state_rows{SIGNATURE} "
+        "RENAME TO hireex_set_user_state"
+    )
+    op.execute(f"GRANT EXECUTE ON FUNCTION public.hireex_set_user_state{SIGNATURE} TO {APP_ROLE}")
     op.execute("DROP FUNCTION public.hireex_purge_expired(integer)")
     op.execute("DROP FUNCTION public.hireex_erase_account()")
     op.execute(
         _auth_revision().PURGE_USER.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1)
     )
     op.execute("DROP FUNCTION public.hireex_erase_records(uuid)")
+    for table in OWNER_POLICY_TABLES:
+        op.execute(f"DROP POLICY {table}_erasure_owner ON public.{table}")
     for name, message in (
         ("run_events_forbid_mutation", "'run_events is append-only'"),
         ("agent_observations_append_only", "'% is append-only', TG_TABLE_NAME"),

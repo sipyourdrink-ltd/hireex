@@ -43,6 +43,11 @@ invitations and email address. `retained` in the
 owner keeps a record without an address. Shared postings stay. Backups are
 separate.
 
+Row-level security is forced, so it also applies to the role that owns the
+schema, which in Lite is not a superuser. Policies named `*_erasure_owner` let
+only that role reach other rows, and only while an erasure or purge function
+runs. The application role gains no access from them.
+
 [Maintenance](../app/services/maintenance.py) runs by itself, in local mode
 too, at start and every 15 minutes. It removes expired sign-in links, ended
 sessions and invitations, administration and run log entries, and notifications
