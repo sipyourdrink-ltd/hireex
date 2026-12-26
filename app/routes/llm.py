@@ -11,6 +11,7 @@ answers ``422`` and an unreachable provider ``503`` before any call is made.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import shutil
@@ -65,6 +66,7 @@ router = APIRouter()
 
 OPENROUTER_KEY_ENDPOINT = "https://openrouter.ai/api/v1/auth/key"
 OPENROUTER_KEYS_PAGE = "https://openrouter.ai/sign-in?redirect_url=%2Fworkspace-redirect%2Fkeys"
+OPENROUTER_MODELS_ENDPOINT = "https://openrouter.ai/api/v1/models?supported_parameters=tools"
 HARNESS_BIN_ENV = "HIREEX_OPENROUTER_HARNESS"
 HARNESS_BIN_NAME = "openrouter-harness"
 HARNESS_TIMEOUT_SECONDS = 10.0
@@ -226,6 +228,58 @@ def parse_harness_catalog(output: str, limit: int) -> list[RecommendedModel]:
         if len(models) >= limit:
             break
     return models
+
+
+async def _lite_catalog(transport: httpx.AsyncBaseTransport | None) -> list[RecommendedModel]:
+    """Stock Lite has no harness. Only Check key initiates this public request."""
+    unavailable = HTTPException(
+        status_code=503,
+        detail="no eligible free model could be confirmed",
+        headers={"Cache-Control": "no-store"},
+    )
+    try:
+        async with (
+            asyncio.timeout(HARNESS_TIMEOUT_SECONDS),
+            httpx.AsyncClient(transport=transport, follow_redirects=False) as client,
+            client.stream("GET", OPENROUTER_MODELS_ENDPOINT) as response,
+        ):
+            response.raise_for_status()
+            body = bytearray()
+            async for chunk in response.aiter_bytes():
+                if len(body) + len(chunk) > 8 * 1024 * 1024:
+                    raise unavailable
+                body.extend(chunk)
+        payload = json.loads(body)
+    except (httpx.HTTPError, TimeoutError, ValueError, RecursionError):
+        raise unavailable from None
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    models: dict[str, RecommendedModel] = {}
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        identifier = row.get("id")
+        context = row.get("context_length")
+        supported = row.get("supported_parameters")
+        pricing = row.get("pricing")
+        if (
+            isinstance(identifier, str)
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,114}:free", identifier)
+            and type(context) is int
+            and 0 < context <= 2**31 - 1
+            and isinstance(supported, list)
+            and "tools" in supported
+            and isinstance(pricing, dict)
+            and all(
+                re.fullmatch(r"0(?:\.0+)?", str(pricing.get(key, "")))
+                for key in ("prompt", "completion", "request")
+            )
+        ):
+            models[identifier] = RecommendedModel(id=identifier, tools=True, context_length=context)
+            if len(models) == RECOMMENDED_MODEL_LIMIT:
+                break
+    if not models:
+        raise unavailable
+    return list(models.values())
 
 
 async def _run_harness_catalog(limit: int) -> list[RecommendedModel]:
@@ -674,7 +728,10 @@ async def check_openrouter_key(
 
 
 async def _recommend_for_key(request: Request, openrouter_key: str | None) -> ModelRecommendation:
-    models = await _run_harness_catalog(RECOMMENDED_MODEL_LIMIT)
+    if request.method == "POST" and not os.environ.get(HARNESS_BIN_ENV) and _harness_path() is None:
+        models = await _lite_catalog(_transport(request))
+    else:
+        models = await _run_harness_catalog(RECOMMENDED_MODEL_LIMIT)
     if openrouter_key:
         allowance = await _check_openrouter_key(openrouter_key, _transport(request))
     else:

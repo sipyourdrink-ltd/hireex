@@ -1,7 +1,7 @@
 """The one-tap onboarding path: free-model recommendation and key honesty.
 
-The catalog comes from the external harness binary, so these tests install a
-small executable script instead of running the real tool. The key check goes
+Tests use a synthetic public catalog for Lite and a small executable script
+for installations with an external catalog tool. The key check goes
 through the same async transport seam the rest of the LLM routes use.
 """
 
@@ -156,6 +156,54 @@ async def test_free_model_preview_checks_only_the_supplied_key_without_writing(
         assert SECRET_KEY not in unavailable.text
         assert len(transport.requests) == 1
         assert store.path(user.id).read_bytes() == before
+
+
+@pytest.mark.parametrize("mode", ["valid", "paid", "no-tools", "malformed", "redirect", "outage"])
+async def test_stock_lite_checks_the_public_catalog_without_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    monkeypatch.delenv(llm_routes.HARNESS_BIN_ENV, raising=False)
+    monkeypatch.setattr(llm_routes, "_harness_path", lambda: None)
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_KEY_URL:
+            assert mode == "valid"
+            assert request.headers["authorization"] == f"Bearer {SECRET_KEY}"
+            return _key_response(request=request)
+        assert request.method == "GET"
+        assert str(request.url) == "https://openrouter.ai/api/v1/models?supported_parameters=tools"
+        assert "authorization" not in request.headers and not request.content
+        if mode == "redirect":
+            return httpx.Response(302, headers={"location": "https://example.invalid"})
+        if mode == "outage":
+            return httpx.Response(503)
+        if mode == "malformed":
+            return httpx.Response(200, content=b"not JSON")
+        model = {
+            "id": "test/lite:free",
+            "context_length": 8192,
+            "supported_parameters": [] if mode == "no-tools" else ["tools"],
+            "pricing": {
+                "prompt": "0", "completion": "0.0", "request": "1" if mode == "paid" else "0"
+            },
+        }
+        return httpx.Response(200, json={"data": [dict(model, id="test/paid"), model, model]})
+
+    transport = KeyTransport(reply)
+    app, user = application(tmp_path, transport)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post("/api/llm/recommend", json={"api_key": SECRET_KEY})
+    assert SECRET_KEY not in response.text
+    assert response.headers["cache-control"] == "no-store"
+    assert not LlmSettingsStore(tmp_path).path(user.id).exists()
+    if mode == "valid":
+        assert response.status_code == 200 and len(transport.requests) == 2
+        assert response.json()["recommended_model"] == "test/lite:free"
+        assert len(response.json()["models"]) == 1
+    else:
+        assert response.status_code == 503 and len(transport.requests) == 1
 
 
 async def test_recommend_returns_tool_models_while_no_key_is_configured(
