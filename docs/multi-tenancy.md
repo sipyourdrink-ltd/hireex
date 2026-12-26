@@ -43,9 +43,12 @@ invitations and email address. `retained` in the
 owner keeps a record without an address. Shared postings stay. Backups are
 separate.
 
-[Maintenance](../app/services/maintenance.py) targets notifications read or
-dismissed more than 90 days ago, onboarding drafts older than 24 hours and
-feedback beyond the last 500 entries. Review the reported errors and retained
+[Maintenance](../app/services/maintenance.py) runs by itself, in local mode
+too, at start and every 15 minutes. It removes expired sign-in links, ended
+sessions and invitations, administration and run log entries, and notifications
+read or dismissed, once they are 29 days old (sign-in links as soon as they
+expire), onboarding drafts older than 24 hours and feedback beyond the last 500
+entries. Review the reported errors and retained
 records. See the [privacy policy](legal/privacy.md) for data sent to configured
 services and [release checks](release-plan.md#r6--production) for verification
 with two accounts.

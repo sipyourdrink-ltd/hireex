@@ -47,11 +47,10 @@ DISCOVERY_HISTORY_LIMIT = 10
 FAILED_STATUSES = frozenset({"failed", "limit_reached"})
 
 # Each declared window maps to the policy name the service records and the
-# unit the amount is expressed in. ``run_events`` is declared but the service
-# reports it as retained: the append-only table has no application purge yet.
+# unit the amount is expressed in.
 _WINDOW_POLICIES: tuple[tuple[str, str, WindowUnit, bool], ...] = (
     ("read_notifications_days", "read_notifications", "days", True),
-    ("run_events_days", "run_events", "days", False),
+    ("run_events_days", "run_events", "days", True),
     ("feedback_entries", "feedback", "entries", True),
     ("onboarding_draft_hours", "onboarding_draft", "hours", True),
     ("maintenance_runs_kept", "maintenance_runs", "entries", True),

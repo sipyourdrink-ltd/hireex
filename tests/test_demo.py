@@ -309,7 +309,7 @@ async def test_every_mutating_route_is_refused_unless_allowlisted(tmp_path: Path
         for method in (context.methods or set()) - {"GET", "HEAD", "OPTIONS"}
     }
     assert ("POST", "/api/jobs/{job_id}/action") in mutating
-    assert _DEMO_ALLOWED_WRITES <= mutating
+    assert mutating >= _DEMO_ALLOWED_WRITES
     refused = mutating - _DEMO_ALLOWED_WRITES
     async with _client(app, "demo.hireex.ai") as client:
         for method, template in sorted(refused):

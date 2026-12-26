@@ -5,6 +5,8 @@ schedule/worker/auto-match **only**; explicit manual ``POST /execute`` stays
 allowed and may auto-match (``execute_with_auto_match`` is shared by both).
 One runner owns the background lifecycle that the lifespan starts and stops:
 
+* expired records about people are purged at start and then every
+  ``purge_interval_seconds``, whatever ``auto_pipeline`` says;
 * scheduled due runs are enqueued via :meth:`Scheduler.tick` (disabled
   schedules never fire);
 * queued runs are claimed FIFO and executed through the existing
@@ -41,7 +43,7 @@ import contextlib
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import exists, select
@@ -49,6 +51,7 @@ from sqlalchemy import exists, select
 from app.db import session_scope
 from app.profile_store import ProfileStore
 from app.services.discovery import DiscoveryService, ExecutionOutcome
+from app.services.maintenance import MaintenanceService
 from app.services.scheduler import Scheduler
 from app.services.scoring import (
     MAX_SCORE_BATCH,
@@ -110,6 +113,8 @@ class AutomationRunner:
     local_single_user: bool = True
     poll_seconds: float = 1.0
     max_score_batch: int = MAX_SCORE_BATCH
+    purge_interval_seconds: float = 900.0
+    _next_purge: datetime | None = field(default=None, init=False, repr=False)
     client_factory: Callable[[LlmStoredSettings], object] | None = None
 
     _task: asyncio.Task[None] | None = field(default=None, init=False, repr=False)
@@ -188,6 +193,10 @@ class AutomationRunner:
         assert self._stop is not None
         while not self._stop.is_set():
             try:
+                await self._purge_if_due()
+            except Exception:
+                logger.warning("retention purge failed", exc_info=True)
+            try:
                 await self.tick()
             except asyncio.CancelledError:
                 raise
@@ -197,6 +206,15 @@ class AutomationRunner:
                 await asyncio.wait_for(self._stop.wait(), timeout=self.poll_seconds)
             except TimeoutError:
                 continue
+
+    async def _purge_if_due(self) -> None:
+        now = self.clock()
+        if self._next_purge is not None and now < self._next_purge:
+            return
+        self._next_purge = now + timedelta(seconds=self.purge_interval_seconds)
+        run = await MaintenanceService(self.settings_store.data_dir).purge_expired()
+        if run.errors:
+            logger.warning("retention purge incomplete: %s", sorted(run.errors))
 
     # ------------------------------------------------------------------ tick
 
@@ -317,8 +335,6 @@ class AutomationRunner:
         return until is not None and until > now
 
     def _set_backoff(self, user_id: UUID, seconds: float) -> None:
-        from datetime import timedelta
-
         self.backlog_backoff_until[user_id] = self.clock() + timedelta(seconds=seconds)
 
     async def _unscored_backlog(self, user_id: UUID, *, limit: int) -> list[UUID]:
