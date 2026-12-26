@@ -28,6 +28,8 @@ the criteria only on a private device. Browser saves are separate from Lite.
 
 [Coverage, ranking, privacy and recovery](docs/live-search.md)
 
+**In this checkout after 0.7.** [Ask your own assistant to assess up to five openings](docs/assistant-review.md) from the public search or your local Lite collection. It uses your existing client and may count against your plan. Review the data before sharing. No separate key is required. The one-time chat preview and optional bounded daily checks are separate from the tagged Docker image.
+
 ## Set up with Claude Code
 
 <a href="https://claude.com/#gh-light-mode-only"><img src="docs/assets/hireex-recommends-claude-light.svg?v=editorial-2#gh-light-mode-only" width="157" height="20" alt="Hireex recommends Claude"></a><a href="https://claude.com/#gh-dark-mode-only"><img src="docs/assets/hireex-recommends-claude-dark.svg?v=editorial-2#gh-dark-mode-only" width="157" height="20" alt="Hireex recommends Claude"></a>
@@ -55,10 +57,10 @@ details. [Use only the review tool](docs/job-review.md) to limit this connection
 
 ## One-line install
 
-With Docker running, this pulls the verified **0.6** image (without the new browser search) and starts Hireex at [localhost:8080](http://localhost:8080):
+With Docker running, this pulls the verified **0.7** image and starts Hireex at [localhost:8080](http://localhost:8080):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/sipyourdrink-ltd/hireex/f467d01be808b21847ace7eb461fd37e5ac17ed2/install.sh | HIREEX_VERSION=v0.6.0 HIREEX_IMAGE_DIGEST=sha256:a937443f0e9bc68bbd9c181ace84e25465fd09760c638b1b44840034e89bbef9 sh
+curl -fsSL https://raw.githubusercontent.com/sipyourdrink-ltd/hireex/4322269bd9f556d296bddf264d2b0cc960da944f/install.sh | HIREEX_VERSION=v0.7.0 HIREEX_IMAGE_DIGEST=sha256:333a80b415a9600532afc77a0cca23ca23b0ec63eb00764880c613a6f190c781 sh
 ```
 
 Prefer to build from source? See [Start with Docker](#start-with-docker).

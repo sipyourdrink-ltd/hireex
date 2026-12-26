@@ -10,7 +10,7 @@
     "build:static": "node scripts/build-static.mjs",
     "typecheck": "next typegen && tsc --noEmit",
     "lint": "eslint .",
-    "test": "node --test scripts/live-search.test.mjs && vitest run --config vitest.config.mts",
+    "test": "node --test scripts/live-search.test.mjs scripts/assistant-*.test.mjs && vitest run --config vitest.config.mts",
     "test:e2e": "pnpm build:static && playwright test"
   },
   "dependencies": {

@@ -174,7 +174,8 @@
       }
     }
     const jobs = [];
-    const finalists = [...pool.values()].sort((a,b)=>order(a.job,b.job)).slice(0,6);
+    const ranked = [...pool.values()].sort((a,b)=>order(a.job,b.job));
+    const finalists = ranked.slice(0,6);
     for (const {board,source,rowId} of finalists) {
       onProgress("Checking the full posting at "+source.name);
       try {
@@ -196,7 +197,11 @@
         if (e.message === "429") break;
       }
     }
-    return {jobs:jobs.sort(order).slice(0,5),sources,checkedAt:new Date().toISOString(),
+    // Exclude failed detail checks. Additional titles never enter the shortlist.
+    jobs.sort(order);
+    const other = [...jobs.slice(5), ...ranked.slice(6).map(item => item.job)]
+      .map(({id, title, company, location, url}) => ({id, title, company, location, url}));
+    return {jobs:jobs.slice(0,5),other,sources,checkedAt:new Date().toISOString(),
       runId:crypto.randomUUID(),total};
   }
   globalThis.HireexSearch=Object.freeze({profile,validProfile,search,roleNames:Object.keys(roles),placeNames:Object.keys(places),skillNames});
