@@ -857,7 +857,7 @@ describe("settings workbench search, deep links, validation and reset", () => {
 
     await user.click(await screen.findByRole("tab", { name: "Sources" }));
     const paste = await screen.findByLabelText(
-      "Paste Airtable CSV (no key needed) or your shared view URL (requires API access)",
+      "Paste Airtable CSV (no key needed). Shared links are unavailable.",
     );
     expect(paste).toHaveValue("");
     await user.type(
