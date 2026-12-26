@@ -310,6 +310,10 @@
   const field = /^(English|Full|Part|Contract|Permanent|Hybrid|Office|Fin[Tt]ech|Climate|Machine|Deep|Artificial|AI|ML|Data|Cloud|Cyber\w*|Security|Health\w*|Med\w*|Bio\w*|Gam(?:es|ing)|Crypto|Web3|Block[Cc]hain|E-?[Cc]ommerce|Ed[Tt]ech|Education|Bank(?:s|ing)|Payments?|Insurance|Finance|Retail|Media|Energy|Logistics|Robotics|Automotive|Marketing|Sales|Design|Engineering|Software|Technology|Tech|Computer|Agile|Scrum|Government|Public|Startups?|B2[BC]|SaaS|Any\w*|January|February|March|April|May|June|July|August|September|October|November|December)\b/;
   const otherLetter = "(?![\\p{Script=Latin}\\p{Script=Common}])\\p{L}";
   const otherScript = new RegExp(otherLetter+"[\\p{L}\\p{M}'’-]*(?: "+otherLetter+"[\\p{L}\\p{M}'’-]*){0,2}","u");
+  const unfamiliarPlace = found => !remoteWord.test(found) && !field.test(found) &&
+    !matches(found,listedCities).length && !matches(found,countries).length &&
+    !matches(found,regionNames).length && !matches(found,roles).length &&
+    !matches(found+",",skills).length;
   function locationGap(raw) {
     const {text} = refuse(tidy(raw));
     const recognized = profile(text).places;
@@ -322,15 +326,23 @@
     if (text.length <= 200) phrases.push("(?<!(?:experienced?|interest(?:ed)?|skill(?:s|ed)|background|expertise|expert|degree|speciali[sz]\\p{L}*|train(?:ed|ing)|fluent|years?|work(?:ed|ing)?|focus(?:ed)?) )(?<![\\p{L}])in (?:the )?"+name);
     for (const phrase of phrases) {
       for (const [,found] of near.matchAll(new RegExp(phrase,"gu"))) {
-        if (found && !remoteWord.test(found) && !field.test(found) &&
-            !matches(found,listedCities).length && !matches(found,countries).length &&
-            !matches(found,regionNames).length && !matches(found,roles).length &&
-            !matches(found+",",skills).length) return found;
+        if (found && unfamiliarPlace(found)) return found;
       }
+    }
+    if (recognized.length || text.length > 200 || !matches(text,roles).length) return null;
+    // In a short "role, city, skills" request, only the first field after
+    // the title can be a bare place. Multi-word names need an explicit cue.
+    for (const line of near.split("\n")) {
+      const [title, city] = line.split(",", 2);
+      const found = city?.trim().replace(/[.!?]$/, "");
+      if (!found || !matches(title,roles).length || ongoing.test(line)) continue;
+      if (/^\p{Lu}[\p{L}\p{M}'’-]+$/u.test(found) &&
+          !/^(?:Onsite|Freelance|Flexible|Worldwide|Global|Senior|Junior|Lead|Consulting|Management)$/i.test(found) &&
+          unfamiliarPlace(found)) return found;
     }
     // Places are matched in the Latin alphabet only, so "Backend engineer,
     // Москва" or "… בתל אביב" would otherwise lose its place without a word.
-    return !recognized.length && text.length <= 200 && matches(text,roles).length ? otherScript.exec(near)?.[0] || null : null;
+    return otherScript.exec(near)?.[0] || null;
   }
   function validProfile(p) {
     return !!p && typeof p.remote === "boolean" && typeof p.remoteOnly === "boolean" &&
@@ -496,10 +508,23 @@
     return distinct.concat(repeated);
   }
   const api = "https://boards-api.greenhouse.io/v1/boards/";
+  // Every board shares one provider. A refusal rests that connection before
+  // the next read, including those from a search already in progress.
+  const refused = err => ["401","403","429"].includes(err.message);
+  const pause = 10*60000;
+  const resting = new WeakMap();
   async function read(fetcher, path) {
-    const response = await fetcher(api+path, {credentials:"omit",redirect:"error",cache:"no-store",
-      referrerPolicy:"no-referrer",signal:AbortSignal.timeout(9000)});
-    if (!response.ok) throw new Error(String(response.status));
+    const rest = resting.get(fetcher);
+    if (rest?.until > Date.now()) throw rest.error;
+    let response;
+    try {
+      response = await fetcher(api+path, {credentials:"omit",redirect:"error",cache:"no-store",
+        referrerPolicy:"no-referrer",signal:AbortSignal.timeout(9000)});
+      if (!response.ok) throw new Error(String(response.status));
+    } catch (error) {
+      if (refused(error)) resting.set(fetcher, {until:Date.now()+pause, error});
+      throw error;
+    }
     const limit = 4*1024*1024;
     let size = 0;
     const chunks = [];
@@ -513,11 +538,6 @@
     }
     return JSON.parse(await new Blob(chunks).text());
   }
-  // Every board shares one provider. A refusal from it ends the search and
-  // rests that connection before another attempt.
-  const refused = err => ["401","403","429"].includes(err.message);
-  const pause = 10*60000;
-  const resting = new WeakMap();
   // Say what the posting asks for without inferring a candidate's total years
   // from unrelated CV entries or calling a preferred qualification mandatory.
   function experience(plain) {
@@ -575,9 +595,10 @@
   async function search(p,{onProgress=()=>{},fetch:fetcher=globalThis.fetch,years:stated=null}={}) {
     if (!validProfile(p)) throw new Error("Add a supported job title before searching.");
     const now = Date.now();
-    if (resting.get(fetcher) > now) {
+    const rest = resting.get(fetcher);
+    if (rest?.until > now) {
       return {jobs:[],other:[],total:0,elsewhere:0,checkedAt:new Date().toISOString(),runId:crypto.randomUUID(),
-        sources:Object.entries(boards).map(([board,name])=>({name,count:0,error:reason(new Error("429")),
+        sources:Object.entries(boards).map(([board,name])=>({name,count:0,error:reason(rest.error),
           url:"https://job-boards.greenhouse.io/"+board}))};
     }
     const sources = [];
@@ -604,7 +625,6 @@
       } catch (e) {
         source.error = reason(e);
         if (refused(e)) {
-          resting.set(fetcher, now+pause);
           return {jobs:[],other:[],sources,checkedAt:new Date().toISOString(),runId:crypto.randomUUID(),total,elsewhere};
         }
       }
@@ -638,7 +658,7 @@
         checked.push(entry);
       } catch (e) {
         source.error = reason(e);
-        if (refused(e)) { resting.set(fetcher, now+pause); break; }
+        if (refused(e)) break;
       }
     }
     // Exclude failed detail checks. Additional titles never enter the shortlist.
@@ -651,7 +671,7 @@
   // One read per saved job, only when asked. "unknown" is never reported as closed.
   async function stillOpen(id,{fetch:fetcher=globalThis.fetch}={}) {
     const [, board, number] = /^([a-z]+)-([1-9]\d*)$/.exec(id) || [];
-    if (!board || !Object.hasOwn(boards,board) || resting.get(fetcher) > Date.now()) return "unknown";
+    if (!board || !Object.hasOwn(boards,board)) return "unknown";
     try {
       const row = await read(fetcher,board+"/jobs/"+number);
       if (String(row?.id) !== number) return "unknown";
@@ -660,7 +680,6 @@
       if (!plain || (row.application_deadline && !iso(row.application_deadline))) return "unknown";
       return "open";
     } catch (e) {
-      if (refused(e)) resting.set(fetcher, Date.now()+pause);
       return e.message === "404" ? "closed" : "unknown";
     }
   }

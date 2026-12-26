@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import "../public/find/engine.js";
 
-const {profile,search,validProfile,locationGap,refusedPlaces,statedYears,fitsLocation} = globalThis.HireexSearch;
+const {profile,search,stillOpen,validProfile,locationGap,refusedPlaces,statedYears,fitsLocation} = globalThis.HireexSearch;
 const candidate = profile("Casey Example, backend engineer in London, UK. Python AWS Kubernetes. Remote UK or London.");
 const row = (id,title,location,extra={})=>({
   id, title, location:{name:location}, absolute_url:"https://job-boards.greenhouse.io/monzo/jobs/"+id,
@@ -95,6 +95,56 @@ test("rate limits stop requests across the whole provider", async()=>{
   assert.equal(calls.length,2);
   assert.match(run.sources[1].error,/limiting/);
   assert.deepEqual(run.jobs,[]);
+});
+
+test("a delayed refusal starts a full pause and blocked attempts do not extend it", async t=>{
+  let now = Date.parse("2026-02-01T00:00:00Z");
+  t.mock.method(Date, "now", () => now);
+  const calls = [];
+  const fetch = async url=>{
+    calls.push(url);
+    if (calls.length === 1) {
+      now += 8000;
+      return new Response(null,{status:429});
+    }
+    return Response.json({id:11,content:"Build web services."});
+  };
+  await search(candidate,{fetch});
+  now += 599999;
+  await search(candidate,{fetch});
+  assert.equal(await stillOpen("monzo-11",{fetch}),"unknown");
+  assert.equal(calls.length,1);
+  const independent = [];
+  await search(candidate,{fetch:transport([],independent)});
+  assert.equal(independent.length,5);
+  now++;
+  assert.equal(await stillOpen("monzo-11",{fetch}),"open");
+  assert.equal(calls.length,2);
+});
+
+test("a saved job refusal stops an active search before its next list or detail", async()=>{
+  for (const [status, stopAt] of [[401,1],[403,5],[429,6]]) {
+    const calls = [];
+    const {promise,resolve} = Promise.withResolvers();
+    const list = transport([row(11,"Backend Engineer","London"),row(12,"Backend Engineer","London")],[]);
+    const fetch = async (url, options)=>{
+      calls.push(url);
+      if (url.endsWith("/99")) return new Response(null,{status});
+      if (calls.length === stopAt) {
+        resolve();
+        await resume.promise;
+      }
+      return list(url,options);
+    };
+    const resume = Promise.withResolvers();
+    const running = search(candidate,{fetch});
+    await promise;
+    assert.equal(await stillOpen("monzo-99",{fetch}),"unknown");
+    resume.resolve();
+    const result = await running;
+    assert.equal(calls.length,stopAt+1);
+    assert.ok(result.sources.some(source=>source.error));
+  }
 });
 
 test("remote only is a requirement, and channel sales is not account executive", async()=>{
@@ -230,6 +280,14 @@ test("a recognized city or country outside the old list stays a constraint", asy
 });
 
 test("a stated place that is not recognized is reported, never widened in silence", () => {
+  assert.equal(locationGap("Backend engineer, Boise"), "Boise");
+  assert.equal(locationGap("Product designer, Reykjavík, Figma"), "Reykjavík");
+  assert.deepEqual(profile("Product designer, Reykjavík, Figma").skills, ["Figma"]);
+  for (const text of ["Backend engineer, London, Python", "Backend engineer, Austin", "Product designer, Figma",
+    "Backend engineer, Fintech", "Backend engineer, Machine Learning", "Backend engineer, Hybrid",
+    "Jane Doe, Backend engineer, Go", "Backend engineer, Jane Doe", "Formerly a backend engineer, Boise"]) {
+    assert.equal(locationGap(text), null, text);
+  }
   assert.equal(locationGap("Backend engineer based in Springfield. Python."), "Springfield");
   assert.equal(locationGap("Backend engineer, Zakopane only"), "Zakopane");
   assert.equal(locationGap("Product designer in Little Rock"), "Little Rock");
