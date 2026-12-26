@@ -536,6 +536,12 @@
       .replace(/&lt;.*?&gt;|<[^>]*>/gi," ").replace(/\s+/g," ").trim() : "";
   }
   const closed = /\b(?:applications (?:are (?:now )?|have )?closed|(?:this (?:position|role|job)|the vacancy) (?:is (?:now )?closed|has been filled)|no longer accepting applications)\b/i;
+  // A generic "Worldwide" board header can conflict with a more specific
+  // location in the description. Use only an explicit job location clause.
+  function remoteRegion(text) {
+    const match = /\b(?:this (?:role|position|job) (?:will be|is) |location:\s*)based remotely in (?:the )?([a-z ]{2,30}?)(?: region)?(?=[.!?]|$)/im.exec(text);
+    return match && Object.keys(regionNames).find(name=>name.toLowerCase()===match[1].trim().toLowerCase());
+  }
   function incompatibleResidence(p, plain) {
     if (!p.places.length) return false;
     const rule = /\b(?:only (?:candidates|applicants) (?:currently )?(?:based|living|located|residing) in|(?:you|applicants|candidates) must (?:be (?:based|located)|live|reside) in) ([^.;:!?]{1,100})/gi;
@@ -598,11 +604,14 @@
       try {
         const row = await read(fetcher,board+"/jobs/"+rowId);
         if (row?.id !== rowId || typeof row.content !== "string") throw new Error("shape");
-        const entry = candidate(board,row,p,now);
-        if (!entry) continue;
-        const {job} = entry;
+        if (!candidate(board,row,p,now)) continue;
         const plain = postingText(row);
         if (!plain || closed.test(plain) || incompatibleResidence(p, plain)) continue;
+        const region = remoteRegion(plain);
+        const location = region ? {name:"Remote - "+region} : row.location;
+        const entry = candidate(board,{...row,location},p,now);
+        if (!entry) continue;
+        const {job} = entry;
         const years = experience(plain);
         // Three years short or more moves a job down. It is never hidden.
         const below = stated && years && amount(years.replace(/^\D*?(?=\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)\b)/i,"")) - stated >= 3;
@@ -642,7 +651,7 @@
       return e.message === "404" ? "closed" : "unknown";
     }
   }
-  globalThis.HireexSearch=Object.freeze({profile,validProfile,locationGap,refusedPlaces,statedYears,fitsLocation,search,stillOpen,countryOf,inEurope,boards:Object.freeze({...boards}),
+  globalThis.HireexSearch=Object.freeze({profile,validProfile,locationGap,refusedPlaces,statedYears,fitsLocation,remoteRegion,search,stillOpen,countryOf,inEurope,boards:Object.freeze({...boards}),
     roleNames:Object.keys(roles),placeNames:Object.keys(places),
     countryNames:Object.keys(countries),cityNames:Object.keys(cities),skillNames});
 })();

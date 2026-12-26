@@ -99,7 +99,7 @@ function excerpts(content, criteria, employer) {
     if (history && !qualification) continue;
     const years = /\b\d{1,2}\+?\s+years?\b/i.test(line) &&
       (qualification || /\b(working|building|developing|designing|managing)\b|\d\+\s+years?\b/i.test(line));
-    const restriction = /\b(?:miles?|kilometers?|kilometres?|reside|residency|work authorization|right to work|sponsorship|must be based)\b/i.test(line);
+    const restriction = /\b(?:miles?|kilometers?|kilometres?|reside|residency|work authorization|right to work|sponsorship|must be based|based remotely in)\b/i.test(line);
     const relevant = /\b(experience|proficien\w+|expertise|required|must|eligible|based in|remote|hybrid|qualifications)\b/i.test(line);
     if (skills.length || years || restriction || relevant) {
       ranked.push({line, years, restriction, weight: Number(overlap) * 4 + Number(relevant)});
@@ -173,8 +173,10 @@ function localCard(row, criteria) {
   // Lite keeps the work type beside the location; the engine reads one string.
   if (criteria.remoteOnly && mode && mode !== "remote") return null;
   if (!engine.fitsLocation(criteria, mode === "remote" ? location + "; Remote" : location)) return null;
+  const region = engine.remoteRegion(text(row.description, 16000));
+  if (region && !engine.fitsLocation(criteria, "Remote - " + region)) return null;
   return card({
-    id:row.id, title, company:row.company, location:[location, mode].filter(Boolean).join(" · "),
+    id:row.id, title, company:row.company, location:[region || location, mode].filter(Boolean).join(" · "),
     attribution:credits[row.source], published:row.posted_at, url:row.url,
   }, excerpts(row.description, criteria, row.company));
 }

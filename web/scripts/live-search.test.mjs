@@ -543,3 +543,12 @@ test("empty or closed detail and incompatible residence requirements do not make
     assert.equal(await globalThis.HireexSearch.stillOpen("monzo-"+(i+1), {fetch:transport(rows,[])}), expected);
   }
 });
+
+test("the posting's explicit remote region narrows a worldwide header", async () => {
+  const rows = [post(1, "Backend Engineer", "Home based - Worldwide",
+    "<p>Location: This role will be based remotely in the EMEA region.</p>")];
+  assert.deepEqual(await find("Backend engineer, remote only, Canada", rows), []);
+  const [job] = await find("Backend engineer, remote only, Warsaw", rows);
+  assert.match(job.location, /EMEA/);
+  assert.doesNotMatch(JSON.stringify(job.reasons), /worldwide/i);
+});
