@@ -6,6 +6,7 @@ import logging
 import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -23,6 +24,7 @@ import app.settings_store as settings_store_module
 from app.config import Settings, load_settings
 from app.db import Database, session_scope, set_current_user, upgrade_head
 from app.main import create_app
+from app.services.source_sync import PostgresSourceSync
 from app.settings_store import (
     SettingsPatch,
     SettingsStore,
@@ -623,6 +625,11 @@ async def test_api_settings_validation_and_setup_after_restart(
             persisted_sources = await client.get("/api/sources")
             assert persisted_sources.status_code == 200
             assert persisted_sources.json()[0]["enabled"] is True
+            assert persisted_sources.json()[0]["resting_until"] is None
+            until = datetime.now(UTC) + timedelta(hours=1)
+            await PostgresSourceSync().rest("greenhouse", until)
+            resting = (await client.get("/api/sources")).json()
+            assert datetime.fromisoformat(resting[0]["resting_until"]) == until
             persisted_setup = await client.get("/api/setup/status")
             assert persisted_setup.status_code == 200
             assert persisted_setup.json() == first_status

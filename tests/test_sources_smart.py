@@ -392,7 +392,8 @@ async def test_smartrecruiters_detail_pages_pass_robots_like_the_list() -> None:
         "https://api.smartrecruiters.com/robots.txt",
         "User-agent: *\nDisallow: /v1/companies/Acme/postings/\n",
     )
-    web.route(f"{SR_BASE}?limit=2&offset=0", {"offset": 0, "limit": 2, "totalFound": 1, "content": [sr_row("sr-1")]})
+    page = {"offset": 0, "limit": 2, "totalFound": 1, "content": [sr_row("sr-1")]}
+    web.route(f"{SR_BASE}?limit=2&offset=0", page)
 
     report = await make_registry(web, FakeClock()).collect(
         [FetchRequest(source="smartrecruiters", slug="Acme")]

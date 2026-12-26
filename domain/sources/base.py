@@ -20,8 +20,9 @@ import time
 import tomllib
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from email.utils import parsedate_to_datetime
 from importlib import metadata
 from pathlib import Path
 from typing import Protocol
@@ -48,6 +49,8 @@ MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 MAX_ROBOTS_BYTES = 256_000
 MAX_CONTACT_LENGTH = 320
 REFUSAL_STATUSES = frozenset({401, 403, 429})
+MIN_REST = timedelta(minutes=1)
+MAX_REST = timedelta(days=7)
 # The shipped set, owned by the registry; adapter_names() reports every
 # registered name including plugins. Plugins never extend this tuple.
 SOURCE_NAMES: tuple[str, ...] = builtin_adapter_names()
@@ -69,7 +72,18 @@ class SourceFailure(Exception):
 
 
 class SourceRefused(SourceFailure):
-    """The source refused this run: honor it and do not retry this run."""
+    """The source refused this run: honor it and do not retry this run.
+
+    ``status`` is set when the source answered with a refusal status; that rests
+    the source for later runs too, for as long as ``retry_after`` asks.
+    """
+
+    def __init__(
+        self, source: str, reason: str, *, status: int | None = None, retry_after: str = ""
+    ) -> None:
+        super().__init__(source, reason)
+        self.status = status
+        self.retry_after = retry_after
 
 
 SalaryFields = tuple[Decimal | None, Decimal | None, str | None, SalaryPeriod | None]
@@ -503,7 +517,7 @@ class RobotsPolicy:
             robots_url = f"{origin}/robots.txt"
             body = await self.fetcher.get(robots_url, source, robots=True)
             if body.status_code in REFUSAL_STATUSES:
-                raise SourceRefused(source, f"robots.txt refused with status {body.status_code}")
+                raise _refusal(source, "robots.txt refused", body)
             if body.status_code in {404, 410}:
                 rules = RobotsRules()
             elif body.status_code == 200:
@@ -530,6 +544,12 @@ class SourceSyncPolicy(Protocol):
 
     async def defer(self, source: str, until: datetime) -> None: ...
 
+    async def rest(self, source: str, until: datetime) -> None:
+        """Remember a refusal so later runs leave the source alone."""
+        ...
+
+    async def resting_until(self, source: str) -> datetime | None: ...
+
 
 @dataclass(frozen=True)
 class SourceRuntime:
@@ -541,9 +561,34 @@ class SourceRuntime:
     sync_policy: SourceSyncPolicy | None = None
 
 
+def rest_period(status: int, retry_after: str, now: datetime) -> timedelta:
+    """How long a refusal rests a source: what it asked for, else a default, capped."""
+
+    rest = timedelta(hours=1) if status == 429 else timedelta(hours=24)
+    value = retry_after.strip()
+    if value and len(value) <= 128:
+        try:
+            if value.isascii() and value.isdigit():
+                rest = timedelta(seconds=int(value))
+            else:
+                rest = parsedate_to_datetime(value) - now
+        except (OverflowError, TypeError, ValueError):
+            pass
+    return min(max(rest, MIN_REST), MAX_REST)
+
+
+def _refusal(source: str, reason: str, response: HttpBody) -> SourceRefused:
+    return SourceRefused(
+        source,
+        f"{reason} with status {response.status_code}",
+        status=response.status_code,
+        retry_after=response.headers.get("retry-after", ""),
+    )
+
+
 def require_ok(source: str, response: HttpBody) -> None:
     if response.status_code in REFUSAL_STATUSES:
-        raise SourceRefused(source, f"request refused with status {response.status_code}")
+        raise _refusal(source, "request refused", response)
     if 300 <= response.status_code < 400:
         raise SourceFailure(source, "redirect refused")
     if response.status_code != 200:
@@ -582,7 +627,11 @@ class SourceRegistry:
         budget: RequestBudget,
         client: httpx.AsyncClient,
         unavailable: Mapping[str, str] | None = None,
+        sync_policy: SourceSyncPolicy | None = None,
+        clock: Clock | None = None,
     ) -> None:
+        self._sync_policy = sync_policy
+        self._clock = clock or (lambda: datetime.now(UTC))
         self._adapters = dict(adapters)
         self.budget = budget
         self._client = client
@@ -605,6 +654,10 @@ class SourceRegistry:
             raise ValueError("unknown source")
         if source in self._refused:
             raise SourceRefused(source, self._refused[source])
+        if self._sync_policy is not None:
+            until = await self._sync_policy.resting_until(source)
+            if until is not None and until > self._clock():
+                raise SourceRefused(source, f"resting until {until.isoformat()} after a refusal")
         try:
             async for posting in adapter.fetch(request):
                 if not removed.posting(
@@ -613,6 +666,14 @@ class SourceRegistry:
                     yield posting
         except SourceRefused as error:
             self._refused[source] = error.reason
+            if self._sync_policy is not None and error.status is not None:
+                now = self._clock()
+                until = now + rest_period(error.status, error.retry_after, now)
+                try:
+                    await self._sync_policy.rest(source, until)
+                except Exception:
+                    # The refusal itself still ends this run for the source.
+                    logger.warning("could not persist the rest period of %s", source)
             raise
 
     async def collect(self, requests: Sequence[FetchRequest]) -> SourceReport:
@@ -721,7 +782,14 @@ def build_registry(
         except Exception:  # noqa: BLE001 - one broken plugin must not disable the rest
             unavailable[entry.name] = "source adapter could not be initialized"
             logger.warning("job-source adapter %s could not be built", entry.name, exc_info=True)
-    return SourceRegistry(adapters, run_budget, client, unavailable=unavailable)
+    return SourceRegistry(
+        adapters,
+        run_budget,
+        client,
+        unavailable=unavailable,
+        sync_policy=sync_policy,
+        clock=clock,
+    )
 
 
 __all__ = [
