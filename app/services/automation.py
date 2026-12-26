@@ -100,6 +100,23 @@ def is_free_model(provider: str, model: str | None) -> bool:
     return False
 
 
+_ON_DEVICE_PROVIDERS = frozenset({"local", "apple_local"})
+
+
+def awaiting_background_consent(settings: LlmStoredSettings) -> bool:
+    """True for a remote model the user has not yet allowed to run unattended.
+
+    Providers of free models may retain or train on what they receive, so a
+    ``:free`` name alone never authorizes background sending.
+    """
+
+    return (
+        settings.provider not in _ON_DEVICE_PROVIDERS
+        and is_free_model(settings.provider, settings.model)
+        and not settings.background_consent
+    )
+
+
 @dataclass
 class AutomationRunner:
     """Background loop: enqueue due schedule, execute queued, auto-match."""
@@ -294,6 +311,9 @@ class AutomationRunner:
         limit = settings.score_limit
         if self._backoff_active(user_id, now):
             return
+        # No backoff here: scoring starts on the first tick after the user agrees.
+        if awaiting_background_consent(self.llm_store.read(user_id)):
+            return
         attempted = 0
         # score_limit==0 means "all eligible" — still paged MAX_SCORE_BATCH
         # at a time so memory stays bounded. There is no batch-count cap:
@@ -402,6 +422,10 @@ class AutomationRunner:
             return
 
         stored = self.llm_store.read(user_id)
+        if awaiting_background_consent(stored):
+            logger.info("auto-match skipped for user %s: remote model not confirmed", user_id)
+            self._set_last_match(user_id, None)
+            return
         if not is_free_model(stored.provider, stored.model):
             logger.info(
                 "auto-match skipped for user %s: provider/model is not free",
@@ -456,6 +480,8 @@ class AutomationRunner:
         if not candidates:
             return empty
         stored = self.llm_store.read(user_id)
+        if awaiting_background_consent(stored):
+            return empty
         if not is_free_model(stored.provider, stored.model):
             logger.info(
                 "backlog sweep skipped for user %s: provider/model is not free",
@@ -558,6 +584,7 @@ __all__ = [
     "FAILURE_BACKOFF_SECONDS",
     "NO_PROGRESS_BACKOFF_SECONDS",
     "AutomationRunner",
+    "awaiting_background_consent",
     "is_free_local_provider",
     "is_free_model",
     "runner_for",
