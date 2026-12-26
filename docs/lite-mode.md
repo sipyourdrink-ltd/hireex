@@ -148,7 +148,7 @@ first-run download of a promised embedding model.
 Explicit manual execution remains available. Automatic matching admits only
 local/Apple models or an explicitly selected OpenRouter model ending in
 `:free`; it does not infer that an arbitrary keyed model is free. A `:free`
-model also needs a stored permission from the **Your data** page. Settings and
+model also needs a stored permission from the **Data & privacy** page. Settings and
 schedule enablement persist across restarts.
 
 Retention is exposed through the operator surface and

@@ -152,7 +152,7 @@ whose saved ID explicitly ends in `:free`. A free quota, trial credit or a
 provider name alone does not satisfy that policy. Other providers and paid
 model IDs need an explicit matching action.
 
-A `:free` OpenRouter model also needs your permission on the **Your data** page
+A `:free` OpenRouter model also needs your permission on the **Data & privacy** page
 before anything is sent automatically. Providers of free models may keep what
 you send or train on it. Changing the provider or model withdraws the
 permission. Every OpenRouter request asks for providers that do not collect
