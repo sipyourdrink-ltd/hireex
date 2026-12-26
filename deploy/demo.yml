@@ -11,9 +11,9 @@
 # terminates TLS, so both networks can coexist on one host without competing for
 # ports 80/443.
 #
-# Seed: HIREEX_DEMO_SEED_DIR is mounted read-only at /demo-seed. Seeding is
-# never automatic (HIREEX_DEMO_RESET_ON_START=false); an operator runs the seed
-# reset explicitly. Demo mode disables provider, billing, and destructive
+# HIREEX_DEMO_SEED_DIR is mounted read-only at /demo-seed. Each boot imports
+# the validated examples by source ID. Missing IDs are not removed. Automatic
+# reset stays off. Demo mode disables provider, billing, and destructive
 # account operations in the application.
 
 name: hireex-demo

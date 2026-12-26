@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ChevronDown, Columns3, Search, SlidersHorizontal, TextSearch, Undo2, X } from "lucide-react";
+import { ChevronDown, Columns3, Search, Shuffle, SlidersHorizontal, TextSearch, Undo2, X } from "lucide-react";
 import { ActiveFilterChips, clearAllFilterParams } from "@/components/active-filter-chips";
 import { ScoreRangeFields } from "@/components/score-range-popover";
 import { PostedAfterFields } from "@/components/posted-after-popover";
@@ -41,7 +41,8 @@ import {
 } from "@/components/jobs-table";
 import { useAccount } from "@/lib/account";
 import { demoCopyFor } from "@/lib/demo-copy";
-import { useDemoMode } from "@/lib/use-demo-mode";
+import { DEMO_CATALOG, demoStart, mixedDemoJobs } from "@/lib/demo-jobs";
+import { isHostedDemo, useDemoMode } from "@/lib/use-demo-mode";
 import { useExperience } from "@/lib/use-experience";
 import {
   DEFAULT_JOB_SORT,
@@ -366,7 +367,7 @@ export function JobsWorkbench({
   const [presentation, setPresentation] = React.useState<JobPresentation>("table");
   const [preferences, setPreferences] = React.useState<JobsViewPreferences>(DEFAULT_PREFERENCES);
 
-  const [pageData, setPageData] = React.useState<{
+  const [loaded, setLoaded] = React.useState<{
     key: string;
     items: JobPostingDTO[];
     total: number;
@@ -374,7 +375,26 @@ export function JobsWorkbench({
   } | null>(null);
   const [listError, setListError] = React.useState<ListError | null>(null);
   const [refreshing, setRefreshing] = React.useState(false);
-  const listKey = filterKey;
+  // Only the unfiltered demo can be mixed locally. Leave explicit ordering,
+  // searches, filtered views and catalogs beyond the API cap to the server.
+  const [incompleteCatalog, setIncompleteCatalog] = React.useState(false);
+  const [start, setStart] = React.useState(0);
+  const size = effectiveFilter.page_size ?? pageSize;
+  const canMix = demoMode === "demo" && !incompleteCatalog && view === ALL_VIEW &&
+    size <= DEMO_CATALOG.page_size && Object.keys(visibleFilter(filter)).every(
+      (key) => key === "sort" || key === "direction",
+    );
+  const mixed = canMix && !filter.sort && !filter.direction;
+  const listKey = mixed ? "demo-mix" : filterKey;
+  const listFilter = mixed ? DEMO_CATALOG : effectiveFilter;
+  const waitForHostedDemo = demoMode === "checking" && isHostedDemo();
+  const demoJobs = React.useMemo(() => mixed && loaded?.key === listKey
+    ? mixedDemoJobs(loaded.items, start) : null, [mixed, loaded, listKey, start]);
+  const offset = ((filter.page ?? 1) - 1) * size;
+  const pageData = React.useMemo(() => demoJobs && loaded ? {
+    ...loaded, items: demoJobs.slice(offset, offset + size), hasNext: offset + size < demoJobs.length,
+  } : loaded, [demoJobs, loaded, offset, size]);
+  const demoIndex = demoJobs?.findIndex((job) => job.id === openJobId) ?? -1;
   // The loaded page is not the selection scope. Use the same unpaginated
   // filter that is sent when minting a server-side all-matching token.
   const selectionKey = jobFilterToSearchParams(visibleFilter(effectiveFilter)).toString();
@@ -523,14 +543,24 @@ export function JobsWorkbench({
 
 
   React.useEffect(() => {
+    if (waitForHostedDemo) return;
     const controller = new AbortController();
     const requestFilter: JobFilter = {
-      ...effectiveFilter,
-      page_size: effectiveFilter.page_size ?? pageSize,
+      ...listFilter,
+      page_size: listFilter.page_size ?? pageSize,
     };
     listJobs(requestFilter, { signal: controller.signal })
       .then((page) => {
-        setPageData({
+        if (controller.signal.aborted) return;
+        if (mixed) {
+          if (page.has_next || page.total !== page.items.length ||
+            page.items.some((job) => job.source !== DEMO_CATALOG.source)) {
+            setIncompleteCatalog(true);
+            return;
+          }
+          setStart(demoStart(page.total));
+        }
+        setLoaded({
           key: listKey,
           items: page.items,
           total: page.total,
@@ -540,7 +570,7 @@ export function JobsWorkbench({
         setRefreshing(false);
       })
       .catch((error: unknown) => {
-        if (isAbort(error)) {
+        if (controller.signal.aborted || isAbort(error)) {
           return;
         }
         setRefreshing(false);
@@ -555,7 +585,7 @@ export function JobsWorkbench({
         });
       });
     return () => controller.abort();
-  }, [listKey, effectiveFilter, reloadToken, pageSize]);
+  }, [listKey, listFilter, mixed, waitForHostedDemo, reloadToken, pageSize]);
 
   React.useEffect(() => {
     if (!openJobId) {
@@ -691,6 +721,12 @@ export function JobsWorkbench({
     replaceParams((params) => {
       if (id) {
         params.set("job", id);
+        const index = demoJobs?.findIndex((job) => job.id === id) ?? -1;
+        if (index >= 0) {
+          const page = Math.floor(index / size) + 1;
+          if (page === 1) params.delete("page");
+          else params.set("page", String(page));
+        }
         if (match) params.set("detail", "match");
         else if (!openJobId) params.delete("detail");
       } else {
@@ -950,7 +986,7 @@ export function JobsWorkbench({
             }
           : previous,
       );
-      setPageData((previous) =>
+      setLoaded((previous) =>
         previous === null
           ? previous
           : {
@@ -1150,6 +1186,17 @@ export function JobsWorkbench({
             </Button>
           </form>
           <div className="jobs-tools-end">
+            {ready && demoJobs && demoJobs.length > 1 ? (
+              <>
+                <Button type="button" variant="outline" className="min-h-11" disabled={Boolean(openJobId)}
+                  onClick={() => setStart(demoStart(demoJobs.length, true))}>
+                  <Shuffle aria-hidden="true" />{demoCopyFor(locale, "demo.jobs.shuffle")}
+                </Button>
+                <span className="sr-only" role="status" aria-atomic="true">
+                  {demoCopyFor(locale, "demo.jobs.mixed")} — {pageData?.items[0]?.title}
+                </span>
+              </>
+            ) : null}
             {ready && pageData && pageData.items.length > 0 && pageData.items.length <= VIRTUAL_THRESHOLD && pageData.items.some((job) => job.score != null) &&
               (presentation !== "table" || preferences.columns.includes("role")) ? (
               <TooltipProvider delayDuration={400}>
@@ -1185,15 +1232,18 @@ export function JobsWorkbench({
                   <JobsViewControls locale={locale} preferences={preferences} onPreferencesChange={setPreferences} />
                   <label>
                     {copy.sort}
-                    <NativeSelect value={filter.sort ?? DEFAULT_JOB_SORT}
-                      onChange={(event) => onSortChange(event.target.value, event.target.value === "recent" ? null : "desc")}>
+                    <NativeSelect value={mixed ? "mixed" : filter.sort ?? DEFAULT_JOB_SORT}
+                      onChange={(event) => event.target.value === "mixed"
+                        ? onSortChange(DEFAULT_JOB_SORT, null)
+                        : onSortChange(event.target.value, event.target.value === "recent" ? null : "desc")}>
+                      {canMix ? <option value="mixed">{demoCopyFor(locale, "demo.jobs.mixed")}</option> : null}
                       <option value="adjusted">{jobText(locale, JOB_MESSAGE_KEYS.columnsScore)}</option>
                       <option value="posted">{jobText(locale, JOB_MESSAGE_KEYS.columnsPosted)}</option>
                       <option value="recent">{copy.newest}</option>
                       <option value="raw">{copy.skills}</option>
                     </NativeSelect>
                   </label>
-                  {filter.sort !== "recent" ? (
+                  {!mixed && filter.sort !== "recent" ? (
                     <div className="jobs-order">
                       {(["desc", "asc"] as const).map((value) => (
                         <Button type="button" key={value} variant="ghost" aria-pressed={(filter.direction ?? "desc") === value}
@@ -1277,7 +1327,7 @@ export function JobsWorkbench({
               jobs={pageData.items}
               total={pageData.total}
               presentation={presentation}
-              sort={filter.sort ?? DEFAULT_JOB_SORT}
+              sort={mixed ? null : filter.sort ?? DEFAULT_JOB_SORT}
               direction={filter.direction ?? null}
               onSortChange={onSortChange}
               selection={selection.ids}
@@ -1302,8 +1352,10 @@ export function JobsWorkbench({
               onProfileRetry={retryProfile}
               onEvidenceChanged={() => setReloadToken((value) => value + 1)}
               scoreError={scoreError}
-              previousJobId={detail?.previous_id ?? null}
-              nextJobId={detail?.next_id ?? null}
+              previousJobId={demoIndex >= 0 && demoJobs && demoJobs.length > 1
+                ? demoJobs[demoIndex - 1]?.id ?? null : detail?.previous_id ?? null}
+              nextJobId={demoIndex >= 0 && demoJobs && demoJobs.length > 1
+                ? demoJobs[demoIndex + 1]?.id ?? null : detail?.next_id ?? null}
               onOpenJobChange={onOpenJobChange}
               onOpenSimilarJob={(id) => {
                 cancelDrawerRequests();

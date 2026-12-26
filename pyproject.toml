@@ -170,6 +170,7 @@ python_files = [
     "test_automation_backlog.py",
     "test_automation_v2_and_worker_guard.py",
     "test_demo.py",
+    "test_demo_catalog.py",
     "test_demo_mcp.py",
     "test_demo_session.py",
     "test_demo_status.py",

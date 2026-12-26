@@ -76,7 +76,7 @@ export interface JobsTableProps {
   jobs: JobPostingDTO[];
   total: number;
   presentation: JobPresentation;
-  sort: JobSort;
+  sort: JobSort | null;
   direction: SortDirection | null;
   onSortChange: (sort: JobSort, direction: SortDirection | null) => void;
   selection: string[];
