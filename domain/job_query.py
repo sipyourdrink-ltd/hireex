@@ -469,7 +469,11 @@ def _conditions(filter: JobFilter) -> list[Any]:
     conditions: list[Any] = listed_conditions(_JOBS.c)
     # A closed posting stays only where the user has a record of it.
     conditions.append(
-        or_(not_(closed_expression(_JOBS.c.id)), _STATES.c.posting_id.is_not(None))
+        or_(
+            not_(closed_expression(_JOBS.c.id)),
+            _STATES.c.posting_id.is_not(None),
+            _SCORES.c.posting_id.is_not(None),
+        )
     )
     if filter.q is not None:
         conditions.append(

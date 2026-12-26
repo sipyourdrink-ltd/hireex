@@ -283,7 +283,10 @@ async def test_boot_is_host_safe_and_truthful(
             "workable",
             "rippling",
         ]
-        assert all(source["available"] is True for source in body["sources"])
+        assert {s["id"] for s in body["sources"] if not s["available"]} == {
+            "ashby",
+            "smartrecruiters",
+        }
         assert all(source["enabled"] is False for source in body["sources"])
         assert body["llm"] == {"configured": False, "provider": None, "model": None}
         assert [step["id"] for step in body["steps"]] == ["profile", "sources", "ai"]

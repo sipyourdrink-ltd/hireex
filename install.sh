@@ -29,6 +29,8 @@
 #   HIREEX_ARCHIVE          local image archive (.tar) for offline install
 #   HIREEX_CHECKSUM         sha256 of HIREEX_ARCHIVE (required with an archive)
 #   HIREEX_PORT             host loopback port (default 8080)
+#   HIREEX_REMOVED_BOARDS   optional board exclusions, e.g. greenhouse:example
+#   HIREEX_CONTACT          optional public operator contact sent to job boards
 #   HIREEX_CONTAINER        container name (default hireex)
 #   HIREEX_VOLUME           data volume name (default hireex-lite-data)
 #   HIREEX_REUSE_VOLUME     set to 1 to reuse an existing volume on upgrade;
@@ -250,6 +252,8 @@ if ! docker run -d --pull=never \
     -p "127.0.0.1:$PORT:8080" \
     -v "$VOLUME:/data" \
     -e HIREEX_PORT=8080 \
+    -e HIREEX_REMOVED_BOARDS \
+    -e HIREEX_CONTACT \
     "$PULL_REF" >/dev/null; then
     cleanup_failed_install
     die "the container could not be started"

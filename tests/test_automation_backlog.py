@@ -109,6 +109,38 @@ async def test_backlog_scores_old_postings_after_success(
     assert ids == {pid1, pid2}
 
 
+async def test_removed_board_does_not_consume_the_only_scoring_slot(
+    discovery_database: str, tmp_path, monkeypatch
+) -> None:
+    from app.tables.jobs import UserJobStateRow, upsert_posting
+    from domain.jobs import normalize_posting
+    from test_scoring import _posting
+
+    clock = FakeClock()
+    user = await _new_user()
+    store = SettingsStore(tmp_path / "removed")
+    await _setup(user, store, score_limit=1)
+    visible = await _seed_posting(user, "backlog-visible")
+    newer = _posting(source_job_id="backlog-removed")
+    newer["url"] = "https://job-boards.greenhouse.io/acme/jobs/123"
+    async with session_scope(user_id=user) as session:
+        hidden = await upsert_posting(session, normalize_posting(newer))
+        session.add(UserJobStateRow(user_id=user, posting_id=visible))
+        session.add(UserJobStateRow(user_id=user, posting_id=hidden.id))
+
+    runner = _runner(
+        store,
+        _service(store, clock, FakeRegistry(clock)),
+        clock,
+        CountingClient(content=_valid_content()),
+    )
+    monkeypatch.setenv("HIREEX_REMOVED_BOARDS", "greenhouse:acme")
+    assert await runner._unscored_backlog(user, limit=1) == [visible]
+    await runner.tick(user_id=user)
+    assert await _score_count(user) == 1
+    assert await runner._unscored_backlog(user, limit=1) == []
+
+
 async def test_score_limit_zero_scores_all_eligible(
     discovery_database: str, tmp_path
 ) -> None:

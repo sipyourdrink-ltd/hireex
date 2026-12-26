@@ -64,6 +64,7 @@ from app.settings_store import SettingsStore
 from app.tables.identity import User
 from app.tables.jobs import JobPostingRow
 from app.tables.scoring import JobScoreRow
+from domain.job_query import listed_conditions
 from domain.llm import LlmSettingsStore, LlmStoredSettings
 from domain.scoring import FORMULA_VERSION_V2, MissingScoreModel, MissingScoreProfile
 
@@ -374,7 +375,7 @@ class AutomationRunner:
                 await session.execute(
                     select(JobPostingRow.id)
                     .where(~exists(scored_subq.where(JobScoreRow.posting_id == JobPostingRow.id)))
-                    .where(JobPostingRow.id.in_(seen_subq))
+                    .where(JobPostingRow.id.in_(seen_subq), *listed_conditions(JobPostingRow))
                     .order_by(JobPostingRow.collected_at.desc(), JobPostingRow.id.desc())
                     .limit(limit)
                 )

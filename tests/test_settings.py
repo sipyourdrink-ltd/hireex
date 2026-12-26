@@ -789,6 +789,22 @@ async def test_setup_status_requires_identity_before_defaults(
     assert all(source["enabled"] is False for source in local.json()["sources"])
 
 
+def test_setup_reports_effective_sources_for_an_older_installation() -> None:
+    from app.routes.setup import setup_status_from_settings
+    from app.settings_store import UserSettings
+
+    settings = UserSettings.model_validate(
+        {"sources": {"ashby": True, "smartrecruiters": True, "lever": True}}
+    )
+    status = setup_status_from_settings(settings, ready=True)
+    sources = {s.id: s for s in status.sources}
+    for name in ("ashby", "smartrecruiters"):
+        assert not sources[name].available
+        assert not sources[name].enabled
+    assert sources["lever"].available and sources["lever"].enabled
+    assert settings.sources.ashby and settings.sources.smartrecruiters
+
+
 async def _wait_for_advisory_lock_wait(url: str, *, timeout: float = 10.0) -> None:
     deadline = asyncio.get_running_loop().time() + timeout
     engine = create_async_engine(url, poolclass=NullPool)

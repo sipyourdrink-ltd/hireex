@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from uuid import UUID
 
@@ -15,6 +16,7 @@ from app.services.actions import record_note
 from app.services.ingest import IngestRun, IngestService
 from app.services.pack_jobs import export_jobs
 from app.settings_store import SettingsStore
+from app.tables.scoring import JobScoreRow
 from domain.job_query import JobFilter, query_job_detail, query_jobs
 from domain.packs.format import PackError
 from domain.sources import FetchRequest, RawPosting, build_registry
@@ -115,3 +117,47 @@ async def test_a_passed_deadline_hides_the_posting_but_keeps_the_users_record(
     # The source extended the deadline.
     await ingest([*await _jobicy(later, 1)])
     assert await listed() == {"Synthetic Engineer 1": False, "Synthetic Engineer 2": True}
+
+
+async def test_closed_posting_keeps_a_score_without_requiring_a_saved_action(
+    discovery_database: str, tmp_path: Path
+) -> None:
+    owner, other = await _new_user(), await _new_user()
+    service = IngestService(SettingsStore(tmp_path))
+    result = await service.ingest(owner, await _jobicy(None), IngestRun(NOW))
+    posting = result.postings[0].posting_id
+    async with session_scope(user_id=owner) as session:
+        session.add(
+            JobScoreRow(
+                user_id=owner,
+                posting_id=posting,
+                score=Decimal("70"),
+                raw_score=Decimal("70"),
+                model_fit=Decimal("70"),
+                freshness=Decimal("100"),
+                criteria=[],
+                evidence=[],
+                missing_requirements=[],
+                reasoning="Synthetic review",
+                tailoring="",
+                model="fixture",
+                requested_model="fixture",
+                provider="local",
+                profile_version=1,
+                updated_at=NOW,
+            )
+        )
+    expired = await _jobicy((NOW - timedelta(days=1)).isoformat())
+    await service.ingest(owner, expired, IngestRun(NOW))
+    for user in (owner, other):
+        async with session_scope(user_id=user) as session:
+            page = await query_jobs(session, user_id=user, filter=JobFilter())
+            detail = await query_job_detail(
+                session, user_id=user, filter=JobFilter(), job_id=posting
+            )
+            if user == owner:
+                assert [item.closed for item in page.items] == [True]
+                assert detail is not None
+            else:
+                assert not page.items
+                assert detail is None
