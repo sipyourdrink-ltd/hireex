@@ -18,7 +18,8 @@ This policy describes the software. Two things run by the maintainer are differe
 
 A default local install stores your profile, saved jobs, application history, notes, and settings in a local database on the machine you run it on and in private application files on that machine. The project does not operate a central service that collects your profile or CV.
 
-- You control the data on your own machine. The app exports your own data with secrets removed. Its deletion action removes your private files and the user-owned records it can delete; any retained records are reported. Shared public job postings and a deletion audit record remain. Backups are separate copies under the instance operator's control.
+- You control the data on your own machine. The app exports your own data with secrets removed. When you delete your account, Hireex removes your private files, your records, sessions, sign-in links and invitations, and your email address. Whoever owns the installation keeps an owner record without an email address, so the installation still works. Administration log entries that name the account only by a random ID, and a record of the deletion, stay for up to 30 days. Shared public job postings remain. Backups are separate copies under the instance operator's control.
+- While Hireex is running, it removes old records by itself. Sign-in links go once they expire. Ended sessions and invitations, administration and run log entries, and notifications you read or dismissed go within 30 days.
 - Hireex does not sell, rent, or share your personal data with advertising or data-broker services. A local install includes no analytics or tracking, and you do not need an account with the project to use it.
 
 Uploaded CV file bytes are not stored. An unresolved onboarding draft may keep pasted text or text extracted from uploaded documents for recovery; that text is cleared after successful extraction, and the draft expires after 24 hours. The onboarding draft and model-key file are excluded from the privacy export.
@@ -36,7 +37,7 @@ You choose how AI features work. The modes are:
 - `huggingface` and `cloudflare_workers_ai`: AI requests go to the selected service using your own token and, for Workers AI, your configured account.
 - `openai_compatible` and `anthropic_compatible`: AI requests go to the exact compatible endpoint you saved, using the credential bound to that endpoint and protocol. A protocol label does not identify who operates that server.
 
-For remote scoring, the profile fields and job text needed for the request reach that provider directly from your Hireex installation. Remote CV extraction sends the CV text only after explicit permission for that request. The onboarding wizard shows the saved destination and requires the separate Read my CV action; Continue and Skip do not send it for extraction. Unchecked, old or failed-attempt consent is not reused. The API also checks consent against the saved provider for each extraction.
+For remote scoring, the profile fields and job text needed for the request reach that provider directly from your Hireex installation. Hireex leaves out your name and removes the email addresses, phone numbers and web addresses it recognises in your profile. It does not recognise a street address written in a sentence. Hireex uses a free remote model in the background only after you allow it on the Data & privacy page. Requests to OpenRouter ask for providers that do not collect the data. Remote CV extraction sends the CV text only after explicit permission for that request. The onboarding wizard shows the saved destination and requires the separate Read my CV action; Continue and Skip do not send it for extraction. Unchecked, old or failed-attempt consent is not reused. The API also checks consent against the saved provider for each extraction.
 
 The selected service's terms and privacy policy govern requests it receives. Hireex stores model credentials privately in your installation and does not return them in configuration views or privacy exports. The project does not pool, resell, or proxy keys through a central service and does not hold your key centrally. Switching to `local` or `none`, or removing the selected provider's key, prevents subsequent external AI calls under that configuration; it cannot recall a request already sent. An explicit model test can also contact the selected service.
 
@@ -52,7 +53,7 @@ If a pack contains job links, a confirmed import or a later subscription update 
 
 ## Contact details inside job postings
 
-A job posting can contain a recruiter's name, email address or phone number. Hireex stores the posting text as published, users of the same installation share it, and it can be sent to the AI provider you choose together with the rest of the posting. To have your details removed, ask the operator of that installation. How to ask is described at https://github.com/sipyourdrink-ltd/hireex/blob/main/docs/employer-requests.md.
+A job posting can contain a recruiter's name, email address or phone number. Hireex stores the posting text as published, users of the same installation share it, and it can be sent to the AI provider you choose together with the rest of the posting. To have your details removed, ask the operator of that installation. For the search on hireex.ai, and for removing an employer from later Hireex releases, see https://hireex.ai/employers/.
 
 ## Giving data, purposes and recipients
 
@@ -64,7 +65,7 @@ The recipients are the operator who controls the server, the AI provider you cho
 
 ## Your rights and complaints
 
-You can view and edit your profile, export your data and ask for account deletion in the app. In Israel, this notice is given under Section 11 of the Privacy Protection Law, 5741-1981. Under the GDPR and Israeli law, you can ask for access, correction or deletion, and for a portable copy where the law provides it. If someone else runs your installation, ask that operator. For data the maintainer holds, such as email you sent him, write to hey@sipyourdrink.ltd. If you believe your privacy rights were infringed, you can complain to your local EU/EEA or UK data-protection authority, or in Israel to the Privacy Protection Authority (הרשות להגנת הפרטיות).
+You can view and edit your profile, export your data and ask for account deletion in the app. In Israel, this notice is given under Section 11 of the Privacy Protection Law, 5741-1981. Under the GDPR and Israeli law, you can ask for access, correction or deletion, and for a portable copy where the law provides it. If someone else runs your installation, ask that operator. For data the maintainer holds, such as email you sent him, write to hey@sipyourdrink.ltd and you will get a reply within 30 days. If you believe your privacy rights were infringed, you can complain to your local EU/EEA or UK data-protection authority, or in Israel to the Privacy Protection Authority (הרשות להגנת הפרטיות).
 
 ## Changes
 

@@ -6,7 +6,7 @@ Hireex exposes MCP tools for setup, discovery and reading saved results.
 We recommend Claude Code for setup. You can also use another local client that can start an MCP process. A browser-only assistant on the
 web cannot install or operate the Hireex installation on your computer.
 
-Hireex is independent. It is not affiliated with or endorsed by Anthropic, OpenAI, job boards or employers, and receives nothing for this recommendation. Other local MCP clients can be set up too; [assistant compatibility](assistant-compatibility.md) records what has been checked, and much of it is still unknown. Hireex also runs with AI turned off.
+Hireex is independent. It is not affiliated with or endorsed by Anthropic, OpenAI, job boards or employers, and is not paid for this recommendation. Other local MCP clients can be set up too; [assistant compatibility](assistant-compatibility.md) records what has been checked, and much of it is still unknown. Hireex also runs with AI turned off.
 
 ## Find openings before installing Lite
 

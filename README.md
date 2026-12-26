@@ -36,7 +36,7 @@ the criteria only on a private device. Browser saves are separate from Lite.
 
 **We recommend Claude Code.** Paste the prompt into Claude Code or another local coding agent on your computer and answer its questions.
 
-Hireex is independent. It is not affiliated with or endorsed by Anthropic, OpenAI, job boards or employers, and receives nothing for this recommendation. Other local MCP clients can be set up too; [assistant compatibility](docs/assistant-compatibility.md) records what has been checked, and much of it is still unknown. Hireex also runs with AI turned off.
+Hireex is independent. It is not affiliated with or endorsed by Anthropic, OpenAI, job boards or employers, and is not paid for this recommendation. Other local MCP clients can be set up too; [assistant compatibility](docs/assistant-compatibility.md) records what has been checked, and much of it is still unknown. Hireex also runs with AI turned off.
 
 ```text
 Find up to five current openings with Hireex from https://github.com/sipyourdrink-ltd/hireex using the CV I provide. Start with the first search in docs/live-search.md in the reviewed checkout. Follow skills/hireex-setup/SKILL.md and docs/agent-setup.md.

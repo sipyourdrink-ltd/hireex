@@ -12,11 +12,11 @@ Privacy contact: hey@sipyourdrink.ltd.
 
 All jobs in the demo are fictional. You do not need to give a name, an email address or a CV. The demo server refuses CV reading, profile saving and every request to an AI model, and it sends no email.
 
-The server still accepts some actions on jobs, such as notes or a saved status. Do not type personal information into the demo.
+The demo is read-only. The server refuses every change, including notes and a saved status. Searches you type are sent to the server, so do not type personal information into the demo.
 
 ## The session
 
-When you start the demo, the server creates a temporary anonymous account that lasts up to one hour. It sets a session cookie and a security (CSRF) cookie that expire with it. An expired demo account is removed when a later demo session is started, so its records can remain longer than one hour.
+When you start the demo, the server creates a temporary anonymous account that lasts up to one hour. It sets a session cookie and a security (CSRF) cookie that expire with it. The server removes an expired demo account and its records by itself, normally within 15 minutes.
 
 Your browser also keeps interface choices, such as language and theme, in its own storage.
 

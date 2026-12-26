@@ -141,7 +141,8 @@ def test_privacy_rights_section11_gdpr_and_complaint_authority() -> None:
     assert "purposes" in text
     assert "recipients" in text
     assert "access, correction or deletion" in text
-    assert "30 days" not in text
+    assert "you will get a reply within 30 days" in text
+    assert "it removes old records by itself" in text
     assert "legal review" not in text
     assert "privacy protection authority" in text
     assert "eu/eea or uk data-protection authority" in text
@@ -241,7 +242,7 @@ def test_privacy_scopes_the_analytics_claim_to_local_installs() -> None:
 def test_privacy_covers_contact_details_inside_postings() -> None:
     text = _read("privacy.md")
     assert "recruiter" in text
-    assert "docs/employer-requests.md" in text
+    assert "https://hireex.ai/employers/" in text
 
 
 def test_operator_of_another_installation_is_not_the_maintainer() -> None:
@@ -275,6 +276,6 @@ def test_recommendation_carries_an_independence_disclosure(path: str) -> None:
     nearby = _norm(text[start : start + 900])
     assert "hireex is independent" in nearby
     assert "not affiliated with or endorsed by anthropic, openai, job boards or employers" in nearby
-    assert "receives nothing for this recommendation" in nearby
+    assert "is not paid for this recommendation" in nearby
     assert "assistant-compatibility.md" in nearby
     assert "ai turned off" in nearby
