@@ -2455,6 +2455,12 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                 <p className="onboarding-hint" id="cv-paste-hint">
                   {t(locale, "onboarding.pasteHint")}
                 </p>
+                <p className="onboarding-hint">
+                  {/* A new tab keeps the pasted CV on this step. */}
+                  <Link className="underline" href={localePath(locale, "/legal/privacy")} target="_blank" rel="noopener">
+                    {onboardingPathCopy[locale]["onboardingPath.privacy"]}
+                  </Link>
+                </p>
                 {files.length === 0 && !pasteText.trim() && profileIsEmpty(profileNow) && !status?.profile ? (
                   <ProfileHelp locale={locale} />
                 ) : null}

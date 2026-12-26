@@ -8,14 +8,18 @@ The upstream project is operated by Alex Chernysh, an individual in Haifa, Israe
 
 Privacy contact: hey@sipyourdrink.ltd.
 
-If you host Hireex for other people, you are responsible for those users and for how that instance is operated.
+If you host Hireex for other people, you are responsible for those users and for how that instance is operated. Whoever runs an installation is its operator; its About this installation page shows who that is. The maintainer operates the website hireex.ai and the demo demo.hireex.ai, not installations run by other people.
+
+## The website and the hosted demo
+
+This policy describes the software. Two things run by the maintainer are different. The website hireex.ai collects cookieless visit statistics on two of its pages and has its own privacy notice at https://hireex.ai/privacy. The hosted demo at demo.hireex.ai creates a temporary anonymous session lasting up to one hour and has its own notice at https://demo.hireex.ai/legal/demo.
 
 ## What a default local install stores
 
 A default local install stores your profile, saved jobs, application history, notes, and settings in a local database on the machine you run it on and in private application files on that machine. The project does not operate a central service that collects your profile or CV.
 
 - You control the data on your own machine. The app exports your own data with secrets removed. Its deletion action removes your private files and the user-owned records it can delete; any retained records are reported. Shared public job postings and a deletion audit record remain. Backups are separate copies under the instance operator's control.
-- Hireex does not sell, rent, or share your personal data with advertising or data-broker services. There is no analytics, tracking, or account system operated by the project.
+- Hireex does not sell, rent, or share your personal data with advertising or data-broker services. A local install includes no analytics or tracking, and you do not need an account with the project to use it.
 
 Uploaded CV file bytes are not stored. An unresolved onboarding draft may keep pasted text or text extracted from uploaded documents for recovery; that text is cleared after successful extraction, and the draft expires after 24 hours. The onboarding draft and model-key file are excluded from the privacy export.
 
@@ -46,9 +50,21 @@ Pack subscriptions are off by default. To preview a publisher's key, Hireex down
 
 If a pack contains job links, a confirmed import or a later subscription update can fetch postings from their original sources even when those sources are off for regular searches. Scheduled updates require a confirmed first import, a pinned publisher key and an interval you set.
 
+## Contact details inside job postings
+
+A job posting can contain a recruiter's name, email address or phone number. Hireex stores the posting text as published, users of the same installation share it, and it can be sent to the AI provider you choose together with the rest of the posting. To have your details removed, ask the operator of that installation. How to ask is described at https://github.com/sipyourdrink-ltd/hireex/blob/main/docs/employer-requests.md.
+
+## Giving data, purposes and recipients
+
+Giving personal data is voluntary. You are under no legal duty to give it. Without a CV or profile, the features that compare jobs with you or draft text for you have less to work with.
+
+The purposes are to find and rank jobs, to prepare application materials and to keep track of your applications.
+
+The recipients are the operator who controls the server, the AI provider you choose if you choose one, the job sources and pack hosts your server contacts, and the mail service if the operator configured one. A request to a job source can include your search terms.
+
 ## Your rights and complaints
 
-You do not have to give personal data to use a local install. In Israel, Section 11 of the Privacy Protection Law, 5741-1981, applies as described in the project legal review. Under the GDPR and Israeli law, you can ask for access, correction, or deletion, and for a portable copy where the law provides it. Write to hey@sipyourdrink.ltd and you will get a reply within 30 days. If you believe your privacy rights were infringed, you can complain to your local EU/EEA or UK data-protection authority, or in Israel to the Privacy Protection Authority (הרשות להגנת הפרטיות).
+You can view and edit your profile, export your data and ask for account deletion in the app. In Israel, this notice is given under Section 11 of the Privacy Protection Law, 5741-1981. Under the GDPR and Israeli law, you can ask for access, correction or deletion, and for a portable copy where the law provides it. If someone else runs your installation, ask that operator. For data the maintainer holds, such as email you sent him, write to hey@sipyourdrink.ltd. If you believe your privacy rights were infringed, you can complain to your local EU/EEA or UK data-protection authority, or in Israel to the Privacy Protection Authority (הרשות להגנת הפרטיות).
 
 ## Changes
 

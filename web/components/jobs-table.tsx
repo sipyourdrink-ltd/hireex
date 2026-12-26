@@ -7,6 +7,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowDown, ArrowUp, Bookmark, ChevronRight, ChevronsUpDown, Ellipsis, ExternalLink, CornerDownRight } from "lucide-react";
 
 import { useTable, type ColumnDef, type RowSelectionState, type SortingState } from "@tanstack/react-table";
+import { AiLabel } from "@/components/ai-label";
 import { DataGrid, DataGridContainer, dataGridFeatures, type DataGridFeatures } from "@/components/reui/data-grid/data-grid";
 import {
   DataGridTableBase, DataGridTableHead, DataGridTableHeadRow, DataGridTableHeadRowCell,
@@ -491,6 +492,7 @@ function JobReason({ job, locale, filter, openMatch, virtual }: {
 }) {
   const labels = jobsLabels(locale);
   const [reason, setReason] = React.useState<string | null>(null);
+  const [generated, setGenerated] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
   const request = React.useRef<AbortController | null>(null);
@@ -517,6 +519,7 @@ function JobReason({ job, locale, filter, openMatch, virtual }: {
         return;
       }
       const note = evaluation?.criteria.find((criterion) => criterion.note?.trim());
+      setGenerated(Boolean(evaluation?.reasoning?.trim() || note));
       setReason(evaluation?.reasoning?.trim() || (note ? `${note.name} · ${note.note}` : labels.noReason));
     } catch {
       if (!controller.signal.aborted) setFailed(true);
@@ -537,6 +540,7 @@ function JobReason({ job, locale, filter, openMatch, virtual }: {
       </button>
       <span role="status" id={id}>
         {busy ? jobText(locale, JOB_MESSAGE_KEYS.drawerBusy) : failed ? labels.failed : reason}
+        {reason && generated && !busy && !failed ? <> <AiLabel locale={locale} /></> : null}
       </span>
       {reason || failed ? (
         <button type="button" data-touch-target="44" className="max-md:min-h-11 max-md:min-w-11" onClick={(event) => openMatch(event.currentTarget)}>{labels.details}</button>

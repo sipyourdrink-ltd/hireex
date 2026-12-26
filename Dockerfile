@@ -95,6 +95,12 @@ COPY mcp ./mcp
 COPY migrations ./migrations
 COPY alembic.ini ./
 RUN uv sync --frozen --no-dev
+# Inherited by the api and runtime stages.
+ARG HIREEX_VERSION=dev
+LABEL org.opencontainers.image.source="https://github.com/sipyourdrink-ltd/hireex" \
+      org.opencontainers.image.licenses="LicenseRef-Hireex-JSL-1.0" \
+      org.opencontainers.image.version="${HIREEX_VERSION}" \
+      org.opencontainers.image.revision="${HIREEX_BUILD_SHA}"
 
 # API and worker for Compose deployments with separate PostgreSQL and Redis.
 # A Compose command can replace the default API command with the worker.

@@ -18,6 +18,11 @@ services:
       - "127.0.0.1:8080:8080"
     environment:
       HIREEX_PORT: "8080"
+      # Shown on the About page (LICENSE section 9.8).
+      HIREEX_OPERATOR_NAME: ${HIREEX_OPERATOR_NAME:-}
+      HIREEX_OPERATOR_CONTACT: ${HIREEX_OPERATOR_CONTACT:-}
+      HIREEX_SOURCE_URL: ${HIREEX_SOURCE_URL:-}
+      HIREEX_PRIVACY_URL: ${HIREEX_PRIVACY_URL:-}
       # Optional Mac host companion; blank means native/local discovery only.
       HIREEX_APPLE_LOCAL_URL: ${HIREEX_APPLE_LOCAL_URL:-}
       HIREEX_APPLE_LOCAL_TOKEN: ${HIREEX_APPLE_LOCAL_TOKEN:-}

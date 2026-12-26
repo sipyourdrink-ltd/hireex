@@ -2,6 +2,8 @@
 
 import * as React from "react";
 import { jobsLabels, displayJobScore } from "@/lib/jobs-refinement";
+import { AiLabel } from "@/components/ai-label";
+import aiCopy from "@/messages/lanes/ai-label.json";
 import { ScoreBadge } from "@/components/score-badge";
 import { jobsCopy } from "@/lib/job-controls-copy";
 import { DEMO_CATALOG } from "@/lib/demo-jobs";
@@ -212,6 +214,9 @@ export function copySummary(
     for (const criterion of scored) {
       lines.push(`- ${criterion.label}: ${criterion.score}`);
     }
+  }
+  if (lines.length > 1) {
+    lines.push(aiCopy[locale].scores);
   }
   return lines.join("\n");
 }
@@ -848,6 +853,7 @@ export function JobDrawer({
               {details?.tailoring_hint ? (
                 <section className="rounded-lg border border-border bg-card p-4">
                   <SectionLabel>{jobText(locale, JOB_MESSAGE_KEYS.drawerTailoring)}</SectionLabel>
+                  <AiLabel locale={locale} />
                   <p className="mt-1.5 text-sm leading-relaxed text-foreground">
                     {details.tailoring_hint}
                   </p>
@@ -928,6 +934,7 @@ export function JobDrawer({
                     </p>
                   ) : null}
                 </section>
+                {details && (details.reasoning || details.criteria.length > 0) ? <AiLabel locale={locale} /> : null}
                 {details?.reasoning ? (
                   <section>
                     <SectionLabel>{copy.explanation}</SectionLabel>

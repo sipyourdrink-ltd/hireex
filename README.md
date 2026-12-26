@@ -10,7 +10,7 @@
 For people who want to collect vacancies, compare them with their profile, and keep applications and notes in one place.
 You choose the AI model, or leave AI off. Your installation holds your data.
 
-**License:** non-profit, with custom terms: the [Hireex Job Seeker License 1.0](LICENSE). Free of charge for job seekers. Source-available, not open source.
+**License:** free for job seekers and not sold, with custom terms: the [Hireex Job Seeker License 1.0](LICENSE). Source-available, not open source.
 
 ## Find real openings first
 
@@ -35,6 +35,8 @@ the criteria only on a private device. Browser saves are separate from Lite.
 <a href="https://claude.com/#gh-light-mode-only"><img src="docs/assets/hireex-recommends-claude-light.svg?v=editorial-2#gh-light-mode-only" width="157" height="20" alt="Hireex recommends Claude"></a><a href="https://claude.com/#gh-dark-mode-only"><img src="docs/assets/hireex-recommends-claude-dark.svg?v=editorial-2#gh-dark-mode-only" width="157" height="20" alt="Hireex recommends Claude"></a>
 
 **We recommend Claude Code.** Paste the prompt into Claude Code or another local coding agent on your computer and answer its questions.
+
+Hireex is independent. It is not affiliated with or endorsed by Anthropic, OpenAI, job boards or employers, and receives nothing for this recommendation. Other local MCP clients can be set up too; [assistant compatibility](docs/assistant-compatibility.md) records what has been checked, and much of it is still unknown. Hireex also runs with AI turned off.
 
 ```text
 Find up to five current openings with Hireex from https://github.com/sipyourdrink-ltd/hireex using the CV I provide. Start with the first search in docs/live-search.md in the reviewed checkout. Follow skills/hireex-setup/SKILL.md and docs/agent-setup.md.
@@ -261,7 +263,7 @@ The local Docker image runs these services together and serves the UI and API fr
 
 ## License
 
-Hireex is source-available under a non-profit license with custom terms, the [Hireex Job Seeker License 1.0](LICENSE).
+Hireex is source-available under a license with custom terms, the [Hireex Job Seeker License 1.0](LICENSE). It is free for job seekers and not sold.
 
 - Free for your own job search.
 - Free to change and extend, including with your own plugins.

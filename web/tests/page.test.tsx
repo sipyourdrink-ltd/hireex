@@ -553,6 +553,7 @@ describe("today dashboard", () => {
     });
     render(<Home locale="en" />);
     expect(await screen.findByTestId("match-reason")).toHaveTextContent("Owns the platform.");
+    expect(screen.getByTestId("match-reason")).toHaveTextContent("AI-generated");
     const next = screen.getByTestId("next-step");
     expect(next).toHaveTextContent("Synthetic engineer");
     expect(screen.getAllByTestId("match-card")).toHaveLength(1);

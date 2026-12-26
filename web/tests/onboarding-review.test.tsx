@@ -330,6 +330,14 @@ describe("stored-model CV consent", () => {
     await screen.findByTestId("onboarding-step-profile");
   }
 
+  it("links the privacy notice at the CV step without leaving the page", async () => {
+    install({ llm: () => jsonResponse(ownKeyView()) });
+    await renderUpload();
+    const link = screen.getByRole("link", { name: "How your data is handled" });
+    expect(link).toHaveAttribute("href", "/legal/privacy");
+    expect(link).toHaveAttribute("target", "_blank");
+  });
+
   it("preserves a named saved remote model and sends consent only on explicit Read my CV", async () => {
     const { extractBodies, commitBodies, llmWrites } = install({ llm: () => jsonResponse(ownKeyView()) });
     const user = await renderUpload();
