@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from domain.profile import CandidateProfile
 from domain.scoring import build_score_request, profile_text
 
@@ -65,3 +67,39 @@ def test_score_request_keeps_what_ranking_needs() -> None:
         "gambling",
     ):
         assert value in sent, value
+
+
+@pytest.mark.parametrize(
+    "dates",
+    [
+        "01.2019-05.2020",
+        "2019-01 2020-05",
+        "2019-01 - 2020-05",
+        "(03/2018 \u2013 11/2021)",
+        "12.03.2019-05.04.2020",
+        "2015 - 2019 2020 - 2024",
+    ],
+)
+def test_employment_dates_survive(dates: str) -> None:
+    sent = profile_text(CandidateProfile(summary=f"Acme, {dates}, backend."))
+
+    assert dates in sent
+
+
+@pytest.mark.parametrize(
+    "phone",
+    [
+        "054-123-4567",
+        "0541234567",
+        "03 1234 5678",
+        "(054) 123-4567",
+        "+44 20 7946 0958",
+        "8 (916) 123-45-67",
+        "050-2019-2020",
+    ],
+)
+def test_phone_numbers_are_still_removed(phone: str) -> None:
+    sent = profile_text(CandidateProfile(summary=f"2019-01 2020-05 {phone} call"))
+
+    assert phone not in sent
+    assert "2019-01 2020-05" in sent

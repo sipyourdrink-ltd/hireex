@@ -273,7 +273,12 @@ def scoring_posting_text(posting: Any) -> str:
     return scoring_evidence_text(posting_text(posting), posting)
 
 
+# A year, optionally with its month and day on either side.
+_DATE = r"(?:(?:\d{1,2}[./-]){0,2}(?:19|20)\d\d(?:[./-]\d{1,2}){0,2})"
 _CONTACT_PATTERN = re.compile(
+    # Matched first and put back: employment dates have as many digits as a
+    # phone number and the ranking needs them.
+    rf"(?P<dates>(?<![\w+./-])\(?{_DATE}(?:\s*[-\u2013\u2014]\s*|\s+){_DATE}(?!\w|[./-]\d))|"
     r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"  # email
     r"|(?:https?://|www\.)[^\s,;)]*[^\s,;).]"  # web address
     r"|\b(?:[\w-]+\.)+[a-z]{2,}/[^\s,;)]*[^\s,;).]"  # domain with a path
@@ -305,7 +310,9 @@ def profile_text(profile: CandidateProfile) -> str:
 
     def clean(value: Any) -> Any:
         if isinstance(value, str):
-            value = _CONTACT_PATTERN.sub("[removed]", value)
+            value = _CONTACT_PATTERN.sub(
+                lambda found: found["dates"] or "[removed]", value
+            )
             return name.sub("[removed]", value) if name is not None else value
         if isinstance(value, list):
             return [clean(item) for item in value]
