@@ -133,12 +133,13 @@
     "Figma","Prototyping","Usability testing","Accessibility","Design systems","User research",
     "Experimentation","A/B testing","Tableau","Power BI","Salesforce","SaaS","CRM","B2B",
     "Prospecting","Negotiation","Enterprise sales","Customer support","Excel","Accounting",
+    "Kafka","Terraform","GraphQL","Redis","MongoDB","MySQL","Snowflake","Airflow","Zendesk","Intercom","HubSpot","Jira",
   ];
   // "Go above", "react to" and "excel at" are ordinary English. Require a
   // capital letter without a following verb phrase, or a place in a list.
   const listed = name => "(?:^|[,;:./(|•·]|\\n)\\s*"+name+"(?=\\s*(?:$|[,;/)|•·\\n]))|\\b"+name+"(?=\\s*[,;/]\\s*\\w)";
   const everyday = {
-    "Go": /(?:^|[,;:./(|•·\n]\s*|\b(?:in|with|using|and|or|of|like)\s+)Go(?=\s*(?:$|[,;/)|.•·\n]|(?:and|or|developer|engineer|programming|services|microservices)\b))/m,
+    "Go": /(?:^|[,;:./(|•·\n]\s*|\b(?:in|with|using|and|or|of|like|also|plus|including)\s+)Go(?=\s*(?:$|[,;/)|.•·\n]|(?:and|or|developer|engineer|programming|services|microservices)\b))/m,
     "React": new RegExp("\\bReact(?:\\.?js)?\\b(?!\\s+(?:to|quickly|fast|well|with speed)\\b)|"+listed("react(?:\\.?js)?"), "m"),
     "Excel": new RegExp("\\b(?:Excel|EXCEL)\\b(?!\\s+(?:at|in|as|when|with)\\b)|"+listed("excel"), "m"),
   };
@@ -167,6 +168,74 @@
   const refusal = "\\b(?:not|never|don['’]?t|can['’]?t|cannot|won['’]?t|unable|no longer)\\b"+within;
   const noRemote = new RegExp(refusal+"\\b(?:want|looking for|seeking|interested in|open to|considering|consider|do|work|working)(?: [\\w-]+){0,2} remote(?:ly)?\\b","gi");
   const noMove = new RegExp(refusal+"\\b(?:relocat\\w*|mov(?:e|ing)|commut\\w*|travel\\w*)\\b(?! (?:from|out|outside|beyond|away))[^.,;\\n]*?(?=[.,;\\n]|\\bbut\\b|$)","gi");
+  // "No US-only roles", "not in Germany", "no Java" and "anywhere except London"
+  // rule something out. Cut the named place, job or skill together with its
+  // list, so it never becomes what the search looks for.
+  const filler = "(?:(?:an?|any|the|in|to|for|at|with|be|do|have|want|wish|like|looking|interested|open|available|consider(?:ing)?|"+
+    "based|located|living|live|work(?:ing)?|experienced?|roles?|jobs?|positions?|offers?) ){0,7}";
+  const ruleOut = new RegExp("\\b(no longer|no|not|never|(?:do|does|ca|wo)n['’]?t|cannot|avoid(?:ing)?|exclud(?:e|ing)|"+
+    "except(?: for)?|other than|outside(?: of)?|anywhere but) "+filler,"gi");
+  const negated = /\b(?:no|not|never|nothing|nowhere|none|without|cannot|unable|\w+n['’]t)\b/i;
+  const tail = new RegExp("(?:[ -](?:only|based|roles?|jobs?|positions?|offers?|companies|employers|offices?|hours|visas?|experience|work|"+
+    "engineer(?:s|ing)?|developers?|development|remote(?= (?:roles?|jobs?|positions?)\\b))\\b)+","iy");
+  const joint = new RegExp("(,? (?:or|nor|and) | ?[/&] ?|, )"+filler,"iy");
+  const loose = {"Austin":new RegExp("\\b"+austin+"\\b"), "Go":/\bGo\b/, "React":/\bReact(?:\.?js)?\b/i, "Excel":/\bExcel\b/i};
+  const refusable = Object.entries(fields).flatMap(([key, dictionary]) => Object.entries(dictionary).map(([name, re]) => {
+    const from = loose[name] || re;
+    return {name, place:key === "places", at:new RegExp(from.source, from.flags+"y")};
+  }));
+  // Some place patterns include the character before the name.
+  function termAt(text, at, placesOnly) {
+    let best = null;
+    for (const term of refusable) {
+      if (placesOnly && !term.place) continue;
+      for (const start of [at, at-1]) {
+        term.at.lastIndex = start;
+        const end = start+(term.at.exec(text)?.[0].length || 0);
+        if (end > at && end > (best?.end || 0)) best = {name:term.name, place:term.place, end};
+      }
+    }
+    if (!best) return null;
+    tail.lastIndex = best.end;
+    best.tail = tail.exec(text)?.[0] || "";
+    best.end += best.tail.length;
+    return best;
+  }
+  // One edit reads the same text several times.
+  let parsed = {};
+  function refuse(text) {
+    if (parsed.from === text) return parsed;
+    const places = [];
+    let rest = "", done = 0;
+    for (const found of text.matchAll(ruleOut)) {
+      if (found.index < done) continue;
+      const clause = text.slice(Math.max(0, found.index-60), found.index).split(/[.;\n]/).pop();
+      const narrows = /^(?:except|other|outside|anywhere)/i.test(found[1]), verb = /^(?:avoid|exclud|except)/i.test(found[1]);
+      // "Nothing outside London" and "if not London" still ask for London.
+      if (narrows || verb ? negated.test(clause) : /\b(?:if|why|whether or) $/i.test(clause)) continue;
+      const list = [termAt(text, found.index+found[0].length, narrows)];
+      if (!list[0]) continue;
+      for (let join; list.length < 20; list.push(join)) {
+        joint.lastIndex = list.at(-1).end;
+        const by = joint.exec(text);
+        join = by && termAt(text, joint.lastIndex, narrows);
+        if (!join) break;
+        join.comma = by[1] === ", ";
+      }
+      // "No US, UK or Canada roles" refuses three places. "No US-only roles,
+      // London" and "not the US, Berlin only" refuse one.
+      let count = 1;
+      for (let i = 1; i < list.length; i++) {
+        const before = list[i-1], next = list[i];
+        if (next.comma ? (verb && !/^ only/i.test(next.tail)) || (before.tail && next.tail) : next.tail || !before.tail) count = i+1;
+        else if (!next.comma || before.tail) break;
+      }
+      for (const term of list.slice(0, count)) if (term.place) places.push(term.name);
+      rest += text.slice(done, found.index)+" ";
+      done = list[count-1].end;
+    }
+    return parsed = {from:text, text:rest+text.slice(done), places};
+  }
   function sections(text) {
     const lines = text.replace(/([.!?])\s+(?=\p{Lu})/gu, "$1\n").split("\n").filter(line=>line.trim());
     const current = lines.filter(line=>!past.test(line));
@@ -180,7 +249,7 @@
     (text.length > long ? head.filter(line=>!ongoing.test(line)) : head).join("\n").replace(noMove, " ")
       .replace(/[\p{L}.]+ (?:citizen(?:ship)?s?|passport|nationality)(?!\p{L})/giu, " ");
   function profile(raw) {
-    const text = tidy(raw);
+    const {text} = refuse(tidy(raw));
     const {current, head} = sections(text);
     const near = head.join("\n"), now = current.join("\n");
     const first = dictionary => [near, now, text].map(part=>matches(part,dictionary)).find(found=>found.length) || [];
@@ -203,6 +272,13 @@
     }
     return criteria;
   }
+  // Refused places the chosen ones do not already keep out. The search has no
+  // filter for them, so the page says so.
+  function refusedPlaces(raw) {
+    const wanted = profile(raw).places, open = new Set(wanted.flatMap(countriesOf));
+    return [...new Set(refuse(tidy(raw)).places)].filter(place => !wanted.includes(place) &&
+      (!wanted.length || (wanted.some(x=>!cities[x]) && countriesOf(place).some(country=>open.has(country)))));
+  }
   // Only a plain statement such as "5 years designing" counts. Dates of past
   // jobs are never added up. The number stays on the device and only orders jobs.
   const units = ["one","two","three","four","five","six","seven","eight","nine","ten"];
@@ -222,7 +298,7 @@
   // worldwide results for a hard local constraint. Stays on the device.
   const field = /^(English|Full|Part|Contract|Permanent|Hybrid|Office|Fin[Tt]ech|Climate|Machine|Deep|Artificial|AI|ML|Data|Cloud|Cyber\w*|Security|Health\w*|Med\w*|Bio\w*|Gam(?:es|ing)|Crypto|Web3|Block[Cc]hain|E-?[Cc]ommerce|Ed[Tt]ech|Education|Bank(?:s|ing)|Payments?|Insurance|Finance|Retail|Media|Energy|Logistics|Robotics|Automotive|Marketing|Sales|Design|Engineering|Software|Technology|Tech|Computer|Agile|Scrum|Government|Public|Startups?|B2[BC]|SaaS|Any\w*|January|February|March|April|May|June|July|August|September|October|November|December)\b/;
   function locationGap(raw) {
-    const text = tidy(raw);
+    const {text} = refuse(tidy(raw));
     if (profile(text).places.length) return null;
     const near = stated(text, sections(text).head);
     const name = "(\\p{Lu}[\\p{L}'’-]+(?: \\p{Lu}[\\p{L}'’-]+){0,2})";
@@ -533,7 +609,7 @@
       return e.message === "404" ? "closed" : "unknown";
     }
   }
-  globalThis.HireexSearch=Object.freeze({profile,validProfile,locationGap,statedYears,fitsLocation,search,stillOpen,countryOf,inEurope,boards:Object.freeze({...boards}),
+  globalThis.HireexSearch=Object.freeze({profile,validProfile,locationGap,refusedPlaces,statedYears,fitsLocation,search,stillOpen,countryOf,inEurope,boards:Object.freeze({...boards}),
     roleNames:Object.keys(roles),placeNames:Object.keys(places),
     countryNames:Object.keys(countries),cityNames:Object.keys(cities),skillNames});
 })();

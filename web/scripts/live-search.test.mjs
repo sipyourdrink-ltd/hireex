@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import "../public/find/engine.js";
 
-const {profile,search,validProfile,locationGap,statedYears,fitsLocation} = globalThis.HireexSearch;
+const {profile,search,validProfile,locationGap,refusedPlaces,statedYears,fitsLocation} = globalThis.HireexSearch;
 const candidate = profile("Casey Example, backend engineer in London, UK. Python AWS Kubernetes. Remote UK or London.");
 const row = (id,title,location,extra={})=>({
   id, title, location:{name:location}, absolute_url:"https://job-boards.greenhouse.io/monzo/jobs/"+id,
@@ -268,6 +268,37 @@ test("refusals and job history never set a location or remote work", () => {
   const cv = profile(["Jordan Example", "Backend Engineer", "Python and Go", "Payments", "Acme, London (2019-2022)",
     "Backend Engineer, Sample Shop, Dublin, 2021 - Present", "Built services for card payments. ".repeat(14)].join("\n"));
   assert.deepEqual([cv.roles, cv.places], [["Backend engineer"], []]);
+});
+
+test("a refused place never becomes the target", () => {
+  const places = text => profile("Backend engineer. "+text).places.toSorted().join();
+  for (const text of ["No US-only roles.", "No U.S.-only roles.", "Not US only.", "No US-based roles.", "No roles in the US.", "Exclude US jobs.",
+    "Avoid London.", "Not interested in US roles.", "I don't want to work in Germany.", "Anywhere except the US.", "Remote, but not in the US.",
+    "No US-only or Canada-only roles.", "No US, UK or Canada roles.", "Excluding US, UK, Canada.", "No longer based in London."]) {
+    assert.equal(places("Based in Warsaw, Poland. "+text), "Poland,Warsaw", text);
+  }
+  for (const [text, expected] of [["Not only London jobs.", "London"], ["No relocation, London only.", "London"], ["No visa needed in the UK.", "UK"],
+    ["No US-only roles, London or Berlin.", "Berlin,London"], ["Not the US, Berlin only.", "Berlin"], ["Nothing outside London.", "London"],
+    ["No jobs outside the UK.", "UK"], ["Outside London, UK.", "UK"], ["If not London, then Berlin.", "Berlin,London"],
+    ["Not based in London but open to London.", "London"], ["Relocation: No\nLondon", "London"], ["No remote. Berlin.", "Berlin"]]) {
+    assert.equal(places(text), expected, text);
+  }
+});
+
+test("a refused job or skill is not searched for", () => {
+  const read = text => { const p = profile(text); return [p.roles.join(), p.skills.join()]; };
+  assert.deepEqual(read("Backend engineer, London. No frontend or data engineer roles."), ["Backend engineer", ""]);
+  assert.deepEqual(read("Product designer, London. Not a product manager."), ["Product designer", ""]);
+  assert.deepEqual(read("Backend engineer, London. Python, Kafka, no Java or Go."), ["Backend engineer", "Python,Kafka"]);
+  assert.deepEqual(read("Backend engineer, London. Not only Python, also Go."), ["Backend engineer", "Python,Go"]);
+  assert.deepEqual(read("Backend engineer, London. Other than Python, I use Java."), ["Backend engineer", "Python,Java"]);
+});
+
+test("the page can say which refused place the search does not filter", () => {
+  assert.deepEqual(refusedPlaces("Backend engineer, remote. No US-only roles."), ["US"]);
+  assert.deepEqual(refusedPlaces("Backend engineer, remote in Europe, not the UK."), ["UK"]);
+  assert.deepEqual(refusedPlaces("Backend engineer in Warsaw, Poland. No US-only roles."), []);
+  assert.deepEqual(refusedPlaces("Backend engineer in London"), []);
 });
 
 test("a large file with long blank runs is read without freezing the page", () => {

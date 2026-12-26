@@ -108,6 +108,7 @@
   let resultTitle = "";
   let draft = 0;
   let gap = null;
+  let refused = [];
   // Set once the person has read that a place is unknown and searches anyway.
   let gapSeen = false;
   let years = null;
@@ -145,7 +146,8 @@
     byId("roles").textContent = criteria.roles.join(", ") || "Add a job title to begin";
     byId("places").textContent = gap ? "“" + gap + "” isn’t recognized" :
       [...criteria.places, ...(criteria.remote ? [criteria.remoteOnly ? "Remote only" : "Remote"] : [])].join(", ") ||
-      (ownText && criteria.roles.length ? "Any location. No supported place found in your text" : "Any location");
+      (ownText && criteria.roles.length && !refused.length ? "Any location. No supported place found in your text" : "Any location");
+    if (!gap && refused.length) byId("places").append(". This search can’t rule out " + refused.join(", ") + ", so check each job");
     byId("skills").textContent = criteria.skills.join(", ") || "Optional";
     byId("yearsRow").hidden = !years;
     byId("years").textContent = years ? years + (years === 1 ? " year" : " years") + ", as stated in your text" : "";
@@ -185,11 +187,13 @@
     const raw = input.value.trim();
     ownText = !!raw;
     gap = years = null;
+    refused = [];
     gapSeen = false;
     try {
       const text = raw.startsWith("{") ? resumeText(raw) : raw;
       criteria = engine.profile(text);
       gap = engine.locationGap(text);
+      refused = engine.refusedPlaces(text);
       years = engine.statedYears(text);
     } catch {
       criteria = engine.profile("");
