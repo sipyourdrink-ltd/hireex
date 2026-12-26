@@ -248,17 +248,15 @@ export function checkStaticArtifact(outDir) {
     checkFontPreloads(localized, artifact.name, errors);
   }
 
-  if (entries.has("find")) {
-    for (const file of ["index.html", "engine.js", "find.js", "find.css"]) {
-      const name = "find/" + file;
-      if (!entries.get(name)?.isFile()) {
-        errors.push("missing regular export file " + name);
-        continue;
-      }
-      const exported = readArtifact(new URL(name, directory), name, errors);
-      const source = readArtifact(new URL("../public/" + name, import.meta.url), name, errors);
-      if (exported !== source) errors.push(name + " differs from the portable search");
+  for (const file of ["index.html", "engine.js", "find.js", "find.css"]) {
+    const name = "find/" + file;
+    if (!entries.get(name)?.isFile()) {
+      errors.push("missing regular export file " + name);
+      continue;
     }
+    const exported = readArtifact(new URL(name, directory), name, errors);
+    const source = readArtifact(new URL("../public/" + name, import.meta.url), name, errors);
+    if (exported !== source) errors.push(name + " differs from the portable search");
   }
   checkOtherExportEntries(root, entries, errors);
   checkExportedFontAssets(directory, entries, errors);

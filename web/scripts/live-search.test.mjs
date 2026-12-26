@@ -97,3 +97,12 @@ test("country codes from English JSON Resume exports keep the right geography",(
   assert.deepEqual(profile("Product designer, United States").places,["US"]);
   assert.deepEqual(profile("Customer support, contact us").places,[]);
 });
+
+test("recruiting operations is not a recruiter and experience is evidence, not a verdict", async()=>{
+  const rows = [row(41,"Recruiting Biz Ops - Business Analyst","London"),row(42,"Recruiter","London")];
+  const fake = transport(rows,[]);
+  const run = await search(profile("Recruiter, London"),{fetch:(url,o)=>url.endsWith("/42") ?
+    Response.json({...rows[1],content:"8+ years of experience preferred"}) : fake(url,o)});
+  assert.deepEqual(run.jobs.map(job=>job.id),["monzo-42"]);
+  assert.match(run.jobs[0].check,/Posting mentions 8\+ years/);
+});

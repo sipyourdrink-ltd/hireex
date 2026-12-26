@@ -231,6 +231,7 @@ describe("frontend toolchain", () => {
       '<!DOCTYPE html><html lang="en"><head><title>Hireex — Page not found</title></head><body><h1>Page not found</h1></body></html>',
     );
     cpSync(join(webRoot, "public/fonts/hireex"), join(valid, "fonts/hireex"), { recursive: true });
+    cpSync(join(webRoot, "public/find"), join(valid, "find"), { recursive: true });
     const passed = runNode(checkArtifact, [valid]);
     expect(passed.status).toBe(0);
 

@@ -101,6 +101,7 @@
     const role = p.roles.find(key=>roles[key].test(title));
     if (!role || /\b(manager|director|head of|intern(ship)?|vice president)\b/i.test(title) &&
         !/manager|success|finance|marketing/i.test(role)) return null;
+    if (role === "Recruiter" && !/\b(recruiter|talent acquisition (partner|specialist|consultant))\b/i.test(title)) return null;
     if (role === "Account executive" && !/\baccount executive\b/i.test(title)) return null;
     const location = row.location.name.trim();
     if (p.remoteOnly && !/\b(remote|home[ -]based|worldwide)\b/i.test(location)) return null;
@@ -182,6 +183,10 @@
         const job = candidate(board,row,p,now);
         if (!job) continue;
         const plain = row.content.replace(/&lt;.*?&gt;|<[^>]*>/gi," ").replace(/\s+/g," ");
+        // Surface experience wording without inferring a candidate's total years
+        // from unrelated CV entries or calling a preferred qualification mandatory.
+        const years = plain.match(/\b(?:[1-9]|[12]\d)\+\s+years?\b/i);
+        if (years) job.check = "Posting mentions " + years[0] + ". Check which experience counts. " + job.check;
         const overlap = p.skills.filter(key=>skills[key].test(plain));
         if (overlap.length) job.reasons.push("Also in the posting: "+overlap.join(", "));
         job.score += Math.min(4,overlap.length);
