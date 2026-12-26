@@ -49,7 +49,9 @@ END = "## 5. Web fonts"
 
 def _lock() -> dict:
     documents = yaml.safe_load_all(LOCK.read_text(encoding="utf-8"))
-    return next(d for d in documents if d and d.get("importers", {}).get(".", {}).get("dependencies"))
+    return next(
+        d for d in documents if d and d.get("importers", {}).get(".", {}).get("dependencies")
+    )
 
 
 def _key(name: str, version: str) -> str:
