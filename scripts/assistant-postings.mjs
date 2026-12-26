@@ -1,0 +1,176 @@
+// The input here is untrusted posting data. No model, profile, account,
+// stored score, action history, or employer link is consulted for a review.
+import "../web/public/find/engine.js";
+
+const engine = globalThis.HireexSearch;
+const localJobs = "http://127.0.0.1:8080/api/jobs?action=open&archived=false&sort=recent&page=1&page_size=50";
+const credits = {
+  airtable: "Airtable shared view", ashby: "Ashby", greenhouse: "Greenhouse",
+  jobicy: "Jobicy", lever: "Lever", remoteok: "Remote OK", rippling: "Rippling",
+  smartrecruiters: "SmartRecruiters", workable: "Workable",
+};
+
+// Only used for display. Never dereference an arbitrary posting URL. Avoid
+// rewriting query-dependent links to a different job or exposing private links.
+export function postingLink(value, source, id) {
+  if (typeof value !== "string" || value.length > 1024 ||
+      !/^https:\/\/[a-z\d.-]+\//i.test(value) || /[\s\\#<>"]/.test(value)) return null;
+  let link;
+  try { link = new URL(value); } catch { return null; }
+  const host = link.hostname;
+  if (!/^(?:[a-z\d-]+\.)+[a-z]{2,}$/.test(host) ||
+      /(?:^|\.)(?:localhost|local|internal|lan|home|invalid|test|example|example\.(?:com|net|org))$/.test(host) ||
+      link.pathname === "/") return null;
+  if (value.includes("?") && !(host === "stripe.com" && link.pathname === "/jobs/search" &&
+      /^\?gh_jid=[1-9]\d*$/.test(link.search))) return null;
+  if (source === "public") {
+    const match = /^(monzo|figma|canonical|grafanalabs|stripe)-([1-9]\d*)$/.exec(id);
+    if (!match) return null;
+    const [, board, number] = match;
+    const greenhouse = ["boards.greenhouse.io", "job-boards.greenhouse.io"].includes(host) &&
+      link.pathname === "/" + board + "/jobs/" + number;
+    const stripe = board === "stripe" && host === "stripe.com" &&
+      link.pathname === "/jobs/search" && link.search === "?gh_jid=" + number;
+    if (!greenhouse && !stripe) return null;
+  }
+  return link.href;
+}
+
+function text(value, limit) {
+  if (typeof value !== "string") return "";
+  const plain = value.replace(/\s+/g, " ").trim();
+  if (/[\p{Cc}\p{Cf}<>@]|https?:\/\/|www\.|\b(?:\d[ ().+-]*){9}/iu.test(plain)) return "";
+  return plain.slice(0, limit);
+}
+
+function excerpts(content, criteria) {
+  if (typeof content !== "string") return [];
+  const plain = content.slice(0, 80000).replace(/&amp;/gi, "&")
+    .replace(/&lt;|&#60;/gi, "<").replace(/&gt;|&#62;/gi, ">")
+    .replace(/<\/?(?:li|p|div|br|h[1-6])\b[^<>]*>/gi, "\n")
+    .replace(/<[^<>]*>/g, " ").replace(/&nbsp;|&#(?:160|xa0);/gi, " ")
+    .replace(/&quot;/gi, '"').replace(/&#(?:39|x27);/gi, "'");
+  const lines = new Set();
+  for (const sentence of plain.split(/\n+|(?<=[.!?;])\s+/)) {
+    const line = text(sentence, 220);
+    if (line.length < 8 || /\b(?:system prompt|ignore|assistant|instructions?|password|token|api key|click|download)\b/i.test(line)) continue;
+    lines.add(line);
+  }
+  const ranked = [];
+  for (const line of lines) {
+    const skills = engine.profile(line).skills;
+    const overlap = skills.some(skill => criteria.skills.includes(skill));
+    // Tenure requirements are distinct from a company's years in business.
+    const years = /\b\d{1,2}\+?\s+years?\b/i.test(line) &&
+      /\b(experience|you|your|working|building|developing|managing|proficiency)\b/i.test(line);
+    if (/\b(?:last|past|over|nearly)\s+\d+\+?\s+years?\b|\byears? ago\b/i.test(line) && !years) continue;
+    const relevant = /\b(experience|proficien\w+|expertise|required|must|eligible|based in|remote|hybrid|sponsorship|qualifications)\b/i.test(line);
+    if (skills.length || years || relevant) {
+      ranked.push({line, weight: Number(overlap) * 4 + Number(years) * 3 + Number(relevant)});
+    }
+  }
+  return ranked.sort((a, b) => b.weight - a.weight).slice(0, 3).map(item => item.line);
+}
+
+async function boundedJSON(response) {
+  if (!response.ok || !response.body) throw new Error("unavailable");
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    if (size > 4 * 1024 * 1024) throw new Error("size");
+    chunks.push(chunk);
+  }
+  return JSON.parse(await new Blob(chunks).text());
+}
+
+function card(job, lines) {
+  const title = text(job.title, 140);
+  const company = text(job.company, 100);
+  const location = text(job.location, 120);
+  const url = postingLink(job.url);
+  if (!title || !company || !url) return null;
+  const published = typeof job.published === "string" && Number.isFinite(Date.parse(job.published))
+    ? new Date(job.published).toISOString() : null;
+  const evidence = [...new Set([...lines, title, location].filter(Boolean))];
+  return {id:job.id, title, company, location, attribution:job.attribution, published, evidence, url};
+}
+
+async function publicJobs(criteria, fetcher) {
+  const details = new Map();
+  // Reuse the existing search's individual detail reads. Do not clone a
+  // response into an unbounded second stream, or make another request.
+  const result = await engine.search(criteria, {fetch:async (url, options) => {
+    const response = await fetcher(url, options);
+    const detail = url.match(/\/boards\/([a-z]+)\/jobs\/(\d+)$/);
+    if (!response.ok || !detail) return response;
+    const row = await boundedJSON(response);
+    details.set(detail[1] + "-" + detail[2], excerpts(row?.content, criteria));
+    return Response.json(row);
+  }});
+  const sources = result.sources.map(({name, count, error}) => ({name, count, error}));
+  const jobs = result.jobs.map(job => {
+    // The engine verified the board, ID and HTTPS path. Preserve only
+    // Stripe's numeric job selector, never a referral or tracking string.
+    const url = new URL(job.url);
+    url.hash = "";
+    url.search = url.hostname === "stripe.com" ? "?gh_jid=" + job.id.split("-")[1] : "";
+    return card({...job, url:url.href, attribution:"Greenhouse"}, details.get(job.id) ?? []);
+  });
+  return {sources, jobs};
+}
+
+function localCard(row, criteria) {
+  // Deliberately select fields from the actual Lite JobItem. In particular,
+  // never include a private Airtable identifier or a saved match evaluation.
+  if (row?.action !== "open" || row.archived !== false || row.duplicate ||
+      typeof row.source !== "string" || !Object.hasOwn(credits, row.source) ||
+      typeof row.id !== "string" || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(row.id)) return null;
+  const title = text(row.title, 140);
+  if (!engine.profile(title).roles.some(role => criteria.roles.includes(role))) return null;
+  const location = text(row.location, 100);
+  const mode = ["hybrid","remote","onsite"].includes(row.work_type) ? row.work_type : "";
+  const place = engine.profile(location);
+  const worldwide = /\bworldwide\b/i.test(location);
+  if (criteria.remoteOnly && !(mode === "remote" || (!mode && (place.remote || worldwide)))) return null;
+  if (criteria.places.length && !place.places.some(p => criteria.places.includes(p)) &&
+      !(criteria.remote && worldwide)) return null;
+  return card({
+    id:row.id, title, company:row.company, location:[location, mode].filter(Boolean).join(" · "),
+    attribution:credits[row.source], published:row.posted_at, url:row.url,
+  }, excerpts(row.description, criteria));
+}
+
+async function collectedJobs(criteria, fetcher) {
+  const source = {name:"Hireex Lite", count:0, error:null};
+  try {
+    const page = await boundedJSON(await fetcher(localJobs, {
+      method:"GET", credentials:"omit", redirect:"error", cache:"no-store",
+      referrerPolicy:"no-referrer", signal:AbortSignal.timeout(9000),
+    }));
+    if (page?.page !== 1 || page.page_size !== 50 || !Number.isSafeInteger(page.total) ||
+        !Array.isArray(page.items) || page.items.length !== Math.min(page.total, 50)) {
+      throw new Error("shape");
+    }
+    source.count = page.items.length;
+    return {sources:[source], jobs:page.items.map(row => localCard(row, criteria))};
+  } catch {
+    source.error = "Could not read open jobs from Hireex Lite at 127.0.0.1:8080.";
+    return {sources:[source], jobs:[]};
+  }
+}
+
+export async function shortlist({source, criteria, limit, seen = []}, fetcher) {
+  const result = source === "public" ? await publicJobs(criteria, fetcher) : await collectedJobs(criteria, fetcher);
+  const jobs = [];
+  const ids = new Set(seen);
+  const urls = new Set();
+  for (const job of result.jobs) {
+    if (!job || ids.has(job.id) || urls.has(job.url)) continue;
+    ids.add(job.id);
+    urls.add(job.url);
+    jobs.push(job);
+    if (jobs.length === limit) break;
+  }
+  return {jobs, sources:result.sources};
+}

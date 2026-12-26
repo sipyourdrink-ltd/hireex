@@ -121,6 +121,26 @@
         <button type="button" id="edit" class="button">Edit search</button>
       </div>
       <p id="outcome"></p>
+      <details id="chat" hidden>
+        <summary>Review in my chat</summary>
+        <p>Use a local agent that can read the postings, or paste this request into your chat. Your provider may use your plan allowance or credits and handles the text under its privacy policy. Check your usage settings first.</p>
+        <p class="small">Only the text below will be copied. Nothing is sent when you copy. Your clipboard may sync across devices.</p>
+        <label class="check" for="fullOnce">
+          <input type="checkbox" id="fullOnce" autocomplete="off">
+          <span>Include my CV text for this request only<span class="small">Optional. Remove contact details or sensitive information before copying.</span></span>
+        </label>
+        <div id="additional" hidden>
+          <label for="additionalCV">CV text to include once</label>
+          <textarea id="additionalCV" rows="4" autocomplete="off" spellcheck="false" translate="no"></textarea>
+        </div>
+        <label for="message">Review before sharing</label>
+        <textarea id="message" rows="7" readonly spellcheck="false" translate="no"></textarea>
+        <div class="actions">
+          <button type="button" id="copyChat" class="button">Copy for my chat</button>
+          <button type="button" id="cancelChat" class="text">Close and clear</button>
+        </div>
+        <p class="small" id="chatNote" role="status"></p>
+      </details>
       <details id="receipt">
         <summary id="checked">Boards checked</summary>
         <ul id="sources"></ul>
@@ -140,6 +160,11 @@
         <button class="button" type="button" id="next">Next job</button>
       </div>
     </section>
+    <details id="other" hidden>
+      <summary id="otherCount">Other openings</summary>
+      <p>These titles and locations matched the search. Full details may be unchecked. Verify each posting before considering it.</p>
+      <ul id="otherList"></ul>
+    </details>
     <button class="button primary" type="button" id="back" hidden>Back to search</button>
 
     <details id="about">

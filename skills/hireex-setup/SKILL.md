@@ -7,6 +7,11 @@ description: Run a first job search from a CV and, only on request, set up the p
 
 ## When the person wants openings
 
+When asked to assess jobs with this assistant, follow [one review](../../docs/assistant-review.md)
+for an authorized one-time assessment, including collected Lite jobs if requested.
+State what the client sees and possible quota use. Never pass the CV to the CLI.
+Keep ordinary search available even if review is declined or unavailable.
+
 Follow [the first search](../../docs/live-search.md). If they supplied a CV and
 asked for a search of current openings, use that permission for the five
 public employer boards. Do not ask them to set up an AI provider or Lite.

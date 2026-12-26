@@ -106,3 +106,14 @@ test("recruiting operations is not a recruiter and experience is evidence, not a
   assert.deepEqual(run.jobs.map(job=>job.id),["monzo-42"]);
   assert.match(run.jobs[0].check,/Posting mentions 8\+ years/);
 });
+
+test("additional titles stay separate and never trigger extra detail requests",async()=>{
+  const calls=[];
+  const rows=Array.from({length:9},(_,i)=>row(11+i,"Backend Engineer","London"));
+  const run=await search(candidate,{fetch:transport(rows,calls)});
+  assert.equal(run.jobs.length,5);
+  assert.equal(run.other.length,4);
+  assert.equal(new Set([...run.jobs,...run.other].map(job=>job.id)).size,9);
+  assert.ok(run.other.every(job=>!job.reasons && !job.score));
+  assert.equal(calls.length,11);
+});
