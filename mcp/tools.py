@@ -347,7 +347,8 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "description": (
             "Read the local owner's open, unarchived jobs, ordered by saved adjusted "
             "score with unscored jobs last. Respects blocked companies; null scores "
-            "mean not scored. Without run_id, all_saved covers jobs across searches. "
+            "mean not scored. Closed postings retained in history have closed=true. "
+            "Without run_id, all_saved covers jobs across searches. "
             "Supply run_id to read only that run’s observed postings and progress."
         ),
         "inputSchema": _ReadShortlist.model_json_schema(),
@@ -994,6 +995,7 @@ _SHORTLIST_FIELDS = {
     "raw_score",
     "action",
     "archived",
+    "closed",
     "posted_at",
     "collected_at",
     "attribution",
@@ -1045,14 +1047,36 @@ def _api_result_page(
     )
 
 
+def _public_shortlist_item(item: dict[str, Any]) -> None:
+    """Apply the same public link and credit rules to both shortlist readers."""
+    if "url" not in item and "attribution" not in item:
+        return
+    source = item.get("source")
+    company = item.get("company")
+    url = item.get("url")
+    attribution = item.get("attribution")
+    if (
+        not isinstance(source, str)
+        or not isinstance(company, str)
+        or (url is not None and not isinstance(url, str))
+        or (attribution is not None and not isinstance(attribution, str))
+    ):
+        raise ToolError("results_unavailable", "Cannot verify the collected job data.")
+    link = shown_link(source, url)
+    if "url" in item:
+        item["url"] = link
+    if "attribution" in item:
+        item["attribution"] = shown_credit(source, attribution, company, link)
+
+
 async def _read_shortlist(
     context: McpContext, args: _ReadShortlist, *, company_exact: str | None = None,
-    sort: JobSort = "adjusted",
+    sort: JobSort = "adjusted", closed: bool | None = None,
 ) -> dict[str, Any]:
     try:
         query = JobFilter(
             q=args.q, company_exact=company_exact, action="open", archived=False, sort=sort,
-            page=args.page, page_size=args.page_size,
+            closed=closed, page=args.page, page_size=args.page_size,
         )
     except ValidationError as error:
         raise ToolError("invalid_params", "shortlist query is invalid") from error
@@ -1064,6 +1088,7 @@ async def _read_shortlist(
                 page_size=args.page_size,
                 q=query.q,
                 company_exact=query.company_exact,
+                closed=query.closed,
                 run_id=str(args.run_id) if args.run_id is not None else None,
                 sort=sort,
             )
@@ -1116,6 +1141,8 @@ async def _read_shortlist(
             [item.model_dump(mode="json", include=_SHORTLIST_FIELDS) for item in found.items],
             total=found.total, page=found.page, page_size=found.page_size,
         )
+    for item in result["items"]:
+        _public_shortlist_item(item)
     result["sort"] = sort
     result["scope"] = "run" if run else "all_saved"
     if run is not None:
@@ -1133,13 +1160,13 @@ async def _read_shortlist(
 
 async def _review(context: McpContext, args: _Review) -> dict[str, Any]:
     request = _ReadShortlist(q=args.q, page=1, page_size=MAX_EXAMINED)
-    page = await _read_shortlist(context, request, company_exact=args.company)
+    page = await _read_shortlist(context, request, company_exact=args.company, closed=False)
     # Scored rows come first, so an unscored first row means nothing is scored.
     # Score order is then only an id order: read the newest postings instead.
     first = next(iter(page["items"]), None)
     if page["total"] > MAX_EXAMINED and first and first.get("score") is None:
         page = await _read_shortlist(
-            context, request, company_exact=args.company, sort="posted"
+            context, request, company_exact=args.company, sort="posted", closed=False
         )
     try:
         return build_search_brief(page, work_type=args.work_type)

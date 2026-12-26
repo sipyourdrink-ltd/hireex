@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from dataclasses import replace
@@ -16,7 +17,7 @@ from fastapi import HTTPException
 from sqlalchemy import text
 
 from app import purge_removed
-from app.db import session_scope
+from app.db import session_scope, upgrade_head
 from app.profile_store import ProfileStore
 from app.routes.posting_fields import _load_posting
 from app.services import admin
@@ -45,6 +46,7 @@ from test_discovery import _new_user
 from test_discovery import discovery_database as discovery_database
 from test_identity_db import postgres_database as postgres_database
 from test_scoring import CountingClient, _own_key_settings
+from test_settings import _downgrade_to
 
 NOW = datetime(2026, 12, 11, tzinfo=UTC)
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -316,3 +318,56 @@ async def test_no_reader_hands_out_a_removed_posting_or_a_copy_of_it(
     async with session_scope(user_id=user) as session:
         left = set(await session.scalars(text("SELECT url FROM job_postings")))
     assert left == {KEPT.url}
+
+
+async def test_mirror_board_survives_collector_erasure(
+    discovery_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = SettingsStore(tmp_path)
+    collector, reader = await _new_user(), await _new_user()
+    mirror = replace(
+        _raw("jobicy", "Beta Robotics", "https://jobicy.com/jobs/9-engineer"),
+        original_url="https://boards.greenhouse.io/Acme/jobs/9",
+    )
+    await _ingest(store, collector, [mirror, KEPT])
+    assert await _visible(reader) == {mirror.url, KEPT.url}
+    async with session_scope(user_id=reader) as session:
+        await session.execute(text("SET LOCAL ROLE hireex_app"))
+        assert await session.scalar(text("SELECT count(*) FROM posting_observations")) == 0
+        assert list(await session.scalars(text("SELECT board FROM posting_boards"))) == [
+            "greenhouse:acme"
+        ]
+    monkeypatch.setenv(ENV_VAR, "greenhouse:acme")
+    async with session_scope(user_id=reader) as session:
+        await session.execute(text("SET LOCAL ROLE hireex_app"))
+        shown = await query_jobs(session, user_id=reader, filter=JobFilter())
+        assert {item.url for item in shown.items} == {KEPT.url}
+    async with session_scope(user_id=collector) as session:
+        outcome = await session.scalar(text("SELECT public.hireex_erase_account()"))
+        assert outcome["deleted"]["posting_observations"] > 0
+    assert await _visible(reader) == {KEPT.url}
+    counts = await purge_removed.purge(discovery_database)
+    assert counts["postings"] == counts["posting_boards"] == 1
+    assert await _visible(reader) == {KEPT.url}
+
+
+async def test_upgrading_backfills_only_public_board_keys(
+    discovery_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user = await _new_user()
+    mirror = replace(
+        _raw("remoteok", "Beta Robotics", "https://remoteok.com/remote-jobs/9"),
+        original_url="https://jobs.eu.lever.co/Acme/9",
+    )
+    await _ingest(SettingsStore(tmp_path), user, [mirror, KEPT])
+    await asyncio.to_thread(_downgrade_to, discovery_database, "0025_sources_closures")
+    await upgrade_head(discovery_database)
+    async with session_scope(user_id=user) as session:
+        assert await session.scalar(text(
+            "SELECT relforcerowsecurity FROM pg_class WHERE oid = 'posting_observations'::regclass"
+        ))
+        keys = set(await session.scalars(text("SELECT board FROM posting_boards")))
+        assert "lever:acme" in keys
+        assert keys <= {"lever:acme", "greenhouse:acme-labs"}
+    monkeypatch.setenv(ENV_VAR, "lever:acme")
+    assert await _visible(await _new_user()) == {KEPT.url}

@@ -35,7 +35,7 @@ from app.settings_store import SettingsPatch, SettingsStore
 from app.tables.identity import User
 from app.tables.scoring import JobScoreRow
 from app.worker import DiscoveryWorker
-from domain.llm import LlmSettingsPatch, LlmSettingsStore
+from domain.llm import BackgroundConsentTarget, LlmSettingsPatch, LlmSettingsStore
 from test_discovery import FakeClock, FakeRegistry, _raw
 from test_discovery import discovery_database as discovery_database
 from test_identity_db import postgres_database as postgres_database
@@ -487,13 +487,23 @@ async def test_auto_match_admits_free_own_key_model_with_fake_client(
     store = await _configured_store(tmp_path / "freekey", user)
     data_dir = store.data_dir
     await _write_profile(data_dir, user)
-    LlmSettingsStore(data_dir).write(
+    settings = LlmSettingsStore(data_dir)
+    model = "nvidia/nemotron-3-ultra-550b-a55b:free"
+    configured = settings.write(
         user,
         LlmSettingsPatch(
             provider="own_key",
             api_key="sk-or-v1-synthetic-free-key",
-            model="nvidia/nemotron-3-ultra-550b-a55b:free",
+            model=model,
+        ),
+    )
+    settings.write(
+        user,
+        LlmSettingsPatch(
             background_consent=True,
+            background_consent_for=BackgroundConsentTarget(
+                provider="own_key", model=model, updated_at=configured.updated_at
+            ),
         ),
     )
     registry = FakeRegistry(

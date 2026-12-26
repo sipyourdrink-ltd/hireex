@@ -18,7 +18,7 @@ This policy describes the software. Two things run by the maintainer are differe
 
 A default local install stores your profile, saved jobs, application history, notes, and settings in a local database on the machine you run it on and in private application files on that machine. The project does not operate a central service that collects your profile or CV.
 
-- You control the data on your own machine. The app exports your own data with secrets removed. When you delete your account, Hireex removes your private files, your records, sessions, sign-in links and invitations, and your email address. Whoever owns the installation keeps an owner record without an email address, so the installation still works. Administration log entries that name the account only by a random ID, and a record of the deletion, stay for up to 30 days. Shared public job postings remain. Backups are separate copies under the instance operator's control.
+- You control the data on your own machine. The app exports your own data with secrets removed. When you delete your account, Hireex removes your private files, your records, sessions, sign-in links and invitations, and your email address. Whoever owns the installation keeps an owner record without an email address, so the installation still works. Administration log entries that name the account only by a random ID, and a record of the deletion, stay for up to 30 days. Shared public job postings remain. For a listing copied from another board, Hireex keeps the original public board name with the posting so it can honor a removal request after the collecting account is gone. This link contains no account details. Backups are separate copies under the instance operator's control.
 - While Hireex is running, it removes old records by itself. Sign-in links go once they expire. Ended sessions and invitations, administration and run log entries, and notifications you read or dismissed go within 30 days.
 - Hireex does not sell, rent, or share your personal data with advertising or data-broker services. A local install includes no analytics or tracking, and you do not need an account with the project to use it.
 
@@ -49,7 +49,7 @@ Public job sources are off by default. Regular searches use the sources you turn
 
 Pack subscriptions are off by default. To preview a publisher's key, Hireex downloads the signed index over HTTPS before you confirm an import. When you confirm, Hireex fetches the index again and downloads the matching packs. Each index or pack host can see your Hireex server's outgoing IP address and which files it requests from that host.
 
-If a pack contains job links, a confirmed import or a later subscription update can fetch postings from their original sources even when those sources are off for regular searches. Scheduled updates require a confirmed first import, a pinned publisher key and an interval you set.
+If a pack contains job links, a confirmed import or a later subscription update can fetch postings from their original sources. Hireex skips links to sources you have turned off for regular searches. Scheduled updates require a confirmed first import, a pinned publisher key and an interval you set.
 
 ## Contact details inside job postings
 

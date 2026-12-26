@@ -128,6 +128,7 @@ class _Row(BaseModel):
     score: float | None = Field(default=None, ge=0, le=100, allow_inf_nan=False)
     action: Literal["open"] = Field(exclude=True)
     archived: bool = Field(exclude=True)
+    closed: bool = Field(default=False, exclude=True)
 
     @field_validator("url")
     @classmethod
@@ -136,7 +137,8 @@ class _Row(BaseModel):
 
     @model_validator(mode="after")
     def _check_row(self) -> Self:
-        if self.archived or datetime.fromisoformat(self.collected_at).tzinfo is None:
+        # Older readers may ignore the filter. A partial page would misstate coverage.
+        if self.archived or self.closed or datetime.fromisoformat(self.collected_at).tzinfo is None:
             raise ValueError("invalid open posting")
         if self.salary_min and self.salary_max and self.salary_min > self.salary_max:
             raise ValueError("invalid pay range")

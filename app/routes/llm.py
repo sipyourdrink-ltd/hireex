@@ -32,6 +32,7 @@ from domain.llm import (
     OPENROUTER_ENDPOINT,
     OWN_KEY_MODEL_ALIAS,
     AppleLocalModelClient,
+    BackgroundConsentConflict,
     LlmSettingsPatch,
     LlmSettingsStore,
     LlmSettingsView,
@@ -339,7 +340,9 @@ def _store(request: Request) -> LlmSettingsStore:
 
 
 def _http_error(error: ModelError) -> HTTPException:
-    if isinstance(error, ModelConfigurationError):
+    if isinstance(error, BackgroundConsentConflict):
+        status = 409
+    elif isinstance(error, ModelConfigurationError):
         status = 422
     elif isinstance(error, ModelUnavailable):
         status = 503
@@ -558,12 +561,12 @@ async def write_model_settings(
             base = validate_custom_base_url(patch.custom_base_url)
             if not settings.local_single_user and base.startswith("http://"):
                 raise ModelConfigurationError("remote model endpoints must use HTTPS")
-        _store(request).write(user.id, patch)
+        updated = _store(request).write(user.id, patch)
     except ModelError as error:
         raise _http_error(error) from None
     except UnsafeLlmPath:
         raise HTTPException(status_code=500, detail="model settings are unavailable") from None
-    return _store(request).view(user.id)
+    return LlmSettingsView.from_stored(updated)
 
 
 @router.post("/api/llm/test", response_model=ModelTestResult)

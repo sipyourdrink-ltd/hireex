@@ -77,7 +77,7 @@ _STATES = UserJobStateRow.__table__
 _DUPLICATES = JobDuplicateLinkRow.__table__
 _SCORES = JobScoreRow.__table__
 _MEMBERS = RunPostingRow.__table__
-_OBSERVATIONS = table("posting_observations", column("posting_id"), column("canonical_url"))
+_BOARDS = table("posting_boards", column("posting_id"), column("board"))
 
 
 def _is_control(character: str) -> bool:
@@ -168,6 +168,7 @@ class JobFilter(BaseModel):
     collected_to: datetime | None = None
     action: JobAction | None = None
     archived: bool | None = None
+    closed: bool | None = None
     min_score: float | None = Field(default=None, allow_inf_nan=False)
     max_score: float | None = Field(default=None, allow_inf_nan=False)
     sort: JobSort = DEFAULT_SORT
@@ -431,10 +432,10 @@ def listed_conditions(columns: Any) -> list[Any]:
         conditions.append(not_(columns.url.regexp_match(pattern, flags="i")))
         conditions.append(
             not_(
-                select(_OBSERVATIONS.c.posting_id)
+                select(_BOARDS.c.posting_id)
                 .where(
-                    _OBSERVATIONS.c.posting_id == columns.id,
-                    _OBSERVATIONS.c.canonical_url.regexp_match(pattern, flags="i"),
+                    _BOARDS.c.posting_id == columns.id,
+                    _BOARDS.c.board.in_(sorted(f"{src}:{slug}" for src, slug in removed.entries)),
                 )
                 .exists()
             )
@@ -467,14 +468,20 @@ def closed_expression(posting_id: Any) -> Any:
 
 def _conditions(filter: JobFilter) -> list[Any]:
     conditions: list[Any] = listed_conditions(_JOBS.c)
-    # A closed posting stays only where the user has a record of it.
-    conditions.append(
-        or_(
-            not_(closed_expression(_JOBS.c.id)),
-            _STATES.c.posting_id.is_not(None),
-            _SCORES.c.posting_id.is_not(None),
+    closed = closed_expression(_JOBS.c.id)
+    if filter.closed is False:
+        conditions.append(not_(closed))
+    else:
+        # A closed posting stays only where the user has a record of it.
+        conditions.append(
+            or_(
+                not_(closed),
+                _STATES.c.posting_id.is_not(None),
+                _SCORES.c.posting_id.is_not(None),
+            )
         )
-    )
+        if filter.closed is True:
+            conditions.append(closed)
     if filter.q is not None:
         conditions.append(
             or_(

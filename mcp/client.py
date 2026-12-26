@@ -225,12 +225,14 @@ class HireexApiClient:
     async def read_shortlist(
         self, *, page: int, page_size: int, q: str | None = None,
         run_id: str | None = None, company_exact: str | None = None,
-        sort: str = "adjusted",
+        sort: str = "adjusted", closed: bool | None = None,
     ) -> dict[str, Any]:
         params: dict[str, str | int] = {
             "page": page, "page_size": page_size,
             "action": "open", "archived": "false", "sort": sort,
         }
+        if closed is not None:
+            params["closed"] = str(closed).lower()
         if run_id is not None:
             params["run_id"] = run_id
         if q is not None:

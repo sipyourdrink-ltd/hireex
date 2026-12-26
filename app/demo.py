@@ -56,8 +56,10 @@ _ALLOWED_WRITES: frozenset[tuple[str, str]] = frozenset(
     }
 )
 
-# Safe methods that are still refused because they reach a model provider.
-_BLOCKED_READS: frozenset[str] = frozenset({"/api/llm/recommend"})
+# These reads can invoke a provider or change notification preferences.
+_BLOCKED_READS: frozenset[str] = frozenset(
+    {"/api/llm/recommend", "/api/notifications/unsubscribe"}
+)
 
 
 def is_demo(settings: Settings | None) -> bool:

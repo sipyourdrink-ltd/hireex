@@ -744,19 +744,31 @@ function FeedbackSection({ locale }: { locale: Locale }) {
  * answer when the provider or model changes.
  */
 function BackgroundScoringSection({ locale }: { locale: Locale }) {
-  const [model, setModel] = useState<string | null>(null);
+  const [target, setTarget] = useState<{
+    provider: "own_key";
+    model: string;
+    updated_at: string | null;
+  } | null>(null);
   const [consent, setConsent] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState<"privacy.backgroundError" | "privacy.backgroundChanged" | null>(
+    null,
+  );
 
   const apply = (body: unknown) => {
-    const free =
+    if (
       isRecord(body) &&
       body.provider === "own_key" &&
       typeof body.model === "string" &&
-      body.model.endsWith(":free");
-    setModel(free ? (body.model as string) : null);
-    setConsent(free && body.background_consent === true);
+      body.model.endsWith(":free") &&
+      (typeof body.updated_at === "string" || body.updated_at === null)
+    ) {
+      setTarget({ provider: body.provider, model: body.model, updated_at: body.updated_at });
+      setConsent(body.background_consent === true);
+    } else {
+      setTarget(null);
+      setConsent(false);
+    }
   };
 
   useEffect(() => {
@@ -771,20 +783,29 @@ function BackgroundScoringSection({ locale }: { locale: Locale }) {
     };
   }, []);
 
-  if (model === null) return null;
+  if (target === null && error === null) return null;
 
   const change = async (next: boolean) => {
     setSaving(true);
-    setFailed(false);
+    setError(null);
     try {
       apply(
         await fetchJson("/llm/settings", {
           method: "PUT",
-          body: JSON.stringify({ background_consent: next }),
+          body: JSON.stringify({
+            background_consent: next,
+            ...(next ? { background_consent_for: target } : {}),
+          }),
         }),
       );
-    } catch {
-      setFailed(true);
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 409) {
+        setError("privacy.backgroundChanged");
+        // Refresh the displayed model only. The user must choose again.
+        apply(await fetchJson("/llm/settings").catch(() => null));
+      } else {
+        setError("privacy.backgroundError");
+      }
     } finally {
       setSaving(false);
     }
@@ -799,17 +820,19 @@ function BackgroundScoringSection({ locale }: { locale: Locale }) {
         <CardDescription>{tc(locale, "privacy.backgroundWarning")}</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-2">
-        <Label className="flex items-center gap-2">
-          <Checkbox
-            checked={consent}
-            disabled={saving}
-            onCheckedChange={(value) => void change(value === true)}
-          />
-          {tc(locale, "privacy.backgroundLabel", { model })}
-        </Label>
-        {failed ? (
+        {target ? (
+          <Label className="flex items-center gap-2">
+            <Checkbox
+              checked={consent}
+              disabled={saving}
+              onCheckedChange={(value) => void change(value === true)}
+            />
+            {tc(locale, "privacy.backgroundLabel", { model: target.model })}
+          </Label>
+        ) : null}
+        {error ? (
           <p className="text-sm text-destructive" role="alert">
-            {tc(locale, "privacy.backgroundError")}
+            {tc(locale, error)}
           </p>
         ) : null}
       </CardContent>

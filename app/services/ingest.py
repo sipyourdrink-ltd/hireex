@@ -305,6 +305,16 @@ class IngestService:
                             index_elements=["posting_id"], set_={"closes_at": closes_at}
                         )
                     )
+                if original is not None:
+                    await session.execute(
+                        text("""
+                            INSERT INTO posting_boards (posting_id, board)
+                            SELECT :job, public.posting_board(:original)
+                            WHERE public.posting_board(:original) IS NOT NULL
+                            ON CONFLICT DO NOTHING
+                        """),
+                        {"job": row.id, "original": original},
+                    )
                 if snapshots:
                     await session.execute(
                         text("""

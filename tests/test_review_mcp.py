@@ -178,6 +178,7 @@ async def test_only_one_bounded_get_and_no_private_fields() -> None:
     assert dict(req.url.params) == {
         "action": "open",
         "archived": "false",
+        "closed": "false",
         "page": "1",
         "page_size": "50",
         "sort": "adjusted",
@@ -206,6 +207,7 @@ async def test_unscored_collections_are_read_newest_first(
 
     def serve(req: httpx.Request) -> httpx.Response:
         seen.append(req.url.params["sort"])
+        assert req.url.params["closed"] == "false"
         rows = [
             {
                 "id": f"{seen[-1]}-{i}", "title": "Role", "company": "Example",
@@ -248,6 +250,25 @@ async def test_invalid_job_is_an_error_not_a_successful_empty_result() -> None:
         result = await _rpc(McpContext(client=cli), "tools/call", name=NAME, arguments={})
         assert result["isError"] and "private" not in json.dumps(result)
         assert json.loads(result["content"][0]["text"])["error"] == "results_unavailable"
+    finally:
+        await cli.close()
+
+
+async def test_older_app_ignoring_closed_filter_cannot_recommend_a_closed_job() -> None:
+    def serve(req: httpx.Request) -> httpx.Response:
+        assert req.url.params["closed"] == "false"
+        row = {
+            "id": "expired", "title": "Engineer", "company": "Example", "source": "greenhouse",
+            "action": "open", "archived": False, "closed": True, "score": 99,
+            "collected_at": "2026-10-02T09:00:00Z",
+        }
+        return httpx.Response(200, json={"total": 1, "page_size": 50, "page": 1, "items": [row]})
+
+    cli = HireexApiClient("http://127.0.0.1:8080/api", transport=httpx.MockTransport(serve))
+    try:
+        with pytest.raises(ToolError) as caught:
+            await call_tool(McpContext(client=cli), NAME, {})
+        assert caught.value.code == "results_unavailable"
     finally:
         await cli.close()
 

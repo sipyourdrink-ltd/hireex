@@ -432,7 +432,7 @@ async def test_migration_0015_additive_upgrade_downgrade(
             revision = await connection.scalar(
                 text("SELECT version_num FROM alembic_version")
             )
-            assert revision == "0025_sources_closures"
+            assert revision == "0026_posting_boards"
             info = {
                 row[0]: (row[1], row[2])
                 for row in (
@@ -463,7 +463,7 @@ async def test_migration_0015_additive_upgrade_downgrade(
             revision = await connection.scalar(
                 text("SELECT version_num FROM alembic_version")
             )
-            assert revision == "0025_sources_closures"
+            assert revision == "0026_posting_boards"
     finally:
         await engine.dispose()
 

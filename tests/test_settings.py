@@ -504,7 +504,7 @@ async def test_user_settings_migration_is_reversible(settings_database: str) -> 
         return revision, tables
 
     revision, tables = await schema_state()
-    assert revision == "0025_sources_closures"
+    assert revision == "0026_posting_boards"
     assert "user_settings" in tables
 
     await asyncio.to_thread(_downgrade_to, url, "0001_identity")
@@ -515,7 +515,7 @@ async def test_user_settings_migration_is_reversible(settings_database: str) -> 
 
     await upgrade_head(url)
     revision, tables = await schema_state()
-    assert revision == "0025_sources_closures"
+    assert revision == "0026_posting_boards"
     assert "user_settings" in tables
 
 

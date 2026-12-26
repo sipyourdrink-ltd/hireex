@@ -244,7 +244,8 @@
     const head = text.length > long ? current.filter((line,i)=>i<4 || wish.test(line)) : current;
     return {lines, current, head};
   }
-  const remoteWord = /\b(remote(ly)?|home[ -]based|work(ing)? from home|wfh)\b/i;
+  const remoteTerm = "(?:remote(?:ly)?|home[ -]based|work(?:ing)? from home|wfh)";
+  const remoteWord = new RegExp("\\b"+remoteTerm+"\\b","i");
   // A place counts only where the person states a target. A past or listed job
   // never sets it: the page then shows that no location is applied.
   const stated = (text, head) =>
@@ -307,10 +308,11 @@
   }
   // Name a stated place the vocabulary cannot enforce, so nobody gets
   // worldwide results for a hard local constraint. Stays on the device.
-  const field = /^(English|Full|Part|Contract|Permanent|Hybrid|Office|Fin[Tt]ech|Climate|Machine|Deep|Artificial|AI|ML|Data|Cloud|Cyber\w*|Security|Health\w*|Med\w*|Bio\w*|Gam(?:es|ing)|Crypto|Web3|Block[Cc]hain|E-?[Cc]ommerce|Ed[Tt]ech|Education|Bank(?:s|ing)|Payments?|Insurance|Finance|Retail|Media|Energy|Logistics|Robotics|Automotive|Marketing|Sales|Design|Engineering|Software|Technology|Tech|Computer|Agile|Scrum|Government|Public|Startups?|B2[BC]|SaaS|Any\w*|January|February|March|April|May|June|July|August|September|October|November|December)\b/;
+  const field = /^(English|Full|Part|Contract|Permanent|Hybrid|Office|Fintech|Climate|Machine|Deep|Artificial|AI|ML|Data|Cloud|Cyber\w*|Security|Health\w*|Med\w*|Bio\w*|Gam(?:es|ing)|Crypto|Web3|Blockchain|E-?commerce|Edtech|Education|Bank(?:s|ing)|Payments?|Insurance|Finance|Retail|Media|Energy|Logistics|Robotics|Automotive|Marketing|Sales|Design|Engineering|Software|Technology|Tech|Computer|Agile|Scrum|Government|Public|Startups?|B2[BC]|SaaS|Any\w*|January|February|March|April|May|June|July|August|September|October|November|December)\b/i;
+  const preference = /^(?:on[ -]?site|freelance|flexible|worldwide|global|senior|junior|lead|consulting|management)\b/i;
   const otherLetter = "(?![\\p{Script=Latin}\\p{Script=Common}])\\p{L}";
   const otherScript = new RegExp(otherLetter+"[\\p{L}\\p{M}'’-]*(?: "+otherLetter+"[\\p{L}\\p{M}'’-]*){0,2}","u");
-  const unfamiliarPlace = found => !remoteWord.test(found) && !field.test(found) &&
+  const unfamiliarPlace = found => !remoteWord.test(found) && !field.test(found) && !preference.test(found) &&
     !matches(found,listedCities).length && !matches(found,countries).length &&
     !matches(found,regionNames).length && !matches(found,roles).length &&
     !matches(found+",",skills).length;
@@ -318,14 +320,20 @@
     const {text} = refuse(tidy(raw));
     const recognized = profile(text).places;
     const near = stated(text, sections(text).head);
-    const name = "(\\p{Lu}[\\p{L}'’-]+(?: \\p{Lu}[\\p{L}'’-]+){0,2})";
-    const phrases = ["(?:^|\\n|[.,;] ?)(?:[Cc]urrent |[Pp]referred )?(?:[Ll]ocation|[Cc]ity|[Bb]ased)s? ?[:–—-] ?"+name,
-      "(?:[Bb]ased|[Ll]ocated|[Ll]iving|[Ll]ives?|[Rr]esides?|[Oo]nly) in (?:the )?"+name,
-      "[Rr]elocat\\p{L}* to (?:the )?"+name, name+" only(?![\\p{L}])"];
+    // Explicit location cues work in either case. Keep bare comma fields
+    // conservative so an unrecognized skill need not be a city.
+    const word = "(?!(?:only|and|or|with|in|for|from|to|remote)\\b)\\p{L}[\\p{L}\\p{M}'’-]+";
+    const name = "("+word+"(?: "+word+"){0,2})";
+    const start = "(?:^|\\n|[.,;] ?)";
+    const suffix = "\\b(?:in|at|or|near|engineers?|developers?|designers?|analysts?|managers?|roles?|jobs?) ";
+    const only = name+" only(?!\\p{L})";
+    const phrases = [start+"(?:current |preferred )?(?:location|city|based)s? ?[:–—-] ?"+name,
+      "\\b(?:based|located|living|lives?|resides?|only) in (?:the )?"+name,
+      "\\brelocat\\p{L}* to (?:the )?"+name, suffix+only, start+only];
     // "Experience in Robotics" names a field of work, not a place.
     if (text.length <= 200) phrases.push("(?<!(?:experienced?|interest(?:ed)?|skill(?:s|ed)|background|expertise|expert|degree|speciali[sz]\\p{L}*|train(?:ed|ing)|fluent|years?|work(?:ed|ing)?|focus(?:ed)?) )(?<![\\p{L}])in (?:the )?"+name);
     for (const phrase of phrases) {
-      for (const [,found] of near.matchAll(new RegExp(phrase,"gu"))) {
+      for (const [,found] of near.matchAll(new RegExp(phrase,"giu"))) {
         if (found && unfamiliarPlace(found)) return found;
       }
     }
@@ -336,9 +344,7 @@
       const [title, city] = line.split(",", 2);
       const found = city?.trim().replace(/[.!?]$/, "");
       if (!found || !matches(title,roles).length || ongoing.test(line)) continue;
-      if (/^\p{Lu}[\p{L}\p{M}'’-]+$/u.test(found) &&
-          !/^(?:Onsite|Freelance|Flexible|Worldwide|Global|Senior|Junior|Lead|Consulting|Management)$/i.test(found) &&
-          unfamiliarPlace(found)) return found;
+      if (/^\p{Lu}[\p{L}\p{M}'’-]+$/u.test(found) && unfamiliarPlace(found)) return found;
     }
     // Places are matched in the Latin alphabet only, so "Backend engineer,
     // Москва" or "… בתל אביב" would otherwise lose its place without a word.
@@ -368,9 +374,14 @@
   const except = /\b(?:(?:excluding|excl\.?|except(?: for| in)?|outside(?: of)?|other than|not (?:available )?in)\s+([^;|)\]]+)|non-([^\s,;|)\]]+))/gi;
   const listedCities = {...cities, "Austin": /\baustin\b/i};
   const named = [countries, regionNames].flatMap(Object.values).map(re=>new RegExp(re.source,re.flags+"g"));
+  // A refusal belongs to its own option. "London (not remote); Remote - US"
+  // still offers remote work in the US.
+  const unavailableRemote = new RegExp("\\b(?:(?:no|not|non|never|without)[ -]+(?:a |any |fully )?"+remoteTerm+
+    "|"+remoteTerm+"(?:[ -]+(?:work(?:ing)?|options?|roles?))?(?: is| are)?[ :(-]+(?:no|unavailable|not (?:available|allowed|offered|possible|permitted)))\\b","gi");
   function locate(raw) {
     const at = {cities:new Set(), named:new Set(), wide:new Set(), remoteIn:new Set(), areas:new Set(), out:new Set(), remote:false, world:false};
-    const text = short.reduce((t,[from,to])=>t.replace(from,to), raw).replace(except, (_, list, single) => {
+    const text = short.reduce((t,[from,to])=>t.replace(from,to), raw).replace(except, (whole, list, single) => {
+      if (single && remoteWord.test(single)) return whole;
       const names = list || single;
       for (const c of [...matches(names,listedCities), ...matches(names,countries), ...matches(names,regionNames).flatMap(x=>regions[x])]) at.out.add(c);
       return " ";
@@ -394,9 +405,11 @@
         explicit.forEach(x=>at.named.add(x));
         all.forEach(x=>near.add(x));
         // "Anywhere in the US" and "Global - US only" are not worldwide.
-        const world = /\b(worldwide|anywhere|global(ly)?)\b/i.test(part);
+        const option = part.replace(unavailableRemote, " ");
+        if (option !== part) at.noRemote = true;
+        const world = option === part && /\b(worldwide|anywhere|global(ly)?)\b/i.test(part);
         if (world && !all.length) at.remote = at.world = true;
-        else if (world || remoteWord.test(part) || (shared && all.length)) {
+        else if (world || remoteWord.test(option) || (shared && all.length)) {
           at.remote = true;
           if (all.length) { at.restricted = true; all.forEach(x=>at.remoteIn.add(x)); area.forEach(x=>at.areas.add(x)); }
           else if (/\bonly\b/i.test(group) && !bare(group)) at.restricted = true;
@@ -476,15 +489,17 @@
     const missing = asked.some(name=>known(p,name)) ? [] : asked;
     const score = (fit.listed.length || where ? 4 : fit.wide.length ? 2 : 0) + (remote ? 3 : 0) + freshness - (senior ? 2 : 0) +
       (missing.length ? -2 : asked.length ? 1 : 0);
+    const noRemote = fit.at.noRemote && !remote;
     const check = (age>365 && published ? "First posted in " + published.slice(0,4) + ". Ask whether it is still being filled. " : "") +
       (missing.length ? "The title names " + missing[0] + ", which is not in your search. " : "") +
       (senior ? "This is a staff or principal role. " : "") + (
+      p.remote && noRemote ? "The listing rules out remote work here." :
       p.remote && !remote ? "Confirm whether you can work remotely from your location." :
       remote && !where ? "Confirm that remote work is allowed from your country." :
       fit.wide.length && !fit.listed.length && !remote ? "The listing names only the country. Confirm the city." :
       "Check seniority, work location and eligibility on the employer’s page.");
     const job = {id:board+"-"+id,company:boards[board],title,location,url:link.href,published,updated,reasons,check,score};
-    return {job,recent:freshness>0,local:fit.local};
+    return {job,recent:freshness>0,local:fit.local,noRemote};
   }
   // A recent edit cannot move an old posting into the first 90 days.
   const order = (a,b) => Number(b.recent)-Number(a.recent) || b.job.score-a.job.score ||
@@ -637,12 +652,12 @@
       try {
         const row = await read(fetcher,board+"/jobs/"+rowId);
         if (row?.id !== rowId || typeof row.content !== "string") throw new Error("shape");
-        if (!candidate(board,row,p,now)) continue;
+        const listed = candidate(board,row,p,now);
+        if (!listed) continue;
         const plain = postingText(row);
         if (!plain || closed.test(plain) || incompatibleResidence(p, plain)) continue;
         const region = remoteRegion(plain);
-        const location = region ? {name:"Remote - "+region} : row.location;
-        const entry = candidate(board,{...row,location},p,now);
+        const entry = region && !listed.noRemote ? candidate(board,{...row,location:{name:"Remote - "+region}},p,now) : listed;
         if (!entry) continue;
         const {job} = entry;
         const {years, optional} = experience(plain);

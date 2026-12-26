@@ -190,6 +190,10 @@ class ModelConfigurationError(ModelError):
     """The provider, endpoint, model, or key is missing or invalid (422)."""
 
 
+class BackgroundConsentConflict(ModelConfigurationError):
+    """The request did not confirm the current background scoring destination."""
+
+
 class ModelUnavailable(ModelError):
     """The provider is disabled or the endpoint cannot be reached (503)."""
 
@@ -1505,6 +1509,16 @@ def _reject_apple_json_constant(value: str) -> Any:
     raise ValueError("non-finite JSON constant")
 
 
+class BackgroundConsentTarget(BaseModel):
+    """The non-secret settings snapshot shown beside the consent checkbox."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["own_key"]
+    model: str
+    updated_at: datetime | None
+
+
 class LlmSettingsPatch(BaseModel):
     """Only writable model settings; an omitted field keeps its stored value."""
 
@@ -1519,6 +1533,7 @@ class LlmSettingsPatch(BaseModel):
     reasoning: ReasoningEffort | None = None
     api_key: str | None = None
     background_consent: StrictBool | None = None
+    background_consent_for: BackgroundConsentTarget | None = None
 
     @field_validator("model")
     @classmethod
@@ -1578,6 +1593,21 @@ class LlmSettingsView(BaseModel):
     api_key_configured: bool
     background_consent: bool = False
     updated_at: datetime | None
+
+    @classmethod
+    def from_stored(cls, stored: LlmStoredSettings) -> LlmSettingsView:
+        return cls(
+            provider=stored.provider,
+            model=stored.model,
+            local_base_url=stored.local_base_url,
+            custom_base_url=stored.custom_base_url,
+            cloudflare_account_id=stored.cloudflare_account_id,
+            num_ctx=stored.num_ctx,
+            reasoning=stored.reasoning,
+            api_key_configured=configured_api_key(stored) is not None,
+            background_consent=stored.background_consent,
+            updated_at=stored.updated_at,
+        )
 
 
 def credential_scope(settings: LlmStoredSettings) -> str | None:
@@ -1728,19 +1758,7 @@ class LlmSettingsStore:
             raise ModelConfigurationError("stored model settings are unreadable") from None
 
     def view(self, user_id: UUID) -> LlmSettingsView:
-        stored = self.read(user_id)
-        return LlmSettingsView(
-            provider=stored.provider,
-            model=stored.model,
-            local_base_url=stored.local_base_url,
-            custom_base_url=stored.custom_base_url,
-            cloudflare_account_id=stored.cloudflare_account_id,
-            num_ctx=stored.num_ctx,
-            reasoning=stored.reasoning,
-            api_key_configured=configured_api_key(stored) is not None,
-            background_consent=stored.background_consent,
-            updated_at=stored.updated_at,
-        )
+        return LlmSettingsView.from_stored(self.read(user_id))
 
     def write(self, user_id: UUID, patch: LlmSettingsPatch) -> LlmStoredSettings:
         identifier = _validate_user_id(user_id)
@@ -1750,6 +1768,22 @@ class LlmSettingsStore:
     def _write_locked(self, identifier: UUID, patch: LlmSettingsPatch) -> LlmStoredSettings:
         current = self.read(identifier)
         changes = patch.model_dump(exclude_unset=True)
+
+        # Confirm the displayed snapshot under the same lock that protects the
+        # write. A grant cannot also select a new model or change its endpoint.
+        if patch.background_consent is True:
+            target = patch.background_consent_for
+            if (
+                target is None
+                or changes.keys() - {"background_consent", "background_consent_for"}
+                or current.provider != target.provider
+                or current.model != target.model
+                or not target.model.endswith(":free")
+                or current.updated_at != target.updated_at
+            ):
+                raise BackgroundConsentConflict(
+                    "Reload model settings and confirm the current model for background scoring."
+                )
 
         document: dict[str, Any] = current.model_dump(mode="python")
         keys = dict(current.api_keys)
@@ -1971,6 +2005,8 @@ __all__ = [
     "OWN_KEY_MODEL_ALIAS",
     "AppleLocalModelClient",
     "AnthropicCompatibleClient",
+    "BackgroundConsentConflict",
+    "BackgroundConsentTarget",
     "CloudflareWorkersAiClient",
     "HuggingFaceClient",
     "LlmSettingsPatch",

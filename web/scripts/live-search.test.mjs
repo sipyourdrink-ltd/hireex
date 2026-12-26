@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { JSDOM } from "jsdom";
 import "../public/find/engine.js";
 
 const {profile,search,stillOpen,validProfile,locationGap,refusedPlaces,statedYears,fitsLocation} = globalThis.HireexSearch;
@@ -271,6 +272,65 @@ const post = (id, title, location, content = "Build web services.") =>
   row(id, title, location, {first_published: recent(5), content});
 const find = async (text, rows) => (await search(profile(text), {fetch: transport(rows, [])})).jobs;
 
+function finder(t, engine, saved = []) {
+  const file = name => readFileSync(new URL("../public/find/" + name, import.meta.url), "utf8");
+  const {window} = new JSDOM(file("index.html"), {url: "https://example.test/find/", runScripts: "outside-only"});
+  t.after(() => window.close());
+  window.scrollTo = () => {};
+  window.HTMLElement.prototype.scrollIntoView = () => {};
+  window.HireexSearch = {...globalThis.HireexSearch, ...engine};
+  window.localStorage.setItem("hireex.find.saved.v1", JSON.stringify(saved));
+  window.eval(file("find.js"));
+  const byId = id => window.document.getElementById(id);
+  const enter = text => {
+    byId("profile").value = text;
+    byId("profile").dispatchEvent(new window.Event("input"));
+  };
+  return {byId, enter};
+}
+
+test("unknown locations stop the browser search until the target is edited", async t => {
+  let calls = 0;
+  const {byId, enter} = finder(t, {search: async () => { calls++; }});
+  for (const city of ["Springfield", "springfield"]) {
+    enter("Backend engineer, " + city + " only");
+    assert.ok(byId("places").textContent.includes(city));
+    await byId("search").onclick();
+    await byId("search").onclick();
+    assert.equal(calls, 0);
+    assert.match(byId("inputError").textContent, /city|country/);
+  }
+});
+
+test("saved checks cover each eligible job before repeating and keep the actual check time", async t => {
+  const saved = Array.from({length: 12}, (_, index) => ({
+    id: "monzo-" + (index + 1), company: "Monzo", title: "Backend Engineer", location: "London",
+    url: "https://job-boards.greenhouse.io/monzo/jobs/" + (index + 1), savedAt: recent(1),
+  }));
+  const calls = [];
+  const {byId} = finder(t, {stillOpen: async id => {
+    calls.push(id);
+    return id === "monzo-1" ? "closed" : id === "monzo-2" ? "unknown" : "open";
+  }}, saved);
+  byId("savedNav").click();
+  await byId("recheck").onclick();
+  assert.deepEqual(calls, saved.slice(0, 10).map(job => job.id));
+  await byId("recheck").onclick();
+  assert.deepEqual(calls, saved.map(job => job.id));
+  const status = byId("jobs").querySelector(".fact").textContent;
+  assert.match(status, /Still listed.*\d/);
+  byId("searchNav").click();
+  byId("savedNav").click();
+  assert.equal(byId("jobs").querySelector(".fact").textContent, status);
+  assert.equal(calls.length, 12);
+  await byId("recheck").onclick();
+  assert.deepEqual(calls.slice(12), saved.slice(1, 11).map(job => job.id));
+  for (const button of byId("jobs").querySelectorAll("button")) button.click();
+  assert.equal(byId("recheck").hidden, true);
+  byId("feedback").querySelector("button").click();
+  assert.equal(byId("recheck").hidden, false);
+});
+
 test("a recognized city or country outside the old list stays a constraint", async () => {
   const rows = [post(1, "Backend Engineer", "Tokyo"), post(2, "Backend Engineer", "New York, NY"),
     post(3, "Backend Engineer", "Warsaw, Poland")];
@@ -314,8 +374,50 @@ test("a place written in another alphabet is reported too", () => {
   assert.equal(locationGap("Backend engineer, 5 µs latency, Zürich"), null);
 });
 
+test("explicit location constraints work in lowercase without treating work preferences as places", () => {
+  for (const phrase of ["springfield only", "only in springfield", "based in springfield", "location: springfield",
+    "relocating to springfield", "in springfield"]) {
+    assert.equal(locationGap("Backend engineer, " + phrase), "springfield", phrase);
+  }
+  assert.equal(locationGap("Backend engineer, little rock only"), "little rock");
+  assert.equal(locationGap("Backend engineer, London or remote, springfield only"), "springfield");
+  assert.equal(locationGap("Backend engineer springfield only"), "springfield");
+  assert.equal(locationGap("Backend engineer Springfield only"), "Springfield");
+  assert.equal(locationGap("Backend engineer in springfield only"), "springfield");
+  assert.equal(locationGap("Backend engineer based in springfield with Python"), "springfield");
+  assert.equal(locationGap("Backend engineer, remote or springfield only"), "springfield");
+  for (const phrase of ["remote only", "hybrid only", "full time only", "python only", "in fintech", "in london"]) {
+    assert.equal(locationGap("Backend engineer, " + phrase), null, phrase);
+  }
+});
+
 // Defects an independent review found before 0.8, with the strings it used.
 const fits = (text, location) => fitsLocation(profile(text), location);
+
+test("only affirmative remote options qualify both before and after the posting is read", async () => {
+  const london = "Backend engineer, remote only, London";
+  const negative = ["London (not remote)", "London (no remote work)", "London (non-remote)",
+    "London (remote work is not available)", "London (no WFH)", "London (not remote); Remote - US"];
+  const rows = negative.map((place, index) => post(index + 1, "Backend Engineer", place));
+  const calls = [];
+  const result = await search(profile(london), {fetch: transport(rows, calls)});
+  assert.deepEqual(result.jobs, []);
+  assert.equal(calls.length, Object.keys(globalThis.HireexSearch.boards).length);
+  assert.equal(fits(london, "London (remote)"), true);
+  assert.equal(fits(london, "London (not remote); Remote - UK"), true);
+  assert.equal(fits("Backend engineer, remote only, US", "London (not remote); Remote - US"), true);
+  const [local] = await find("Backend engineer, London or remote", [rows[0]]);
+  assert.doesNotMatch(local.reasons.join(" "), /Remote option listed/);
+  const [conflict] = await find("Backend engineer, London or remote", [
+    post(9, "Backend Engineer", "London (not remote)", "This role will be based remotely in the EMEA region."),
+  ]);
+  assert.doesNotMatch(conflict.reasons.join(" "), /Remote option listed/);
+  const list = post(10, "Backend Engineer", "London (remote)");
+  const detail = post(10, "Backend Engineer", "London (no remote work)");
+  const changed = await search(profile(london), {fetch: async (url, options) =>
+    url.endsWith("/monzo/jobs/10") ? Response.json(detail) : transport([list], [])(url, options)});
+  assert.deepEqual(changed.jobs, []);
+});
 
 test("a remote listing for one country or with an exclusion is not worldwide", async () => {
   const london = "Backend engineer in London, remote", us = "Backend engineer in the US, remote only";

@@ -37,6 +37,7 @@ _REFERENCES = (
     "posting_observations",
     "hunt_results",
     "posting_closures",
+    "posting_boards",
 )
 _BATCH = 500
 _TABLES = ("job_postings", "notifications", *_REFERENCES)
@@ -106,6 +107,12 @@ async def purge(database_url: str) -> dict[str, int]:
                 )
                 if pattern
                 else ()
+            )
+            copies.update(
+                await connection.scalars(
+                    text("SELECT posting_id FROM posting_boards WHERE board = ANY(:boards)"),
+                    {"boards": [f"{src}:{slug}" for src, slug in removed.entries]},
+                )
             )
             gone = [
                 row

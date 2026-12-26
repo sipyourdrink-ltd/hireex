@@ -18,9 +18,11 @@ function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
-function install(model: string) {
+const updatedAt = "2026-12-26T12:00:00.123456Z";
+
+function install(model: string, changedModel?: string) {
   const puts: unknown[] = [];
-  const settings = { provider: "own_key", model, background_consent: false };
+  let settings = { provider: "own_key", model, updated_at: updatedAt, background_consent: false };
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -28,7 +30,12 @@ function install(model: string) {
       if (init?.method === "PUT") {
         const patch = JSON.parse(String(init.body));
         puts.push(patch);
-        return json({ ...settings, ...patch });
+        if (changedModel && puts.length === 1) {
+          settings = { ...settings, model: changedModel, updated_at: "2026-12-26T12:01:00Z" };
+          return json({}, 409);
+        }
+        settings = { ...settings, background_consent: patch.background_consent };
+        return json(settings);
       }
       return json(settings);
     }),
@@ -53,7 +60,46 @@ describe("background scoring consent", () => {
     await userEvent.click(box);
 
     await waitFor(() => expect(box.getAttribute("aria-checked")).toBe("true"));
-    expect(puts).toEqual([{ background_consent: true }]);
+    expect(puts).toEqual([
+      {
+        background_consent: true,
+        background_consent_for: { provider: "own_key", model: "vendor/model:free", updated_at: updatedAt },
+      },
+    ]);
+
+    await userEvent.click(box);
+    await waitFor(() => expect(box.getAttribute("aria-checked")).toBe("false"));
+    expect(puts[1]).toEqual({ background_consent: false });
+  });
+
+  it("refreshes the destination after a conflict and waits for a new choice", async () => {
+    const puts = install("vendor/first:free", "vendor/second:free");
+    page();
+    await userEvent.click(await screen.findByRole("checkbox", { name: /vendor\/first:free/ }));
+
+    const current = await screen.findByRole("checkbox", { name: /vendor\/second:free/ });
+    expect(current.getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByText(laneCopy.en["privacy.backgroundChanged"])).toBeTruthy();
+    expect(puts).toHaveLength(1);
+
+    await userEvent.click(current);
+    await waitFor(() => expect(current.getAttribute("aria-checked")).toBe("true"));
+    expect(puts[1]).toEqual({
+      background_consent: true,
+      background_consent_for: {
+        provider: "own_key",
+        model: "vendor/second:free",
+        updated_at: "2026-12-26T12:01:00Z",
+      },
+    });
+  });
+
+  it("removes the checkbox when the new destination cannot run in the background", async () => {
+    const puts = install("vendor/first:free", "vendor/paid-model");
+    page();
+    await userEvent.click(await screen.findByRole("checkbox", { name: /vendor\/first:free/ }));
+    await waitFor(() => expect(screen.queryByRole("checkbox", { name: /vendor/ })).toBeNull());
+    expect(puts).toHaveLength(1);
   });
 
   it("asks nothing for a model that is never sent to in the background", async () => {

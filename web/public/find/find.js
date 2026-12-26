@@ -109,8 +109,6 @@
   let draft = 0;
   let gap = null;
   let refused = [];
-  // Set once the person has read that a place is unknown and searches anyway.
-  let gapSeen = false;
   let years = null;
   // The field can hold restored criteria instead of the person's own text.
   let ownText = false;
@@ -188,7 +186,6 @@
     ownText = !!raw;
     gap = years = null;
     refused = [];
-    gapSeen = false;
     try {
       const text = raw.startsWith("{") ? resumeText(raw) : raw;
       criteria = engine.profile(text);
@@ -350,7 +347,7 @@
     byId(showSaved ? "savedNav" : "searchNav").setAttribute("aria-current", "page");
     for (const id of ["setup", "loading", "results"]) byId(id).hidden = active !== id;
     byId("back").hidden = !showSaved;
-    byId("recheck").hidden = !showSaved || !saved.length;
+    if (!showSaved) byId("recheck").hidden = true;
     byId("art").toggleAttribute("hidden", active !== "setup");
     byId("list").hidden = !showSaved && view !== "results";
     byId("feedback").replaceChildren();
@@ -464,11 +461,10 @@
       input.focus();
       return;
     }
-    if (gap && !gapSeen) {
-      // Never turn a stated place into a worldwide search without saying so.
-      gapSeen = true;
-      notice("inputError", "Hireex doesn’t recognize “" + gap + "” as a place. Add the nearest large city or your country. " + (criteria.places.length ? "To use only " + criteria.places.join(", ") : "To search everywhere") + ", press Search jobs again.");
+    if (gap) {
+      notice("inputError", "Hireex doesn’t recognize “" + gap + "” as a place. Replace it with a supported city, country or region, or remove it to broaden your search.");
       input.setAttribute("aria-invalid", "true");
+      byId("supported").open = true;
       input.focus();
       return;
     }
@@ -537,21 +533,31 @@
   }
   // At most ten public reads per press, one at a time.
   const listing = new Map();
+  const checkedThisRound = new Set();
+  const canCheck = job => listing.get(job.id)?.state !== "closed";
   byId("recheck").onclick = async () => {
     const button = byId("recheck");
+    if (button.disabled) return;
+    const eligible = saved.filter(canCheck);
+    const remaining = eligible.filter(job => !checkedThisRound.has(job.id));
+    if (!remaining.length) checkedThisRound.clear();
+    const batch = (remaining.length ? remaining : eligible).slice(0, 10);
+    if (!batch.length) return;
     button.disabled = true;
-    const batch = saved.filter(job => listing.get(job.id) !== "closed").slice(0, 10);
     for (const [index, job] of batch.entries()) {
       byId("feedback").textContent = "Checking " + (index + 1) + " of " + batch.length + "…";
-      listing.set(job.id, await engine.stillOpen(job.id));
+      const state = await engine.stillOpen(job.id);
+      listing.set(job.id, {state, checkedAt: new Date().toISOString()});
+      checkedThisRound.add(job.id);
     }
     button.disabled = false;
     if (!showSaved) return;
     renderJobs();
-    const count = state => batch.filter(job => listing.get(job.id) === state).length;
+    const count = state => batch.filter(job => listing.get(job.id).state === state).length;
     byId("feedback").textContent = [count("open") + " still listed", count("closed") + " no longer listed",
       ...(count("unknown") ? [count("unknown") + " could not be checked. Try later"] : [])].join(", ") + ".";
-    button.focus();
+    if (button.hidden) focusJob();
+    else button.focus();
   };
   function markSaved(button, isSaved) {
     button.textContent = isSaved ? "Saved" : "Save job";
@@ -560,6 +566,7 @@
   }
   function renderJobs() {
     const list = showSaved ? saved : matches;
+    if (showSaved) byId("recheck").hidden = !saved.some(canCheck);
     position = Math.max(0, Math.min(position, list.length - 1));
     byId("tools").hidden = list.length < 2;
     byId("focusMode").setAttribute("aria-pressed", String(focusMode));
@@ -582,9 +589,10 @@
       card.append(meta, heading, node("p", job.location || "Location unspecified"));
       if (!showSaved) {
         card.append(node("p", job.reasons.join(" · "), "fact"), node("p", job.check, "check-next"));
-      } else if (["open", "closed"].includes(listing.get(job.id))) {
-        card.append(listing.get(job.id) === "closed" ? node("p", "No longer listed by the employer.", "check-next") :
-          node("p", "Still listed when checked just now.", "fact"));
+      } else {
+        const status = listing.get(job.id);
+        if (status?.state === "closed") card.append(node("p", "No longer listed by the employer.", "check-next"));
+        if (status?.state === "open") card.append(node("p", "Still listed when checked on " + date(status.checkedAt, true) + ".", "fact"));
       }
       const actions = node("div", "", "actions");
       const open = link("Open posting ↗", posting(job));
