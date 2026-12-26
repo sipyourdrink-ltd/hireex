@@ -53,7 +53,7 @@ from domain.extract import (
     build_selected_extractor,
 )
 from domain.job_card import JobCheck, Observation, resolve
-from domain.job_query import JobFilter, RunResults, query_job_detail, query_jobs
+from domain.job_query import JobFilter, JobSort, RunResults, query_job_detail, query_jobs
 from domain.llm import LlmSettingsStore
 from domain.local_models import _hardware, _recommendation
 from domain.onboarding import MAX_FILE_BYTES, MAX_TEXT_BYTES, SUPPORTED_MEDIA_TYPES
@@ -1046,11 +1046,12 @@ def _api_result_page(
 
 
 async def _read_shortlist(
-    context: McpContext, args: _ReadShortlist, *, company_exact: str | None = None
+    context: McpContext, args: _ReadShortlist, *, company_exact: str | None = None,
+    sort: JobSort = "adjusted",
 ) -> dict[str, Any]:
     try:
         query = JobFilter(
-            q=args.q, company_exact=company_exact, action="open", archived=False, sort="adjusted",
+            q=args.q, company_exact=company_exact, action="open", archived=False, sort=sort,
             page=args.page, page_size=args.page_size,
         )
     except ValidationError as error:
@@ -1064,6 +1065,7 @@ async def _read_shortlist(
                 q=query.q,
                 company_exact=query.company_exact,
                 run_id=str(args.run_id) if args.run_id is not None else None,
+                sort=sort,
             )
         )
         result = _api_result_page(payload, args, _SHORTLIST_FIELDS)
@@ -1114,7 +1116,7 @@ async def _read_shortlist(
             [item.model_dump(mode="json", include=_SHORTLIST_FIELDS) for item in found.items],
             total=found.total, page=found.page, page_size=found.page_size,
         )
-    result["sort"] = "adjusted"
+    result["sort"] = sort
     result["scope"] = "run" if run else "all_saved"
     if run is not None:
         result["run"] = run.model_dump(mode="json")
@@ -1130,10 +1132,15 @@ async def _read_shortlist(
 
 
 async def _review(context: McpContext, args: _Review) -> dict[str, Any]:
-    page = await _read_shortlist(
-        context, _ReadShortlist(q=args.q, page=1, page_size=MAX_EXAMINED),
-        company_exact=args.company,
-    )
+    request = _ReadShortlist(q=args.q, page=1, page_size=MAX_EXAMINED)
+    page = await _read_shortlist(context, request, company_exact=args.company)
+    # Scored rows come first, so an unscored first row means nothing is scored.
+    # Score order is then only an id order: read the newest postings instead.
+    first = next(iter(page["items"]), None)
+    if page["total"] > MAX_EXAMINED and first and first.get("score") is None:
+        page = await _read_shortlist(
+            context, request, company_exact=args.company, sort="posted"
+        )
     try:
         return build_search_brief(page, work_type=args.work_type)
     except ValueError:

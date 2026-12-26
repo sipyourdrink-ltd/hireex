@@ -232,8 +232,8 @@ class RawPosting:
     For Task 15 normalization: ``work_type`` may be ``None`` when the source does
     not state a mode, ``source_job_id`` may be ``None`` (Ashby can omit it), and
     ``description`` may contain HTML. Optional fields stay ``None`` when the
-    source did not state them; nothing is inferred from prose, location text or a
-    logo.
+    source did not state them; nothing is inferred from prose or a logo. A mode the
+    board writes in its own location field counts as stated.
     """
 
     source: str
