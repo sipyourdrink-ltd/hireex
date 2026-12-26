@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import "../public/find/engine.js";
 
-const {profile,search,validProfile,locationGap} = globalThis.HireexSearch;
+const {profile,search,validProfile,locationGap,statedYears} = globalThis.HireexSearch;
 const candidate = profile("Casey Example, backend engineer in London, UK. Python AWS Kubernetes. Remote UK or London.");
 const row = (id,title,location,extra={})=>({
   id, title, location:{name:location}, absolute_url:"https://job-boards.greenhouse.io/monzo/jobs/"+id,
@@ -334,4 +334,60 @@ test("operations, people, legal, administration and entry-level sales titles are
 
 test("saved criteria from 0.7 stay valid", () => {
   assert.equal(validProfile({remoteOnly: false, remote: true, roles: ["Product designer"], skills: ["Figma", "Go"], places: ["New York", "US"]}), true);
+});
+
+test("customer support and technical support stay separate", async () => {
+  const rows = [post(1, "Cloud Support Engineer", "London"), post(2, "Customer Support Specialist, Clerky", "London"),
+    post(3, "Customer Support Engineer", "London")];
+  assert.deepEqual((await find("Customer support, London", rows)).map(job => job.id), ["monzo-2"]);
+  assert.deepEqual(new Set((await find("Technical support, London", rows)).map(job => job.id)), new Set(["monzo-1", "monzo-3"]));
+});
+
+test("only years the person states are read, never past dates or ages", () => {
+  for (const [text, expected] of [
+    ["Product designer, New York. 5 years designing.", 5], ["Backend engineer, 12+ years, London", 12],
+    ["Account executive with three years of experience", 3], ["Backend engineer, London", null],
+    ["Backend engineer, London, 30 years old", null], ["Previously 9 years in Berlin. Backend engineer.", null],
+    ["Backend engineer, Acme, 2015 - 2021", null],
+  ]) assert.equal(statedYears(text), expected, text);
+});
+
+test("a posting that asks for three more years than stated moves down and stays visible", async () => {
+  const rows = [post(1, "Product Designer", "London", "You have 8+ years of experience."),
+    post(2, "Product Designer, Growth", "London", "You have 3+ years of experience.")];
+  rows[0].first_published = recent(1);
+  rows[1].first_published = recent(20);
+  const p = profile("Product designer, London");
+  const run = years => search(p, {fetch: transport(rows, []), years});
+  assert.deepEqual((await run(null)).jobs.map(job => job.id), ["monzo-1", "monzo-2"]);
+  const {jobs} = await run(5);
+  assert.deepEqual(jobs.map(job => job.id), ["monzo-2", "monzo-1"]);
+  assert.match(jobs[1].check, /^Posting mentions 8\+ years\. Your text says 5 years\. /);
+  assert.doesNotMatch(jobs[0].check, /Your text says/);
+});
+
+test("the stated years never enter a request", async () => {
+  const requests = [];
+  await search(profile("Product designer, London"), {fetch: transport([post(1, "Product Designer", "London", "x")], requests), years: 37});
+  assert.ok(requests.length > 5);
+  assert.ok(!JSON.stringify(requests).includes("37"));
+});
+
+test("a title naming another technology ranks lower and says why", async () => {
+  const jobs = await find("Backend engineer, London, Python", [post(1, "Golang Engineer", "London"), post(2, "Python Engineer", "London")]);
+  assert.deepEqual(jobs.map(job => job.id), ["monzo-2", "monzo-1"]);
+  assert.match(jobs[1].check, /The title names Golang, which is not in your search/);
+  const [go] = await find("Backend engineer, London, Go", [post(1, "Golang Engineer", "London")]);
+  assert.doesNotMatch(go.check, /title names/);
+});
+
+test("an old posting is flagged with its year", async () => {
+  const [job] = await find("Backend engineer, London", [row(1, "Backend Engineer", "London", {first_published: "2022-03-28T00:00:00Z", content: "x"})]);
+  assert.match(job.check, /First posted in 2022/);
+});
+
+test("a zero result counts the same titles in other places", async () => {
+  const rows = [post(1, "Backend Engineer", "Tokyo"), post(2, "Backend Engineer", "Remote - US"), post(3, "Recruiter", "Haifa")];
+  const run = await search(profile("Backend engineer, Haifa"), {fetch: transport(rows, [])});
+  assert.deepEqual([run.jobs.length, run.elsewhere], [0, 2]);
 });

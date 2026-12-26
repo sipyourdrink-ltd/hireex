@@ -108,6 +108,11 @@
   let resultTitle = "";
   let draft = 0;
   let gap = null;
+  let years = null;
+  // The field can hold restored criteria instead of the person's own text.
+  let ownText = false;
+  // The last complete result stays available when a later check fails.
+  let last = null;
   const profileText = p =>
     [...p.roles, ...p.places, ...(p.remote ? [p.remoteOnly ? "Remote only" : "Remote"] : []), ...p.skills].join(", ");
   const summary = p => p.places.length || p.remote ? profileText(p) : [...p.roles, "Any location", ...p.skills].join(", ");
@@ -139,6 +144,8 @@
     byId("places").textContent = gap ? "“" + gap + "” isn’t recognized" :
       [...criteria.places, ...(criteria.remote ? [criteria.remoteOnly ? "Remote only" : "Remote"] : [])].join(", ") || "Any location";
     byId("skills").textContent = criteria.skills.join(", ") || "Optional";
+    byId("yearsRow").hidden = !years;
+    byId("years").textContent = years ? years + (years === 1 ? " year" : " years") + ", as stated in your text" : "";
     byId("clear").hidden = !input.value;
     byId("forget").hidden = !memory;
     byId("search").textContent = memory && sameCriteria()
@@ -173,11 +180,13 @@
     notice("fileNote", "");
     input.removeAttribute("aria-invalid");
     const raw = input.value.trim();
-    gap = null;
+    ownText = !!raw;
+    gap = years = null;
     try {
       const text = raw.startsWith("{") ? resumeText(raw) : raw;
       criteria = engine.profile(text);
       gap = engine.locationGap(text);
+      years = engine.statedYears(text);
     } catch {
       criteria = engine.profile("");
       notice("inputError", "Check the JSON Resume format or paste your role and skills as text.");
@@ -286,11 +295,18 @@
   };
   fullOnce.onchange = () => {
     byId("additional").hidden = !fullOnce.checked;
-    extra.value = fullOnce.checked ? input.value : "";
+    extra.value = fullOnce.checked && ownText ? input.value : "";
+    byId("additionalNote").hidden = !fullOnce.checked || ownText;
     previewMessage();
     if (fullOnce.checked) extra.focus();
   };
   extra.oninput = previewMessage;
+  chat.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !chat.open) return;
+    event.preventDefault();
+    closeDraft();
+    chat.querySelector("summary").focus();
+  });
   byId("cancelChat").onclick = () => {
     closeDraft();
     chat.querySelector("summary").focus();
@@ -384,7 +400,11 @@
       if (limited) lines.push("A board is limiting requests. Wait before trying again.");
       else lines.push(unavailable ? "Check your connection or try again later." :
         "Some checks failed. Try again later for a full comparison.");
-    } else if (!count) lines.push("Try a broader location or edit the job title.");
+    } else if (!count) {
+      const n = run.elsewhere || 0;
+      if (n) lines.push(n + (n === 1 ? " opening matches" : " openings match") + " your job title in other places or without a listed remote option.");
+      lines.push("Try a broader location or edit the job title.");
+    }
     if (comparable) {
       const number = matches.filter(job => job.isNew).length;
       const subject = number === 1 ? "1 new match" : (number || "No") + " new matches";
@@ -408,9 +428,19 @@
       byId("sources").append(row);
     }
     byId("receiptId").textContent = "Search ID " + runId;
+    if (count) last = {criteria, matches, checkedAt, other: [...byId("otherList").children]};
+    else if (full) last = null;
     if (full) prior = {criteria, ids: matches.map(job => job.id), checkedAt};
     else if (!sameCriteria()) prior = {criteria};
     if (remember.checked) memory = write(searchKey, prior);
+  }
+  // A failed refresh must not take away the list the person was working through.
+  function keepLast() {
+    if (matches.length || !last || JSON.stringify(last.criteria) !== JSON.stringify(criteria)) return;
+    matches = last.matches.map(job => ({...job, isNew: false}));
+    byId("otherList").replaceChildren(...last.other);
+    resultTitle = "Couldn’t refresh. Your earlier matches are below.";
+    byId("outcome").textContent = "These were checked on " + date(last.checkedAt, true) + ". " + byId("outcome").textContent;
   }
   async function runSearch() {
     if (view === "loading") return;
@@ -443,8 +473,10 @@
     try {
       const run = await engine.search(criteria, {
         onProgress(message) { byId("progress").textContent = message; },
+        years,
       });
       complete(run);
+      if (run.sources.length < boards.length || run.sources.some(source => source.error)) keepLast();
     } catch {
       matches = [];
       resultTitle = "Search interrupted.";
@@ -452,6 +484,7 @@
       byId("outcome").classList.add("warning");
       byId("outcome").textContent = "Check your connection, then try again. Your criteria are still here.";
       byId("receipt").hidden = true;
+      keepLast();
     }
     view = "results";
     if (!showSaved) {
@@ -616,6 +649,7 @@
     const age = Date.now() - request.at;
     if (age < 0 || age > 30000) return;
     criteria = request.criteria;
+    years = Number.isSafeInteger(request.years) && request.years > 0 && request.years <= 50 ? request.years : null;
     input.value = profileText(criteria);
     remember.checked = memory && sameCriteria();
     preview();
@@ -626,6 +660,7 @@
   window.addEventListener("pagehide", () => {
     draft++;
     input.value = profileText(criteria);
+    ownText = false;
     byId("file").value = "";
   });
 })();

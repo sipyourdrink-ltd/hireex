@@ -10,7 +10,7 @@
     grafanalabs: "Grafana Labs", canonical: "Canonical",
   }).filter(([slug]) => !removed.includes(slug)));
   const roles = {
-    "Backend engineer": /\b(back[ -]?end|api engineer|server[ -]side|(python|golang|microservices|distributed systems) (developer|engineer))\b/i,
+    "Backend engineer": /\b(back[ -]?end|api engineer|server[ -]side|(python|golang|microservices|distributed systems)( software)? (developer|engineer))\b/i,
     "Frontend engineer": /\b(front[ -]?end|web developer|ui engineer)\b/i,
     "Full stack engineer": /\bfull[ -]?stack\b/i,
     "Platform engineer": /\b(platform engineer|devops|sre|site reliability|infrastructure engineer)\b/i,
@@ -22,7 +22,8 @@
     "Data engineer": /\bdata engineer(ing)?\b/i,
     "Account executive": /\b(account executive|enterprise sales|sales executive)\b/i,
     "Customer success": /\b(customer success|account manager)\b/i,
-    "Customer support": /\b(customer (service|support)|support (engineer|specialist))\b/i,
+    "Customer support": /\b(customer (service|support|care)(?! engineer)|(support|help ?desk) (specialist|associate|agent|representative|advis[eo]r))\b/i,
+    "Technical support": /\b(support engineer|(technical|application|product|software|cloud|linux|it|desktop) support|help ?desk|service desk)\b/i,
     "Product marketing": /\bproduct marketing\b/i,
     "Recruiter": /\b(recruiter|recruiting|talent acquisition)\b/i,
     "Finance": /\b(accountant|accounting|financial analyst|finance)\b/i,
@@ -143,6 +144,11 @@
   const fields = {roles, skills, places};
   const matches = (text, dictionary) => Object.keys(dictionary).filter(k => dictionary[k].test(text));
 
+  // A title such as "Golang Engineer" asks for that technology.
+  const technologies = ["Python","Go","Golang","Java","Kotlin","Rust","TypeScript","JavaScript","React","Node.js",
+    "FastAPI","Django","AWS","Azure","GCP","Kubernetes","Docker","PostgreSQL","Linux"];
+  const known = (p, name) => p.skills.includes(name) || (/^Go(lang)?$/.test(name) && p.skills.some(s=>/^Go(lang)?$/.test(s)));
+
   // A CV also lists past employers, colleagues and schools. Read the target
   // from the opening lines and explicit wishes before trusting the rest.
   const past = /\b(previous(ly)?|former(ly)?|used to|moved from|lived in|relocated from|born|studied|university|college|school|education|degree|(19|20)\d\d\s*(-|–|—|to|until)\s*(19|20)\d\d)\b/i;
@@ -176,6 +182,16 @@
       criteria.roles = criteria.roles.filter(r=>r !== "Software engineer");
     }
     return criteria;
+  }
+  // Only a plain statement such as "5 years designing" counts. Dates of past
+  // jobs are never added up. The number stays on the device and only orders jobs.
+  const units = ["one","two","three","four","five","six","seven","eight","nine","ten"];
+  const amount = text => { const n = text.toLowerCase().match(/\d+|[a-z]+/)?.[0] || ""; return units.indexOf(n)+1 || Number(n) || 0; };
+  function statedYears(text) {
+    const found = new RegExp("\\b(\\d{1,2}|"+units.join("|")+")\\s*\\+?\\s+years?\\b(?!\\s+(?:old|ago|contract|degree))","i")
+      .exec(sections(text).head.join("\n"));
+    const years = found ? amount(found[1]) : 0;
+    return years > 0 && years <= 50 ? years : null;
   }
   // Name a stated place the vocabulary cannot enforce, so nobody gets
   // worldwide results for a hard local constraint. Stays on the device.
@@ -292,8 +308,13 @@
     const age = published ? Math.floor((now-Date.parse(published))/86400000) : Infinity;
     const freshness = age<=14 ? 3 : age<=30 ? 2 : age<=90 ? 1 : 0;
     const senior = /\b(staff|principal|distinguished)\b/i.test(title);
-    const score = (fit.listed.length || where ? 4 : fit.wide.length ? 2 : 0) + (remote ? 3 : 0) + freshness - (senior ? 2 : 0);
-    const check = (senior ? "This is a staff or principal role. " : "") + (
+    const asked = p.skills.length ? matches(title,skills).filter(name=>technologies.includes(name)) : [];
+    const missing = asked.some(name=>known(p,name)) ? [] : asked;
+    const score = (fit.listed.length || where ? 4 : fit.wide.length ? 2 : 0) + (remote ? 3 : 0) + freshness - (senior ? 2 : 0) +
+      (missing.length ? -2 : asked.length ? 1 : 0);
+    const check = (age>365 && published ? "First posted in " + published.slice(0,4) + ". Ask whether it is still being filled. " : "") +
+      (missing.length ? "The title names " + missing[0] + ", which is not in your search. " : "") +
+      (senior ? "This is a staff or principal role. " : "") + (
       p.remote && !remote ? "Confirm whether you can work remotely from your location." :
       remote && !where ? "Confirm that remote work is allowed from your country." :
       fit.wide.length && !fit.listed.length && !remote ? "The listing names only the country. Confirm the city." :
@@ -369,17 +390,20 @@
     if (err instanceof SyntaxError || ["shape","size"].includes(err.message)) return "The board sent data Hireex could not read.";
     return "Could not reach this board. Check your connection or visit the employer directly.";
   }
-  async function search(p,{onProgress=()=>{},fetch:fetcher=globalThis.fetch}={}) {
+  async function search(p,{onProgress=()=>{},fetch:fetcher=globalThis.fetch,years:stated=null}={}) {
     if (!validProfile(p)) throw new Error("Add a supported job title before searching.");
     const now = Date.now();
     if (resting.get(fetcher) > now) {
-      return {jobs:[],other:[],total:0,checkedAt:new Date().toISOString(),runId:crypto.randomUUID(),
+      return {jobs:[],other:[],total:0,elsewhere:0,checkedAt:new Date().toISOString(),runId:crypto.randomUUID(),
         sources:Object.entries(boards).map(([board,name])=>({name,count:0,error:reason(new Error("429")),
           url:"https://job-boards.greenhouse.io/"+board}))};
     }
     const sources = [];
     const pool = new Map();
     let total = 0;
+    // Same title, but another place or no listed remote option. Only a count.
+    let elsewhere = 0;
+    const anywhere = {...p, places:[], remote:false, remoteOnly:false};
     for (const [board,name] of Object.entries(boards)) {
       onProgress("Checking "+name+" ("+(sources.length+1)+" of "+Object.keys(boards).length+")");
       const source = {name,count:0,error:null,url:"https://job-boards.greenhouse.io/"+board};
@@ -393,12 +417,13 @@
         for (const row of jobs) {
           const entry = candidate(board,row,p,now);
           if (entry) pool.set(entry.job.id,{...entry,board,source,rowId:row.id});
+          else if (candidate(board,row,anywhere,now)) elsewhere++;
         }
       } catch (e) {
         source.error = reason(e);
         if (refused(e)) {
           resting.set(fetcher, now+pause);
-          return {jobs:[],sources,checkedAt:new Date().toISOString(),runId:crypto.randomUUID(),total};
+          return {jobs:[],other:[],sources,checkedAt:new Date().toISOString(),runId:crypto.randomUUID(),total,elsewhere};
         }
       }
     }
@@ -416,7 +441,10 @@
         const plain = row.content.replace(/&(?:amp;)?(?:nbsp|#160|#xa0);/gi," ").replace(/&(?:amp;)?(?:[nm]dash|#821[12]);/gi,"-")
           .replace(/&lt;.*?&gt;|<[^>]*>/gi," ").replace(/\s+/g," ");
         const years = experience(plain);
-        if (years) job.check = "Posting mentions " + years + ". Check which experience counts. " + job.check;
+        // Three years short or more moves a job down. It is never hidden.
+        const below = stated && years && amount(years.replace(/^\D*?(?=\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)\b)/i,"")) - stated >= 3;
+        if (below) job.score -= 3;
+        if (years) job.check = "Posting mentions " + years + "." + (below ? " Your text says " + stated + (stated === 1 ? " year. " : " years. ") : " Check which experience counts. ") + job.check;
         // Figma's own postings name Figma everywhere. Count it there only as a tool.
         const overlap = p.skills.filter(key=>skills[key].test(plain) && (key !== job.company ||
           new RegExp("\\b(?:using|use|proficien\\w+ (?:in|with)|experience (?:in|with)|knowledge of|skilled in|fluen\\w+ in)\\s+"+key+"\\b","i").test(plain)));
@@ -433,7 +461,7 @@
     const other = [...jobs.slice(5), ...ranked.slice(6).map(entry=>entry.job)]
       .map(({id, title, company, location, url}) => ({id, title, company, location, url}));
     return {jobs:jobs.slice(0,5),other,sources,checkedAt:new Date().toISOString(),
-      runId:crypto.randomUUID(),total};
+      runId:crypto.randomUUID(),total,elsewhere};
   }
   // One read per saved job, only when asked. "unknown" is never reported as closed.
   async function stillOpen(id,{fetch:fetcher=globalThis.fetch}={}) {
@@ -448,7 +476,7 @@
       return e.message === "404" ? "closed" : "unknown";
     }
   }
-  globalThis.HireexSearch=Object.freeze({profile,validProfile,locationGap,fitsLocation,search,stillOpen,countryOf,inEurope,boards:Object.freeze({...boards}),
+  globalThis.HireexSearch=Object.freeze({profile,validProfile,locationGap,statedYears,fitsLocation,search,stillOpen,countryOf,inEurope,boards:Object.freeze({...boards}),
     roleNames:Object.keys(roles),placeNames:Object.keys(places),
     countryNames:Object.keys(countries),cityNames:Object.keys(cities),skillNames});
 })();
