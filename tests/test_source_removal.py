@@ -1,0 +1,164 @@
+"""A removed employer is not fetched, stored, shown, exported or re-imported."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import UUID
+
+import httpx
+import pytest
+from sqlalchemy import text
+
+from app import purge_removed
+from app.db import session_scope
+from app.services.actions import record_note
+from app.services.ingest import IngestRun, IngestService
+from app.services.pack_jobs import export_jobs, job_request
+from app.settings_store import SettingsStore, UserSettings
+from app.tables.jobs import JobPostingRow
+from domain.job_query import JobFilter, query_job_detail, query_jobs
+from domain.packs.format import JobEntry, PackError
+from domain.packs.sources import Selection, _valid_board, export_entries
+from domain.sources import FetchRequest, RawPosting, SourceFailure, build_registry
+from domain.sources.removed import ENV_VAR, SHIPPED_LIST, removal_list
+from test_discovery import _new_user
+from test_discovery import discovery_database as discovery_database
+from test_identity_db import postgres_database as postgres_database
+
+NOW = datetime(2026, 12, 11, tzinfo=UTC)
+
+
+def _raw(source: str, company: str, url: str) -> RawPosting:
+    return RawPosting(
+        source=source,
+        source_job_id=None,
+        url=url,
+        title=f"Engineer at {company}",
+        company=company,
+        location="Remote",
+        work_type="remote",
+        salary_min=None,
+        salary_max=None,
+        salary_currency=None,
+        salary_period=None,
+        keywords=(),
+        description=f"Synthetic description for {url}",
+        attribution=f"{source} {company}",
+        posted_at=None,
+        collected_at=NOW,
+    )
+
+
+GONE = [
+    _raw("greenhouse", "acme", "https://boards.greenhouse.io/acme/jobs/1"),
+    _raw("remoteok", "Acme", "https://remoteok.com/remote-jobs/7"),
+    _raw("airtable", "A.C.M.E.", "https://example.org/careers/2"),
+    _raw("airtable", "Unnamed", "https://job-boards.greenhouse.io/acme/jobs/3"),
+]
+KEPT = _raw("greenhouse", "acme-labs", "https://boards.greenhouse.io/acme-labs/jobs/4")
+
+
+def test_the_shipped_list_is_empty_and_the_operator_can_extend_it() -> None:
+    assert json.loads(SHIPPED_LIST.read_text()) == []
+    assert not removal_list({})
+    listed = removal_list({ENV_VAR: "Greenhouse:Acme, lever:initech"})
+    assert listed.board("greenhouse", "ACME") and listed.board("lever", "initech")
+    assert not listed.board("lever", "acme")
+    for posting in GONE:
+        assert listed.posting(posting.source, posting.company, posting.url), posting.url
+    assert not listed.posting(KEPT.source, KEPT.company, KEPT.url)
+    assert not listed.posting("lever", "acme", "https://jobs.lever.co/acme/1")
+    for malformed in ("acme", "greenhouse:", "greenhouse:a b/c", "greenhouse:---"):
+        with pytest.raises(ValueError, match="removal entry"):
+            removal_list({ENV_VAR: malformed})
+
+
+async def test_a_removed_board_is_never_requested(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(ENV_VAR, "greenhouse:acme")
+    seen: list[str] = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, text="")
+
+    async with build_registry("https://example.invalid", transport=httpx.MockTransport(reply)) as r:
+        with pytest.raises(SourceFailure, match="removed"):
+            async for _ in r.stream(FetchRequest("greenhouse", slug="Acme")):
+                pass
+    assert seen == []
+    pointer = JobEntry(
+        kind="job", url="https://boards.greenhouse.io/acme/jobs/1", adapter="greenhouse",
+        company="acme", title="Engineer", remote=True, first_seen="2026-12-01",
+        last_seen="2026-12-11", content_hash="a" * 64,
+    )
+    assert job_request(pointer) is None
+
+
+async def _ingest(store: SettingsStore, user: UUID, postings: list[RawPosting]) -> object:
+    return await IngestService(store).ingest(user, postings, IngestRun(NOW))
+
+
+async def _visible(user: UUID) -> set[str]:
+    async with session_scope(user_id=user) as session:
+        page = await query_jobs(session, user_id=user, filter=JobFilter(page_size=50))
+    return {item.url for item in page.items}
+
+
+async def _count(table: str) -> int:
+    async with session_scope() as session:
+        return int(await session.scalar(text(f"SELECT count(*) FROM {table}")) or 0)
+
+
+async def test_ingest_skips_and_reads_hide_until_purge_deletes(
+    discovery_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = SettingsStore(tmp_path)
+    user = await _new_user()
+    await _ingest(store, user, [*GONE, KEPT])
+    async with session_scope(user_id=user) as session:
+        ids = {
+            url: posting
+            for posting, url in await session.execute(text("SELECT id, url FROM job_postings"))
+        }
+    assert len(ids) == 5
+    async with session_scope(user_id=user) as session:
+        await record_note(
+            session, user_id=user, posting_id=ids[GONE[0].url], note="private note"
+        )
+
+    monkeypatch.setenv(ENV_VAR, "greenhouse:acme")
+    assert await _visible(user) == {KEPT.url}
+    async with session_scope(user_id=user) as session:
+        detail = await query_job_detail(
+            session, user_id=user, filter=JobFilter(), job_id=ids[GONE[0].url]
+        )
+    assert detail is None
+    with pytest.raises(PackError):
+        await export_jobs(user, [ids[GONE[0].url]])
+
+    first = await purge_removed.purge(discovery_database)
+    assert first["postings"] == 4
+    assert first["user_job_states"] >= 1
+    assert await _count("job_postings") == 1
+    assert (await purge_removed.purge(discovery_database))["postings"] == 0
+
+    outcome = await _ingest(store, user, [*GONE, KEPT])
+    assert outcome.accepted == 1  # type: ignore[attr-defined]
+    assert await _count("job_postings") == 1
+    async with session_scope(user_id=user) as session:
+        assert await session.get(JobPostingRow, ids[GONE[0].url]) is None
+
+
+def test_board_packs_neither_export_nor_import_a_removed_board(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(ENV_VAR, "greenhouse:acme")
+    settings = UserSettings.model_validate(
+        {"sources": {"greenhouse": True}, "source_boards": {"greenhouse": ["Acme", "other"]}}
+    )
+    assert export_entries(settings, Selection()) == [
+        {"kind": "source", "adapter": "greenhouse", "slug": "other"}
+    ]
+    assert not _valid_board("greenhouse", "acme")

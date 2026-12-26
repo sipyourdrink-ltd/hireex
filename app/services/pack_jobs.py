@@ -24,6 +24,7 @@ from app.services.source_sync import PostgresSourceSync
 from app.settings_store import SettingsStore
 from app.tables.jobs import JobPostingRow
 from domain.job_card import approved_original_url, public_link
+from domain.job_query import listed_conditions
 from domain.packs.format import JobEntry, PackError
 from domain.sources import (
     FetchRequest,
@@ -35,6 +36,7 @@ from domain.sources import (
 )
 from domain.sources.base import MAX_SLUG_LENGTH
 from domain.sources.registry import get_adapter
+from domain.sources.removed import removal_list
 
 # A pointer may select a board in its shipped adapter. The adapter constructs
 # the API URL. The signed file never supplies the network destination.
@@ -66,6 +68,8 @@ def _canonical(url: str) -> str | None:
 def job_request(entry: JobEntry) -> FetchRequest | None:
     adapter = get_adapter(entry.adapter)
     if adapter is None or not adapter.available or _canonical(entry.url) != entry.url:
+        return None
+    if removal_list().posting(entry.adapter, entry.company, entry.url):
         return None
     url = urlsplit(entry.url)
     if entry.adapter == "remoteok":
@@ -124,7 +128,7 @@ async def export_jobs(user: UUID, ids: list[UUID]) -> list[dict[str, Any]]:
     async with session_scope(user_id=user) as session:
         rows = await session.scalars(
             select(JobPostingRow)
-            .where(JobPostingRow.id.in_(ids))
+            .where(JobPostingRow.id.in_(ids), *listed_conditions(JobPostingRow))
             .order_by(JobPostingRow.url, JobPostingRow.id)
         )
         entries = [_job_entry(row) for row in rows]

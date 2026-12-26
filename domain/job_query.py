@@ -36,7 +36,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import and_, func, or_, select, text, true
+from sqlalchemy import and_, func, not_, or_, select, text, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.tables.discovery import DiscoveryRunRow, RunEventRow, RunNotFound, RunPostingRow
@@ -52,6 +52,7 @@ from domain.job_card import (
 )
 from domain.jobs import JobAction, WorkType
 from domain.run_state import RunStatus
+from domain.sources.removed import removal_list
 
 JobSort = Literal["recent", "posted", "adjusted", "raw"]
 SortDirection = Literal["asc", "desc"]
@@ -402,8 +403,29 @@ def _from_clause(user_id: UUID, run_id: UUID | None = None) -> Any:
     return joined
 
 
+def listed_conditions(columns: Any) -> list[Any]:
+    """Keep postings of removed employers out of any read of ``job_postings``.
+
+    ``columns`` is the ORM class or table columns carrying ``source``,
+    ``company`` and ``url``.
+    """
+
+    removed = removal_list()
+    if not removed:
+        return []
+    company = func.lower(func.regexp_replace(columns.company, r"[^[:alnum:]]+", "", "g"))
+    conditions: list[Any] = [
+        not_(and_(columns.source == source, company.in_(keys)))
+        for source, keys in removed.company_keys().items()
+    ]
+    pattern = removed.url_pattern()
+    if pattern is not None:
+        conditions.append(not_(columns.url.regexp_match(pattern, flags="i")))
+    return conditions
+
+
 def _conditions(filter: JobFilter) -> list[Any]:
-    conditions: list[Any] = []
+    conditions: list[Any] = listed_conditions(_JOBS.c)
     if filter.q is not None:
         conditions.append(
             or_(

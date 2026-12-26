@@ -21,6 +21,10 @@ services:
       # Optional Mac host companion; blank means native/local discovery only.
       HIREEX_APPLE_LOCAL_URL: ${HIREEX_APPLE_LOCAL_URL:-}
       HIREEX_APPLE_LOCAL_TOKEN: ${HIREEX_APPLE_LOCAL_TOKEN:-}
+      # Removed employers on top of the shipped list, as source:slug,source:slug.
+      HIREEX_REMOVED_BOARDS: ${HIREEX_REMOVED_BOARDS:-}
+      # Contact published in the User-Agent; blank uses the project page.
+      HIREEX_CONTACT: ${HIREEX_CONTACT:-}
     volumes:
       - hireex-lite-data:/data
     healthcheck:

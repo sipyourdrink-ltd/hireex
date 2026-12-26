@@ -66,6 +66,7 @@ from domain.scoring import (
     scoring_posting_text,
 )
 from domain.scoring_context import assess_terms
+from domain.sources.removed import removal_list
 from domain.undo import TokenError
 
 MAX_SCORE_BATCH = 20
@@ -272,7 +273,7 @@ async def score_posting(
     )
     existing = await session.get(JobScoreRow, (user_id, posting_id))
     posting = await session.get(JobPostingRow, posting_id)
-    if posting is None:
+    if posting is None or removal_list().posting(posting.source, posting.company, posting.url):
         raise UnknownScoreJob(posting_id)
     posting_hash = posting_text_hash(posting)
     if existing is not None and _matches(

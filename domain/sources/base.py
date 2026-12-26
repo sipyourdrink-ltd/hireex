@@ -27,6 +27,7 @@ import httpx
 
 from domain.jobs import MAX_SALARY, SalaryPeriod, WorkType
 from domain.sources.registry import builtin_adapter_names
+from domain.sources.removed import REMOVED_REASON, removal_list
 
 Clock = Callable[[], datetime]
 Sleep = Callable[[float], Awaitable[None]]
@@ -569,6 +570,9 @@ class SourceRegistry:
 
     async def stream(self, request: FetchRequest) -> AsyncGenerator[RawPosting, None]:
         source = request.source
+        removed = removal_list()
+        if isinstance(source, str) and request.slug and removed.board(source, request.slug):
+            raise SourceFailure(source, REMOVED_REASON)
         adapter = self._adapters.get(source) if isinstance(source, str) else None
         if adapter is None:
             if isinstance(source, str) and source in self._unavailable:
@@ -578,7 +582,10 @@ class SourceRegistry:
             raise SourceRefused(source, self._refused[source])
         try:
             async for posting in adapter.fetch(request):
-                yield posting
+                if not removed.posting(
+                    posting.source, posting.company, posting.url, posting.original_url
+                ):
+                    yield posting
         except SourceRefused as error:
             self._refused[source] = error.reason
             raise

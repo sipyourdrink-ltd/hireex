@@ -31,6 +31,7 @@ from app.db import session_scope
 from app.tables.discovery import DiscoveryRunRow
 from app.tables.identity import AuditEvent, Invitation, User, UserSession
 from app.tables.jobs import JobPostingRow
+from domain.job_query import listed_conditions
 
 INVITATION_TTL = timedelta(days=7)
 OPEN_RUN_STATUSES = ("queued", "active", "paused")
@@ -442,7 +443,7 @@ async def list_jobs(
     actor: User, *, search: str | None = None, page: int = 1, page_size: int = 20
 ) -> JobPage:
     page, page_size = _page_bounds(page, page_size)
-    filters = []
+    filters = listed_conditions(JobPostingRow)
     if search:
         pattern = _like(search)
         filters.append(
@@ -635,7 +636,9 @@ async def monitoring(actor: User, *, redis_configured: bool) -> Monitoring:
             or 0
         )
         jobs_total = int(
-            await session.scalar(select(func.count()).select_from(JobPostingRow)) or 0
+            await session.scalar(select(func.count()).select_from(JobPostingRow).where(
+                *listed_conditions(JobPostingRow)
+            )) or 0
         )
         last_audit = await session.scalar(select(func.max(AuditEvent.created_at)))
     return Monitoring(

@@ -50,7 +50,9 @@ from app.tables.agent_data import (
 )
 from app.tables.discovery import DiscoveryRunRow, get_run, start_run
 from app.tables.jobs import JobPostingRow
+from domain.job_query import listed_conditions
 from domain.run_state import RunLimits
+from domain.sources.removed import removal_list
 from domain.sources.signals import (
     SIGNAL_CHANNELS,
     RawSignal,
@@ -936,7 +938,9 @@ async def fire_query(
         existing = set(
             (
                 await session.scalars(
-                    select(JobPostingRow.id).where(JobPostingRow.id.in_(candidate_ids))
+                    select(JobPostingRow.id).where(
+                        JobPostingRow.id.in_(candidate_ids), *listed_conditions(JobPostingRow)
+                    )
                 )
             ).all()
         )
@@ -1331,7 +1335,7 @@ async def record_hunt_result(
     if await get_run(session, user_id, run_id) is None:
         raise ValueError("discovery run does not exist")
     posting = await session.get(JobPostingRow, posting_id)
-    if posting is None:
+    if posting is None or removal_list().posting(posting.source, posting.company, posting.url):
         raise UnknownPosting(posting_id)
     if source is not None and source != posting.source:
         raise ValueError("hunt result source must match the posting source")
@@ -1382,6 +1386,15 @@ async def record_hunt_result(
     return _hunt_result_view(row)
 
 
+def _listed_hunt_results() -> list[Any]:
+    """Hide results whose posting belongs to a removed employer."""
+
+    listed = listed_conditions(JobPostingRow)
+    if not listed:
+        return []
+    return [HuntResultRow.posting_id.in_(select(JobPostingRow.id).where(*listed))]
+
+
 async def list_hunt_results(
     session: AsyncSession,
     user_id: UUID,
@@ -1393,7 +1406,7 @@ async def list_hunt_results(
     limit: int = DEFAULT_PAGE_SIZE,
 ) -> HuntResultPage:
     page_size = _limit(limit)
-    conditions: list[Any] = [HuntResultRow.user_id == user_id]
+    conditions: list[Any] = [HuntResultRow.user_id == user_id, *_listed_hunt_results()]
     if run_id is not None:
         conditions.append(HuntResultRow.run_id == run_id)
     if query_id is not None:
@@ -1436,7 +1449,7 @@ async def hunt_results_csv(
     run_id: UUID | None = None,
     source: str | None = None,
 ) -> tuple[str, bool]:
-    conditions: list[Any] = [HuntResultRow.user_id == user_id]
+    conditions: list[Any] = [HuntResultRow.user_id == user_id, *_listed_hunt_results()]
     if run_id is not None:
         conditions.append(HuntResultRow.run_id == run_id)
     if source is not None:

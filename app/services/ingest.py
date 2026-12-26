@@ -39,6 +39,7 @@ from domain.dedup import SemanticMatcher, SemanticOutcome, cosine_similarity
 from domain.job_card import Observation, approved_original_url, listing_observations, public_link
 from domain.jobs import JobPosting, dedup_key, normalize_posting
 from domain.sources.base import RawPosting, SourceFailureInfo
+from domain.sources.removed import REMOVED_REASON, removal_list
 
 _WHITESPACE = re.compile(r"\s+")
 _SOURCE_SAFE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
@@ -206,10 +207,15 @@ class IngestService:
 
         normalized: list[JobPosting] = []
         origins: list[tuple[str | None, str | None]] = []
+        removed = removal_list()
+        skipped: set[str] = set()
         for raw in postings:
             if not isinstance(raw, RawPosting):
                 invalid += 1
                 failures.append(IngestFailure("unknown", "invalid posting"))
+                continue
+            if removed.posting(raw.source, raw.company, raw.url, raw.original_url):
+                skipped.add(_safe_source(raw.source))
                 continue
             try:
                 normalized.append(_normalize(raw, run))
@@ -221,6 +227,8 @@ class IngestService:
             except (TypeError, ValueError):
                 invalid += 1
                 failures.append(IngestFailure(_safe_source(raw.source), "invalid posting"))
+
+        failures.extend(IngestFailure(source, REMOVED_REASON) for source in sorted(skipped))
 
         vectors: list[tuple[float, ...] | None] = [None] * len(normalized)
         threshold = preferences.dedup_threshold
