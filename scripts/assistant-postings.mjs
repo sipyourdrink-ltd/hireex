@@ -43,7 +43,7 @@ function text(value, limit) {
   return plain.slice(0, limit);
 }
 
-function excerpts(content, criteria) {
+function excerpts(content, criteria, employer) {
   if (typeof content !== "string") return [];
   // One pass for the board's small entity vocabulary. Preserve literal
   // encoded markup as text. Only the known nested space is whitespace.
@@ -64,18 +64,29 @@ function excerpts(content, criteria) {
   }
   const ranked = [];
   for (const line of lines) {
-    const skills = engine.profile(line).skills;
+    if (/\b(application limits?|sales incentive compensation|annual bonus plan|equal opportunity employer|recruitment privacy)\b/i.test(line)) continue;
+    // A brand mention alone is ambiguous. Explicit use of the tool still counts.
+    const toolUse = /\b(?:use|using|proficient in|proficiency with|experience (?:in|with)|knowledge of|skilled in|fluency in)\s+figma\b/i.test(line);
+    const skills = engine.profile(line).skills.filter(skill =>
+      skill.toLowerCase() !== String(employer).toLowerCase() || toolUse);
     const overlap = skills.some(skill => criteria.skills.includes(skill));
-    // Tenure requirements are distinct from a company's years in business.
+    // A requirement can include a recency window ("in the past five years").
+    // Keep explicit requirements even when a history phrase also appears.
+    const qualification = /\b(experience|you|your|candidate|applicants?|must|required|minimum|proficiency)\b/i.test(line);
+    const history = /\b(?:last|past|nearly|over|for)\s+\d+\+?\s+years?\b|\byears? ago\b/i.test(line);
+    if (history && !qualification) continue;
     const years = /\b\d{1,2}\+?\s+years?\b/i.test(line) &&
-      /\b(experience|you|your|working|building|developing|managing|proficiency)\b/i.test(line);
-    if (/\b(?:last|past|over|nearly)\s+\d+\+?\s+years?\b|\byears? ago\b/i.test(line) && !years) continue;
-    const relevant = /\b(experience|proficien\w+|expertise|required|must|eligible|based in|remote|hybrid|sponsorship|qualifications)\b/i.test(line);
-    if (skills.length || years || relevant) {
-      ranked.push({line, weight: Number(overlap) * 4 + Number(years) * 3 + Number(relevant)});
+      (qualification || /\b(working|building|developing|designing|managing)\b|\d\+\s+years?\b/i.test(line));
+    const restriction = /\b(?:miles?|kilometers?|kilometres?|reside|residency|work authorization|right to work|sponsorship|must be based)\b/i.test(line);
+    const relevant = /\b(experience|proficien\w+|expertise|required|must|eligible|based in|remote|hybrid|qualifications)\b/i.test(line);
+    if (skills.length || years || restriction || relevant) {
+      ranked.push({line, years, restriction, weight: Number(overlap) * 4 + Number(relevant)});
     }
   }
-  return ranked.sort((a, b) => b.weight - a.weight).slice(0, 3).map(item => item.line);
+  // Reserve one slot each for tenure and location before filling with skills.
+  ranked.sort((a, b) => b.weight - a.weight);
+  const priority = [ranked.find(item => item.years), ranked.find(item => item.restriction)];
+  return [...new Set([...priority, ...ranked].filter(Boolean))].slice(0, 3).map(item => item.line);
 }
 
 async function boundedJSON(response) {
@@ -111,7 +122,7 @@ async function publicJobs(criteria, fetcher) {
     const detail = url.match(/\/boards\/([a-z]+)\/jobs\/(\d+)$/);
     if (!response.ok || !detail) return response;
     const row = await boundedJSON(response);
-    details.set(detail[1] + "-" + detail[2], excerpts(row?.content, criteria));
+    details.set(detail[1] + "-" + detail[2], excerpts(row?.content, criteria, detail[1]));
     return Response.json(row);
   }});
   const sources = result.sources.map(({name, count, error}) => ({name, count, error}));
@@ -144,7 +155,7 @@ function localCard(row, criteria) {
   return card({
     id:row.id, title, company:row.company, location:[location, mode].filter(Boolean).join(" · "),
     attribution:credits[row.source], published:row.posted_at, url:row.url,
-  }, excerpts(row.description, criteria));
+  }, excerpts(row.description, criteria, row.company));
 }
 
 async function collectedJobs(criteria, fetcher) {
