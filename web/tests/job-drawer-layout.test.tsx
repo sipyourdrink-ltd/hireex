@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { JobDrawer, type JobDrawerDetails } from "@/components/job-drawer";
+import { JobDrawer, type JobDrawerDetails, copySummary } from "@/components/job-drawer";
 import type { JobPostingDTO } from "@/lib/jobs-api";
 
 const job: JobPostingDTO = {
@@ -79,6 +79,18 @@ describe("Job drawer progressive disclosure", () => {
     await user.click(within(drawer).getByRole("tab", { name: "Evidence" }));
     expect(within(drawer).getByText("US work authorization is required.")).toBeInTheDocument();
     expect(within(drawer).getByText("Python", { exact: true })).toBeInTheDocument();
+  });
+
+  it("labels model-written guidance and criteria as AI-generated, also in the copied summary", async () => {
+    const user = userEvent.setup();
+    renderDrawer();
+    const drawer = await screen.findByRole("dialog");
+    expect(within(drawer).getAllByText("AI-generated")).toHaveLength(1);
+    await user.click(within(drawer).getByRole("tab", { name: "Match" }));
+    await within(drawer).findByTestId("score-breakdown");
+    expect(within(drawer).getByText("AI-generated")).toBeInTheDocument();
+    expect(copySummary(job, details, 64)).toContain("Scores are AI-generated.");
+    expect(copySummary(job, { ...details, criteria: [] }, null)).not.toContain("AI-generated");
   });
 
   it("keeps primary actions immediate and moves secondary statuses into one named menu", async () => {

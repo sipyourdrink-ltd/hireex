@@ -862,6 +862,7 @@ describe("jobs page", () => {
     expect(calls.detail).toHaveLength(0);
     await user.click(screen.getByRole("button", { name: `Show reason: ${first.title}` }));
     expect(await screen.findByText(evaluationBody.reasoning)).toBeVisible();
+    expect(screen.getByText("AI-generated")).toBeVisible();
     expect(calls.detail).toHaveLength(1);
     await user.click(trigger);
     expect(navigation.replace).toHaveBeenCalledOnce();

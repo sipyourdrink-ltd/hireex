@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, ChevronDown, CircleAlert, Inbox, LoaderCircle, RefreshCw } from "lucide-react";
 
+import { AiLabel } from "@/components/ai-label";
 import { AppShell, DemoJobCheckLink } from "@/components/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -282,6 +283,7 @@ function MatchCard({
             <span className="sr-only">{copy.criterion} </span>
             <bdi>{reason.name}</bdi>
             {reason.note && reason.note !== reason.name ? <> · <bdi>{reason.note}</bdi></> : null}
+            {" "}<AiLabel locale={locale} />
           </p>
         ) : null}
       </div>
