@@ -5,7 +5,9 @@ import copy from "@/messages/lanes/public-job-evidence.json";
 
 const fields = ["hiring_region", "work_mode", "salary", "work_authorization", "status"] as const;
 
-export function PublicJobEvidence({ card, locale }: { card: PublicJobCard; locale: Locale }) {
+export function PublicJobEvidence({ card, locale, linkSources = true }: {
+  card: PublicJobCard; locale: Locale; linkSources?: boolean;
+}) {
   const labels = copy[locale];
   return (
     <section className="min-w-0 space-y-2 text-sm [overflow-wrap:anywhere]">
@@ -24,8 +26,8 @@ export function PublicJobEvidence({ card, locale }: { card: PublicJobCard; local
             {conflictClaims(card, field).length > 1 && <> · {labels.conflict}</>}
           </summary>
           <ul className="space-y-1 ps-4">{rows.map((row, index) => (
-            <li key={index}><q dir="auto">{row.quote}</q>{" · "}
-              <a className="underline" href={row.source} target="_blank" rel="noreferrer">{new URL(row.source).hostname}</a>
+            <li key={index}><q dir="auto">{row.quote}</q>
+              {linkSources && <>{" · "}<a className="underline" href={row.source} target="_blank" rel="noreferrer">{new URL(row.source).hostname}</a></>}
               {" · "}{labels[row.kind]}{" · "}
               <time dateTime={row.observed_at}>{new Date(row.observed_at).toLocaleDateString(locale)}</time>
               {!row.fresh && <> · {labels.expired}</>}

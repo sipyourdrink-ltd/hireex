@@ -4,6 +4,7 @@ import * as React from "react";
 import { jobsLabels, displayJobScore } from "@/lib/jobs-refinement";
 import { ScoreBadge } from "@/components/score-badge";
 import { jobsCopy } from "@/lib/job-controls-copy";
+import { DEMO_CATALOG } from "@/lib/demo-jobs";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import type { ProfileReadiness } from "@/lib/profile-readiness";
@@ -468,6 +469,30 @@ export function scoreErrorText(locale: Locale, error: unknown): string {
   return jobText(locale, JOB_MESSAGE_KEYS.scoreErrorGeneric);
 }
 
+function DemoPosting({ job, locale }: { job: JobPostingDTO; locale: Locale }) {
+  const paragraphs = job.description.split(/\n\s*\n/);
+  return (
+    <article className="space-y-5 text-base leading-relaxed">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        {job.work_type && (
+          <span className="rounded-md bg-accent px-2 py-1 font-medium text-accent-foreground">
+            {jobText(locale, `jobs.workType.${job.work_type}`)}
+          </span>
+        )}
+        <bdi className="text-muted-foreground">{job.attribution}</bdi>
+      </div>
+      {paragraphs.map((text, index) => (
+        <p key={index} dir="auto" className={cn("whitespace-pre-line",
+          index === 0 && paragraphs.length > 1 && "text-sm text-muted-foreground",
+          text.startsWith("Ask before applying —") && "border-s-2 border-primary ps-4 font-medium",
+        )}>
+          {text}
+        </p>
+      ))}
+    </article>
+  );
+}
+
 export function JobDrawer({
   readOnly = false,
   publicCheck,
@@ -502,6 +527,8 @@ export function JobDrawer({
   const showShortcuts = !readOnly && experienceMode === "power";
   const drawerText = (key: keyof (typeof drawerCopy)["en"]) => drawerCopy[locale][key];
   const open = openProp ?? job !== null;
+  const demoPosting = readOnly && job?.source === DEMO_CATALOG.source;
+  const tabs = demoPosting ? (["posting", "evidence"] as const) : (["summary", "match", "posting", "evidence"] as const);
   const displayScore = displayJobScore(details?.score ?? job?.score);
   const copy = jobsLabels(locale);
   const hasExplanation = Boolean(details?.criteria.length || details?.reasoning ||
@@ -649,7 +676,7 @@ export function JobDrawer({
             </DialogTitle>
           </div>
               <div className="flex shrink-0 items-center gap-1">
-                <Button variant="ghost"
+                {!demoPosting && <Button variant="ghost"
                   type="button"
                   data-testid="drawer-copy-summary"
                   data-touch-target="44"
@@ -675,7 +702,7 @@ export function JobDrawer({
                   }}
                 >
                   {copyState === "copied" && copiedId === job?.id ? <Check className="size-4" aria-hidden /> : <ClipboardCopy className="size-4" aria-hidden />}
-                </Button>
+                </Button>}
                 <Button variant="ghost"
                   type="button"
                   data-testid="drawer-previous"
@@ -722,13 +749,14 @@ export function JobDrawer({
 
         {job ? (
           <>
-            <Tabs key={initialTab} defaultValue={initialTab} dir={locale === "he" ? "rtl" : "ltr"} className="min-h-0 flex-1 gap-0 overflow-hidden">
+            <Tabs key={demoPosting ? job.id : initialTab} defaultValue={demoPosting ? "posting" : initialTab}
+              dir={locale === "he" ? "rtl" : "ltr"} className="min-h-0 flex-1 gap-0 overflow-hidden">
               <TabsList
                 variant="line"
                 aria-label={jobText(locale, JOB_MESSAGE_KEYS.drawerDescription)}
                 className="mx-6 mt-3 w-[calc(100%-3rem)] shrink-0"
               >
-                {(["summary", "match", "posting", "evidence"] as const).map((tab) => (
+                {tabs.map((tab) => (
                   <TabsTrigger key={tab} value={tab} ref={tab === "evidence" ? evidenceTab : undefined} className="min-h-11 sm:min-h-8">
                     {drawerText(`drawer.tabs.${tab}`)}
                   </TabsTrigger>
@@ -949,6 +977,7 @@ export function JobDrawer({
               </TabsContent>
 
               <TabsContent value="posting" className="space-y-6">
+                {demoPosting ? <DemoPosting job={job} locale={locale} /> : <>
                 <p className="text-sm leading-relaxed text-foreground/90 [overflow-wrap:anywhere]" dir="auto">{job.description}</p>
 
               {job.duplicate ? (
@@ -1008,10 +1037,11 @@ export function JobDrawer({
                   <ExternalLink className="size-4" aria-hidden="true" />{jobText(locale, JOB_MESSAGE_KEYS.original)}
                 </a>
               </section>
+                </>}
               </TabsContent>
 
               <TabsContent value="evidence" className="space-y-6">
-                {publicCheck && <PublicJobEvidence card={publicCheck} locale={locale} />}
+                {publicCheck && <PublicJobEvidence card={publicCheck} locale={locale} linkSources={!demoPosting} />}
                 <RequirementEvidence key={JSON.stringify([ownerId, job.id])} job={job.id} locale={locale} readOnly={readOnly}
                   onChanged={onEvidenceChanged} focusRequirement={evidenceTarget} />
                 {details && details.evidence.length > 0 && (

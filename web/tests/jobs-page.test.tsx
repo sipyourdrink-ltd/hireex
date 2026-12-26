@@ -33,6 +33,7 @@ import {
   parseJobEvaluation,
   parseScoreResult,
   type JobPostingDTO,
+  type PublicJobCard,
 } from "@/lib/jobs-api";
 
 function posting(overrides: Partial<JobPostingDTO> & Pick<JobPostingDTO, "id" | "title">): JobPostingDTO {
@@ -133,6 +134,7 @@ function installFetch(
       previous_id: string | null;
       next_id: string | null;
       evaluation?: unknown;
+      public_check?: PublicJobCard;
     } | "404";
     detailPendingId?: string;
     detailMap?: Record<
@@ -407,9 +409,20 @@ describe("jobs page", () => {
     ["ru", "Демо только для просмотра", "Установить бесплатно"],
     ["he", "הדמו מיועד לצפייה בלבד", "התקנה בחינם"],
   ] as const)("keeps the demo list and details read-only in %s", async (locale, text, install) => {
-    const item = { ...first, company: "Fjord Example", source: "demo-seed", score: null };
+    const paragraphs = [
+      "Fictional job for the Hireex demo. Software · Senior · Full-time.",
+      "Build the workspace with keyboard access across all screens.",
+      "Ask before applying — How often does the team test the interface?",
+    ];
+    const item = { ...first, company: "Fjord Example", source: "demo-seed", score: null,
+      url: "https://boards.example.test/demo/fictional", description: paragraphs.join("\n\n"),
+      attribution: "Synthetic demo feed" };
     installFetch({ demoStatus: json({ available: true }), items: [item],
-      detail: { item, previous_id: null, next_id: "j-2" } });
+      detail: { item, previous_id: null, next_id: "j-2", public_check: {
+        status: "unknown", last_checked: null, fields: { work_mode: "remote" }, conflicts: {},
+        sources: [{ field: "work_mode", quote: "Fully remote", source: item.url,
+          observed_at: item.collected_at, kind: "listing", fresh: false }],
+      } } });
     const user = userEvent.setup();
     const view = render(<JobsPage locale={locale} />);
     const title = await screen.findByRole("button", { name: item.title });
@@ -429,12 +442,23 @@ describe("jobs page", () => {
     view.rerender(<JobsPage locale={locale} />);
     const drawer = await screen.findByRole("dialog");
     expect(await within(drawer).findByText(text, { exact: false })).toBeVisible();
+    expect(within(drawer).getByRole("tab", { name: drawerCopy[locale]["drawer.tabs.posting"] }))
+      .toHaveAttribute("aria-selected", "true");
+    expect(within(drawer).getAllByRole("tab")).toHaveLength(2);
+    const article = within(drawer).getByRole("article");
+    for (const paragraph of paragraphs) expect(within(article).getByText(paragraph)).toBeVisible();
+    expect(within(article).getByText(item.attribution)).toBeVisible();
+    expect(drawer.querySelector("[data-open-original], a[href*='example.test']")).toBeNull();
+    expect(within(drawer).queryByTestId("drawer-copy-summary")).toBeNull();
+    expect(within(drawer).queryByTestId("drawer-unscored")).toBeNull();
     expect(within(drawer).getByRole("link", { name: install })).toHaveAttribute("href", "https://hireex.ai/#setup");
     expect(drawer.querySelector("[data-job-action], .jobs-reply")).toBeNull();
     expect(within(drawer).queryByTestId("jobs-edit-note")).not.toBeInTheDocument();
     expect(within(drawer).queryByTestId("drawer-score")).not.toBeInTheDocument();
     for (const key of "nasioru") fireEvent.keyDown(drawer, { key });
     await user.click(within(drawer).getByRole("tab", { name: drawerCopy[locale]["drawer.tabs.evidence"] }));
+    expect(within(drawer).getByText("Fully remote")).toBeInTheDocument();
+    expect(drawer.querySelector("a[href*='example.test']")).toBeNull();
     const links = await within(drawer).findByTestId("requirement-evidence");
     expect(await within(links).findByText(evidence.source_label)).toBeVisible();
     expect(within(links).queryByRole("button")).not.toBeInTheDocument();
