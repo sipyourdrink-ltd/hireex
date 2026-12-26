@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import "../public/find/engine.js";
 
-const {profile,search,validProfile,locationGap,statedYears} = globalThis.HireexSearch;
+const {profile,search,validProfile,locationGap,statedYears,fitsLocation} = globalThis.HireexSearch;
 const candidate = profile("Casey Example, backend engineer in London, UK. Python AWS Kubernetes. Remote UK or London.");
 const row = (id,title,location,extra={})=>({
   id, title, location:{name:location}, absolute_url:"https://job-boards.greenhouse.io/monzo/jobs/"+id,
@@ -216,9 +216,65 @@ test("a stated place that is not recognized is reported, never widened in silenc
   assert.equal(locationGap("Backend engineer, Zakopane only"), "Zakopane");
   assert.equal(locationGap("Product designer in Little Rock"), "Little Rock");
   for (const text of ["Backend engineer, London", "Backend engineer. Remote only.", "Backend engineer, Python",
-    "Product designer with experience in Figma", "Backend engineer in Python"]) {
+    "Product designer with experience in Figma", "Backend engineer in Python", "Backend engineer in Fintech",
+    "Backend engineer. Experience in Machine Learning", "Backend engineer, interested in Climate",
+    "Product manager, 5 years in Robotics"]) {
     assert.equal(locationGap(text), null, text);
   }
+  assert.equal(locationGap("Backend engineer. Location: Ramallah"), "Ramallah");
+  assert.equal(locationGap(["Backend engineer", "Location: Ramallah, PS", "Payment services. ".repeat(20)].join("\n")), "Ramallah");
+  assert.equal(locationGap("Previously based in Springfield. Backend engineer."), null);
+});
+
+// Defects an independent review found before 0.8, with the strings it used.
+const fits = (text, location) => fitsLocation(profile(text), location);
+
+test("a remote listing for one country or with an exclusion is not worldwide", async () => {
+  const london = "Backend engineer in London, remote", us = "Backend engineer in the US, remote only";
+  for (const place of ["Anywhere in the US", "Global - US only", "Remote - Europe (excluding UK)", "Remote, CA", "Remote - TX",
+    "Remote (US or Canada)", "United States or Canada (Remote)"]) assert.equal(fits(london, place), false, place);
+  for (const place of ["Remote", "Remote, Global", "Home based - Worldwide", "Remote, outside the US", "Remote - Non-US", "US-Remote; UK"]) {
+    assert.equal(fits(london, place), true, place);
+  }
+  for (const place of ["Remote, outside the US", "Remote - Non-US", "Remote, except the US"]) assert.equal(fits(us, place), false, place);
+  for (const place of ["Anywhere in the US", "Global - US only", "Remote, CA", "Remote (US or Canada)", "United States or Canada (Remote)"]) {
+    assert.equal(fits(us, place), true, place);
+  }
+  assert.equal(fits("Backend engineer in Toronto", "Remote (US or Canada)"), false);
+  assert.equal(fits("Backend engineer, remote in Ireland", "Remote - Europe (excluding UK)"), true);
+  assert.equal(fits("Backend engineer, Berlin or remote", "Paris or remote in France"), false);
+  const [job] = await find(us, [post(1, "Backend Engineer", "Anywhere in the US")]);
+  assert.match(job.reasons.join(" "), /Remote option listed for US/);
+});
+
+test("London in Ontario and Austin the name are told apart from the cities", () => {
+  assert.equal(fits("Backend engineer, London", "London, ON"), false);
+  assert.equal(fits("Backend engineer, London", "London, on site"), true);
+  for (const text of ["Backend engineer based in Austin", "Backend engineer, Austin", "Location: Austin\nBackend engineer", "Austin backend engineer"]) {
+    assert.deepEqual(profile(text).places, ["Austin"], text);
+    for (const place of ["US - Austin, TX", "Hybrid - Austin", "SF, NYC, Austin", "New York, Austin"]) assert.equal(fits(text, place), true, place);
+  }
+  assert.deepEqual(profile("Austin Example\nBackend engineer\nBerlin").places, ["Berlin"]);
+});
+
+test("refusals and job history never set a location or remote work", () => {
+  for (const text of ["Backend engineer. I don't want remote. London", "Backend engineer. Not looking for remote. London"]) {
+    assert.deepEqual([profile(text).remote, profile(text).places], [false, ["London"]], text);
+  }
+  assert.deepEqual(profile("Backend engineer based in Berlin. Not willing to relocate to London.").places, ["Berlin"]);
+  assert.deepEqual(profile("Backend engineer. Not willing to relocate from London.").places, ["London"]);
+  assert.equal(profile("Backend engineer. I cannot relocate, so remote only.").remoteOnly, true);
+  assert.deepEqual(profile("Backend engineer, US citizen living in Berlin").places, ["Berlin"]);
+  const cv = profile(["Jordan Example", "Backend Engineer", "Python and Go", "Payments", "Acme, London (2019-2022)",
+    "Backend Engineer, Sample Shop, Dublin, 2021 - Present", "Built services for card payments. ".repeat(14)].join("\n"));
+  assert.deepEqual([cv.roles, cv.places], [["Backend engineer"], []]);
+});
+
+test("a large file with long blank runs is read without freezing the page", () => {
+  const started = Date.now();
+  for (const text of ["Backend engineer" + "\n".repeat(100000) + "London", "Backend engineer 5" + " ".repeat(100000) + "x",
+    "Backend engineer in " + " ".repeat(100000) + "x"]) { profile(text); locationGap(text); statedYears(text); }
+  assert.ok(Date.now() - started < 2000);
 });
 
 test("a city with a remote option accepts remote work in that city's country or region", async () => {
@@ -283,6 +339,7 @@ test("experience requirements are surfaced in the wording employers use", async 
     ["A company with 10+ years of history. Minimum 3+ years required.", /Minimum 3\+ years/],
     ["Five years of experience in design.", /Five years/],
     ["5&amp;nbsp;years of experience", /5 years/],
+    ["You have 1.5+ years of support work. At least 2 years of experience in SQL.", /At least 2 years/],
   ]) {
     const [job] = await find("Backend engineer, London", [post(1, "Backend Engineer", "London", content)]);
     assert.match(job.check, expected);
@@ -348,7 +405,8 @@ test("only years the person states are read, never past dates or ages", () => {
     ["Product designer, New York. 5 years designing.", 5], ["Backend engineer, 12+ years, London", 12],
     ["Account executive with three years of experience", 3], ["Backend engineer, London", null],
     ["Backend engineer, London, 30 years old", null], ["Previously 9 years in Berlin. Backend engineer.", null],
-    ["Backend engineer, Acme, 2015 - 2021", null],
+    ["Backend engineer, Acme, 2015 - 2021", null], ["Backend engineer, 1.5 years", 1], ["Backend engineer, 2,5 years", 2],
+    ["Backend engineer. Our company is 20 years strong. I have 3 years of experience.", 3],
   ]) assert.equal(statedYears(text), expected, text);
 });
 
@@ -366,11 +424,13 @@ test("a posting that asks for three more years than stated moves down and stays 
   assert.doesNotMatch(jobs[0].check, /Your text says/);
 });
 
-test("the stated years never enter a request", async () => {
+test("stated years change the order here and never enter a request", async () => {
   const requests = [];
-  await search(profile("Product designer, London"), {fetch: transport([post(1, "Product Designer", "London", "x")], requests), years: 37});
+  const rows = [post(1, "Product Designer", "London", "You have 20+ years of experience.")];
+  const {jobs} = await search(profile("Product designer, London"), {fetch: transport(rows, requests), years: 17});
+  assert.match(jobs[0].check, /Your text says 17 years/);
   assert.ok(requests.length > 5);
-  assert.ok(!JSON.stringify(requests).includes("37"));
+  assert.ok(!JSON.stringify(requests).includes("17"));
 });
 
 test("a title naming another technology ranks lower and says why", async () => {

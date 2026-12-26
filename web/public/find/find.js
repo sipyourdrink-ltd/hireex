@@ -108,6 +108,8 @@
   let resultTitle = "";
   let draft = 0;
   let gap = null;
+  // Set once the person has read that a place is unknown and searches anyway.
+  let gapSeen = false;
   let years = null;
   // The field can hold restored criteria instead of the person's own text.
   let ownText = false;
@@ -127,8 +129,8 @@
     const place = basics?.location;
     const text = value => typeof value === "string" ? value.trim() : "";
     // Keep the current location above the summary, where past cities can appear.
-    const fields = [basics?.label, [place?.city, place?.region, place?.countryCode].map(text).filter(Boolean).join(", "),
-      basics?.summary];
+    const home = [place?.city, place?.region, place?.countryCode].map(text).filter(Boolean).join(", ");
+    const fields = [basics?.label, home && "Location: " + home, basics?.summary];
     if (Array.isArray(skills)) {
       for (const item of skills) {
         fields.push(item?.name);
@@ -142,7 +144,8 @@
   function preview() {
     byId("roles").textContent = criteria.roles.join(", ") || "Add a job title to begin";
     byId("places").textContent = gap ? "“" + gap + "” isn’t recognized" :
-      [...criteria.places, ...(criteria.remote ? [criteria.remoteOnly ? "Remote only" : "Remote"] : [])].join(", ") || "Any location";
+      [...criteria.places, ...(criteria.remote ? [criteria.remoteOnly ? "Remote only" : "Remote"] : [])].join(", ") ||
+      (ownText && criteria.roles.length ? "Any location. No supported place found in your text" : "Any location");
     byId("skills").textContent = criteria.skills.join(", ") || "Optional";
     byId("yearsRow").hidden = !years;
     byId("years").textContent = years ? years + (years === 1 ? " year" : " years") + ", as stated in your text" : "";
@@ -182,6 +185,7 @@
     const raw = input.value.trim();
     ownText = !!raw;
     gap = years = null;
+    gapSeen = false;
     try {
       const text = raw.startsWith("{") ? resumeText(raw) : raw;
       criteria = engine.profile(text);
@@ -456,9 +460,10 @@
       input.focus();
       return;
     }
-    if (gap) {
-      // Never turn a stated place into a worldwide search.
-      notice("inputError", "Hireex doesn’t recognize “" + gap + "”. Add the nearest large city or your country. To search everywhere, remove the place.");
+    if (gap && !gapSeen) {
+      // Never turn a stated place into a worldwide search without saying so.
+      gapSeen = true;
+      notice("inputError", "Hireex doesn’t recognize “" + gap + "” as a place. Add the nearest large city or your country. To search everywhere, press Search jobs again.");
       input.setAttribute("aria-invalid", "true");
       input.focus();
       return;

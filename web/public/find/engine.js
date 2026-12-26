@@ -86,17 +86,21 @@
     "Chile": ["Americas LATAM", ""], "Colombia": ["Americas LATAM", "Bogota, Medellin"], "Peru": ["Americas LATAM", ""],
   };
   // Spellings, abbreviations and namesakes that a plain name cannot cover.
+  const austin = "(?:[Aa]ustin|AUSTIN)";
   const spelling = {
     "UK": /\b(uk|gb|united kingdom|great britain|england|scotland|wales)\b/i,
     "US": /\b(U\.?S\.?A?|[Uu]nited [Ss]tates|[Uu]sa)\b/,
     "UAE": word("uae|united arab emirates"), "Czechia": word("czechia|czech republic"),
     "Turkey": word("turkey|türkiye"), "South Korea": word("(?:south )?korea"),
     "Netherlands": word("(?:the )?netherlands|holland"),
-    "London": /\blondon\b(?!,?\s*(?:ontario|canada))/i, "New York": /\b(new[ -]york|nyc|NY)\b/i,
+    "London": /\b(?:[Ll]ondon|LONDON)\b(?!,?\s*(?:[Oo]ntario|ONTARIO|ON\b(?![ -]?SITE)|[Cc]anada|CANADA))/, "New York": /\b(new[ -]york|nyc|NY)\b/i,
     "San Francisco": /\b(san francisco|bay area|SF)\b/i, "Dublin": /\bdublin\b(?!,?\s*(?:ohio|OH\b|CA\b))/i,
     "Paris": /\bparis\b(?!,?\s*(?:texas|TX\b))/i, "Birmingham": /\bbirmingham\b(?!,?\s*(?:alabama|AL\b))/i,
     "Vancouver": /\bvancouver\b(?!,?\s*(?:washington|WA\b))/i, "Melbourne": /\bmelbourne\b(?!,?\s*(?:florida|FL\b))/i,
-    "Austin": /\baustin,?\s+(tx|texas)\b|\b(in|to|near) austin\b|^austin\b/i,
+    // Also a given name. Read it only where people write a place.
+    "Austin": new RegExp("(?:"+[austin+",?\\s+(?:TX|Tx|tx|[Tt]exas|TEXAS)\\b", "\\b(?:[Ii]n|[Tt]o|[Nn]ear|[Ff]rom|[Aa]t) "+austin+"\\b",
+      "^"+austin+"\\b(?! (?:[A-Z]\\.? )?[A-Z][\\w'’-]+ ?(?:$|[,|\\n]))",
+      "[,;:|/(•·–—-] ?"+austin+" ?(?=$|[,;|/)•·.\\n])"].join("|")+")", "m"),
     "Washington DC": /\bwashington,?\s+d\.?c\b|\bDC\b/, "Tel Aviv": /\btel[ -]aviv\b/i,
     "Bengaluru": /\b(bengaluru|bangalore)\b/i, "Gurugram": /\b(gurugram|gurgaon)\b/i, "Montreal": word("montr[eé]al"),
     "Munich": word("munich|münchen"), "Cologne": word("cologne|köln"), "Düsseldorf": word("d(?:ü|ue?)sseldorf"),
@@ -154,6 +158,15 @@
   const past = /\b(previous(ly)?|former(ly)?|used to|moved from|lived in|relocated from|born|studied|university|college|school|education|degree|(19|20)\d\d\s*(-|–|—|to|until)\s*(19|20)\d\d)\b/i;
   const wish = /\b(based in|located in|living in|live in|lives in|reside|relocat\w+|seeking|looking for|target|open to|interested in|prefer\w*|objective|only)\b/i;
   const long = 400;
+  // Long runs of blank space in a pasted file carry nothing and slow every pattern.
+  const tidy = text => text.replace(/[^\S\n]+/g, " ").replace(/ ?\n[ \n]*/g, "\n");
+  const ongoing = /\b(19|20)\d\d\s*(-|–|—|to)\s*(present|now|current|today)\b/i;
+  // "I don't want remote" and "not willing to relocate to London" rule something
+  // out. "Not willing to relocate from London" does not.
+  const within = "(?:(?!\\b(?:and|but|so|only)\\b)[^.,;\\n]){0,40}?";
+  const refusal = "\\b(?:not|never|don['’]?t|can['’]?t|cannot|won['’]?t|unable|no longer)\\b"+within;
+  const noRemote = new RegExp(refusal+"\\b(?:want|looking for|seeking|interested in|open to|considering|consider|do|work|working)(?: [\\w-]+){0,2} remote(?:ly)?\\b","gi");
+  const noMove = new RegExp(refusal+"\\b(?:relocat\\w*|mov(?:e|ing)|commut\\w*|travel\\w*)\\b(?! (?:from|out|outside|beyond|away))[^.,;\\n]*?(?=[.,;\\n]|\\bbut\\b|$)","gi");
   function sections(text) {
     const lines = text.replace(/([.!?])\s+(?=\p{Lu})/gu, "$1\n").split("\n").filter(line=>line.trim());
     const current = lines.filter(line=>!past.test(line));
@@ -161,16 +174,23 @@
     return {lines, current, head};
   }
   const remoteWord = /\b(remote(ly)?|home[ -]based|work(ing)? from home|wfh)\b/i;
-  function profile(text) {
+  // A place counts only where the person states a target. A past or listed job
+  // never sets it: the page then shows that no location is applied.
+  const stated = (text, head) =>
+    (text.length > long ? head.filter(line=>!ongoing.test(line)) : head).join("\n").replace(noMove, " ")
+      .replace(/[\p{L}.]+ (?:citizen(?:ship)?s?|passport|nationality)(?!\p{L})/giu, " ");
+  function profile(raw) {
+    const text = tidy(raw);
     const {current, head} = sections(text);
     const near = head.join("\n"), now = current.join("\n");
     const first = dictionary => [near, now, text].map(part=>matches(part,dictionary)).find(found=>found.length) || [];
-    const wants = near.replace(/\b(no|not|non|never)[ -]+(fully )?remote\b|\bremote(ly)?[ -]+(managed|teams?|desktop|servers?|access|colleagues)\b/gi," ")
+    const wants = near.replace(noRemote," ").replace(/\b(no|not|non|never)[ -]+(fully )?remote\b|\bremote(ly)?[ -]+(managed|teams?|desktop|servers?|access|colleagues)\b/gi," ")
       .replace(/\b(managed|led|mentored|supported) (a |the )?remote\b/gi," ");
     const remoteOnly = /\b(remote[ -]only|only remote|fully remote|100% remote)\b/i.test(wants);
     const criteria = {remoteOnly, remote:remoteWord.test(wants)};
     for (const [key, dictionary] of Object.entries(fields)) {
-      criteria[key] = key === "skills" ? matches(text, dictionary) : first(dictionary);
+      criteria[key] = key === "skills" ? matches(text, dictionary) :
+        key === "places" ? matches(stated(text, head), dictionary) : first(dictionary);
     }
     if (text.length > long) {
       const title = head.map(line=>matches(line,roles)).find(found=>found.length);
@@ -187,23 +207,33 @@
   // jobs are never added up. The number stays on the device and only orders jobs.
   const units = ["one","two","three","four","five","six","seven","eight","nine","ten"];
   const amount = text => { const n = text.toLowerCase().match(/\d+|[a-z]+/)?.[0] || ""; return units.indexOf(n)+1 || Number(n) || 0; };
-  function statedYears(text) {
-    const found = new RegExp("\\b(\\d{1,2}|"+units.join("|")+")\\s*\\+?\\s+years?\\b(?!\\s+(?:old|ago|contract|degree))","i")
-      .exec(sections(text).head.join("\n"));
-    const years = found ? amount(found[1]) : 0;
-    return years > 0 && years <= 50 ? years : null;
+  const notDecimal = "(?<!\\d[.,]?)";
+  function statedYears(raw) {
+    const pattern = new RegExp("\\b"+notDecimal+"(\\d{1,2}(?:[.,]\\d)?|"+units.join("|")+
+      ") ?\\+? years?\\b(?! (?:old|ago|contract|degree|strong|of history|in business(?! development)))","i");
+    for (const line of sections(tidy(raw)).head) {
+      if (/\b(our|company (is|has)|founded|established)\b/i.test(line)) continue;
+      const years = amount(pattern.exec(line)?.[1] || "");
+      if (years > 0 && years <= 50) return years;
+    }
+    return null;
   }
   // Name a stated place the vocabulary cannot enforce, so nobody gets
   // worldwide results for a hard local constraint. Stays on the device.
-  function locationGap(text) {
+  const field = /^(English|Full|Part|Contract|Permanent|Hybrid|Office|Fin[Tt]ech|Climate|Machine|Deep|Artificial|AI|ML|Data|Cloud|Cyber\w*|Security|Health\w*|Med\w*|Bio\w*|Gam(?:es|ing)|Crypto|Web3|Block[Cc]hain|E-?[Cc]ommerce|Ed[Tt]ech|Education|Bank(?:s|ing)|Payments?|Insurance|Finance|Retail|Media|Energy|Logistics|Robotics|Automotive|Marketing|Sales|Design|Engineering|Software|Technology|Tech|Computer|Agile|Scrum|Government|Public|Startups?|B2[BC]|SaaS|Any\w*|January|February|March|April|May|June|July|August|September|October|November|December)\b/;
+  function locationGap(raw) {
+    const text = tidy(raw);
     if (profile(text).places.length) return null;
+    const near = stated(text, sections(text).head);
     const name = "(\\p{Lu}[\\p{L}'’-]+(?: \\p{Lu}[\\p{L}'’-]+){0,2})";
-    const phrases = ["(?:based|located|living|live|lives|reside|resides|only) in (?:the )?"+name,
-      "relocat\\p{L}* to (?:the )?"+name, name+" only(?![\\p{L}])"];
-    if (text.length <= 200) phrases.push("(?:^|[^\\p{L}])in (?:the )?"+name);
+    const phrases = ["(?:^|\\n|[.,;] ?)(?:[Cc]urrent |[Pp]referred )?(?:[Ll]ocation|[Cc]ity|[Bb]ased)s? ?[:–—-] ?"+name,
+      "(?:[Bb]ased|[Ll]ocated|[Ll]iving|[Ll]ives?|[Rr]esides?|[Oo]nly) in (?:the )?"+name,
+      "[Rr]elocat\\p{L}* to (?:the )?"+name, name+" only(?![\\p{L}])"];
+    // "Experience in Robotics" names a field of work, not a place.
+    if (text.length <= 200) phrases.push("(?<!(?:experienced?|interest(?:ed)?|skill(?:s|ed)|background|expertise|expert|degree|speciali[sz]\\p{L}*|train(?:ed|ing)|fluent|years?|work(?:ed|ing)?|focus(?:ed)?) )(?<![\\p{L}])in (?:the )?"+name);
     for (const phrase of phrases) {
-      const found = new RegExp(phrase,"u").exec(text)?.[1];
-      if (found && !remoteWord.test(found) && !/^(English|Full|Part|Contract|Permanent|Hybrid|Office)\b/.test(found) &&
+      const found = new RegExp(phrase,"u").exec(near)?.[1];
+      if (found && !remoteWord.test(found) && !field.test(found) &&
           !matches(found,roles).length && !matches(found+",",skills).length) return found;
     }
     return null;
@@ -219,24 +249,48 @@
   // Remote (UK)". Keep which part is remote, and where, instead of one flag.
   const short = [[/\bS?SF\b/gi,"San Francisco"],[/\bSEA\b/gi,"Seattle"],[/\bCHI\b/gi,"Chicago"],[/\bATL\b/gi,"Atlanta"],
     [/\bTor(o)?\b/g,"Toronto"],[/\bREM\b/g,"Remote"],[/\bCA-(?=Toronto|Remote)/g,"Canada-"],
-    [/\b(London|Dublin|Paris|Birmingham|Vancouver|Melbourne),\s*(?=(?:Ontario|Canada|Ohio|OH|CA|Texas|TX|Alabama|AL|Washington|WA|Florida|FL)\b)/g,"$1 "]];
+    [/\b(London|Dublin|Paris|Birmingham|Vancouver|Melbourne),\s*(?=(?:Ontario|ON|Canada|Ohio|OH|CA|Texas|TX|Alabama|AL|Washington|WA|Florida|FL)\b)/g,"$1 "]];
+  // A bare state or province still names a country. Codes that are also country
+  // codes of listed countries (IN, DE, IL, CO, AR, ID) stay unread.
+  const states = new Set("AL AK AZ CT FL GA HI IA KS KY LA MA MD ME MI MN MO MS NC ND NE NH NJ NM NV NY OH OK OR PA RI SC SD TN TX UT VA VT WA WI WV WY".split(" "));
+  const provinces = new Set("ON BC QC AB MB SK NS NB".split(" "));
+  const codeCountry = part => {
+    const code = /(?:^|[\s(-])([A-Z]{2})\)?$/.exec(part.trim())?.[1];
+    return code === "CA" ? ["US","Canada"] : states.has(code) ? ["US"] : provinces.has(code) ? ["Canada"] : [];
+  };
+  // "Remote - Europe (excluding UK)", "outside the US", "Non-US".
+  const except = /\b(?:(?:excluding|excl\.?|except(?: for| in)?|outside(?: of)?|other than|not (?:available )?in)\s+([^;|)\]]+)|non-([^\s,;|)\]]+))/gi;
+  const listedCities = {...cities, "Austin": /\baustin\b/i};
   const named = [countries, regionNames].flatMap(Object.values).map(re=>new RegExp(re.source,re.flags+"g"));
   function locate(raw) {
-    const text = short.reduce((t,[from,to])=>t.replace(from,to), raw);
-    const at = {cities:new Set(), named:new Set(), wide:new Set(), remoteIn:new Set(), areas:new Set(), remote:false, world:false};
+    const at = {cities:new Set(), named:new Set(), wide:new Set(), remoteIn:new Set(), areas:new Set(), out:new Set(), remote:false, world:false};
+    const text = short.reduce((t,[from,to])=>t.replace(from,to), raw).replace(except, (_, list, single) => {
+      const names = list || single;
+      for (const c of [...matches(names,countries), ...matches(names,regionNames).flatMap(x=>regions[x])]) at.out.add(c);
+      return " ";
+    });
     const near = new Set();
     let vague = false;
-    for (const group of text.split(/[;•|/]|\s&\s|\bor\b|\band\b/i)) {
-      const inGroup = matches(group,cities);
+    // "Remote (US or Canada)" is one remote option in two countries. With a city
+    // in it, "Paris or remote in France" is two options.
+    const bare = part => !matches(part,listedCities).length && !/\p{L}/u.test(named.reduce((t,re)=>t.replace(re," "), part)
+      .replace(/\b(remote(ly)?|home|based|in|the|only|or|and|from|within)\b/gi," "));
+    for (const group of text.split(/[;•|/]/).flatMap(part=>bare(part) ? [part] : part.split(/\s&\s|\bor\b|\band\b/i))) {
+      const inGroup = matches(group,listedCities);
+      const shared = remoteWord.test(group) && bare(group);
       for (const part of group.split(",")) {
-        const city = matches(part,cities), country = matches(part,countries), area = matches(part,regionNames);
-        const explicit = [...city.map(x=>cityCountry[x]), ...country];
-        const all = [...explicit, ...area.flatMap(x=>regions[x])];
+        const city = matches(part,listedCities), country = matches(part,countries), area = matches(part,regionNames);
+        // "San Francisco, CA" already has its country from the city.
+        const code = inGroup.length || country.length ? [] : codeCountry(part);
+        const explicit = [...city.map(x=>cityCountry[x]), ...country, ...(code.length === 1 ? code : [])];
+        const all = [...explicit, ...area.flatMap(x=>regions[x]), ...(code.length > 1 ? code : [])];
         city.forEach(x=>at.cities.add(x));
         explicit.forEach(x=>at.named.add(x));
         all.forEach(x=>near.add(x));
-        if (/\b(worldwide|anywhere|global)\b/i.test(part)) at.remote = at.world = true;
-        else if (remoteWord.test(part)) {
+        // "Anywhere in the US" and "Global - US only" are not worldwide.
+        const world = /\b(worldwide|anywhere|global(ly)?)\b/i.test(part);
+        if (world && !all.length) at.remote = at.world = true;
+        else if (world || remoteWord.test(part) || (shared && all.length)) {
           at.remote = true;
           if (all.length) { all.forEach(x=>at.remoteIn.add(x)); area.forEach(x=>at.areas.add(x)); }
           else vague = true;
@@ -249,6 +303,7 @@
     }
     // "Chicago, Remote" means remote within the countries listed beside it.
     if (vague) near.forEach(x=>at.remoteIn.add(x));
+    at.out.forEach(x=>{ at.remoteIn.delete(x); at.wide.delete(x); });
     return at;
   }
   function placeMatch(p, location) {
@@ -262,7 +317,8 @@
     const country = open.filter(c=>at.named.has(c));
     const wide = [...homes].filter(c=>at.wide.has(c));
     const here = [...all].filter(c=>at.remoteIn.has(c));
-    const remote = p.remote && at.remote && (at.world || !all.size || !at.remoteIn.size || here.length > 0);
+    const barred = all.size > 0 && [...all].every(c=>at.out.has(c));
+    const remote = p.remote && at.remote && !barred && (at.world || !all.size || !at.remoteIn.size || here.length > 0);
     if (p.remoteOnly && !remote) return null;
     if (!all.size) return p.remote && !remote ? null : {local:false, listed:[], wide:[], remote, at, where:""};
     if (!local.length && !country.length && !wide.length && !remote) return null;
@@ -373,6 +429,7 @@
     const pattern = new RegExp("(?:\\b(?:at least|minimum(?: of)?|more than)\\s+)?\\b"+number+
       "(?:\\s*\\(\\d+\\))?\\s*\\+?(?:\\s*(?:-|–|—|to)\\s*\\d{1,2}\\s*\\+?)?\\s+years?\\b","gi");
     for (const found of plain.matchAll(pattern)) {
+      if (/\d[.,]$/.test(plain.slice(0,found.index))) continue;
       const before = plain.slice(Math.max(0,found.index-50),found.index);
       const after = plain.slice(found.index+found[0].length).slice(0,60);
       if (/^\s*(?:of history|ago|old|in business|in a row)\b/i.test(after) ||
