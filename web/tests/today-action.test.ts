@@ -142,7 +142,7 @@ it("previews open jobs outside the empty run only on request, without changing t
   expect(screen.queryByRole("link", { name: copy.en.allOpen })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: copy.en.preview }));
   expect(await screen.findByText(copy.en.previewCount.replace("{count}", "7"))).toBeVisible();
-  expect(preview.mock.calls[0][0]).toEqual({ action: "open", archived: false, sort: "adjusted", page: 1, page_size: 5 });
+  expect(preview.mock.calls[0][0]).toEqual({ action: "open", archived: false, closed: false, sort: "adjusted", page: 1, page_size: 5 });
   expect(screen.getByRole("link", { name: copy.en.allOpen }).getAttribute("href")).toContain("/jobs?view=review");
   expect(view.onOpen).not.toHaveBeenCalled();
   expect(localStorage.length).toBe(0);

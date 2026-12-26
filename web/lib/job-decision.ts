@@ -106,7 +106,7 @@ function roleMatcher(job: JobPostingDTO, query?: string | null, widen = false) {
   const original = terms(query?.trim() || job.title);
   const skills = terms(job.keywords.join(" "));
   return (row: JobPostingDTO) => {
-    if (row.id === job.id) return false;
+    if (row.id === job.id || row.closed) return false;
     const candidate = terms(row.title);
     if ([...original].some((word) => candidate.has(word))) return true;
     return widen && [...terms(row.keywords.join(" "))].filter((word) => skills.has(word)).length >= 2;

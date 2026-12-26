@@ -4,7 +4,9 @@ import type { JobFilter, JobPostingDTO } from "@/lib/jobs-api";
 import {
   JobsRequestError,
   applyJobs,
+  createJobSelection,
   listJobs,
+  listRunJobs,
   undoJobs,
 } from "@/lib/jobs-api";
 import {
@@ -90,6 +92,44 @@ afterEach(() => {
 });
 
 describe("job filter URL state", () => {
+  it("requests active jobs before pagination and uses the same scope for bulk selection", async () => {
+    const closed = { ...JOB, action: "open", closed: true };
+    const fetchMock = vi.fn(async () => jsonResponse({ ...PAGE, items: [closed] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const page = await listJobs({ action: "open", page: 2 });
+    expect(requestedUrl(fetchMock).searchParams.get("closed")).toBe("false");
+    expect(page.items).toEqual([]);
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ token: "test", expires_at: "2026-12-30" }));
+    await createJobSelection({ action: "open", page: 2 });
+    const [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toEqual({ filter: { action: "open", closed: false } });
+  });
+
+  it("keeps closed roles visible for history and explicit closure filters", async () => {
+    const closed = { ...JOB, closed: true };
+    const fetchMock = vi.fn(async () => jsonResponse({ ...PAGE, items: [closed] }));
+    vi.stubGlobal("fetch", fetchMock);
+    expect((await listJobs({ action: "saved" })).items).toEqual([closed]);
+    expect(requestedUrl(fetchMock).searchParams.has("closed")).toBe(false);
+    const history = jobFilterFromUrl("/jobs?action=open&closed=true");
+    expect(jobFilterToSearchParams(history).get("closed")).toBe("true");
+    expect((await listJobs(history)).items).toEqual([closed]);
+  });
+
+  it("requests only active run members, retaining the run scope and page", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({
+      ...PAGE, scope: "run", run: { id: "latest", state: "ok", status: "completed", observed_count: 2 },
+      items: [{ ...JOB, closed: true }],
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const run = await listRunJobs("latest", 2);
+    expect(Object.fromEntries(requestedUrl(fetchMock).searchParams)).toMatchObject({
+      action: "open", archived: "false", closed: "false", run_id: "latest", page: "2",
+    });
+    expect(run.items).toEqual([]);
+  });
+
   it("test_filter_round_trip_and_max_score", async () => {
     const query = jobFilterToSearchParams(MATRIX_FILTER);
     const url = `https://hireex.test/jobs?${query.toString()}`;

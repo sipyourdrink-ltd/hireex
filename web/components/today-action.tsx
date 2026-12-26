@@ -55,14 +55,17 @@ export function useTodayAction(enabled: boolean, owner: string | undefined, loca
         if (id !== null) {
           const results = await listRunJobs(id, 1, { signal: controller.signal });
           selected = { ...results.run, total: results.total };
-          candidates = await Promise.all(results.items.slice(0, 3).map(async (job) => {
+          const active = results.items.filter((job) => !job.closed).slice(0, 3);
+          const reviewed = await Promise.all(active.map(async (job) => {
             const [detail, evidence] = await Promise.all([
               getJobDetail(job.id, {}, { signal: controller.signal }).catch(() => null),
               readEvidence(job.id, controller.signal).catch(() => null),
             ]);
+            if (detail?.item.closed) return null;
             const evaluation = detail?.evaluation ? evaluationToDrawerDetails(locale, detail.evaluation) : null;
             return { job, ...jobDecision(job, evaluation, new Set(), evidence, detail?.public_check) };
           }));
+          candidates = reviewed.filter((item) => item !== null);
         }
       } catch { /* Keep the last verified scope when history or scoped results cannot be read. */ }
       if (controller.signal.aborted) return;
@@ -94,8 +97,8 @@ function SearchPreview({ locale }: { locale: Locale }) {
   async function preview() {
     setCount("loading");
     try {
-      // Same open/archived filters as listRunJobs, without the single-run scope.
-      const page = await listJobs({ action: "open", archived: false, sort: "adjusted", page: 1, page_size: 5 });
+      // Same active filters as listRunJobs, without the single-run scope.
+      const page = await listJobs({ action: "open", archived: false, closed: false, sort: "adjusted", page: 1, page_size: 5 });
       setCount(page.total);
     } catch { setCount("failed"); }
   }

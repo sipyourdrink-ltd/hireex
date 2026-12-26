@@ -68,6 +68,7 @@ export type JobFilter = {
   collected_to?: string | null;
   action?: JobAction | null;
   archived?: boolean | null;
+  closed?: boolean | null;
   min_score?: number | null;
   max_score?: number | null;
   sort?: JobSort;
@@ -140,11 +141,11 @@ export function jobFilterFromSearchParams(params: URLSearchParams): JobFilter {
     filter.action = action;
   }
 
-  const archived = params.get("archived");
-  if (archived === "true") {
-    filter.archived = true;
-  } else if (archived === "false") {
-    filter.archived = false;
+  for (const key of ["archived", "closed"] as const) {
+    const value = params.get(key);
+    if (value === "true" || value === "false") {
+      filter[key] = value === "true";
+    }
   }
 
   const minScore = numberParam(params.get("min_score"));
@@ -205,6 +206,9 @@ export function jobFilterToSearchParams(filter: JobFilter): URLSearchParams {
   if (typeof filter.archived === "boolean") {
     params.set("archived", String(filter.archived));
   }
+  if (typeof filter.closed === "boolean") {
+    params.set("closed", String(filter.closed));
+  }
   if (typeof filter.min_score === "number" && Number.isFinite(filter.min_score)) {
     params.set("min_score", String(filter.min_score));
   }
@@ -261,7 +265,7 @@ function legacyState(pathname: string, params: URLSearchParams): JobFilter | nul
     return { archived: true };
   }
   if (segment === "triage") {
-    return { action: "open", archived: false };
+    return { action: "open", archived: false, closed: false };
   }
   if (segment === "history") {
     const status = params.get("status");

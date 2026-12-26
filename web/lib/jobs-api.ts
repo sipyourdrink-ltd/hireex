@@ -290,6 +290,7 @@ function isPosting(value: unknown): value is JobPostingDTO {
     typeof value.last_seen_at === "string" &&
     isJobAction(value.action) &&
     typeof value.archived === "boolean" &&
+    (value.closed === undefined || typeof value.closed === "boolean") &&
     (value.score === null || typeof value.score === "number") &&
     (value.raw_score === undefined ||
       value.raw_score === null ||
@@ -588,12 +589,16 @@ function parseSelectionToken(body: unknown): JobSelectionTokenDTO {
   return { token: body.token, expires_at: body.expires_at };
 }
 
+function withOpenStatus(filter: JobFilter): JobFilter {
+  return filter.action === "open" && filter.closed == null ? { ...filter, closed: false } : filter;
+}
+
 /**
  * Public filter fields for a server selection token. Page boundaries are
  * server-owned; sending them would only be ignored.
  */
 function selectionFilterPayload(filter: JobFilter): Record<string, unknown> {
-  const payload: Record<string, unknown> = { ...filter };
+  const payload: Record<string, unknown> = { ...withOpenStatus(filter) };
   delete payload.page;
   delete payload.page_size;
   return Object.fromEntries(
@@ -655,7 +660,7 @@ export async function listJobs(
   filter: JobFilter,
   options: RequestOptions = {},
 ): Promise<JobPageDTO> {
-  return fetchJobPage(jobFilterToSearchParams(filter), options);
+  return fetchJobPage(jobFilterToSearchParams(withOpenStatus(filter)), options);
 }
 
 /** Fetch only confirmed members. An older API may silently ignore an unknown query parameter. */
@@ -663,7 +668,7 @@ export async function listRunJobs(
   runId: string, page: number, options: RequestOptions = {},
 ): Promise<RunJobPage> {
   const params = jobFilterToSearchParams({
-    sort: "adjusted", action: "open", archived: false, page, page_size: 5,
+    sort: "adjusted", action: "open", archived: false, closed: false, page, page_size: 5,
   });
   params.set("run_id", runId);
   const result = await fetchJobPage(params, options);
@@ -689,7 +694,12 @@ async function fetchJobPage(params: URLSearchParams, options: RequestOptions): P
     },
     options,
   );
-  return parsePage(body);
+  const page = parsePage(body);
+  // Older servers can ignore the filter. Never surface a known closure as an active role.
+  if (params.get("closed") === "false") {
+    return { ...page, items: page.items.filter((job) => !job.closed) };
+  }
+  return page;
 }
 
 function isOptionalString(value: unknown): boolean {
@@ -841,7 +851,7 @@ export async function getJobDetail(
   filter: JobFilter,
   options: RequestOptions = {},
 ): Promise<JobDetailDTO> {
-  const query = jobFilterToSearchParams(filter).toString();
+  const query = jobFilterToSearchParams(withOpenStatus(filter)).toString();
   const body = await send(
     `${API_BASE}${JOBS_PATH}/${encodeURIComponent(jobId)}${query ? `?${query}` : ""}`,
     { method: "GET", signal: options.signal ?? undefined },

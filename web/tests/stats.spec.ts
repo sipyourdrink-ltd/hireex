@@ -233,6 +233,7 @@ describe("stats page", () => {
 
     const actions = screen.getByTestId("stats-action-panel");
     expect(within(actions).getByRole("link", { name: "Applied" })).toHaveAttribute("href", expect.stringContaining("/jobs?action=applied"));
+    expect(within(actions).getByRole("link", { name: "Open" })).toHaveAttribute("href", "/jobs?action=open&closed=false");
     expect(within(actions).getByText("Archived: 2")).toBeInTheDocument();
 
     const models = screen.getByTestId("stats-model-panel");

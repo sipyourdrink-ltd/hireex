@@ -105,6 +105,7 @@ function readBriefing(
         direction: "desc",
         action: "open",
         archived: false,
+        closed: false,
         page: 1,
         page_size: SCORE_BATCH,
       },
@@ -182,7 +183,7 @@ function subscribeBriefing(
 /** Read the pipeline counts; a failure degrades to the page total, never a guess. */
 async function fetchStats(signal: AbortSignal): Promise<JobStats | null> {
   try {
-    const response = await fetch(`${API_BASE}/jobs/stats?action=open&archived=false`, {
+    const response = await fetch(`${API_BASE}/jobs/stats?action=open&archived=false&closed=false`, {
       cache: "no-store",
       signal,
     });
@@ -281,6 +282,7 @@ function MatchCard({
         <p>
           <bdi>{job.company}</bdi> · <bdi>{job.location ?? t(locale, "home.locationUnknown")}</bdi> ·{" "}
           <SourceCredit source={job.source} url={job.url} />
+          {job.closed ? <> · {t(locale, "jobs.closedAtSource")}</> : null}
         </p>
         {score !== null && reason ? (
           <p className="today-reason" data-testid="match-reason">
@@ -324,6 +326,7 @@ async function discoverUnscoredBatch(
         sort: "recent",
         action: "open",
         archived: false,
+        closed: false,
         page,
         page_size: SCORE_PAGE_SIZE,
       },
@@ -331,7 +334,7 @@ async function discoverUnscoredBatch(
     );
     scanned += result.items.length;
     for (const job of result.items) {
-      if (job.action === "open" && !job.archived && job.score === null && !candidates.includes(job.id)) {
+      if (job.action === "open" && !job.archived && !job.closed && job.score === null && !candidates.includes(job.id)) {
         candidates.push(job.id);
         if (candidates.length >= SCORE_BATCH) {
           break;
@@ -539,7 +542,7 @@ function RegularHome({ locale, account }: { locale: Locale; account: AccountStat
   }, [landing, sample]);
 
   const matchItems = useMemo(
-    () => (briefing.kind === "ready" ? briefing.items.slice(0, MATCH_SIZE) : []),
+    () => (briefing.kind === "ready" ? briefing.items.filter((job) => !job.closed).slice(0, MATCH_SIZE) : []),
     [briefing],
   );
 
@@ -743,7 +746,7 @@ function RegularHome({ locale, account }: { locale: Locale; account: AccountStat
   const unscoredRemaining =
     ready && statsScored !== null ? Math.max(0, ready.total - statsScored) : null;
   const visibleUnscored = ready
-    ? ready.items.filter((job) => job.score === null && job.action === "open" && !job.archived)
+    ? ready.items.filter((job) => job.score === null && job.action === "open" && !job.archived && !job.closed)
     : [];
   const jobTitles = new Map((ready?.items ?? []).map((job) => [job.id, job.title]));
   const failedIds = scoring.phase === "complete" ? scoring.failures.map((failure) => failure.posting_id) : [];

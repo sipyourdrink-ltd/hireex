@@ -863,7 +863,7 @@ export function JobDrawer({
                   </p>
                 </section>
               ) : null}
-              {!readOnly && (onScore || scoreError) ? (
+              {!readOnly && !job.closed && (onScore || scoreError) ? (
                 <section
                   ref={profileRegion}
                   tabIndex={-1}

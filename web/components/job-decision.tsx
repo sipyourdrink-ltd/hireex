@@ -60,6 +60,8 @@ export function DecisionPanel({ job, details, locale, originalFilter, publicChec
       if (kind === "offers") {
         filter.action = "offer";
         filter.archived = false;
+      } else {
+        filter.closed = false;
       }
       if (widen) { delete filter.q; delete filter.role; }
       const result = await listJobs(filter, { signal: controller.signal });

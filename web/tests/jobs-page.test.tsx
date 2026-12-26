@@ -1242,6 +1242,7 @@ describe("shared jobs workbench consolidation", () => {
     expect(screen.getByTestId("jobs-table")).toBeInTheDocument();
     expect(calls.list[0]).toContain("archived=false");
     expect(calls.list[0]).toContain("action=open");
+    expect(calls.list[0]).toContain("closed=false");
 
     await user.click(screen.getByRole("tab", { name: "Applied" }));
     expect(navigation.replace).toHaveBeenCalledWith("/triage?view=applied", { scroll: false });
@@ -1256,6 +1257,33 @@ describe("shared jobs workbench consolidation", () => {
     expect(screen.getByTestId("jobs-table")).toBeInTheDocument();
     expect(calls.list[0]).not.toContain("archived=false");
     expect(calls.list[0]).not.toContain("action=open");
+    expect(calls.list[0]).not.toContain("closed=");
+  });
+
+  it("drops the active-only constraint when switching from open counts to Saved", async () => {
+    navigation.params = new URLSearchParams("action=open&closed=false");
+    const calls = installFetch({ items: [first] });
+    render(<JobsWorkbench locale="en" />);
+    await screen.findByText("Senior Frontend Engineer");
+    expect(calls.list[0]).toContain("closed=false");
+    await userEvent.click(screen.getByRole("tab", { name: "Saved" }));
+    expect(navigation.replace).toHaveBeenCalledWith("/jobs?action=open&view=saved", { scroll: false });
+  });
+
+  it.each(["all", "saved", "archived"])("shows a closed role in %s and its detail", async (view) => {
+    const closed = { ...second, closed: true, archived: view === "archived" };
+    navigation.params = new URLSearchParams(`view=${view}&job=${closed.id}`);
+    const calls = installFetch({
+      items: [closed],
+      detail: { item: closed, previous_id: null, next_id: null },
+    });
+    render(<JobsWorkbench locale="en" />);
+    const drawer = await screen.findByRole("dialog");
+    await waitFor(() => expect(drawer).toHaveTextContent("Closed at source"));
+    expect(within(drawer).queryByTestId("drawer-score")).toBeNull();
+    expect(await within(screen.getByTestId("jobs-table")).findByText("Closed at source")).toBeInTheDocument();
+    expect(calls.list[0]).not.toContain("closed=");
+    expect(calls.detail[0]).not.toContain("closed=");
   });
 });
 

@@ -579,7 +579,8 @@ function ActionPanel({ locale, data }: { locale: Locale; data: StatsPayload }) {
                 <TableRow key={row.action}>
                   <TableCell className="font-medium">
                     {isJobAction(row.action) ? (
-                      <Link className="agent-link" href={localePath(locale, `/jobs?action=${row.action}`)}>
+                      <Link className="agent-link" href={localePath(locale, row.action === "open"
+                        ? "/jobs?action=open&closed=false" : `/jobs?action=${row.action}`)}>
                         {actionLabel(locale, row.action)}
                       </Link>
                     ) : actionLabel(locale, row.action)}
