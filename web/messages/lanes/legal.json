@@ -2,6 +2,7 @@
   "en": {
     "doc.privacy": "Privacy Policy",
     "doc.terms": "Terms of Use",
+    "doc.demo": "Demo Privacy Notice",
     "updated": "Draft policy",
     "authoritative": "",
     "contents": "On this page"
@@ -9,6 +10,7 @@
   "ru": {
     "doc.privacy": "Политика конфиденциальности",
     "doc.terms": "Условия использования",
+    "doc.demo": "Конфиденциальность в демо",
     "updated": "Черновик документа",
     "authoritative": "Юридически значимый текст приведён на английском языке ниже.",
     "contents": "На этой странице"
@@ -16,6 +18,7 @@
   "he": {
     "doc.privacy": "מדיניות פרטיות",
     "doc.terms": "תנאי שימוש",
+    "doc.demo": "הודעת פרטיות לדמו",
     "updated": "טיוטת מסמך",
     "authoritative": "הנוסח המחייב מופיע באנגלית למטה.",
     "contents": "בעמוד זה"

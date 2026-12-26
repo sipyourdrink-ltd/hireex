@@ -450,6 +450,9 @@ function DemoEntry({ locale, standalone = false }: { locale: Locale; standalone?
     >
       <Heading className="text-lg font-semibold">{demoCopyFor(locale, "demo.entry.title")}</Heading>
       <p className="text-sm text-muted-foreground">{demoCopyFor(locale, "demo.entry.lede")}</p>
+      <Link href={localePath(locale, "/legal/demo")} className="w-fit text-sm underline">
+        {demoCopyFor(locale, "demo.entry.notice")}
+      </Link>
       {failed ? (
         <p role="alert" className="text-sm text-destructive">
           {demoCopyFor(locale, "demo.entry.error")}

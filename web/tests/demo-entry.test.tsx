@@ -96,6 +96,18 @@ describe("synthetic demo entry", () => {
     expect(posts(fetchMock)).toBe(0);
   });
 
+  it.each([
+    ["en", "/legal/demo"],
+    ["he", "/he/legal/demo"],
+  ] as const)("links the %s demo privacy notice before the start button", async (locale, href) => {
+    availableStatus();
+    renderShell({ locale, currentPath: locale === "en" ? "/" : `/${locale}` });
+    const entry = await screen.findByTestId("demo-entry");
+    const notice = within(entry).getByRole("link");
+    expect(notice).toHaveAttribute("href", href);
+    expect(notice.compareDocumentPosition(within(entry).getByRole("button")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("test_loading_account_checks_mode_without_offering_demo", async () => {
     renderShell({ user: null, accountStatus: "loading" });
     await act(async () => {
