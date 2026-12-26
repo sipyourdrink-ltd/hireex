@@ -45,11 +45,17 @@ function text(value, limit) {
 
 function excerpts(content, criteria) {
   if (typeof content !== "string") return [];
-  const plain = content.slice(0, 80000).replace(/&amp;/gi, "&")
-    .replace(/&lt;|&#60;/gi, "<").replace(/&gt;|&#62;/gi, ">")
+  // One pass for the board's small entity vocabulary. Preserve literal
+  // encoded markup as text. Only the known nested space is whitespace.
+  const entities = {
+    lt:"<", "#60":"<", gt:">", "#62":">", amp:"&", quot:'"', "#39":"'", "#x27":"'",
+    nbsp:" ", "amp;nbsp":" ", "#160":" ", "#xa0":" ",
+  };
+  const plain = content.slice(0, 80000)
+    .replace(/&(amp;nbsp|nbsp|amp|lt|gt|quot|#(?:60|62|160|xa0|39|x27));/gi,
+      (_, name) => entities[name.toLowerCase()])
     .replace(/<\/?(?:li|p|div|br|h[1-6])\b[^<>]*>/gi, "\n")
-    .replace(/<[^<>]*>/g, " ").replace(/&nbsp;|&#(?:160|xa0);/gi, " ")
-    .replace(/&quot;/gi, '"').replace(/&#(?:39|x27);/gi, "'");
+    .replace(/<[^<>]*>/g, " ");
   const lines = new Set();
   for (const sentence of plain.split(/\n+|(?<=[.!?;])\s+/)) {
     const line = text(sentence, 220);

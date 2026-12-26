@@ -114,3 +114,14 @@ test("expired control links refuse reads and writes without pausing the grant", 
   assert.equal((await submit()).code, 410);
   assert.equal((await run(["status", "--dir", dir])).status, "active");
 });
+
+test("a previous control cannot pause a new grant with the same expiry", async t => {
+  const start = Date.now();
+  t.mock.method(Date, "now", () => start);
+  const {grant, authorize, submit, dir} = await fixture(t);
+  const next = await authorize("6");
+  assert.equal(next.schedule.expiresAt, grant.schedule.expiresAt);
+  assert.notEqual(next.schedule.grantId, grant.schedule.grantId);
+  assert.equal((await submit()).code, 410);
+  assert.equal((await run(["status", "--dir", dir])).status, "active");
+});

@@ -89,9 +89,9 @@ async function confirmed(req, origin) {
 }
 
 export async function startControls(dir) {
-  const control = command => run([command, "--dir", dir]);
+  const control = (command, expectedGrant) => run([command, "--dir", dir], {expectedGrant});
   const initial = await control("status");
-  if (!initial.schedule) throw new Error("No daily review permission found.");
+  if (!initial.schedule?.grantId) throw new Error("No daily review permission found.");
   const route = "/" + token() + "/";
   const end = Date.now() + 10 * 60 * 1000;
   const server = createServer({maxHeaderSize:8192, headersTimeout:5000, requestTimeout:5000}, async (req, res) => {
@@ -112,11 +112,10 @@ export async function startControls(dir) {
       const pause = req.url === route + "pause";
       if (req.method !== (pause ? "POST" : "GET")) return send(405, "Method not allowed");
       if (pause && !await confirmed(req, origin)) return send(403, "Forbidden");
-      const current = await control("status");
-      if (Date.now() >= end || current.schedule?.expiresAt !== initial.schedule.expiresAt) {
-        return send(410, "This control link has expired. Ask your assistant for a fresh link.");
-      }
-      const result = pause ? await control("pause") : current;
+      const expired = "This control link has expired. Ask your assistant for a fresh link.";
+      if (Date.now() >= end) return send(410, expired);
+      const result = await control(pause ? "pause" : "status", initial.schedule.grantId);
+      if (result.status === "replaced") return send(410, expired);
       send(200, page(result, end, nonce));
     } catch {
       send(503, "Could not confirm the review status. Refresh or ask your assistant to pause.");

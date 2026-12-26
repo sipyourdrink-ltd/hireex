@@ -154,7 +154,7 @@ function status(state, path, now) {
   const {batchId, checkedAt, source} = pending || {};
   return {
     status:scheduleStatus(schedule, now),
-    schedule:schedule && {source:schedule.source, limit:schedule.limit, remaining:schedule.remaining,
+    schedule:schedule && {grantId:schedule.grantId, source:schedule.source, limit:schedule.limit, remaining:schedule.remaining,
       expiresAt:schedule.expiresAt, paused:schedule.paused, lastRunDay, criteria:schedule.criteria, levels:schedule.levels || []},
     pending:fresh(pending, now) ? {batchId, checkedAt, source} : null, path:latest ? path : null,
   };
@@ -192,8 +192,15 @@ async function prepare(args, config, fetcher, now) {
   // An in-flight request can finish. A pause or expiry blocks further reads
   // and the transaction below discards any unsent results of this batch.
   const read = async (url, options) => {
-    if (scheduled && (now() >= Date.parse(config.expiresAt) || await inspect(join(args.dir, "PAUSED")))) {
-      throw new Error("Authorization ended");
+    if (scheduled) {
+      // A new grant may clear PAUSED. It must never revive an old request,
+      // even with the same deadline. The last reserved attempt can finish.
+      const allowed = await transaction(args.dir, state => ({
+        allowed:state.pending?.batchId === batchId && state.pending.scheduled &&
+          state.schedule?.grantId === config.grantId && !state.schedule.paused &&
+          now() < Date.parse(state.schedule.expiresAt),
+      }));
+      if (!allowed.allowed) throw new Error("Authorization ended");
     }
     return fetcher(url, options);
   };
@@ -249,7 +256,7 @@ function reviewBatch(raw, pending, now) {
     jobs:jobs.sort((a,b) => b.score - a.score || a.id.localeCompare(b.id))};
 }
 
-export async function run(argv, {input = process.stdin, fetch = globalThis.fetch, now = Date.now} = {}) {
+export async function run(argv, {input = process.stdin, fetch = globalThis.fetch, now = Date.now, expectedGrant} = {}) {
   const args = options(argv);
   const {command, dir} = args;
   const config = ["prepare", "authorize"].includes(command) ? await settings(args, input) : null;
@@ -258,8 +265,11 @@ export async function run(argv, {input = process.stdin, fetch = globalThis.fetch
   return transaction(dir, (state, path) => {
     const time = now();
     if (command === "authorize") {
-      state.schedule = {...config, remaining:args.runs, expiresAt:iso(time + args.days * day), paused:false, seen:[]};
+      state.schedule = {...config, grantId:randomUUID(), remaining:args.runs, expiresAt:iso(time + args.days * day), paused:false, seen:[]};
       if (state.pending?.scheduled) state.pending = null;
+    }
+    if (expectedGrant !== undefined && expectedGrant !== state.schedule?.grantId) {
+      return {status:"replaced"};
     }
     if (command === "pause" && state.schedule) {
       state.schedule.paused = true;

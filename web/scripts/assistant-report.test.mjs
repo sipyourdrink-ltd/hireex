@@ -60,7 +60,8 @@ test("untrusted text cannot add markup or expose unrelated fields", () => {
     ...review, batchId: text, jobs: [job], criteria: { ...review.criteria, skills: [text] },
     sources: [{ name: text, count: 0, error: "internal error details" }], cv: "raw résumé",
   });
-  assert.doesNotMatch(html, /<script>|private field|internal error details|raw résumé/);
+  assert.equal(html.toLowerCase().includes("<script"), false);
+  assert.doesNotMatch(html, /private field|internal error details|raw résumé/);
   assert.ok(html.includes("&lt;script&gt;run()&lt;/script&gt;&quot; &amp; &#39;דוגמה&#39;"));
   assert.match(html, /Check incomplete/);
   assert.doesNotMatch(html, /0 listings/);

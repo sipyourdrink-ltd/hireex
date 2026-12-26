@@ -280,3 +280,17 @@ test("a daily assessment retains the requested level without free text", async t
   assert.deepEqual(saved.review.levels, ["senior"]);
   assert.match(await readFile(saved.path, "utf8"), /<bdi>senior<\/bdi>/);
 });
+
+test("switching permission during a request cancels all later reads of the old source", async t => {
+  const {invoke, calls} = await fixture(t, async url => {
+    if (calls.length === 1) {
+      await invoke("pause");
+      await invoke("authorize", authorize, target);
+    }
+    return board(url);
+  });
+  await invoke("authorize", [...publicSearch, "--days", "7", "--runs", "1"], target);
+  assert.equal((await invoke("next")).status, "cancelled");
+  assert.equal(calls.length, 1);
+  assert.equal((await invoke("status")).schedule.source, "local");
+});
