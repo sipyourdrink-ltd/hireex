@@ -143,7 +143,7 @@ test("the assistant respects the narrower remote region on collected postings to
   const job = {id:"11111111-1111-4111-8111-000000000012", source:"lever",
     url:"https://jobs.lever.co/acme/12", company:"ACME", title:"Backend Engineer",
     location:"Worldwide", work_type:"remote", action:"open", archived:false, duplicate:null,
-    description:"Location: This role will be based remotely in the EMEA region."};
+    description:"<p>Location: This role will be based remotely in the EMEA region.</p><p>https://example.org</p>"};
   const review = async place => invoke(await directory(t), ["prepare","--source","local","--limit","2","--consent"],
     "Backend engineer, remote only, "+place,
     async () => Response.json({page:1,page_size:50,total:1,items:[job]}));

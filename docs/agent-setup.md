@@ -167,6 +167,7 @@ through another provider.
 
 | Tool | Result and boundary |
 | --- | --- |
+| [`check_job`](job-check.md) | Compares public observations offline, including conflicts and expiry. Use a posting ID or a public URL, never both. No employer request or profile lookup for a pasted example. |
 | `status` | App readiness and setup progress |
 | `hardware_check` | Platform, CPU count and memory visible to the MCP process; this may differ from the app or Ollama host |
 | `recommend_model` | Advisory model choice; the HTTP path uses the running app's recommendation |
