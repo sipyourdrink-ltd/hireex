@@ -273,7 +273,10 @@ async def score_posting(
     )
     existing = await session.get(JobScoreRow, (user_id, posting_id))
     posting = await session.get(JobPostingRow, posting_id)
-    if posting is None or removal_list().posting(posting.source, posting.company, posting.url):
+    removed = removal_list()
+    if posting is None or (
+        removed and removed.posting(posting.source, posting.company, posting.url)
+    ):
         raise UnknownScoreJob(posting_id)
     posting_hash = posting_text_hash(posting)
     if existing is not None and _matches(
