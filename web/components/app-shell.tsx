@@ -800,6 +800,8 @@ export function AppShell({
 
   const experience = useExperience();
   const demoMode = useDemoMode();
+  const publicDemo = useSyncExternalStore(subscribeToHost, () => window.location.hostname === "demo.hireex.ai", () => false);
+  const setupPage = /^\/(?:ru\/|he\/)?(?:settings|agent)\/?$/.test(activePath);
   // Signed-out visitors receive 401 from settings even when demo entry is available.
   const demoAvailability = useDemoAvailability(user === null && accountStatus === "unavailable");
   const demoAvailable = demoAvailability === "available";
@@ -1207,7 +1209,13 @@ export function AppShell({
 
         <main id="main-content" tabIndex={-1} className="shell-main">
           {demoAvailable ? <DemoEntry locale={locale} /> : null}
-          {children}
+          {setupPage && (publicDemo || demoMode === "demo") ? (
+            <section className="shell-page grid gap-4" data-testid="demo-workspace-notice">
+              <h1>{demoCopyFor(locale, "demo.entry.title")}</h1>
+              <p>{demoCopyFor(locale, "demo.jobs.readOnly")}</p>
+              <Link className="underline" href={localePath(locale, "/jobs")}>{t(locale, "nav.jobs")}</Link>
+            </section>
+          ) : children}
         </main>
       </div>
     </div>

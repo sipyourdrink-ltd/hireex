@@ -272,3 +272,11 @@ function beforeAllBuildGuard() {
     ).toBe(true);
   });
 }
+
+it("ships the standalone first search in the production export", () => {
+  for (const asset of ["index.html", "find.css", "find.js", "engine.js"]) {
+    expect(readFileSync(path.join(outDir, "find", asset), "utf8")).toEqual(
+      readFileSync(path.join(webRoot, "public", "find", asset), "utf8"),
+    );
+  }
+});

@@ -88,7 +88,7 @@ describe("frontend toolchain", () => {
       "build:static": "node scripts/build-static.mjs",
       typecheck: "next typegen && tsc --noEmit",
       lint: "eslint .",
-      test: "vitest run --config vitest.config.mts",
+      test: "node --test scripts/live-search.test.mjs && vitest run --config vitest.config.mts",
       "test:e2e": "pnpm build:static && playwright test",
     });
     expect(manifest.engines?.node).toBe(">=22");

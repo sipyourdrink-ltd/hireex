@@ -2188,6 +2188,11 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
             <p className="shell-lede">{t(locale, "onboarding.lede")}</p>
             {!status?.initialized ? (
               <section data-testid="onboarding-experience" className="grid gap-2">
+                {/* This file is a standalone browser application outside the Next router. */}
+                {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+                <a className="inline-flex min-h-11 items-center underline" lang="en" href="/find/">
+                  Find real openings in English without setting up AI
+                </a>
                 <h2>{experienceCopy(locale, "experience.onboarding.title")}</h2>
                 <p className="shell-lede">{experienceCopy(locale, "experience.onboarding.lede")}</p>
                 <ExperienceSwitch value={experienceChoice} onChange={(mode) => { setExperienceChoice(mode); void experience.setExperienceMode(mode); }} locale={locale} />

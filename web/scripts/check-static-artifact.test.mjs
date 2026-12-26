@@ -242,3 +242,11 @@ test("error pages must not carry application font preloads", (t) => {
     error.startsWith("_not-found.html:") && error.includes("unexpected font preload"),
   ));
 });
+
+test("portable first search exports all four files without importing app fonts", (t) => {
+  const dir = fixture(t);
+  fs.cpSync(new URL("../public/find/", import.meta.url), join(dir, "find"), { recursive: true });
+  assert.deepEqual(checkStaticArtifact(dir).errors, []);
+  fs.unlinkSync(join(dir, "find", "engine.js"));
+  assert.ok(checkStaticArtifact(dir).errors.some(error => error.includes("find/engine.js")));
+});

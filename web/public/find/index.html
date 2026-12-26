@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en" dir="ltr" data-product="hireex">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Find openings on five public employer boards. Check your criteria, compare live postings and keep a shortlist in your browser.">
+  <title>Find jobs · Hireex</title>
+  <link rel="stylesheet" href="./find.css">
+  <script defer src="./engine.js"></script>
+  <script defer src="./find.js"></script>
+</head>
+<body data-product="hireex">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header>
+    <div class="shell bar">
+      <div class="brand">
+        <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="5" fill="#a85b1e"/>
+          <path d="M8 8v16M16.5 8v16M8 16h8.5" fill="none" stroke="#fff" stroke-width="3.2"/>
+          <circle cx="23.5" cy="22" r="2.15" fill="#fff"/>
+        </svg>
+        Hireex
+      </div>
+      <nav aria-label="Job search">
+        <button type="button" id="searchNav" aria-current="page">Search</button>
+        <button type="button" id="savedNav">Saved <span id="savedCount">0</span></button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="shell" id="main" tabindex="-1">
+    <noscript>Turn on JavaScript to read your profile in this browser and check public job boards.</noscript>
+    <div class="intro">
+      <div>
+        <h1 id="title" tabindex="-1">Find your next role.</h1>
+        <p id="lead">Search five employer boards and review up to five matches.</p>
+      </div>
+      <svg id="art" viewBox="0 0 220 126" width="220" height="126" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <g class="paper" stroke-width="1.5">
+          <path d="M34 25 142 9l11 76-108 15Z"/>
+          <path d="m51 10 109 14-10 77L41 86Z"/>
+          <path d="M26 39h123v68H26z"/>
+        </g>
+        <path d="M33 45h109v56H33zM42 60h20v20H42zM43 89h43m-43 4h34M69 62h54m-54 6h46m-46 6h54m-54 6h46"/>
+        <path class="copper" d="m47 69 5 5 14-18" stroke-width="3"/>
+        <path d="M19 107h162m-173 3h53m4 0h12m79 4h22m18-10h14m-20 0h2" stroke-width="1"/>
+        <g stroke-width="1.7">
+          <path class="handle" d="m156 67 45 34q4 5-5 12l-5 1-42-39Z"/>
+          <path d="m163 72-8 9m12-6-9 9m37 20-4 6m-26-28 20 20m-25-14 24 20"/>
+          <circle class="paper" cx="132" cy="49" r="35"/>
+          <circle class="glass" cx="132" cy="49" r="30"/>
+          <path d="M104 39h42v36M104 45h36v31m-33-18h21m-17 8h13"/>
+          <path class="copper" d="M108 33a30 30 0 0 1 25-13" stroke-width="3"/>
+          <path d="M172 29l15-8m-11 19 20-1m-33-20 8-13"/>
+        </g>
+      </svg>
+    </div>
+    <p id="storageNote" class="warning" role="status" hidden></p>
+
+    <section id="setup" aria-label="Job search details">
+      <div class="columns">
+        <div>
+          <div class="row">
+            <label for="profile" class="label">Role or CV in English</label>
+            <button type="button" id="clear" class="text" hidden>Clear text</button>
+          </div>
+          <textarea id="profile" rows="6" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="off" translate="no" aria-describedby="example inputError" placeholder="Try “Product designer, remote US”&#10;Add skills like Figma or prototyping"></textarea>
+          <p id="example" class="sr">Type a role, location and skills, or paste your CV. Review the criteria before searching.</p>
+          <p id="inputError" role="alert" class="warning" hidden></p>
+          <div class="file-row">
+            <button type="button" id="choose" class="text" aria-describedby="formats">
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" aria-hidden="true">
+                <path d="m9 10 5-5a2 2 0 0 1 3 3l-8 8a4 4 0 0 1-6-6l8-8M7 12l7-7"/>
+              </svg>
+              Choose file
+            </button>
+            <input type="file" id="file" accept=".txt,.md,.json" aria-label="Read a local CV" hidden>
+            <span id="formats" class="small">TXT, Markdown or RegularCV JSON Resume · Up to 1 MB</span>
+          </div>
+          <p class="small" id="fileNote" role="status"></p>
+          <p class="private small"><strong>Your CV stays in this tab.</strong> When you search, Greenhouse receives requests for public jobs, with no CV or search criteria attached.</p>
+        </div>
+
+        <div class="preview">
+          <div class="row">
+            <h2>Search criteria</h2>
+            <button type="button" id="forget" class="text" hidden>Forget search</button>
+          </div>
+          <dl>
+            <div><dt>Role</dt><dd id="roles">Add a job title to begin</dd></div>
+            <div><dt>Location</dt><dd id="places">Any location</dd></div>
+            <div><dt>Skills</dt><dd id="skills">Optional</dd></div>
+          </dl>
+          <p class="small">Check experience, hours and work eligibility on the posting. These are not filters.</p>
+          <p id="guidance" class="small" hidden></p>
+          <label class="check" for="remember">
+            <input type="checkbox" id="remember" autocomplete="off">
+            <span>Remember this search in this browser<span class="small">Keep criteria and job IDs to spot new matches.</span></span>
+          </label>
+          <button type="button" id="search" class="button primary">Search jobs</button>
+        </div>
+      </div>
+      <details id="supported">
+        <summary>Supported roles and locations</summary>
+        <p id="roleNames"></p>
+        <p id="placeNames"></p>
+        <p>Use “remote only” to exclude jobs without a listed remote option. Only the terms in your search criteria count. Edit the text above to change them. To search without a location, remove place names and “remote”.</p>
+      </details>
+    </section>
+
+    <section id="loading" hidden aria-label="Search progress">
+      <p class="progress" role="status" id="progress"></p>
+      <p class="small">You can check your saved jobs while you wait.</p>
+    </section>
+
+    <section id="results" aria-label="Search results" hidden>
+      <div class="actions">
+        <button type="button" id="again" class="button primary">Search again</button>
+        <button type="button" id="edit" class="button">Edit search</button>
+      </div>
+      <p id="outcome"></p>
+      <details id="receipt">
+        <summary id="checked">Boards checked</summary>
+        <ul id="sources"></ul>
+        <p class="small" id="receiptId"></p>
+      </details>
+    </section>
+
+    <section id="list" hidden aria-label="Job list">
+      <div class="row" id="tools">
+        <button class="text" type="button" id="focusMode" aria-pressed="false" aria-describedby="position">Focus mode</button>
+        <span id="position" class="small"></span>
+      </div>
+      <p id="feedback" role="status" class="small"></p>
+      <div id="jobs"></div>
+      <div class="row" id="pager" hidden>
+        <button class="button" type="button" id="prev">Previous job</button>
+        <button class="button" type="button" id="next">Next job</button>
+      </div>
+    </section>
+    <button class="button primary" type="button" id="back" hidden>Back to search</button>
+
+    <details id="about">
+      <summary>How this search works</summary>
+      <p>Hireex checks public Greenhouse listings for Monzo, Figma, Stripe, Grafana Labs and Canonical. It matches job titles and listed locations in English. Remote work can be limited to specific countries. Confirm eligibility on the employer’s page.</p>
+      <p>A location match adds 4 points. A remote option adds 3 if requested. Posts up to 14, 30 or 90 days old get 3, 2 or 1. Hireex checks the top six postings and adds 1 per shared skill, up to 4. You see up to five results, with newer posts first in a tie.</p>
+      <p>“New” means a job joined your shortlist since the last complete search with the same criteria. It may have been posted earlier. Searches run only when you ask. Hireex never applies for you.</p>
+      <p>Greenhouse can see your IP address and which listings you request. Saving a job keeps a copy of the listing details and link in this browser. Forgetting a search leaves saved jobs alone. Clear any saved items before leaving a shared device.</p>
+    </details>
+    <p class="sr" id="announce" role="status" aria-atomic="true"></p>
+  </main>
+</body>
+</html>

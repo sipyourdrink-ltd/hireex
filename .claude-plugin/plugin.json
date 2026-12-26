@@ -1,6 +1,6 @@
 {
   "name": "hireex",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Review collected roles and choose one next check, or explicitly set up a local Hireex workspace.",
   "author": {
     "name": "Hireex contributors"

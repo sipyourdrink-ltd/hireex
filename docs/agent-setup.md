@@ -6,6 +6,13 @@ Hireex exposes MCP tools for setup, discovery and reading saved results.
 We recommend Claude Code for setup. You can also use another local client that can start an MCP process. A browser-only assistant on the
 web cannot install or operate the Hireex installation on your computer.
 
+## Find openings before installing Lite
+
+When the person wants jobs, use [the first search](live-search.md) first.
+A local agent can use Node or the browser without an MCP server. Docker, an
+AI provider and a paid account are unnecessary for that path. The MCP steps
+below apply to the persistent workspace only.
+
 ## Start Hireex
 
 Follow the [Docker source-build quickstart](../README.md#start-with-docker).
@@ -57,11 +64,23 @@ with its `hireex-setup` and `job-search` skills. An unrelated package named `mcp
 Ollama's address comes from the app's saved model configuration. The standalone
 entry point does not read `HIREEX_MCP_OLLAMA_URL`.
 
-**Windows:** the native `hireex-mcp.exe` from `uv sync --frozen` does not start, because
-`domain/llm.py` imports the POSIX-only `fcntl` module. Run the MCP process in WSL 2 or
-inside the container instead, for example
-`docker exec -i -e HIREEX_MCP_API_URL=http://127.0.0.1:8080/api hireex /app/.venv/bin/hireex-mcp --review-only`.
-Clone with LF line endings; `.gitattributes` keeps shell scripts LF under `core.autocrlf=true`.
+**Troubleshooting on Windows**
+
+Native Windows Python lacks the `fcntl` module Hireex uses for POSIX file
+locking. If `hireex-mcp.exe` reports missing `fcntl`, run the Linux setup
+above in WSL 2 or use your running [Lite container](../README.md#start-with-docker).
+For a quick check in PowerShell, send one initialization request to the container.
+
+```powershell
+$hello = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"example-client","version":"1.0"}}}'
+$hello | docker exec -i hireex /app/.venv/bin/hireex-mcp --review-only
+$LASTEXITCODE
+```
+
+Expect a JSON reply with `id` 1, `result.protocolVersion` set to `2025-06-18`
+and exit code `0`. This checks startup only. For a review-only connection,
+use `docker` as the client command and `["exec", "-i", "hireex", "/app/.venv/bin/hireex-mcp", "--review-only"]`
+as its arguments. Keep shell scripts in LF format as specified by `.gitattributes`.
 
 Stdio is the default transport. `hireex-mcp --http` exposes the same tools at
 `http://127.0.0.1:8765/mcp`; `--port` changes that loopback port.
