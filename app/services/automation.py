@@ -105,6 +105,11 @@ def _unscored_postings(user_id: UUID) -> Select[UUID]:
     )
 
 
+def unscored_backlog_query(user_id: UUID) -> Select[UUID]:
+    """Shared scope for the settings count and the next automatic batch."""
+    return _unscored_postings(user_id).where(UserJobStateRow.posting_id.is_not(None))
+
+
 def is_free_local_provider(provider: str) -> bool:
     """Backward-compatible provider-only check (free/local only)."""
 
@@ -393,8 +398,7 @@ class AutomationRunner:
         unscored marker.
         """
         statement = (
-            _unscored_postings(user_id)
-            .where(UserJobStateRow.posting_id.is_not(None))
+            unscored_backlog_query(user_id)
             .order_by(JobPostingRow.collected_at.desc(), JobPostingRow.id.desc())
             .limit(limit)
         )

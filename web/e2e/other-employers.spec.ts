@@ -98,7 +98,7 @@ for (const locale of ["en", "ru", "he"] as const) {
     expect(urlFilters.toString()).toBe(originalSearch);
     expect(listRequests).toHaveLength(initialListCount + 1);
     const [comparisonRequest] = listRequests.filter((params) => params.get("page_size") === "50");
-    expect(comparisonRequest.toString()).toBe(jobFilterToSearchParams({ ...comparisonFilter, page_size: 50 }).toString());
+    expect(comparisonRequest.toString()).toBe(jobFilterToSearchParams({ ...comparisonFilter, closed: false, page_size: 50 }).toString());
     await openAdjacent.focus();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/job=adjacent/);

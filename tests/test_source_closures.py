@@ -12,12 +12,12 @@ import pytest
 from sqlalchemy import text
 
 from app.db import session_scope
-from app.routes.stats import _jobs_section
+from app.routes.stats import _jobs_section, _scores_section
 from app.services.actions import record_note
 from app.services.ingest import IngestRun, IngestService
 from app.services.notifications import NotificationService
 from app.services.pack_jobs import export_jobs
-from app.services.scoring import UnknownScoreJob, score_posting
+from app.services.scoring import UnknownScoreJob, score_posting, select_token_ids
 from app.settings_store import SettingsStore
 from app.tables.scoring import JobScoreRow
 from domain.job_query import (
@@ -31,6 +31,7 @@ from domain.job_query import (
 from domain.packs.format import PackError
 from domain.profile import CandidateProfile
 from domain.sources import FetchRequest, RawPosting, build_registry
+from domain.undo import SelectionToken, encode_selection_token
 from test_discovery import _new_user
 from test_discovery import discovery_database as discovery_database
 from test_identity_db import postgres_database as postgres_database
@@ -199,6 +200,16 @@ async def test_closed_posting_keeps_a_score_without_requiring_a_saved_action(
         stats = await _jobs_section(session, user_id=owner, since=None)
         assert stats.total == 2
         assert {row.action: row.count for row in stats.by_action} == {"open": 1}
+        scores = await _scores_section(session, user_id=owner, since=None, collected_since=None)
+        assert [(item.job_id, item.closed) for item in scores.receipts] == [(posting, True)]
+        secret = "test-only-score-selection-secret-123"
+        for filters, expected in [({}, [active_id]), ({"closed": True}, [])]:
+            token = encode_selection_token(secret, SelectionToken(
+                user_id=owner, filters=filters, expires_at=datetime.now(UTC) + timedelta(minutes=5)
+            ))
+            assert await select_token_ids(
+                session, user_id=owner, token=token, secret=secret, blocked_companies=[]
+            ) == expected
         model = CountingClient()
         with pytest.raises(UnknownScoreJob):
             await score_posting(

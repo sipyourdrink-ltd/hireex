@@ -34,7 +34,6 @@ from app.services.scoring import (
     select_token_ids,
 )
 from app.tables.identity import User
-from domain.job_query import listed_conditions
 from domain.llm import (
     LlmSettingsStore,
     ModelClient,
@@ -242,27 +241,10 @@ async def scoring_status(
     async with session_scope(user_id=user.id) as session:
         from sqlalchemy import func, select
 
-        from app.tables.jobs import JobPostingRow, UserJobStateRow
-        from app.tables.scoring import JobScoreRow
+        from app.services.automation import unscored_backlog_query
 
-        scored_subq = select(JobScoreRow.posting_id).where(
-            JobScoreRow.user_id == user.id
-        )
-        seen_subq = select(UserJobStateRow.posting_id).where(
-            UserJobStateRow.user_id == user.id
-        )
-        unscored = int(
-            await session.scalar(
-                select(func.count())
-                .select_from(JobPostingRow)
-                .where(
-                    ~JobPostingRow.id.in_(scored_subq),
-                    JobPostingRow.id.in_(seen_subq),
-                    *listed_conditions(JobPostingRow),
-                )
-            )
-            or 0
-        )
+        scope = unscored_backlog_query(user.id).subquery()
+        unscored = int(await session.scalar(select(func.count()).select_from(scope)) or 0)
     skipped: list[str] = []
     if not settings.auto_pipeline:
         skipped.append("auto_pipeline disabled")

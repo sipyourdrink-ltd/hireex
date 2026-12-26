@@ -465,8 +465,10 @@ async def select_token_ids(
         stored = JobFilter.model_validate(decoded.filters)
     except ValidationError:
         raise TokenError("selection token filter is invalid") from None
+    if stored.closed is True:
+        return []
     effective = stored.with_blocked(blocked_companies).model_copy(
-        update={"page": 1, "page_size": MAX_SCORE_BATCH}
+        update={"page": 1, "page_size": MAX_SCORE_BATCH, "closed": False}
     )
     page = await query_jobs(session, user_id=user_id, filter=effective)
     return [item.id for item in page.items]

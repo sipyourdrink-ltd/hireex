@@ -54,6 +54,7 @@ function statsView(patch: {
       title: string;
       company: string;
       source: string;
+      closed?: boolean;
       score: number;
       model: string;
       provider: string;
@@ -441,6 +442,41 @@ describe("score page", () => {
     await user.click(check);
     await waitFor(() => expect(within(panel).getByRole("button", { name: "Rescore" })).toHaveFocus());
     expect(calls.filter((call) => call.method === "POST")).toEqual([]);
+  });
+
+  it("keeps a closed receipt linked and labeled while offering Rescore only for open roles", async () => {
+    const original = statsView({}).scores.receipts[0];
+    const closed = { ...original, source: "jobicy", closed: true };
+    const open = { ...original, job_id: "other", title: "Open role", closed: false };
+    const { calls } = installFetch({
+      statsByWindow: { "30d": statsView({ scores: { receipts: [closed, open] } }) },
+    });
+    render(createElement(ScorePage, { locale: "en" }));
+    const panel = await screen.findByTestId("score-receipts");
+    const link = await within(panel).findByRole("link", { name: closed.title });
+    expect(link).toHaveAttribute("href", `/jobs?job=${closed.job_id}`);
+    const row = within(link.closest("tr")!);
+    expect(row.getByText("Closed at source")).toBeVisible();
+    expect(row.getByText("88.5")).toBeVisible();
+    expect(row.queryByRole("button", { name: "Rescore" })).toBeNull();
+    const action = within(panel).getByRole("button", { name: "Rescore" });
+    await waitFor(() => expect(action).toBeEnabled());
+    await userEvent.click(action);
+    expect(calls.filter((call) => call.method === "POST")).toEqual([
+      { method: "POST", url: "/api/jobs/other/score" },
+    ]);
+  });
+
+  it("does not ask to retry a profile check when all receipts are closed", async () => {
+    const closed = { ...statsView({}).scores.receipts[0], closed: true };
+    installFetch({
+      profile: () => jsonResponse({}, 503),
+      statsByWindow: { "30d": statsView({ scores: { receipts: [closed] } }) },
+    });
+    render(createElement(ScorePage, { locale: "en", embedded: true }));
+    const panel = await screen.findByTestId("score-receipts");
+    expect(await within(panel).findByText("Closed at source")).toBeVisible();
+    expect(within(panel).queryByRole("button")).toBeNull();
   });
 
   it("test_lists_receipts_with_model_and_cost_and_rescores", async () => {

@@ -553,7 +553,10 @@ async def test_scoring_preserves_selected_route_and_rejects_invalid_score_schema
         posted_at=datetime.now(UTC),
         collected_at=datetime.now(UTC),
     )
-    session = SimpleNamespace(execute=AsyncMock(), get=AsyncMock(side_effect=[None, posting]))
+    session = SimpleNamespace(
+        execute=AsyncMock(), get=AsyncMock(side_effect=[None, posting]),
+        scalar=AsyncMock(return_value=False),  # No source closure for this synthetic job.
+    )
     with pytest.raises(MalformedScoreOutput):
         await score_posting(
             session,

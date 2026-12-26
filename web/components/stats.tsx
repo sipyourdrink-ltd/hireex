@@ -64,6 +64,7 @@ type ScoreReceipt = {
   title: string;
   company: string;
   source: string;
+  closed?: boolean;
   url: string | null;
   score: number;
   model: string;
@@ -215,6 +216,7 @@ function parseStats(body: unknown): StatsPayload | null {
             title,
             company,
             source,
+            closed: entry.closed === true,
             url: asString(entry.url),
             score,
             model,
@@ -1199,7 +1201,7 @@ export function ScorePage({
                 <CardDescription>{tc(locale, "score.receiptsDescription")}</CardDescription>
               </CardHeader>
               <CardContent className="grid gap-3">
-                {scores.receipts.length > 0 ? (
+                {scores.receipts.some((receipt) => !receipt.closed) ? (
                   <div ref={recovery} tabIndex={-1} aria-live="polite">
                     {gate === "missing" ? (
                       <Button asChild className="min-h-11">
@@ -1258,6 +1260,9 @@ export function ScorePage({
                               <span className="block text-xs text-muted-foreground">
                                 {receipt.company}
                               </span>
+                              {receipt.closed && (
+                                <span className="block text-xs">{t(locale, "jobs.closedAtSource")}</span>
+                              )}
                             </TableCell>
                             <TableCell data-label={tc(locale, "score.source")}><SourceCredit source={receipt.source} url={receipt.url} /></TableCell>
                             <TableCell data-label={tc(locale, "score.score")} className="text-end tabular-nums">
@@ -1277,7 +1282,7 @@ export function ScorePage({
                             </TableCell>
                             <TableCell data-label={tc(locale, "score.scoredAt")}>{when(locale, receipt.scored_at)}</TableCell>
                             <TableCell>
-                              <div className="grid gap-1">
+                              {!receipt.closed && (
                                 <Button
                                   type="button"
                                   size="sm"
@@ -1292,7 +1297,7 @@ export function ScorePage({
                                     ? tc(locale, "score.rescoring")
                                     : tc(locale, "score.rescore")}
                                 </Button>
-                              </div>
+                              )}
                             </TableCell>
                           </TableRow>
                         );

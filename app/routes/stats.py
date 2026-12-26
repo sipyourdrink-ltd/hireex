@@ -74,6 +74,7 @@ class DayActivity(BaseModel):
 
 class ScoreReceipt(BaseModel):
     job_id: UUID
+    closed: bool
     title: str
     company: str
     source: str
@@ -308,6 +309,7 @@ async def _scores_section(
                 _JOBS.c.company,
                 _JOBS.c.source,
                 _JOBS.c.url,
+                closed_expression(_JOBS.c.id).label("closed"),
                 _SCORES.c.score,
                 _SCORES.c.model,
                 _SCORES.c.provider,
@@ -344,6 +346,7 @@ async def _scores_section(
         receipts=[
             ScoreReceipt(
                 job_id=row.id,
+                closed=bool(row.closed),
                 title=row.title,
                 company=row.company,
                 source=row.source,

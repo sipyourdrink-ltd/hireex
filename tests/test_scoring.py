@@ -721,10 +721,17 @@ async def test_scoring_status_endpoint(jobs_database: str, tmp_path: Path) -> No
     user_id = await _create_user()
     seen_id = await _seed_posting(source_job_id="status-backlog-1")
     await _seed_posting(source_job_id="status-unseen")
-    from app.tables.jobs import UserJobStateRow
+    expired = await _seed_posting(source_job_id="status-expired")
+    skipped = await _seed_posting(source_job_id="status-skipped")
+    from app.tables.jobs import PostingClosureRow, UserJobStateRow
 
     async with _app_role_session(jobs_database, user_id) as session:
         session.add(UserJobStateRow(user_id=user_id, posting_id=seen_id))
+        session.add(UserJobStateRow(user_id=user_id, posting_id=expired))
+        session.add(UserJobStateRow(user_id=user_id, posting_id=skipped, action="skipped"))
+        session.add(PostingClosureRow(
+            posting_id=expired, closes_at=datetime.now(UTC) - timedelta(days=1)
+        ))
     app = _multi_user_app(jobs_database, tmp_path / "users")
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),  # type: ignore[arg-type]
