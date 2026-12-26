@@ -68,6 +68,12 @@ class MemorySession:
         assert entity in {JobScoreRow, JobPostingRow}
         return self.row if entity is JobScoreRow else self.posting
 
+    async def scalar(self, statement):
+        # This fixture models a current vacancy. Expiry uses real DB tests.
+        assert isinstance(statement, Select) and "posting_closures" in str(statement)
+        assert self.posting.id in statement.compile().params.values()
+        return False
+
     async def execute(self, statement, params=None):
         if isinstance(statement, Insert):
             values = statement.compile().params
