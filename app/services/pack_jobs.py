@@ -22,7 +22,7 @@ from app.services.source_sync import PostgresSourceSync
 from app.settings_store import SettingsStore
 from app.tables.jobs import JobPostingRow
 from domain.job_card import approved_original_url, public_link
-from domain.job_query import listed_conditions
+from domain.job_query import closed_expression, listed_conditions
 from domain.packs.format import JobEntry, PackError
 from domain.sources import (
     FetchRequest,
@@ -126,7 +126,11 @@ async def export_jobs(user: UUID, ids: list[UUID]) -> list[dict[str, Any]]:
     async with session_scope(user_id=user) as session:
         rows = await session.scalars(
             select(JobPostingRow)
-            .where(JobPostingRow.id.in_(ids), *listed_conditions(JobPostingRow))
+            .where(
+                JobPostingRow.id.in_(ids),
+                ~closed_expression(JobPostingRow.id),
+                *listed_conditions(JobPostingRow),
+            )
             .order_by(JobPostingRow.url, JobPostingRow.id)
         )
         entries = [_job_entry(row) for row in rows]
@@ -179,7 +183,10 @@ async def fetch_job_postings(
                     async for posting in postings:
                         canonical = _canonical(posting.url)
                         if canonical is not None and canonical in targets:
-                            fetched.append(posting)
+                            if posting.closes_at and posting.closes_at <= datetime.now(UTC):
+                                counts.expired_jobs += 1
+                            else:
+                                fetched.append(posting)
                             targets.remove(canonical)
                         if not targets:
                             break

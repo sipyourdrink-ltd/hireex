@@ -29,6 +29,7 @@ _REFERENCES = (
     "discovery_run_postings",
     "posting_observations",
     "hunt_results",
+    "posting_closures",
 )
 _BATCH = 500
 

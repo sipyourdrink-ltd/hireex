@@ -276,6 +276,8 @@ class RawPosting:
     original_url: str | None = None
     # A separately attributed upstream source for the wording, if the feed declares one.
     source_lineage: str | None = None
+    # When the source says the posting stops being open; None when it does not say.
+    closes_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

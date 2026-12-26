@@ -31,6 +31,7 @@ from app.tables.discovery import RunPostingRow
 from app.tables.jobs import (
     AmbiguousAshbyPosting,
     JobPostingRow,
+    PostingClosureRow,
     ashby_history,
     link_duplicate,
     upsert_posting,
@@ -206,7 +207,7 @@ class IngestService:
         invalid = 0
 
         normalized: list[JobPosting] = []
-        origins: list[tuple[str | None, str | None]] = []
+        origins: list[tuple[str | None, str | None, datetime | None]] = []
         removed = removal_list()
         skipped: set[str] = set()
         for raw in postings:
@@ -223,7 +224,9 @@ class IngestService:
                     lineage = public_link(raw.source_lineage) if raw.source_lineage else None
                 except ValueError:
                     lineage = None
-                origins.append((approved_original_url(raw.original_url), lineage))
+                origins.append(
+                    (approved_original_url(raw.original_url), lineage, raw.closes_at)
+                )
             except (TypeError, ValueError):
                 invalid += 1
                 failures.append(IngestFailure(_safe_source(raw.source), "invalid posting"))
@@ -280,7 +283,7 @@ class IngestService:
                 )
                 known_keys.update(k for k in history.values() if k is not None)
             for posting, vector, origin in zip(normalized, vectors, origins, strict=True):
-                original, lineage = origin
+                original, lineage, closes_at = origin
                 snapshots: list[Observation] = []
                 try:
                     snapshots = listing_observations(posting, from_adapter=True, lineage=lineage)
@@ -294,6 +297,14 @@ class IngestService:
                     failures.append(IngestFailure(posting.source, "ambiguous posting history"))
                     continue
                 key = row.dedup_key
+                if closes_at is not None:
+                    await session.execute(
+                        insert(PostingClosureRow)
+                        .values(posting_id=row.id, closes_at=closes_at)
+                        .on_conflict_do_update(
+                            index_elements=["posting_id"], set_={"closes_at": closes_at}
+                        )
+                    )
                 if snapshots:
                     await session.execute(
                         text("""
