@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type ReactNode,
 } from "react";
 import {
@@ -62,6 +63,7 @@ import {
 import { API_BASE } from "@/lib/api-base";
 import { createDemoSession, getDemoStatus, openDemoPage } from "@/lib/demo-client";
 import { demoCopyFor } from "@/lib/demo-copy";
+import aboutCopy from "@/messages/lanes/about.json";
 import { DemoLocalRegistry } from "@/components/local-registry";
 import { experienceCopy } from "@/lib/experience";
 import { SHELL_STORAGE_KEYS } from "@/lib/shell-storage";
@@ -474,6 +476,14 @@ function DemoEntry({ locale, standalone = false }: { locale: Locale; standalone?
   );
 }
 
+function AboutLink({ locale, ...props }: { locale: Locale } & Omit<ComponentProps<typeof Link>, "href">) {
+  return (
+    <Link {...props} href={localePath(locale, "/about")}>
+      {aboutCopy[locale].link}
+    </Link>
+  );
+}
+
 function ThemeControl({
   locale,
   theme,
@@ -748,11 +758,28 @@ function BuildFooter({ locale, collapsed = false }: { locale: Locale; collapsed?
     () => null,
   );
 
+  // An operator running a changed version points this at their own source.
+  const [configured, setConfigured] = useState<string | null>(null);
+  const known = build !== null;
+  useEffect(() => {
+    if (!known) return;
+    let live = true;
+    fetch(`${API_BASE}/about`, { cache: "no-store", credentials: "same-origin" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((about: { source_url?: string; source_url_configured?: boolean } | null) => {
+        if (live && about?.source_url_configured && about.source_url) setConfigured(about.source_url);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [known]);
+
   if (!build) return null;
   const short = build.sha === "dev" ? "dev" : build.sha.slice(0, 7);
-  const href = build.sha === "dev"
+  const href = configured ?? (build.sha === "dev"
     ? "https://github.com/sipyourdrink-ltd/hireex"
-    : `https://github.com/sipyourdrink-ltd/hireex/tree/${build.sha}`;
+    : `https://github.com/sipyourdrink-ltd/hireex/tree/${build.sha}`);
   const label = `GH · ${build.version} · ${short}`;
   return (
     <a data-testid="shell-build-footer" className="shell-build-footer" href={href} target="_blank" rel="noopener noreferrer" aria-label={label} title={`${t(locale, "shell.build")}: ${label}`}>
@@ -995,6 +1022,7 @@ export function AppShell({
           <>
             <DemoEntry locale={locale} standalone />
             <DemoLocalRegistry locale={locale} />
+            <AboutLink locale={locale} className="text-sm underline" />
           </>
         )}
       </main>
@@ -1152,6 +1180,9 @@ export function AppShell({
                     <UserRound className="size-4" aria-hidden />
                     {t(locale, "nav.account")}
                   </Link>
+                </Button>
+                <Button asChild variant="ghost" className="justify-start">
+                  <AboutLink locale={locale} />
                 </Button>
               </PopoverContent>
             </Popover>

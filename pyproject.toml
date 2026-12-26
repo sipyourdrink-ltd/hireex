@@ -70,6 +70,10 @@ packages = ["app", "domain", "mcp"]
 [tool.hatch.build.targets.wheel.force-include]
 "alembic.ini" = "app/alembic.ini"
 "migrations" = "app/migrations"
+# Served by /api/about (LICENSE sections 9.8 and 12).
+"LICENSE" = "app/legal/LICENSE"
+"NOTICE" = "app/legal/NOTICE"
+"THIRD_PARTY_NOTICES.md" = "app/legal/THIRD_PARTY_NOTICES.md"
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "tools/job_eval"]
@@ -159,6 +163,7 @@ python_files = [
     "test_static_export.py",
     "test_stats_route.py",
     "test_third_party_notices.py",
+    "test_about.py",
     "test_undo_selection.py",
     "test_versioning.py",
     "test_lite_image.py",
