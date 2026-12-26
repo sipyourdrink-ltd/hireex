@@ -67,7 +67,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 ProviderName = Literal[
     "none",
@@ -91,6 +91,9 @@ ReasoningEffort = Literal["off", "low", "medium", "high"]
 MessageRole = Literal["system", "user", "assistant"]
 
 OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+# Route only to providers that do not collect prompts. The service default is
+# "allow". https://openrouter.ai/docs/guides/routing/provider-selection
+OPENROUTER_PROVIDER_PREFERENCES: Mapping[str, str] = {"data_collection": "deny"}
 HUGGINGFACE_ENDPOINT = "https://router.huggingface.co/v1/chat/completions"
 CLOUDFLARE_API_BASE = "https://api.cloudflare.com/client/v4/accounts"
 # Explicit provider names from HF's routing/provider documentation, reviewed 2026-12-09.
@@ -732,6 +735,7 @@ class OwnKeyClient:
             payload["reasoning"] = {"effort": request.reasoning}
         if request.json_object_mode:
             payload["response_format"] = {"type": "json_object"}
+        payload["provider"] = dict(OPENROUTER_PROVIDER_PREFERENCES)
 
         started = time.monotonic()
         response = await self._post(payload)
@@ -1514,6 +1518,7 @@ class LlmSettingsPatch(BaseModel):
     num_ctx: int | None = Field(default=None, ge=MIN_NUM_CTX, le=MAX_NUM_CTX)
     reasoning: ReasoningEffort | None = None
     api_key: str | None = None
+    background_consent: StrictBool | None = None
 
     @field_validator("model")
     @classmethod
@@ -1548,6 +1553,8 @@ class LlmStoredSettings(BaseModel):
     api_key_scope: str | None = Field(default=None, repr=False)
     api_keys: dict[str, str] = Field(default_factory=dict, repr=False)
     verified_fingerprint: str | None = Field(default=None, repr=False)
+    # The user's yes to unattended sending to the selected remote model.
+    background_consent: bool = False
     updated_at: datetime | None = None
 
     @field_validator("api_key")
@@ -1569,6 +1576,7 @@ class LlmSettingsView(BaseModel):
     num_ctx: int
     reasoning: ReasoningEffort
     api_key_configured: bool
+    background_consent: bool = False
     updated_at: datetime | None
 
 
@@ -1730,6 +1738,7 @@ class LlmSettingsStore:
             num_ctx=stored.num_ctx,
             reasoning=stored.reasoning,
             api_key_configured=configured_api_key(stored) is not None,
+            background_consent=stored.background_consent,
             updated_at=stored.updated_at,
         )
 
@@ -1828,6 +1837,22 @@ class LlmSettingsStore:
             if not document["api_key"] and "api_key" not in changes:
                 raise ModelConfigurationError("an API key for the selected provider is required")
         document["api_keys"] = keys
+
+        # A yes covers one destination. Another one needs a new yes, even if
+        # the user later switches back.
+        if any(
+            document[field] != getattr(current, field)
+            for field in (
+                "provider",
+                "model",
+                "local_base_url",
+                "custom_base_url",
+                "cloudflare_account_id",
+            )
+        ):
+            document["background_consent"] = False
+        if changes.get("background_consent") is not None:
+            document["background_consent"] = changes["background_consent"]
 
         document["updated_at"] = datetime.now(UTC)
         updated = LlmStoredSettings.model_validate(document)

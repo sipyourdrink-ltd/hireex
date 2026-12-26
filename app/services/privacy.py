@@ -12,12 +12,12 @@ excluded by construction:
   text) is not exported, and deletion removes it with the rest of the user's
   directory.
 
-Deletion removes the user's files, then deletes every user-owned row it is
-allowed to delete, table by table. Append-only or privilege-restricted tables
-that cannot be purged by the application role are reported in ``retained`` and
-in the audit record instead of being silently skipped; the coordinator's grant
-migration for those tables is documented in the handoff. Every deletion writes a
-scoped audit record containing the user id and counts only.
+Deletion removes the user's files, then erases the account in one database
+transaction (``hireex_erase_account``): every user-owned row, the sign-in
+tokens, sessions and invitations, and the address wherever it was written.
+What remains is named in ``retained`` with the reason. The installation owner
+keeps an empty identity row, because local single-user mode is that row. Every
+deletion writes a scoped audit record containing the user id and counts only.
 """
 
 from __future__ import annotations
@@ -33,8 +33,6 @@ from uuid import UUID, uuid4
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import select, text
-from sqlalchemy.engine import CursorResult
-from sqlalchemy.exc import SQLAlchemyError
 
 from app.db import session_scope
 from app.profile_store import ProfileStore
@@ -58,7 +56,7 @@ from app.tables.agent_data import (
     WatchedCompanyRow,
 )
 from app.tables.discovery import DiscoveryRunRow, RunEventRow
-from app.tables.identity import UserSession
+from app.tables.identity import User, UserSession
 from app.tables.jobs import JobPostingRow
 from app.tables.notifications import NotificationPreferencesRow, NotificationRow
 from app.tables.profile import UserProfileRow
@@ -87,27 +85,17 @@ _SENSITIVE_KEYS = frozenset(
     }
 )
 
-# Deletion order respects the composite foreign keys between discovery runs and
-# their child records. Predicates are fixed strings; no table name or predicate
-# component ever comes from a request.
-_USER_TABLES: tuple[tuple[str, str], ...] = (
-    ("agent_signal_consumptions", "user_id"),
-    ("agent_signals", "user_id"),
-    ("hunt_results", "user_id"),
-    ("agent_probes", "user_id"),
-    ("agent_queries", "user_id"),
-    ("watched_companies", "user_id"),
-    ("posting_observations", "user_id"),
-    ("run_events", "user_id"),
-    ("discovery_runs", "user_id"),
-    ("user_job_events", "user_id"),
-    ("user_job_states", "user_id"),
-    ("job_scores", "user_id"),
-    ("notifications", "user_id"),
-    ("notification_preferences", "user_id"),
-    ("user_profiles", "user_id"),
-    ("user_settings", "user_id"),
-    ("user_sessions", "user_id"),
+RETAINED_OWNER = (
+    "The installation owner record stays, without an email address, so the "
+    "installation keeps working."
+)
+RETAINED_AUDIT = (
+    "Administration log entries name the account by a random id only. They are "
+    "removed within 30 days."
+)
+RETAINED_DELETION_RECORD = (
+    "A record of this deletion holds the account id and counts, no email. It is "
+    "removed within 30 days."
 )
 
 _REASON_CONTROL = frozenset(chr(code) for code in range(32)) | {chr(127)}
@@ -161,7 +149,7 @@ class FeedbackResult(BaseModel):
 
 
 class DeletionResult(BaseModel):
-    """What was actually removed, and what a migration must still allow."""
+    """What was actually removed, and what stays and why."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -238,7 +226,19 @@ class PrivacyService:
         return self._data_dir
 
     async def export(self, user_id: UUID) -> dict[str, Any]:
+        feedback = await asyncio.to_thread(load_feedback, self._data_dir, user_id)
         async with session_scope(user_id=user_id) as session:
+            email = await session.scalar(select(User.email).where(User.id == user_id))
+            observation_rows = (
+                await session.execute(
+                    text(
+                        "SELECT posting_id, canonical_url, observed_at, observation "
+                        "FROM posting_observations WHERE user_id = :user_id "
+                        "ORDER BY observed_at, posting_id, digest LIMIT :limit"
+                    ),
+                    {"user_id": user_id, "limit": MAX_EXPORT_ROWS},
+                )
+            ).mappings().all()
             profile_row = await session.get(UserProfileRow, user_id)
             settings_row = await session.get(UserSettingsRow, user_id)
             score_rows = (
@@ -329,6 +329,10 @@ class PrivacyService:
             posting_ids = sorted(
                 {row["posting_id"] for row in state_rows}
                 | {row.posting_id for row in event_rows}
+                | {row.posting_id for row in score_rows}
+                | {row.posting_id for row in result_rows}
+                | {row["posting_id"] for row in observation_rows}
+                | {UUID(str(entry["posting_id"])) for entry in feedback}
             )
             postings: dict[str, dict[str, Any]] = {}
             if posting_ids:
@@ -338,13 +342,25 @@ class PrivacyService:
                     )
                 ).all():
                     postings[str(posting.id)] = {
+                        "id": posting.id,
                         "title": posting.title,
                         "company": posting.company,
                         "source": posting.source,
+                        "attribution": posting.attribution,
                         "url": posting.url,
                     }
 
-        feedback = await asyncio.to_thread(load_feedback, self._data_dir, user_id)
+        observations: list[dict[str, Any]] = []
+        for row in observation_rows:
+            posting_credit = postings[str(row["posting_id"])]
+            observations.append(
+                {
+                    **dict(row),
+                    "source": posting_credit["source"],
+                    "attribution": posting_credit["attribution"],
+                    "url": row["canonical_url"],
+                }
+            )
         evidence = await asyncio.to_thread(export_user_evidence, self._data_dir, user_id)
         states = [
             {**dict(row), "posting": postings.get(str(row["posting_id"]))}
@@ -357,7 +373,9 @@ class PrivacyService:
         document: dict[str, Any] = {
             "format_version": EXPORT_FORMAT_VERSION,
             "exported_at": datetime.now(UTC),
-            "account": {"user_id": user_id},
+            "account": {"user_id": user_id, "email": email},
+            "postings": list(postings.values()),
+            "posting_observations": observations,
             "profile": {
                 "version": int(profile_row.version) if profile_row is not None else 0,
                 "document": profile_document,
@@ -401,6 +419,8 @@ class PrivacyService:
                 "notifications": len(notification_rows),
                 "discovery_runs": len(run_rows),
                 "discovery_events": len(run_event_rows),
+                "postings": len(postings),
+                "posting_observations": len(observations),
                 "feedback": len(feedback),
                 "requirement_evidence": len(evidence),
                 "sessions": len(session_rows),
@@ -415,15 +435,14 @@ class PrivacyService:
             raise ValueError(confirmation_error)
 
         files_removed = await asyncio.to_thread(remove_user_files, self._data_dir, user_id)
-        deleted: dict[str, int] = {}
-        retained: dict[str, str] = {}
-        for table, column in _USER_TABLES:
-            try:
-                removed = await self._delete_table(user_id, table, column)
-            except SQLAlchemyError:
-                retained[table] = "requires a coordinator migration or purge function"
-                continue
-            deleted[table] = removed
+        async with session_scope(user_id=user_id) as session:
+            outcome = await session.scalar(text("SELECT public.hireex_erase_account()"))
+        deleted = {str(table): int(count) for table, count in outcome["deleted"].items()}
+        retained = {"privacy-audit.jsonl": RETAINED_DELETION_RECORD}
+        if outcome["owner_kept"]:
+            retained["users"] = RETAINED_OWNER
+        if outcome["audit_events"]:
+            retained["audit_events"] = RETAINED_AUDIT
 
         audit_id = uuid4()
         record = {
@@ -444,15 +463,6 @@ class PrivacyService:
             audit_id=audit_id,
             deleted_at=datetime.now(UTC),
         )
-
-    @staticmethod
-    async def _delete_table(user_id: UUID, table: str, column: str) -> int:
-        async with session_scope(user_id=user_id) as session:
-            result = await session.execute(
-                text(f"DELETE FROM {table} WHERE {column} = :user_id"),
-                {"user_id": user_id},
-            )
-            return cast("CursorResult[Any]", result).rowcount or 0
 
     async def add_feedback(self, user_id: UUID, request: FeedbackRequest) -> FeedbackResult:
         async with session_scope(user_id=user_id) as session:

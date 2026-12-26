@@ -26,6 +26,7 @@ import httpx
 import mcp.__main__ as mcp_main
 import mcp.tools as tools
 import pytest
+from fastapi.routing import iter_route_contexts
 from mcp.client import AppApiError, HireexApiClient, validate_api_url
 from mcp.fixture_review import fixture_run_reader
 from mcp.remote_review import (
@@ -1435,16 +1436,18 @@ async def test_remote_review_not_mounted_on_hireex_apps(tmp_path: Path) -> None:
     from test_demo_mcp import _default_settings, _demo_settings
 
     settings = Settings(data_dir=tmp_path / "local")
-    for config, endpoint in (
-        (settings, "http://localhost"),
-        (_default_settings(tmp_path), "https://hireex.ai"),
-        (_demo_settings(tmp_path), "https://demo.hireex.ai"),
+    # The demo refuses every unlisted write before routing, mounted or not.
+    for config, endpoint, refused in (
+        (settings, "http://localhost", 404),
+        (_default_settings(tmp_path), "https://hireex.ai", 404),
+        (_demo_settings(tmp_path), "https://demo.hireex.ai", 403),
     ):
         app = create_app(config, require_web=False)
+        assert REVIEW_PATH not in {route.path for route in iter_route_contexts(app.routes)}
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url=endpoint
         ) as client:
-            assert (await client.post(REVIEW_PATH, **_remote_call())).status_code == 404
+            assert (await client.post(REVIEW_PATH, **_remote_call())).status_code == refused
             assert (await client.get(METADATA_PATH)).status_code == 404
 
 

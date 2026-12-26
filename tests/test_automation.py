@@ -493,6 +493,7 @@ async def test_auto_match_admits_free_own_key_model_with_fake_client(
             provider="own_key",
             api_key="sk-or-v1-synthetic-free-key",
             model="nvidia/nemotron-3-ultra-550b-a55b:free",
+            background_consent=True,
         ),
     )
     registry = FakeRegistry(

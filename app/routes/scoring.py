@@ -270,10 +270,12 @@ async def scoring_status(
         stored = None
         skipped.append("model settings unavailable")
     if stored is not None:
-        from app.services.automation import is_free_model
+        from app.services.automation import awaiting_background_consent, is_free_model
 
         if not is_free_model(stored.provider, stored.model):
             skipped.append("paid model not auto-scored: only free/local models")
+        elif awaiting_background_consent(stored):
+            skipped.append("remote model not confirmed for background scoring")
     runner = getattr(request.app.state, "automation_runner", None)
     # Per-user accessor only: a runner that predates it (the old global
     # last_match attribute) is never read here.
