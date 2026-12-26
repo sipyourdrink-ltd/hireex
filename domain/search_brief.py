@@ -24,6 +24,7 @@ from pydantic import (
 )
 
 from domain.jobs import WORK_TYPES, SalaryPeriod, WorkType
+from domain.remoteok import posting_url
 
 MAX_EXAMINED = 50
 MAX_CARDS = 3
@@ -63,6 +64,8 @@ def shown_link(source: str, value: str | None) -> str | None:
     tracking ones. A query from any other source hides the link.
     """
     if not value or not value.lower().startswith(("https://", "http://")):
+        return None
+    if source.casefold() == "remoteok" and posting_url(value) is None:
         return None
     if any(c.isspace() or c in "\\#" or ord(c) < 32 for c in value):
         return None

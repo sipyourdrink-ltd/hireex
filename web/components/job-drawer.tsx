@@ -46,7 +46,7 @@ import { PublicJobEvidence } from "@/components/public-job-evidence";
 import { DecisionPanel } from "@/components/job-decision";
 import type { JobFilter } from "@/lib/job-filters";
 import drawerCopy from "@/messages/lanes/drawer.json";
-import { SourceCredit, linkRel, sourceName } from "@/components/source-credit";
+import { SourceCredit, linkRel, postingLink, sourceName } from "@/components/source-credit";
 
 /**
  * Fit and provenance detail for one posting. It deliberately lives outside
@@ -201,7 +201,8 @@ export function copySummary(
   displayScore: number | null,
   locale: Locale = "en",
 ): string {
-  const heading = [`${job.title} — ${job.company}`, `${sourceName(job.source)}: ${job.url}`];
+  const link = postingLink(job.source, job.url);
+  const heading = [`${job.title} — ${job.company}`, link ? `${sourceName(job.source)}: ${link}` : sourceName(job.source)];
   const lines: string[] = [];
   if (displayScore !== null && Number.isFinite(displayScore)) {
     lines.push(`${jobsCopy(locale).score}: ${Math.round(displayScore)}%`);
@@ -1037,7 +1038,7 @@ export function JobDrawer({
                     ? ` · ${job.attribution}`
                     : ""}
                 </p>
-                <a
+                {postingLink(job.source, job.url) && <a
                   data-open-original
                   data-touch-target="44"
                   className={cn(TOUCH_TARGET_CLASS, "mt-2 inline-flex items-center text-sm underline")}
@@ -1046,7 +1047,7 @@ export function JobDrawer({
                   rel={linkRel(job.url)}
                 >
                   <ExternalLink className="size-4" aria-hidden="true" />{jobText(locale, JOB_MESSAGE_KEYS.original)}
-                </a>
+                </a>}
               </section>
                 </>}
               </TabsContent>

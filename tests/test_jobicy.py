@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
@@ -10,7 +11,7 @@ import httpx
 import pytest
 
 from domain.sources import FetchRequest, build_registry
-from domain.sources.jobicy import CANONICAL_FEED
+from domain.sources.jobicy import CANONICAL_FEED, STATUS_ENDPOINT
 from domain.sources.registry import get_adapter
 from test_sources import FakeClock, FakeWeb
 
@@ -22,6 +23,14 @@ FIRST_PAGE = f"{CANONICAL_FEED}?count=2"
 class MemoryPolicy:
     deadlines: dict[str, datetime] = field(default_factory=dict)
     claims: list[str] = field(default_factory=list)
+    ids: list[int] = field(default_factory=list)
+    statuses: dict[int, str] = field(default_factory=dict)
+
+    async def jobicy_ids(self, now: datetime) -> list[int]:
+        return self.ids
+
+    async def record_jobicy_statuses(self, statuses: Mapping[int, str], now: datetime) -> None:
+        self.statuses.update(statuses)
 
     async def claim(self, source: str, interval_seconds: int, now: datetime) -> datetime | None:
         self.claims.append(source)
@@ -124,6 +133,78 @@ async def test_jobicy_public_pagination_attribution_and_no_credentials(monkeypat
     entry = get_adapter("jobicy")
     assert entry is not None and entry.available and not entry.enabled_by_default
     assert entry.board_kind == "none"
+
+
+async def test_jobicy_status_batch_precedes_feed_and_never_sends_credentials() -> None:
+    policy = MemoryPolicy(ids=[7, 9, 11])
+    web = FakeWeb()
+    add_page(web, page(), url=FIRST_PAGE)
+    add_page(
+        web,
+        {
+            "success": True,
+            "jobs": [
+                {"id": 11, "status": "unknown"},
+                {"id": 9, "status": "closed"},
+                {"id": 7, "status": "active"},
+            ],
+        },
+        url=f"{STATUS_ENDPOINT}?ids=7,9,11",
+    )
+    report = await collect(web, policy)
+    assert not report.failures and not report.postings
+    assert policy.statuses == {7: "active", 9: "closed", 11: "unknown"}
+    assert web.urls == [
+        "https://jobicy.com/robots.txt",
+        f"{STATUS_ENDPOINT}?ids=7,9,11",
+        FIRST_PAGE,
+    ]
+    assert all("authorization" not in request.headers for request in web.requests)
+    assert all("cookie" not in request.headers for request in web.requests)
+    assert (await collect(web, policy)).requests_made == 0
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        None,
+        {"id": 1, "status": "active"},
+        {"id": 3, "status": "closed"},
+        {"id": 2, "status": "open"},
+        {"id": True, "status": "active"},
+    ],
+)
+async def test_jobicy_invalid_status_batch_never_commits_partial_closures(other: object) -> None:
+    policy = MemoryPolicy(ids=[1, 2])
+    web = FakeWeb()
+    rows = [{"id": 1, "status": "closed"}]
+    add_page(
+        web,
+        {"success": True, "jobs": rows + ([other] if other else [])},
+        url=f"{STATUS_ENDPOINT}?ids=1,2",
+    )
+    report = await collect(web, policy)
+    assert report.failures and not policy.statuses
+    assert FIRST_PAGE not in web.urls
+
+
+@pytest.mark.parametrize("status", [429, 503])
+async def test_jobicy_status_retry_after_stops_the_whole_pass(status: int) -> None:
+    policy = MemoryPolicy(ids=[1])
+    web = FakeWeb()
+    web.route(f"{STATUS_ENDPOINT}?ids=1", status=status, headers={"Retry-After": "7200"})
+    report = await collect(web, policy)
+    assert report.failures and not policy.statuses
+    assert policy.deadlines["jobicy"] == NOW + timedelta(hours=2)
+    assert FIRST_PAGE not in web.urls
+
+
+async def test_jobicy_status_obeys_robots_independently_of_feed() -> None:
+    web = FakeWeb()
+    web.route("https://jobicy.com/robots.txt", "User-agent: *\nDisallow: /api/jobs/status\n")
+    report = await collect(web, MemoryPolicy(ids=[1]))
+    assert report.failures[0].refused
+    assert web.urls == ["https://jobicy.com/robots.txt"]
 
 
 async def test_jobicy_repeated_runs_defer_before_network_and_resume_after_hour() -> None:

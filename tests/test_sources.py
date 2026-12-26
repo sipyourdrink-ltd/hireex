@@ -736,6 +736,45 @@ async def test_ashby_accepts_official_interval_tokens() -> None:
     ]
 
 
+@pytest.mark.parametrize("url", [
+    None,
+    123,
+    "https://example.org/apply",
+    "https://remoteok.com.example.org/remote-jobs/1",
+    "https://remoteok.com@other.example/remote-jobs/1",
+    "https://remoteok.com:4430/remote-jobs/1",
+    "https://remoteok.com/api",
+    "https://remoteok.com/remote-jobs/",
+    "https://remoteok.com/jobs/../api",
+    "https://remoteok.com/remote-jobs/%2e%2e",
+    "https://remoteok.com/remote-jobs/1\\other",
+])
+async def test_remoteok_drops_invalid_backlinks_before_the_limit(url: object) -> None:
+    from core.sources.remote_rss import adapter as legacy
+
+    from domain.sources.remoteok import CANONICAL_FEED
+
+    row = {
+        "id": "1", "position": "Engineer", "company": "Synthetic",
+        "description": "Synthetic description.", "apply_url": "https://example.org/apply",
+    }
+    if url is not None:
+        row["url"] = url
+    valid = "https://remoteOK.com/remote-jobs/remote-synthetic-engineer-2?ref=api"
+    items = [row, {**row, "id": "2", "url": valid}]
+    web = FakeWeb()
+    web.route(CANONICAL_FEED, items)
+    report = await make_registry(web, FakeClock()).collect([FetchRequest(source="remoteok")])
+    assert [posting.url for posting in report.postings] == [valid]
+    old = legacy.RemoteOKAdapter()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json=items)
+    )) as client:
+        old._client = client
+        result = await old.search_jobs("Engineer", limit=1)
+    assert [posting["job_posting_url"] for posting in result] == [valid]
+
+
 async def test_remoteok_skips_metadata_and_keeps_attribution() -> None:
     web = FakeWeb()
     web.route(

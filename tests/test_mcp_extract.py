@@ -28,7 +28,7 @@ from domain.extract import (
     SelectedExtractor,
     build_selected_extractor,
 )
-from domain.llm import LlmSettingsPatch, LlmSettingsStore
+from domain.llm import LlmSettingsPatch, LlmSettingsStore, RemoteCvConsentTarget
 from domain.onboarding import MAX_FILE_BYTES
 
 SAMPLE_TEXT = (
@@ -151,7 +151,9 @@ def test_tool_list_includes_extract_cv() -> None:
     assert "extract_cv" in names
     entry = next(tool for tool in tools.TOOL_DEFINITIONS if tool["name"] == "extract_cv")
     assert entry["inputSchema"]["additionalProperties"] is False
-    assert set(entry["inputSchema"]["properties"]) == {"path", "text", "confirm_remote_cv"}
+    assert set(entry["inputSchema"]["properties"]) == {
+        "path", "text", "confirm_remote_cv", "remote_cv_consent_for"
+    }
 
 
 async def test_text_happy_path_local_no_remote(
@@ -263,10 +265,16 @@ async def test_remote_providers_require_consent_and_never_run_local(
         "huggingface", "cloudflare_workers_ai",
     ):
         completer = FakeCompleter()
+        target = RemoteCvConsentTarget.model_validate({
+            "provider": provider,
+            "model": "custom-model-1",
+            "updated_at": "2026-12-08T08:00:00Z",
+        })
         selected = SelectedExtractor(
             extractor=CVExtractionChain(completer),
             provider=provider,  # type: ignore[arg-type]
             model="custom-model-1",
+            consent_target=target,
         )
         context = _context(tmp_path, extractor_factory=_factory_returning(selected))
         code, message = await _call_error(context, {"text": SAMPLE_TEXT})
@@ -274,8 +282,16 @@ async def test_remote_providers_require_consent_and_never_run_local(
         assert provider not in message
         assert completer.requests == []
 
+        request = {"text": SAMPLE_TEXT, "confirm_remote_cv": True}
+        code, _ = await _call_error(context, request)
+        assert code == "remote_cv_consent_required"
+        stale = {**target.model_dump(mode="json"), "model": "other-model"}
+        code, _ = await _call_error(context, {**request, "remote_cv_consent_for": stale})
+        assert code == "remote_cv_destination_changed"
+        assert completer.requests == []
         result = await tools.call_tool(
-            context, "extract_cv", {"text": SAMPLE_TEXT, "confirm_remote_cv": True}
+            context, "extract_cv",
+            {**request, "remote_cv_consent_for": target.model_dump(mode="json")},
         )
         assert result["ok"] is True and result["provider"] == provider
         assert len(completer.requests) == 1
@@ -364,8 +380,13 @@ async def test_custom_provider_request_shape_with_fake_transport(
         return ["8.8.8.8"]
 
     context = _context(tmp_path, transport=transport, resolver=_resolver)
+    target = store.view(user_id).model_dump(
+        mode="json", include={"provider", "model", "updated_at", "custom_base_url"}
+    )
     result = await tools.call_tool(
-        context, "extract_cv", {"text": SAMPLE_TEXT, "confirm_remote_cv": True}
+        context, "extract_cv", {
+            "text": SAMPLE_TEXT, "confirm_remote_cv": True, "remote_cv_consent_for": target,
+        }
     )
 
     assert result["ok"] is True
@@ -406,8 +427,13 @@ async def test_anthropic_custom_provider_request_shape(
         return ["8.8.8.8"]
 
     context = _context(tmp_path, transport=transport, resolver=_resolver)
+    target = store.view(user_id).model_dump(
+        mode="json", include={"provider", "model", "updated_at", "custom_base_url"}
+    )
     result = await tools.call_tool(
-        context, "extract_cv", {"text": SAMPLE_TEXT, "confirm_remote_cv": True}
+        context, "extract_cv", {
+            "text": SAMPLE_TEXT, "confirm_remote_cv": True, "remote_cv_consent_for": target,
+        }
     )
     assert result["provider"] == "anthropic_compatible"
     sent = transport.requests[0]

@@ -40,18 +40,25 @@ bundled table.
 
 ## Credit and links
 
-Wherever a posting is shown, exported or returned to a tool, Hireex names its
-source and links the original posting. Remote OK requires a followed link back
-and Jobicy requires clear credit with a direct link; keep both if you build on
-this data.
+Job cards link the named source to the posting. Exports and tools can carry a
+plain URL or omit a withheld link. Remote OK requires a followed link back.
+Jobicy requires clear credit with a direct link. Keep the credit and link if
+you use a listing elsewhere. Check the publisher's terms before you share,
+republish or send a description to a model provider. Access to a public feed
+does not by itself grant permission for those uses.
 
 ## Refusals, closed postings and removals
 
-- A source that answers 401, 403 or 429 rests across runs: for the time its
-  `Retry-After` asks, otherwise one hour after 429 and one day after 401 or 403,
-  and never more than seven days. Source settings show until when.
-- A Jobicy posting past its `expiryDate` is no longer listed. A posting you
-  saved, scored or applied to stays, marked closed, with your notes.
+- After a 401, 403 or 429, Lite uses the source's `Retry-After` value or waits
+  one hour after 429 and one day after 401 or 403. The general wait is capped
+  at seven days. Jobicy can impose a longer delay after 429 or 503.
+- When Jobicy is enabled, a permitted refresh checks up to 100 stored public
+  Jobicy IDs before reading the feed. The oldest checks go first. Larger
+  collections take several refreshes. A confirmed closure or elapsed expiry
+  removes the posting from active results. Your history can still contain
+  the job and your notes. An unknown result preserves the previous state
+  until the next check. A confirmed closure needs an active result to reopen. Leaving the seven-day feed does not prove closure.
+  Check the original before acting.
 - Employers and boards can ask to be left out. See
   [requests from employers and job boards](employer-requests.md).
 

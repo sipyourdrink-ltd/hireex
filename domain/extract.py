@@ -57,6 +57,7 @@ from domain.llm import (
     ModelResponseError,
     ModelUnavailable,
     ProviderName,
+    RemoteCvConsentTarget,
     UnsafeLlmPath,
     build_configured_client,
 )
@@ -880,6 +881,7 @@ class SelectedExtractor:
     extractor: CVExtractionChain
     provider: ProviderName
     model: str | None
+    consent_target: RemoteCvConsentTarget | None = None
 
 
 Resolver = Callable[[str, int], Sequence[str]]
@@ -931,5 +933,6 @@ def build_selected_extractor(
             model_timeout_seconds=model_timeout_seconds,
         ),
         provider=stored.provider,
-        model=stored.model,
+        model=stored.effective_model,
+        consent_target=RemoteCvConsentTarget.from_settings(stored),
     )

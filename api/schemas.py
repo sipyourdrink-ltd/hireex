@@ -12,9 +12,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, Field, ValidationInfo, computed_field, field_validator
 
 from core.sources.attribution import attribution_for, source_display_name
+from domain.remoteok import posting_url
 
 # ---------------------------------------------------------------------------
 # jobs
@@ -37,8 +38,8 @@ class JobRow(BaseModel):
     role_location: str | None = None
     work_type: str | None = None
     salary: str | None = None
-    url: str | None = None
     source: str | None = None
+    url: str | None = None
     posting_date: datetime | None = None
     # Ingest-time observation timestamp. Fallback anchor for the freshness
     # bonus when the source row does not carry a ``posting_date``
@@ -128,6 +129,12 @@ class JobRow(BaseModel):
     # Source attribution (compliance C-3 / RO-1): the provider name as
     # text, the original posting URL, and a link-back hint for sources
     # whose terms require one (Remote OK: followed link, no nofollow).
+    @field_validator("url")
+    @classmethod
+    def _posting_link(cls, value: str | None, info: ValidationInfo) -> str | None:
+        # A cached response can predate the database filter.
+        return posting_url(value) if info.data.get("source") == "remoteok" else value
+
     @computed_field  # type: ignore[prop-decorator]
     @property
     def source_name(self) -> str | None:

@@ -20,6 +20,18 @@ describe("source credit", () => {
     expect(linkRel("https://jobs.lever.co/example/1")).not.toContain("nofollow");
   });
 
+  it.each([
+    "https://example.org/apply",
+    "https://remoteok.com.example.org/remote-jobs/1",
+    "https://remoteok.com/api",
+    "https://remoteok.com/remote-jobs/",
+    "https://remoteok.com/remote-jobs/../api",
+    "https://remoteok.com/remote-jobs/%2e%2e",
+  ])("does not link a stale Remote OK row to %s", (url) => {
+    render(<SourceCredit source="remoteok" url={url} />);
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
   it("names a source without a link when the URL is not a web address", () => {
     render(<SourceCredit source="greenhouse" url="javascript:alert(1)" />);
     expect(screen.getByText("Greenhouse")).toBeTruthy();

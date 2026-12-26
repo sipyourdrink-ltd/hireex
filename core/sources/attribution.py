@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Final, TypedDict
 
+from domain.remoteok import posting_url
+
 #: Display names for the job sources this build ships.
 SOURCE_NAMES: Final[dict[str, str]] = {
     "greenhouse": "Greenhouse",
@@ -59,6 +61,8 @@ def source_display_name(source: str | None) -> str | None:
 def attribution_for(source: str | None, url: str | None) -> Attribution | None:
     """Return the link-back hint for sources that require one, else ``None``."""
     if not source or source not in _LINK_BACK or not url:
+        return None
+    if source == "remoteok" and posting_url(url) is None:
         return None
     return {"name": SOURCE_NAMES[source], "url": url, "nofollow": False}
 

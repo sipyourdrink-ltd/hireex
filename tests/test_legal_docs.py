@@ -237,6 +237,15 @@ def test_privacy_scopes_the_analytics_claim_to_local_installs() -> None:
     assert "no analytics, tracking, or account system operated by the project" not in text
     assert "hireex.ai" in text and "cookieless" in text
     assert "demo.hireex.ai" in text and "one hour" in text
+    assert "https://demo.hireex.ai/legal/demo" not in text
+    assert "former cookieless page counter" in text
+
+
+def test_terms_keep_the_release_licence_and_forum_scope() -> None:
+    terms = _norm(_read("terms.md"))
+    assert "claims against the licensor" in terms
+    assert "each release stays under the licence version it shipped with" in terms
+    assert "continued use after a change" not in terms
 
 
 def test_privacy_covers_contact_details_inside_postings() -> None:
@@ -267,6 +276,9 @@ def test_demo_notice_states_what_the_hosted_demo_handles() -> None:
         assert phrase in text, phrase
     assert "todo" not in text
     assert "30 days" not in text
+    assert "0.7 server can accept notes" in text
+    assert "0.8 server blocks these changes" in text
+    assert "access logging turned off" in text
 
 
 @pytest.mark.parametrize("path", ["README.md", "docs/agent-setup.md"])

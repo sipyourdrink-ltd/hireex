@@ -50,6 +50,7 @@ from core.semantic import (
 from core.sources import all_sources, get_enabled_names
 from core.sources.base import SourceUnavailable
 from core.utils.dedup import generate_job_id
+from domain.remoteok import posting_url
 from domain.sources.removed import removal_list
 from flows.agent_ingest import (
     AgentDisabledError,
@@ -205,6 +206,8 @@ async def fetch_jobs_from_source(
         raise ValueError(
             f"fetch_jobs_from_source requires a pre-initialized adapter for source={source_name!r}",
         )
+    if removal_list().feed(source_name):
+        return []
 
     async def _compute_batches() -> list[dict]:
         """Run the upstream fetch once.
@@ -270,8 +273,14 @@ async def fetch_jobs_from_source(
     all_jobs = [
         job
         for job in all_jobs
-        if not removed.posting(
-            source_name, job.get("company_title") or "", job.get("job_posting_url")
+        if (source_name != "remoteok" or posting_url(job.get("job_posting_url")))
+        and not removed.posting(
+            source_name,
+            job.get("company_title") or "",
+            job.get("job_posting_url"),
+            str(job["raw_payload"].get("apply_url") or "")
+            if source_name == "remoteok" and isinstance(job.get("raw_payload"), dict)
+            else None,
         )
     ]
 

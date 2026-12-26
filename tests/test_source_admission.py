@@ -15,7 +15,7 @@ def test_bundled_source_matches_named_version_hash_and_provenance() -> None:
     admission = ADMISSIONS[0]
     source = Path(registry.__file__).parent / f"{admission.module}.py"
     assert admission.name == "jobicy"
-    assert admission.version == "1.0.1"
+    assert admission.version == "1.1.0"
     assert admission.sha256 == hashlib.sha256(source.read_bytes()).hexdigest()
     assert admission.provenance == "https://github.com/sipyourdrink-ltd/hireex"
     assert admission.adapter_license == "LicenseRef-Hireex-JSL-1.0"

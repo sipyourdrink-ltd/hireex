@@ -17,7 +17,6 @@ import companyCopy from "@/messages/lanes/company-pack.json";
 import onboardingPathCopy from "@/messages/lanes/onboarding-path.json";
 import wave3Copy from "@/messages/lanes/wave3.json";
 import { t, localePath, type Locale, type MessageKey, type MessageValues } from "@/i18n";
-import { API_BASE } from "@/lib/api-base";
 import { useAccount } from "@/lib/account";
 import { useDemoMode } from "@/lib/use-demo-mode";
 import { demoCopyFor } from "@/lib/demo-copy";
@@ -38,6 +37,9 @@ import {
   fileToBase64,
   getOnboardingStatus,
   getStoredModel,
+  parseStoredModel,
+  startFreeModel,
+  type StartStatus,
   resetOnboarding,
   skipOnboarding,
   validateSelectedFiles,
@@ -61,39 +63,11 @@ type Screen = "loading" | "error" | "flow" | "completed";
 type DraftState = "idle" | "saving" | "saved" | "error" | "blocked";
 type Busy = "extract" | "skip" | "skipAll" | "finish" | "reset" | "rebase" | null;
 
-const DEFAULT_OWN_KEY_MODEL = "deepseek/deepseek-v4.1-flash-1017";
 const OPENROUTER_KEYS_PAGE =
   "https://openrouter.ai/sign-in?redirect_url=%2Fworkspace-redirect%2Fkeys";
 
 type StartCopyKey = keyof (typeof onboardingPathCopy)["en"];
 type Wave3CopyKey = keyof (typeof wave3Copy)["en"];
-
-type RecommendedModel = {
-  id: string;
-  context_length: number;
-};
-
-type KeyAllowance = {
-  checked: boolean;
-  status: "ok" | "unauthorized" | "unreachable" | "not_configured";
-  limit_usd: number | null;
-  limit_remaining_usd: number | null;
-  requests_today: number;
-  requests_per_minute: number;
-};
-
-type Recommendation = {
-  models: RecommendedModel[];
-  recommended_model: string | null;
-  key: KeyAllowance;
-};
-
-type StartStatus =
-  | { kind: "idle" }
-  | { kind: "checking" }
-  | { kind: "invalid" }
-  | { kind: "error" }
-  | { kind: "ready"; catalog: boolean };
 
 function tp(locale: Locale, key: StartCopyKey, values: MessageValues = {}): string {
   const catalog = onboardingPathCopy[locale] as Partial<Record<StartCopyKey, string>>;
@@ -109,54 +83,6 @@ function tw(locale: Locale, key: Wave3CopyKey, values: MessageValues = {}): stri
   return template.replace(/\{(\w+)\}/g, (_match, name: string) =>
     String(values[name] ?? ""),
   );
-}
-
-function finiteNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function recordOf(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
-function parseRecommendation(body: unknown): Recommendation | null {
-  const root = recordOf(body);
-  const key = recordOf(root?.key);
-  if (!root || !key || !Array.isArray(root.models)) {
-    return null;
-  }
-  const models: RecommendedModel[] = [];
-  for (const entry of root.models) {
-    const model = recordOf(entry);
-    if (!model || typeof model.id !== "string" || typeof model.context_length !== "number") {
-      return null;
-    }
-    models.push({ id: model.id, context_length: model.context_length });
-  }
-  const status = key.status;
-  if (
-    status !== "ok" &&
-    status !== "unauthorized" &&
-    status !== "unreachable" &&
-    status !== "not_configured"
-  ) {
-    return null;
-  }
-  return {
-    models,
-    recommended_model: typeof root.recommended_model === "string" ? root.recommended_model : null,
-    key: {
-      checked: key.checked === true,
-      status,
-      limit_usd: finiteNumber(key.limit_usd),
-      limit_remaining_usd: finiteNumber(key.limit_remaining_usd),
-      requests_today: typeof key.requests_today === "number" ? key.requests_today : 50,
-      requests_per_minute:
-        typeof key.requests_per_minute === "number" ? key.requests_per_minute : 20,
-    },
-  };
 }
 
 function formatMoney(locale: Locale, value: number): string {
@@ -303,13 +229,13 @@ const STORED_PROVIDER_KEYS: Record<string, MessageKey> = {
 function modelTargetLabel(locale: Locale, target: ModelTarget): string {
   const providerKey = STORED_PROVIDER_KEYS[target.provider];
   const provider = providerKey ? t(locale, providerKey) : target.provider;
-  const model =
-    target.model ?? (target.provider === "own_key" ? DEFAULT_OWN_KEY_MODEL : null);
-  return [provider, model, target.endpoint].filter(Boolean).join(" · ");
+  return [provider, target.model, target.custom_base_url, target.cloudflare_account_id]
+    .filter(Boolean).join(" · ");
 }
 
 const ERROR_KEYS: Record<string, MessageKey> = {
   remote_cv_consent_required: "onboarding.error.remote_cv_consent_required",
+  remote_cv_destination_changed: "onboarding.error.remote_cv_destination_changed",
   empty_input: "onboarding.error.empty_input",
   empty: "onboarding.error.empty",
   unsupported_type: "onboarding.error.unsupported_type",
@@ -718,7 +644,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
   const [confirmRemoteCv, setConfirmRemoteCv] = useState(false);
   const [startKey, setStartKey] = useState("");
   const [startStatus, setStartStatus] = useState<StartStatus>({ kind: "idle" });
-  const [recommendation, setRecommendation] = useState<Recommendation | null>(null);
+  const recommendation = startStatus.kind === "ready" ? startStatus.recommendation : null;
   const [completedSteps, setCompletedSteps] = useState<OnboardingStep[]>([]);
   const [skippedSteps, setSkippedSteps] = useState<OnboardingStep[]>([]);
   const [draftState, setDraftState] = useState<DraftState>("idle");
@@ -1184,78 +1110,35 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
   };
 
   const checkStartKey = async () => {
-    if (startStatus.kind === "checking") {
-      return;
-    }
+    if (startStatus.kind === "checking") return;
     const key = startKey.trim();
     if (!key) {
       setStartStatus({ kind: "invalid" });
       return;
     }
-    const previousModel = storedModel?.provider === "own_key" ? storedModel.model : null;
-    ++storedModelRequestRef.current;
-    setStoredModel(undefined);
-    setStoredModelLoading(true);
-    clearRemoteCvConsent();
     setStartStatus({ kind: "checking" });
-    try {
-      const saved = await fetch(`${API_BASE}/llm/settings`, {
-        method: "PUT",
-        cache: "no-store",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          provider: "own_key",
-          api_key: key,
-          model: previousModel || DEFAULT_OWN_KEY_MODEL,
-        }),
-      });
-      if (!saved.ok) {
-        setStartStatus({ kind: "error" });
-        return;
-      }
-      const savedView = (await saved.json().catch(() => null)) as { model?: unknown } | null;
-      const savedModel =
-        savedView && typeof savedView.model === "string" ? savedView.model : DEFAULT_OWN_KEY_MODEL;
-      setStartKey("");
-      // Saving an OpenRouter key selects that actual stored connection. It
-      // must not manufacture a legacy "none" or "openai" draft override.
-      setProviderExplicit(false);
-      setProviderTouched(true);
-      latest.current = { ...latest.current, providerExplicit: false, providerTouched: true };
-
-      let selected = savedModel;
-      let rec: Recommendation | null = null;
-      const answer = await fetch(`${API_BASE}/llm/recommend`, { cache: "no-store" });
-      if (answer.ok) {
-        rec = parseRecommendation(await answer.json().catch(() => null));
-      }
-      if (rec?.recommended_model && rec.recommended_model !== savedModel) {
-        const applied = await fetch(`${API_BASE}/llm/settings`, {
-          method: "PUT",
-          cache: "no-store",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ model: rec.recommended_model }),
-        });
-        if (applied.ok) {
-          selected = rec.recommended_model;
-        }
-      }
-      setModel(selected);
-      setRecommendation(rec);
-      setStartStatus({ kind: "ready", catalog: rec !== null });
-    } catch {
-      setStartStatus({ kind: "error" });
-    } finally {
-      await loadStoredModel();
+    const result = await startFreeModel(key);
+    if (result.kind === "error") {
+      setStartStatus(result);
+      return;
     }
+    ++storedModelRequestRef.current;
+    setStoredModel(parseStoredModel(result.settings));
+    setStoredModelLoading(false);
+    clearRemoteCvConsent();
+    setProviderExplicit(false);
+    setProviderTouched(true);
+    setModel(result.recommendation.recommended_model);
+    latest.current = { ...latest.current, providerExplicit: false, providerTouched: true };
+    setStartKey("");
+    setStartStatus({ kind: "ready", recommendation: result.recommendation });
   };
 
   // "No model" picked in this session is an explicit opt-out: nothing is sent.
   const optedOut = providerExplicit && provider === "none";
   // Legacy select labels cannot change the actual saved destination.
   const selectedTarget = !optedOut && storedModel ? storedModel : null;
-  const remoteTarget: ModelTarget | null =
-    selectedTarget?.remote ? selectedTarget : null;
+  const remoteTarget = selectedTarget?.remote ? selectedTarget : null;
   const autoExtractAllowed = selectedTarget !== null && !selectedTarget.remote;
 
   const handleExtract = async (explicit = false) => {
@@ -1266,7 +1149,15 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
       clearTimeout(extractTimerRef.current);
       extractTimerRef.current = null;
     }
-    const consentForRequest = explicit && remoteTarget !== null && remoteCvConsentRef.current;
+    const consentForRequest = explicit && remoteTarget && remoteCvConsentRef.current
+      ? {
+          provider: remoteTarget.provider,
+          model: remoteTarget.model,
+          updated_at: remoteTarget.updated_at,
+          custom_base_url: remoteTarget.custom_base_url,
+          cloudflare_account_id: remoteTarget.cloudflare_account_id,
+        }
+      : null;
     // Consume before validation, file encoding, or any await. Neither a second
     // click nor a later navigation/debounce can reuse this acknowledgement.
     if (explicit) {
@@ -1307,18 +1198,18 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
           content_base64: await fileToBase64(file),
         })),
       );
+      const input = {
+        ...(encoded.length > 0 ? { files: encoded } : {}),
+        ...(pasteText.trim() ? { text: pasteText } : {}),
+        // Only a provider the user picked in this session is sent. Without
+        // one the server reads the model stored in Settings; a rehydrated
+        // "none" label must never opt out on the user's behalf.
+        ...(providerExplicit ? { provider, model: model.trim() || null } : {}),
+      };
       const next = await extractOnboarding(
-        {
-          ...(encoded.length > 0 ? { files: encoded } : {}),
-          ...(pasteText.trim() ? { text: pasteText } : {}),
-          // Only a provider the user picked in this session is sent. Without
-          // one the server reads the model stored in Settings; a rehydrated
-          // "none" label must never opt out on the user's behalf.
-          ...(providerExplicit
-            ? { provider, model: model.trim() || null }
-            : {}),
-          ...(consentForRequest ? { confirm_remote_cv: true as const } : {}),
-        },
+        consentForRequest
+          ? { ...input, confirm_remote_cv: true, remote_cv_consent_for: consentForRequest }
+          : input,
         controller.signal,
       );
       applyExtractionStatus(next);
@@ -1336,7 +1227,10 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
       if (error instanceof Error && error.name === "AbortError") {
         setActionError("onboarding.error.timeout");
       } else if (error instanceof OnboardingRequestError) {
-        if (error.errors.length > 0) {
+        if (error.code === "remote_cv_destination_changed" || error.code === "remote_cv_consent_required") {
+          setActionError("onboarding.error.remote_cv_destination_changed");
+          await loadStoredModel();
+        } else if (error.errors.length > 0) {
           setApiErrors(error.errors);
         } else if (error.code !== null && ERROR_KEYS[error.code] !== undefined) {
           setActionError(ERROR_KEYS[error.code]);
@@ -2520,7 +2414,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                         variant="outline"
                         className="min-h-11 min-w-11 whitespace-normal"
                         onClick={() => void loadStoredModel()}
-                        disabled={busy !== null || startStatus.kind === "checking"}
+                        disabled={busy !== null}
                       >
                         {t(locale, "onboarding.storedModel.retry")}
                       </Button>
@@ -2782,6 +2676,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                         className="onboarding-input flex-1"
                         type="password"
                         value={startKey}
+                        disabled={startStatus.kind === "checking"}
                         onChange={(event) => {
                           setStartKey(event.target.value);
                           setStartStatus({ kind: "idle" });
@@ -2817,50 +2712,34 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                   ) : null}
                   {startStatus.kind === "error" ? (
                     <p className="onboarding-hint" role="alert">
-                      {tp(locale, "onboardingPath.saveFailed")}
+                      {tp(locale, `onboardingPath.${startStatus.message}`)}
                     </p>
                   ) : null}
-                  {startStatus.kind === "ready" ? (
+                  {recommendation ? (
                     <div className="onboarding-hint" role="status">
                       <p>{tp(locale, "onboardingPath.checked")}</p>
-                      {!startStatus.catalog || !recommendation ? (
-                        <p>{tp(locale, "onboardingPath.catalogUnavailable")}</p>
-                      ) : null}
-                      {recommendation?.key.status === "unauthorized" ? (
-                        <p role="alert">{tp(locale, "onboardingPath.keyUnauthorized")}</p>
-                      ) : null}
-                      {recommendation?.key.status === "unreachable" ? (
-                        <p>{tp(locale, "onboardingPath.keyUnreachable")}</p>
-                      ) : null}
-                      {recommendation?.key.status === "ok" ? (
-                        <>
-                          <p>
-                            {tp(locale, "onboardingPath.budget", {
-                              requests: recommendation.key.requests_today,
-                              rate: recommendation.key.requests_per_minute,
-                            })}
-                          </p>
-                          <p>
-                            {recommendation.key.limit_usd !== null &&
-                            recommendation.key.limit_remaining_usd !== null
-                              ? tp(locale, "onboardingPath.limit", {
-                                  remaining: formatMoney(
-                                    locale,
-                                    recommendation.key.limit_remaining_usd,
-                                  ),
-                                  limit: formatMoney(locale, recommendation.key.limit_usd),
-                                })
-                              : recommendation.key.limit_usd === null &&
-                                  recommendation.key.limit_remaining_usd === null
-                                ? tp(locale, "onboardingPath.noLimit")
-                                : tp(locale, "onboardingPath.limitUnknown")}
-                          </p>
-                          {recommendation.key.requests_today <= 50 ? (
-                            <p>{tp(locale, "onboardingPath.budgetPurchaseHint")}</p>
-                          ) : null}
-                        </>
-                      ) : null}
-                      {recommendation && recommendation.models.length > 0 ? (
+                      <p>
+                        {tp(locale, "onboardingPath.budget", {
+                          requests: recommendation.key.requests_today,
+                          rate: recommendation.key.requests_per_minute,
+                        })}
+                      </p>
+                      <p>
+                        {recommendation.key.limit_usd !== null &&
+                        recommendation.key.limit_remaining_usd !== null
+                          ? tp(locale, "onboardingPath.limit", {
+                              remaining: formatMoney(
+                                locale,
+                                recommendation.key.limit_remaining_usd,
+                              ),
+                              limit: formatMoney(locale, recommendation.key.limit_usd),
+                            })
+                          : recommendation.key.limit_usd === null &&
+                              recommendation.key.limit_remaining_usd === null
+                            ? tp(locale, "onboardingPath.noLimit")
+                            : tp(locale, "onboardingPath.limitUnknown")}
+                      </p>
+                      {recommendation.models.length > 0 ? (
                         <>
                           <p>{tp(locale, "onboardingPath.modelsTitle")}</p>
                           <ul>
@@ -2878,7 +2757,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                           </ul>
                         </>
                       ) : null}
-                      <p>{tp(locale, "onboardingPath.applied")}</p>
+                      <p>{tp(locale, "onboardingPath.applied", { model: recommendation.recommended_model })}</p>
                       <p>{tp(locale, "onboardingPath.ready")}</p>
                     </div>
                   ) : null}
@@ -2888,6 +2767,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                   <NativeSelect
                     className="control onboarding-input"
                     value={providerExplicit ? provider : "stored"}
+                    disabled={startStatus.kind === "checking"}
                     onChange={(event) => {
                       const next = event.target.value;
                       setProviderTouched(true);
@@ -2916,7 +2796,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                   <Input
                     className="onboarding-input"
                     value={providerExplicit ? model : storedModel?.model ?? ""}
-                    disabled={!providerExplicit || provider === "none"}
+                    disabled={!providerExplicit || provider === "none" || startStatus.kind === "checking"}
                     onChange={(event) => {
                       setProviderTouched(true);
                       setProviderExplicit(true);
@@ -2941,7 +2821,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                 variant="outline"
                 className="min-h-11 min-w-11 whitespace-normal"
                 onClick={() => void handleBack()}
-                disabled={busy !== null}
+                disabled={busy !== null || startStatus.kind === "checking"}
               >
                 <ArrowLeft aria-hidden className="rtl:rotate-180" /> {t(locale, "onboarding.back")}
               </Button>
@@ -2954,7 +2834,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                   className="min-h-11 min-w-11 whitespace-normal"
                   onClick={() => void handleSkip(activeStep)}
                   aria-busy={busy === "skip" ? "true" : undefined}
-                  disabled={busy !== null}
+                  disabled={busy !== null || startStatus.kind === "checking"}
                 >
                   {t(locale, "onboarding.skipStep")}
                 </Button>
@@ -2964,7 +2844,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                   className="min-h-11 min-w-11 whitespace-normal"
                   onClick={() => void handleSkipAll()}
                   aria-busy={busy === "skipAll" ? "true" : undefined}
-                  disabled={busy !== null}
+                  disabled={busy !== null || startStatus.kind === "checking"}
                 >
                   {t(locale, "onboarding.skipAll")}
                 </Button>
@@ -2976,7 +2856,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                 className="min-h-11 min-w-11 whitespace-normal"
                 onClick={() => void finish()}
                 aria-busy={busy === "finish" ? "true" : undefined}
-                disabled={busy !== null}
+                disabled={busy !== null || startStatus.kind === "checking"}
               >
                 <Check aria-hidden />
                 {busy === "finish"
@@ -2988,7 +2868,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                 type="button"
                 className="min-h-11 min-w-11 whitespace-normal"
                 onClick={() => void handleContinue()}
-                disabled={busy !== null}
+                disabled={busy !== null || startStatus.kind === "checking"}
               >
                 {tw(locale, "wave3.looksRight")} <ArrowRight aria-hidden className="rtl:rotate-180" />
               </Button>

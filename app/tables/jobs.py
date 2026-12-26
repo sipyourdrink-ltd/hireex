@@ -87,6 +87,20 @@ class PostingClosureRow(Base):
     closes_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class JobicyStatusRow(Base):
+    """Jobicy availability. A recheck is an unknown result after a confirmed closure."""
+
+    __tablename__ = "jobicy_status"
+
+    posting_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("job_postings.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(7), nullable=False)
+
+
 class JobDuplicateLinkRow(Base):
     """A near-duplicate pointer written only through the definer function."""
 

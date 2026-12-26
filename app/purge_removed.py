@@ -1,4 +1,4 @@
-"""Delete stored postings of removed employers: ``python -m app.purge_removed``.
+"""Delete stored postings of removed employers and feeds: ``python -m app.purge_removed``.
 
 Reads already hide these postings. This command deletes them, together with the
 scores, actions, notes, run memberships, evidence, hunt results and
@@ -37,6 +37,7 @@ _REFERENCES = (
     "posting_observations",
     "hunt_results",
     "posting_closures",
+    "jobicy_status",
     "posting_boards",
 )
 _BATCH = 500

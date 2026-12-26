@@ -19,7 +19,7 @@ from typing import Any, Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
 
 from app.auth import identity
 from app.demo import require_not_demo
@@ -181,6 +181,20 @@ class ModelRecommendation(BaseModel):
     keys_url: str
 
 
+class OpenRouterKeyCheck(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    api_key: SecretStr
+
+    @field_validator("api_key")
+    @classmethod
+    def _valid_key(cls, value: SecretStr) -> SecretStr:
+        key = value.get_secret_value()
+        if not key or len(key) > 4096 or not re.fullmatch(r"[!-~]+", key):
+            raise ValueError("invalid OpenRouter key")
+        return value
+
+
 def _harness_path() -> Path | None:
     value = os.environ.get(HARNESS_BIN_ENV) or shutil.which(HARNESS_BIN_NAME)
     if not value:
@@ -199,7 +213,7 @@ def parse_harness_catalog(output: str, limit: int) -> list[RecommendedModel]:
         if match is None or match.group("tools") != "True":
             continue
         identifier = match.group("id")
-        if identifier in seen:
+        if not identifier.endswith(":free") or identifier.count(":") != 1 or identifier in seen:
             continue
         seen.add(identifier)
         models.append(
@@ -642,8 +656,25 @@ async def recommend_models(
     except (ModelError, UnsafeLlmPath):
         raise HTTPException(status_code=500, detail="model settings are unavailable") from None
 
-    models = await _run_harness_catalog(RECOMMENDED_MODEL_LIMIT)
     openrouter_key = configured_api_key(stored.model_copy(update={"provider": "own_key"}))
+    return await _recommend_for_key(request, openrouter_key)
+
+
+@router.post("/api/llm/recommend", response_model=ModelRecommendation)
+async def check_openrouter_key(
+    body: OpenRouterKeyCheck,
+    request: Request,
+    response: Response,
+    user: User = Depends(identity),
+) -> ModelRecommendation:
+    """Check the supplied key and catalog before changing any saved settings."""
+    require_not_demo(request)
+    response.headers["Cache-Control"] = "no-store"
+    return await _recommend_for_key(request, body.api_key.get_secret_value())
+
+
+async def _recommend_for_key(request: Request, openrouter_key: str | None) -> ModelRecommendation:
+    models = await _run_harness_catalog(RECOMMENDED_MODEL_LIMIT)
     if openrouter_key:
         allowance = await _check_openrouter_key(openrouter_key, _transport(request))
     else:

@@ -39,8 +39,9 @@ from app.tables.jobs import (
 from domain.dedup import SemanticMatcher, SemanticOutcome, cosine_similarity
 from domain.job_card import Observation, approved_original_url, listing_observations, public_link
 from domain.jobs import JobPosting, dedup_key, normalize_posting
+from domain.remoteok import posting_url
 from domain.sources.base import RawPosting, SourceFailureInfo
-from domain.sources.removed import REMOVED_REASON, removal_list
+from domain.sources.removed import REMOVED_REASON, feed_key, removal_list
 
 _WHITESPACE = re.compile(r"\s+")
 _SOURCE_SAFE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
@@ -207,7 +208,7 @@ class IngestService:
         invalid = 0
 
         normalized: list[JobPosting] = []
-        origins: list[tuple[str | None, str | None, datetime | None]] = []
+        origins: list[tuple[str | None, str | None, str | None, datetime | None]] = []
         removed = removal_list()
         skipped: set[str] = set()
         for raw in postings:
@@ -215,17 +216,25 @@ class IngestService:
                 invalid += 1
                 failures.append(IngestFailure("unknown", "invalid posting"))
                 continue
-            if removed.posting(raw.source, raw.company, raw.url, raw.original_url):
-                skipped.add(_safe_source(raw.source))
+            source = _safe_source(raw.source)
+            if removed.posting(source, raw.company, raw.url, raw.original_url):
+                skipped.add(source)
                 continue
             try:
+                if source == "remoteok" and posting_url(raw.url) is None:
+                    raise ValueError("invalid Remote OK posting URL")
                 normalized.append(_normalize(raw, run))
                 try:
                     lineage = public_link(raw.source_lineage) if raw.source_lineage else None
                 except ValueError:
                     lineage = None
                 origins.append(
-                    (approved_original_url(raw.original_url), lineage, raw.closes_at)
+                    (
+                        approved_original_url(raw.original_url),
+                        feed_key(raw.original_url),
+                        lineage,
+                        raw.closes_at,
+                    )
                 )
             except (TypeError, ValueError):
                 invalid += 1
@@ -283,7 +292,7 @@ class IngestService:
                 )
                 known_keys.update(k for k in history.values() if k is not None)
             for posting, vector, origin in zip(normalized, vectors, origins, strict=True):
-                original, lineage, closes_at = origin
+                original, feed, lineage, closes_at = origin
                 snapshots: list[Observation] = []
                 try:
                     snapshots = listing_observations(posting, from_adapter=True, lineage=lineage)
@@ -305,15 +314,15 @@ class IngestService:
                             index_elements=["posting_id"], set_={"closes_at": closes_at}
                         )
                     )
-                if original is not None:
+                if original is not None or feed is not None:
                     await session.execute(
                         text("""
                             INSERT INTO posting_boards (posting_id, board)
-                            SELECT :job, public.posting_board(:original)
-                            WHERE public.posting_board(:original) IS NOT NULL
+                            SELECT :job, coalesce(:feed, public.posting_board(:original))
+                            WHERE :feed IS NOT NULL OR public.posting_board(:original) IS NOT NULL
                             ON CONFLICT DO NOTHING
                         """),
-                        {"job": row.id, "original": original},
+                        {"job": row.id, "original": original, "feed": feed},
                     )
                 if snapshots:
                     await session.execute(

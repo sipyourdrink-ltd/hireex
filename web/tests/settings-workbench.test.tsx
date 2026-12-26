@@ -19,6 +19,7 @@ vi.mock("next/link", () => ({
 import SettingsWorkbench from "@/components/settings-workbench";
 import packCopy from "@/messages/lanes/company-pack.json";
 import registryCopy from "@/messages/lanes/local-registry.json";
+import startCopy from "@/messages/lanes/onboarding-path.json";
 
 async function chooseProvider(user: ReturnType<typeof userEvent.setup>, name: string) {
   await user.click(screen.getByRole("combobox", { name: "Provider" }));
@@ -93,6 +94,7 @@ function onboardingStatus() {
 
 type Overrides = {
   llm?: () => Response | Promise<Response>;
+  recommend?: () => Response;
   saveLlm?: (patch: Record<string, unknown>) => Response | Promise<Response>;
   settings?: () => Response | Promise<Response>;
   saveSettings?: (patch: Record<string, unknown>) => Response | Promise<Response>;
@@ -133,6 +135,9 @@ function installFetch(overrides: Overrides = {}) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? "GET";
+    if (url.endsWith("/api/llm/recommend")) {
+      return overrides.recommend?.() ?? jsonResponse({}, 503);
+    }
     if (url.endsWith("/api/llm/settings")) {
       if (method === "PUT") {
         const patch = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
@@ -232,6 +237,103 @@ function installFetch(overrides: Overrides = {}) {
   vi.stubGlobal("fetch", fetchMock);
   return { fetchMock, putBodies, ingestBodies, pullBodies };
 }
+
+describe("OpenRouter setup", () => {
+  const freeModel = "example/eligible:free";
+  const catalog = {
+    models: [{ id: freeModel, tools: true, context_length: 4096 }],
+    recommended_model: freeModel,
+    key: { configured: true, checked: true, status: "ok", requests_today: 50, requests_per_minute: 20 },
+  };
+
+  it.each(["en", "ru", "he"] as const)("saves only the validated free model in %s", async (locale) => {
+    const { putBodies, fetchMock } = installFetch({ recommend: () => jsonResponse(catalog) });
+    const user = userEvent.setup();
+    const copy = startCopy[locale];
+    render(<SettingsWorkbench locale={locale} />);
+    const start = await screen.findByTestId("openrouter-start");
+    await user.type(within(start).getByLabelText(copy["onboardingPath.keyLabel"]), "synthetic-key");
+    await user.click(within(start).getByRole("button", { name: copy["onboardingPath.check"] }));
+    expect(await within(start).findByText(copy["onboardingPath.applied"].replace("{model}", freeModel)))
+      .toBeInTheDocument();
+    expect(start).not.toHaveTextContent("$10");
+    expect(putBodies).toEqual([{
+      url: "/api/llm/settings",
+      body: { provider: "own_key", model: freeModel, api_key: "synthetic-key", reasoning: "off" },
+    }]);
+    const check = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/llm/recommend"));
+    expect(check?.[1]?.method).toBe("POST");
+    expect(JSON.parse(String(check?.[1]?.body))).toEqual({ api_key: "synthetic-key" });
+  });
+
+  it.each([
+    { name: "503", reply: () => jsonResponse({}, 503) },
+    { name: "empty", reply: () => jsonResponse({ ...catalog, models: [] }) },
+    { name: "paid", reply: () => jsonResponse({ ...catalog, recommended_model: "example/paid" }) },
+    { name: "mixed catalog", reply: () => jsonResponse({
+      ...catalog, models: [...catalog.models, { id: "example/paid", tools: true, context_length: 4096 }],
+      recommended_model: "example/paid",
+    }) },
+    { name: "unchecked", reply: () => jsonResponse({ ...catalog, key: { ...catalog.key, checked: false } }) },
+    { name: "unreachable", reply: () => jsonResponse({ ...catalog, key: { status: "unreachable" } }) },
+    { name: "invalid JSON", reply: () => new Response("invalid JSON") },
+    { name: "missing", reply: () => jsonResponse({ ...catalog, recommended_model: "other/model:free" }) },
+    { name: "unauthorized", reply: () => jsonResponse({ ...catalog, key: { status: "unauthorized" } }) },
+  ])("keeps existing settings on a failed $name check", async ({ reply }) => {
+    const { putBodies } = installFetch({ recommend: reply });
+    const user = userEvent.setup();
+    render(<SettingsWorkbench locale="en" />);
+    const start = await screen.findByTestId("openrouter-start");
+    await user.type(within(start).getByLabelText("OpenRouter key"), "synthetic-key");
+    await user.click(within(start).getByRole("button", { name: "Check key" }));
+    expect(await within(start).findByRole("alert")).toBeInTheDocument();
+    expect(putBodies).toEqual([]);
+    expect(screen.getByLabelText("Model")).toHaveValue(llmSettings().model);
+    expect(start).not.toHaveTextContent("Key checked");
+  });
+
+  it("requires a separate choice for paid models and clears that choice when the ID changes", async () => {
+    const { putBodies } = installFetch({
+      llm: () => jsonResponse(llmSettings({ provider: "none", model: null, api_key_configured: false })),
+    });
+    const user = userEvent.setup();
+    render(<SettingsWorkbench locale="en" />);
+    await screen.findByTestId("openrouter-start");
+    await chooseProvider(user, "Own key (OpenRouter)");
+    const model = screen.getByLabelText("Model");
+    expect(model).toHaveValue("");
+    await user.type(screen.getByLabelText("API key"), "synthetic-key");
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    await user.type(model, "example/paid");
+    expect(save).toBeDisabled();
+    await user.click(screen.getByRole("checkbox", { name: /I choose example\/paid/ }));
+    expect(save).toBeEnabled();
+    await user.type(model, "-other");
+    expect(save).toBeDisabled();
+    await user.click(screen.getByRole("checkbox", { name: /I choose example\/paid-other/ }));
+    await user.click(save);
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    expect(putBodies[0].body.model).toBe("example/paid-other");
+  });
+
+  it("does not claim success after a failed settings write", async () => {
+    const { putBodies } = installFetch({
+      recommend: () => jsonResponse(catalog),
+      saveLlm: () => jsonResponse({}, 503),
+    });
+    const user = userEvent.setup();
+    render(<SettingsWorkbench locale="en" />);
+    const start = await screen.findByTestId("openrouter-start");
+    await user.type(within(start).getByLabelText("OpenRouter key"), "synthetic-key");
+    await user.click(within(start).getByRole("button", { name: "Check key" }));
+    expect(await within(start).findByText(startCopy.en["onboardingPath.saveFailed"])).toBeInTheDocument();
+    expect(putBodies).toHaveLength(1);
+    expect(putBodies[0].body.model).toBe(freeModel);
+    expect(screen.getByLabelText("Model")).toHaveValue(llmSettings().model);
+    expect(start).not.toHaveTextContent("Key checked");
+  });
+});
 
 describe("local AI provider settings", () => {
   it("keeps separate provider drafts and cancel discards all unsaved changes", async () => {
@@ -409,6 +511,7 @@ describe("settings workbench", () => {
     const key = await screen.findByLabelText("API key");
     await user.type(key, "sk-live-secret-value");
     const save = screen.getByRole("button", { name: "Save" });
+    await user.click(screen.getByRole("checkbox", { name: /I choose deepseek/ }));
     expect(save).toBeEnabled();
     await user.click(save);
 

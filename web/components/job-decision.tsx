@@ -9,7 +9,7 @@ import { readEvidence, type EvidenceSnapshot } from "@/lib/job-evidence";
 import { COMPARISON_POOL_SIZE, isBareRemote, jobDecision, relevantRoles, similarJobsAtOtherEmployers } from "@/lib/job-decision";
 import { listJobs, type JobFilter, type JobPostingDTO, type PublicJobCard } from "@/lib/jobs-api";
 import copy from "@/messages/lanes/job-decision.json";
-import { SourceCredit, linkRel } from "@/components/source-credit";
+import { SourceCredit, linkRel, postingLink } from "@/components/source-credit";
 
 export function DecisionPanel({ job, details, locale, originalFilter, publicCheck, onOpenComparedJob }: {
   job: JobPostingDTO; details: JobDrawerDetails | null; locale: Locale; originalFilter?: JobFilter;
@@ -97,7 +97,9 @@ export function DecisionPanel({ job, details, locale, originalFilter, publicChec
           {quote.map((e) => <p key={e.id}><bdi>{e.label}</bdi> · <q dir="auto">{e.quote}</q></p>)}
           {!sourceRows.length && !quote.length && !linked?.links.length && labels.unknown}
           {linked?.links.map((link) => <p key={link.id}><bdi>{link.source_label}</bdi> · <q dir="auto">{link.excerpt}</q> · {link.review_reasons.length ? labels.checkAgain : link.verification_status === "verified" ? labels.verified : labels.unverified}</p>)}
-          <a className="underline" href={job.url} target="_blank" rel={linkRel(job.url)}>{labels.source}</a>
+          {postingLink(job.source, job.url) && (
+            <a className="underline" href={job.url} target="_blank" rel={linkRel(job.url)}>{labels.source}</a>
+          )}
         </dd></div>
         <div><dt className="font-medium">{labels.preferences}</dt><dd>
           {preferences.length ? preferences.map((c) => <div key={c.key} className={itemStyle}>

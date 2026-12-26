@@ -61,7 +61,7 @@ def _raw() -> RawPosting:
     return RawPosting(
         source="remoteok",
         source_job_id="ingest-1",
-        url="https://remoteok.example.test/jobs/ingest-1",
+        url="https://remoteok.com/jobs/ingest-1",
         title="Senior Backend Engineer",
         company="Synthetic Remote",
         location="Remote",

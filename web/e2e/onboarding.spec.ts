@@ -131,8 +131,13 @@ type CommitBody = {
   complete?: boolean;
 };
 
+const remoteTarget = {
+  provider: "own_key", model: "synthetic-model", updated_at: "2026-12-08T08:00:00.123456Z",
+};
+
 type ExtractBody = {
   confirm_remote_cv?: boolean;
+  remote_cv_consent_for?: typeof remoteTarget;
   files?: { name: string; content_base64: string }[];
   text?: string;
   provider?: string;
@@ -229,7 +234,7 @@ async function installOnboardingApi(page: Page, options: MockOptions = {}) {
       local_base_url: null,
       num_ctx: 4096,
       reasoning: "off",
-      updated_at: null,
+      updated_at: options.savedRemoteModel ? remoteTarget.updated_at : null,
     } }),
   );
   await page.route("**/api/onboarding/draft", (route) => {
@@ -1200,6 +1205,7 @@ test("test_failed_extraction_preserves_files_for_retry", async ({ page }) => {
   await expect.poll(() => api.log.extracts.length).toBe(2);
   for (const request of api.log.extracts) {
     expect(request.confirm_remote_cv).toBe(true);
+    expect(request.remote_cv_consent_for).toEqual(remoteTarget);
     expect(request.files).toEqual([{
       name: "cv.pdf",
       content_base64: Buffer.from("%PDF-1.4 sample").toString("base64"),
@@ -1493,6 +1499,7 @@ test("test_mixed_pdf_and_text_extraction_is_success_with_warnings", async ({ pag
   await expect(page.getByTestId("onboarding-step-check")).toContainText("Ada Lovelace");
   expect(api.log.extracts).toHaveLength(1);
   expect(api.log.extracts[0]).toMatchObject({ text: "Backend engineer with Python", confirm_remote_cv: true });
+  expect(api.log.extracts[0].remote_cv_consent_for).toEqual(remoteTarget);
   expect(api.log.extracts[0]).not.toHaveProperty("provider");
   await expect(warnings).toContainText("cv.pdf");
   await expect(page.getByTestId("onboarding-recovery")).toHaveCount(0);

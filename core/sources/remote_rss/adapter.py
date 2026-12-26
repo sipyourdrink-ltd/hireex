@@ -16,13 +16,14 @@ import logging
 from typing import ClassVar
 
 import httpx
-
 from core.db.models import JobListing
 from core.sources.base import SourceAdapter, raise_if_refused
 from core.sources.registry import register_source
 from core.sources.remote_rss.parsers import parse_remoteok_item
 from core.sources.robots import ensure_allowed
 from core.utils.user_agent import user_agent
+
+from domain.sources.removed import removal_list
 
 log = logging.getLogger(__name__)
 
@@ -84,6 +85,8 @@ class RemoteOKAdapter(SourceAdapter):
             location: Ignored (RemoteOK is remote-only).
             limit: Maximum rows returned.
         """
+        if removal_list().feed(self.source_name):
+            return []
         if self._client is None:
             # Allow callers that forgot initialize() — open on demand.
             await self.initialize()
@@ -105,7 +108,10 @@ class RemoteOKAdapter(SourceAdapter):
             tags_joined = " ".join(row.get("tags") or []).lower()
             if needle and needle not in title and needle not in tags_joined:
                 continue
-            matched.append(parse_remoteok_item(row))
+            posting = parse_remoteok_item(row)
+            if posting is None:
+                continue
+            matched.append(posting)
             if len(matched) >= limit:
                 break
         return matched

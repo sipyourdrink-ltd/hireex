@@ -45,6 +45,7 @@ from domain.sources.removed import ENV_VAR, SHIPPED_LIST, removal_list
 from test_discovery import _new_user
 from test_discovery import discovery_database as discovery_database
 from test_identity_db import postgres_database as postgres_database
+from test_jobicy import MemoryPolicy
 from test_scoring import CountingClient, _own_key_settings
 from test_settings import _downgrade_to
 
@@ -128,6 +129,97 @@ async def test_a_removed_board_is_never_requested(monkeypatch: pytest.MonkeyPatc
     assert job_request(pointer) is None
 
 
+@pytest.mark.parametrize("entry", ["greenhouse:*", "airtable:*", "*:*", "jobicy:**", "remoteok:a*"])
+def test_feed_markers_are_explicit(entry: str) -> None:
+    with pytest.raises(ValueError, match="removal entry"):
+        removal_list({ENV_VAR: entry})
+
+
+def test_feed_exclusions_are_independent_of_employer_names() -> None:
+    listed = removal_list({ENV_VAR: "JOBICY:*, remoteok:*"})
+    assert listed.company_keys() == {}
+    assert listed.posting("jobicy", "Acme", "https://example.org/1")
+    assert listed.posting("remoteok", "Acme", "https://example.org/2")
+    for url in (
+        "https://jobicy.com/jobs/3-synthetic",
+        "https://JOBICY.COM/api/jobs?count=2",
+        "https://remoteok.com/remote-jobs/4",
+        "https://remoteok.com/jobs/5",
+        "https://remoteok.com/api",
+        "https://remoteok.com/remote-jobs.json",
+    ):
+        assert listed.posting("airtable", "Another", url)
+        assert listed.posting("lever", "Another", "https://example.org/3", url)
+    for url in (
+        "https://jobicy.com.example.org/jobs/1",
+        "https://remoteok.com.evil.example/remote-jobs/1",
+        "https://example.org/?next=https://remoteok.com/api",
+        "https://remoteok.com/apiary",
+        "https://jobicy.com/about",
+    ):
+        assert not listed.posting("airtable", "Acme", url)
+    mixed = removal_list({ENV_VAR: "jobicy:* greenhouse:acme"})
+    assert mixed.posting("remoteok", "Acme", "https://example.org/1")
+    assert not mixed.posting("remoteok", "Globex", "https://remoteok.com/remote-jobs/2")
+    scoped = removal_list({ENV_VAR: "jobicy:acme"})
+    assert scoped.posting("jobicy", "Acme", "https://jobicy.com/jobs/1")
+    assert not scoped.posting("jobicy", "Globex", "https://jobicy.com/jobs/2")
+
+
+@pytest.mark.parametrize("source", ["jobicy", "remoteok"])
+async def test_removed_feed_stops_before_claim_or_http(
+    source: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(ENV_VAR, f"{source}:*")
+    policy = MemoryPolicy()
+    transport = httpx.MockTransport(lambda request: pytest.fail(str(request.url)))
+    async with build_registry(
+        "https://example.invalid", transport=transport, sync_policy=policy,
+        clock=lambda: NOW.replace(minute=1),
+    ) as registry:
+        request = FetchRequest(source)
+        report = await registry.collect([request])
+        assert not report.postings and report.requests_made == 0
+        assert len(report.failures) == 1 and "removed" in report.failures[0].reason
+        adapter = registry._adapters[source]
+        with pytest.raises(SourceFailure, match="removed"):
+            async for _ in adapter.fetch(request):
+                pytest.fail("unexpected posting")
+        assert registry.budget.used == 0
+    assert not policy.claims
+
+
+async def test_legacy_remoteok_stops_before_cache_and_robots(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core.sources.remote_rss import adapter
+    from flows import ingest
+
+    async def unexpected(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("unexpected call")
+
+    monkeypatch.setenv(ENV_VAR, "remoteok:*")
+    monkeypatch.setattr(ingest._redis_cache, "single_flight", unexpected)
+    # Restore the autouse robots stub before the fixture restores the real check.
+    with monkeypatch.context() as guarded:
+        guarded.setattr(adapter, "ensure_allowed", unexpected)
+        collector = adapter.RemoteOKAdapter()
+        assert await ingest.fetch_jobs_from_source("remoteok", "engineer", adapter=collector) == []
+        assert await collector.search_jobs("engineer") == []
+
+
+def test_removed_feed_job_pack_pointer_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    pointer = JobEntry(
+        kind="job", url="https://remoteok.com/remote-jobs/1", adapter="remoteok",
+        company="Acme", title="Engineer", remote=True, first_seen="2026-12-01",
+        last_seen="2026-12-11", content_hash="a" * 64,
+    )
+    monkeypatch.setenv(ENV_VAR, "jobicy:*")
+    assert job_request(pointer) == FetchRequest("remoteok")
+    monkeypatch.setenv(ENV_VAR, "remoteok:*")
+    assert job_request(pointer) is None
+
+
 async def _ingest(store: SettingsStore, user: UUID, postings: list[RawPosting]) -> object:
     return await IngestService(store).ingest(user, postings, IngestRun(NOW))
 
@@ -183,6 +275,54 @@ async def test_ingest_skips_and_reads_hide_until_purge_deletes(
         assert await session.get(JobPostingRow, ids[GONE[0].url]) is None
 
 
+@pytest.mark.parametrize(
+    ("feed", "link"),
+    [
+        ("jobicy", "https://jobicy.com/jobs/9-engineer"),
+        ("remoteok", "https://remoteok.com/remote-jobs/9"),
+    ],
+)
+async def test_feed_lite_read_import_and_purge(
+    feed: str, link: str, discovery_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = SettingsStore(tmp_path)
+    collector, reader = await _new_user(), await _new_user()
+    direct_url = "https://remoteok.com/remote-jobs/10" if feed == "remoteok" else "https://example.org/1"
+    direct = _raw(feed, "Acme", direct_url)
+    copy = _raw("airtable", "Another", link)
+    mirror = replace(_raw("airtable", "Mirror", "https://example.org/2"), original_url=link)
+    kept = _raw("airtable", "Acme", "https://example.org/3")
+    jobs = [direct, copy, mirror, kept]
+    assert (await IngestService(store).ingest(collector, jobs, IngestRun(NOW))).accepted == 4
+    assert await _visible(reader) == {job.url for job in jobs}
+    if feed == "jobicy":
+        async with session_scope(user_id=collector) as session:
+            await session.execute(
+                text(
+                    "INSERT INTO jobicy_status(posting_id, checked_at, status) "
+                    "SELECT id, now(), 'active' FROM job_postings WHERE source = 'jobicy'"
+                )
+            )
+    monkeypatch.setenv(ENV_VAR, f"{feed}:*")
+    async with session_scope(user_id=reader) as session:
+        await session.execute(text("SET LOCAL ROLE hireex_app"))
+        assert await session.scalar(text("SELECT count(*) FROM posting_observations")) == 0
+        boards = await session.scalars(text("SELECT board FROM posting_boards"))
+        assert list(boards) == [f"{feed}:*"]
+        page = await query_jobs(session, user_id=reader, filter=JobFilter())
+        assert {job.url for job in page.items} == {kept.url}
+    assert await _visible(reader) == {kept.url}
+    result = await IngestService(store).ingest(reader, jobs, IngestRun(NOW))
+    assert result.accepted == 1
+    first = await purge_removed.purge(discovery_database)
+    assert first["postings"] == 3
+    assert first["jobicy_status"] == (1 if feed == "jobicy" else 0)
+    again = await purge_removed.purge(discovery_database)
+    assert again["postings"] == again["jobicy_status"] == 0
+    assert await _count("job_postings") == 1
+    assert await _visible(reader) == {kept.url}
+
+
 def test_board_packs_neither_export_nor_import_a_removed_board(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -208,10 +348,15 @@ async def test_the_older_runtime_neither_requests_nor_ingests_a_removed_employer
     async def no_wait() -> None:
         return None
 
-    async def cached(*_args: Any, **_kwargs: Any) -> list[dict[str, str]]:
+    async def cached(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
         return [
             {"company_title": "Acme", "job_posting_url": "https://remoteok.com/remote-jobs/1"},
             {"company_title": "Globex", "job_posting_url": "https://remoteok.com/remote-jobs/2"},
+            {
+                "company_title": "Beta",
+                "job_posting_url": "https://remoteok.com/remote-jobs/3",
+                "raw_payload": {"apply_url": "https://boards.greenhouse.io/acme/jobs/9"},
+            },
         ]
 
     requested: list[str] = []
@@ -237,6 +382,41 @@ async def test_the_older_runtime_neither_requests_nor_ingests_a_removed_employer
     monkeypatch.setattr(ingest._redis_cache, "single_flight", cached)
     rows = await ingest.fetch_jobs_from_source("remoteok", "engineer", adapter=object())
     assert [row["company_title"] for row in rows] == ["Globex"]
+
+
+async def test_legacy_verifier_skips_removed_feeds_and_redirects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from flows import verify_jobs as flow
+
+    monkeypatch.setenv(ENV_VAR, "remoteok:* greenhouse:acme")
+    seen: list[str] = []
+
+    async def candidates(_batch: int, sources: list[str]) -> list[dict[str, Any]]:
+        assert sources == ["greenhouse"]
+        return [
+            {
+                "id": 1,
+                "source": "greenhouse",
+                "job_posting_url": "https://boards.greenhouse.io/other/jobs/1",
+            }
+        ]
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\\nAllow: /")
+        return httpx.Response(302, headers={"Location": "https://remoteok.com/jobs/1"})
+
+    monkeypatch.setattr(flow, "_load_candidates", candidates)
+    transport = httpx.MockTransport(reply)
+    assert (await flow.verify_jobs(sources=["remoteok"], transport=transport))["checked"] == 0
+    assert not seen
+    report = await flow.verify_jobs(sources=["remoteok", "greenhouse"], transport=transport)
+    assert report["skipped_removed"] == 1
+    assert report["errors"] == report["verified"] == 0
+    assert seen[-1].endswith("/other/jobs/1")
+    assert all("remoteok" not in url for url in seen)
 
 
 async def test_no_reader_hands_out_a_removed_posting_or_a_copy_of_it(

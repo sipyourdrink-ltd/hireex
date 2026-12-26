@@ -202,7 +202,9 @@ def test_demo_is_not_a_real_opportunity() -> None:
     only = build_search_brief(page(synthetic))
     assert not only["items"]
     assert only["next_action"] == {"kind": "demo_only", "job_id": None}
-    mixed = build_search_brief(page(synthetic, job("real", source="remoteok")))
+    mixed = build_search_brief(page(synthetic, job(
+        "real", source="remoteok", url="https://remoteok.com/remote-jobs/1"
+    )))
     assert mixed["excluded"] == mixed["synthetic_excluded"] == 1
     assert mixed["uncertain"] == 0
     assert mixed["items"][0]["attribution"] == "Remote OK"
@@ -248,8 +250,13 @@ def test_a_link_that_may_be_private_is_not_shown(source: str, query: str) -> Non
 
 @pytest.mark.parametrize("source", ["remoteok", "jobicy"])
 def test_a_source_that_requires_a_link_is_not_shown_without_one(source: str) -> None:
-    linked = build_search_brief(page(job(source=source)))["items"][0]
+    linked = build_search_brief(page(job(source=source, url=f"https://{source}.com/jobs/1")))["items"][0]
     assert linked["source"] == source and linked["url"]
     assert linked["attribution"] in {"Remote OK", "Jobicy"}
     result = build_search_brief(page(job(source=source, url=None)))
+    assert result["items"] == [] and result["excluded"] == 1
+
+
+def test_brief_excludes_a_remoteok_employer_link() -> None:
+    result = build_search_brief(page(job(source="remoteok", url="https://example.org/apply")))
     assert result["items"] == [] and result["excluded"] == 1

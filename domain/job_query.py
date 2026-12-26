@@ -42,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.tables.discovery import DiscoveryRunRow, RunEventRow, RunNotFound, RunPostingRow
 from app.tables.jobs import (
     JobDuplicateLinkRow,
+    JobicyStatusRow,
     JobPostingRow,
     PostingClosureRow,
     UserJobStateRow,
@@ -56,6 +57,7 @@ from domain.job_card import (
     resolve,
 )
 from domain.jobs import JobAction, WorkType
+from domain.remoteok import POSTING_PATTERN
 from domain.run_state import RunStatus
 from domain.sources.removed import removal_list
 
@@ -411,8 +413,8 @@ def _from_clause(user_id: UUID, run_id: UUID | None = None) -> Any:
     return joined
 
 
-def listed_conditions(columns: Any) -> list[Any]:
-    """Keep postings of removed employers out of any read of ``job_postings``.
+def removal_conditions(columns: Any) -> list[Any]:
+    """Keep postings of removed employers and feeds out of reads of ``job_postings``.
 
     ``columns`` is the ORM class or table columns carrying ``id``, ``source``,
     ``company`` and ``url``. A copy on another board that names the removed
@@ -427,6 +429,9 @@ def listed_conditions(columns: Any) -> list[Any]:
         not_(and_(columns.source == source, company.in_(keys)))
         for source, keys in removed.company_keys().items()
     ]
+    feeds = sorted(source for source, slug in removed.entries if slug == "*")
+    if feeds:
+        conditions.append(columns.source.not_in(feeds))
     pattern = removed.url_pattern()
     if pattern is not None:
         conditions.append(not_(columns.url.regexp_match(pattern, flags="i")))
@@ -443,20 +448,26 @@ def listed_conditions(columns: Any) -> list[Any]:
     return conditions
 
 
+def listed_conditions(columns: Any) -> list[Any]:
+    """Exclude removed listings and old Remote OK rows without a backlink."""
+    return [
+        *removal_conditions(columns),
+        or_(columns.source != "remoteok", columns.url.regexp_match(POSTING_PATTERN)),
+    ]
+
+
 async def is_withheld(session: AsyncSession, posting_id: UUID) -> bool:
-    """Whether a stored posting belongs to a removed employer."""
+    """Whether a stored posting is excluded from job views."""
 
     listed = listed_conditions(_JOBS.c)
-    if not listed:
-        return False
     found = await session.scalar(select(_JOBS.c.id).where(_JOBS.c.id == posting_id, *listed))
     return found is None
 
 
 def closed_expression(posting_id: Any) -> Any:
-    """Whether the source's own closing time for this posting has passed."""
+    """An elapsed source deadline or a confirmed Jobicy closure."""
 
-    return (
+    expired = (
         select(PostingClosureRow.posting_id)
         .where(
             PostingClosureRow.posting_id == posting_id,
@@ -464,6 +475,15 @@ def closed_expression(posting_id: Any) -> Any:
         )
         .exists()
     )
+    confirmed = (
+        select(JobicyStatusRow.posting_id)
+        .where(
+            JobicyStatusRow.posting_id == posting_id,
+            JobicyStatusRow.status.in_(("closed", "recheck")),
+        )
+        .exists()
+    )
+    return or_(expired, confirmed)
 
 
 def _conditions(filter: JobFilter) -> list[Any]:

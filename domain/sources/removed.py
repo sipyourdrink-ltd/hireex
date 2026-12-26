@@ -1,13 +1,13 @@
-"""Employers and boards removed at their own request.
+"""Employer and board exclusions, including the two feeds without slugs.
 
 ``removed.json`` ships with every release. An operator can add entries without
 editing code through ``HIREEX_REMOVED_BOARDS``, a comma or space separated list
 of ``source:slug`` pairs. A malformed entry raises: silently ignoring one would
 keep showing an employer who asked to be removed.
 
-A posting matches an entry when it came from that source under that company
-name, or when its link is on that board. Aggregator and CSV rows carry only a
-company name, so they match an entry for any source.
+Only jobicy:* and remoteok:* select a whole feed. A feed matches by source
+or by a link to the feed, never by company name. For employer entries,
+aggregator and CSV rows still match an employer from any source.
 """
 
 from __future__ import annotations
@@ -30,6 +30,13 @@ _SOURCE = re.compile(r"[a-z][a-z0-9_]{0,31}")
 _SLUG = re.compile(r"[a-z0-9][a-z0-9_.-]{0,99}")
 _END = r"(?:[/?#]|$)"
 # Written in the regular expression subset that Python and PostgreSQL share.
+_FEED_URLS = {
+    "jobicy": r"^https?://jobicy\.com(?::[0-9]+)?/(?:jobs/[^/?#]+|api/jobs)" + _END,
+    "remoteok": (
+        r"^https?://remoteok\.com(?::[0-9]+)?/(?:remote-jobs/[^/?#]+|jobs/[^/?#]+"
+        r"|api|remote-jobs\.json)" + _END
+    ),
+}
 _BOARD_URLS: Mapping[str, tuple[str, ...]] = {
     "greenhouse": (
         r"//(?:boards|boards\.eu|job-boards|job-boards\.eu)\.greenhouse\.io/{slug}" + _END,
@@ -59,6 +66,17 @@ def company_key(value: str) -> str:
     return re.sub(r"[\W_]+", "", value.casefold())
 
 
+def feed_key(url: str | None) -> str | None:
+    """Keep only the feed name for a mirror, independent of today's exclusions."""
+
+    if url is None:
+        return None
+    for source, pattern in _FEED_URLS.items():
+        if re.search(pattern, url, re.IGNORECASE):
+            return f"{source}:*"
+    return None
+
+
 @dataclass(frozen=True, slots=True)
 class RemovalList:
     entries: frozenset[tuple[str, str]] = frozenset()
@@ -66,11 +84,16 @@ class RemovalList:
     def __bool__(self) -> bool:
         return bool(self.entries)
 
+    def feed(self, source: str) -> bool:
+        return (source, "*") in self.entries
+
     def company_keys(self) -> dict[str, list[str]]:
         """Company keys to refuse, per posting source."""
 
         keys: dict[str, set[str]] = {}
         for source, slug in self.entries:
+            if slug == "*":
+                continue
             for target in (source, *COMPANY_ONLY_SOURCES):
                 keys.setdefault(target, set()).add(company_key(slug))
         return {source: sorted(values) for source, values in sorted(keys.items())}
@@ -83,6 +106,7 @@ class RemovalList:
             for source, slug in sorted(self.entries)
             for template in _BOARD_URLS.get(source, ())
         ]
+        patterns.extend(_FEED_URLS[source] for source in sorted(_FEED_URLS) if self.feed(source))
         return "|".join(patterns) or None
 
     def board(self, source: str, slug: str) -> bool:
@@ -91,6 +115,8 @@ class RemovalList:
     def posting(self, source: str, company: str, *urls: str | None) -> bool:
         if not self.entries:
             return False
+        if self.feed(source):
+            return True
         if company_key(company) in self.company_keys().get(source, ()):
             return True
         pattern = self.url_pattern()
@@ -100,6 +126,8 @@ class RemovalList:
 
 
 def _entry(source: object, slug: object, origin: str) -> tuple[str, str]:
+    if isinstance(source, str) and source in _FEED_URLS and slug == "*":
+        return source, slug
     if (
         not isinstance(source, str)
         or not isinstance(slug, str)

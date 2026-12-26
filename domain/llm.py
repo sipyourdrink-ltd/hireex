@@ -67,7 +67,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 ProviderName = Literal[
     "none",
@@ -1577,6 +1577,13 @@ class LlmStoredSettings(BaseModel):
     def _hide_key(cls, value: str | None) -> str | None:
         return value or None
 
+    @property
+    def effective_model(self) -> str | None:
+        """Older OpenRouter settings may omit the model used by OwnKeyClient."""
+        if self.provider == "own_key" and not self.model:
+            return DEFAULT_OWN_KEY_MODEL
+        return self.model
+
 
 class LlmSettingsView(BaseModel):
     """The public DTO. It has no field that could carry the secret."""
@@ -1598,7 +1605,7 @@ class LlmSettingsView(BaseModel):
     def from_stored(cls, stored: LlmStoredSettings) -> LlmSettingsView:
         return cls(
             provider=stored.provider,
-            model=stored.model,
+            model=stored.effective_model,
             local_base_url=stored.local_base_url,
             custom_base_url=stored.custom_base_url,
             cloudflare_account_id=stored.cloudflare_account_id,
@@ -1607,6 +1614,43 @@ class LlmSettingsView(BaseModel):
             api_key_configured=configured_api_key(stored) is not None,
             background_consent=stored.background_consent,
             updated_at=stored.updated_at,
+        )
+
+
+class RemoteCvConsentTarget(BaseModel):
+    """Public destination and revision of the settings used to build a CV client."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    provider: ProviderName
+    model: str
+    updated_at: AwareDatetime
+    custom_base_url: str | None = None
+    cloudflare_account_id: str | None = None
+
+    @classmethod
+    def from_settings(
+        cls, settings: LlmStoredSettings | LlmSettingsView
+    ) -> RemoteCvConsentTarget | None:
+        if settings.provider not in REMOTE_PROVIDER_NAMES or settings.updated_at is None:
+            return None
+        model = (
+            settings.effective_model if isinstance(settings, LlmStoredSettings) else settings.model
+        )
+        if not model or settings.updated_at.utcoffset() is None:
+            return None
+        return cls(
+            provider=settings.provider,
+            model=model,
+            updated_at=settings.updated_at,
+            custom_base_url=(
+                settings.custom_base_url if settings.provider in CUSTOM_PROVIDER_NAMES else None
+            ),
+            cloudflare_account_id=(
+                settings.cloudflare_account_id
+                if settings.provider == "cloudflare_workers_ai"
+                else None
+            ),
         )
 
 

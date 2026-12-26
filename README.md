@@ -267,7 +267,7 @@ Hireex is source-available under a license with custom terms, the [Hireex Job Se
 
 - Free for your own job search.
 - Free to change and extend, including with your own plugins.
-- Free to run for other people, as long as the service stays free of charge, asks for no payment details, and collects no marketing or analytics data.
+- Free to run for other people, under all the conditions in [sections 8 and 9 of the license](LICENSE).
 - Commercial use is not permitted. For that reason this is not an open-source license.
 
 [The license in plain words](docs/license-summary.md) · [Maintainer commitment](COMMITMENT.md) · [Use of the name](TRADEMARKS.md)

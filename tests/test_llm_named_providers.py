@@ -30,7 +30,7 @@ from domain.llm import (
     build_configured_client,
     configured_api_key,
 )
-from domain.onboarding import remote_cv_consent_required
+from domain.onboarding import RemoteCvConsent
 from domain.profile import CandidateProfile
 from domain.scoring import MalformedScoreOutput
 from test_llm_local_options import application
@@ -497,8 +497,6 @@ async def test_api_save_test_catalog_and_cv_use_same_bound_selection(
         after = await api.get("/api/llm/models")
         assert next(p for p in after.json()["providers"] if p["id"] == provider)["verified"]
         assert len(sent) == 1
-    assert remote_cv_consent_required(provider, confirm_remote_cv=False)
-    assert not remote_cv_consent_required(provider, confirm_remote_cv=True)
     selection = build_selected_extractor(
         user.id,
         data_dir=tmp_path,
@@ -508,6 +506,12 @@ async def test_api_save_test_catalog_and_cv_use_same_bound_selection(
     )
     assert selection is not None
     assert selection.model == model and selection.provider == provider
+    target = selection.consent_target
+    assert target is not None
+    assert target.cloudflare_account_id == extra.get("cloudflare_account_id")
+    assert RemoteCvConsent().consent_error(provider, target) == "remote_cv_consent_required"
+    consent = RemoteCvConsent(confirm_remote_cv=True, remote_cv_consent_for=target)
+    assert consent.consent_error(provider, target) is None
     assert len(sent) == 1  # Building an extractor never sends a prompt.
 
 

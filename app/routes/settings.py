@@ -22,10 +22,17 @@ from app.services.pack_subscriptions import PackSubscriptionConflict, PackSubscr
 from app.services.source_sync import resting_sources
 from app.settings_store import SettingsPatch, SettingsStore, SourceBoardsConflict, UserSettings
 from app.tables.identity import User
+from domain.llm import LlmSettingsStore, ModelError, RemoteCvConsentTarget, UnsafeLlmPath
 from domain.packs.index import Fingerprint
 from domain.sources.registry import list_adapters
 
 router = APIRouter()
+
+
+class SettingsWithCvTarget(UserSettings):
+    """The MCP read view adds only the public destination, never the model key."""
+
+    remote_cv_consent_for: RemoteCvConsentTarget
 
 
 class SourceState(BaseModel):
@@ -72,15 +79,29 @@ def _invalid_settings(error: ValidationError) -> HTTPException:
 
 
 @router.get(
-    "/api/settings", response_model=UserSettings, response_model_exclude={"pack_subscription"}
+    "/api/settings",
+    response_model=UserSettings | SettingsWithCvTarget,
+    response_model_exclude={"pack_subscription"},
 )
 async def read_settings(
     request: Request,
     response: Response,
     user: User = Depends(identity),
+    include_cv_target: bool = False,
 ) -> UserSettings:
     response.headers["Cache-Control"] = "no-store"
-    return await _store(request).get(user.id)
+    store = _store(request)
+    settings = await store.get(user.id)
+    if not include_cv_target:
+        return settings
+    try:
+        view = LlmSettingsStore(store.data_dir).view(user.id)
+    except (ModelError, UnsafeLlmPath):
+        raise HTTPException(status_code=500, detail="model settings are unavailable") from None
+    target = RemoteCvConsentTarget.from_settings(view) if view.api_key_configured else None
+    if target is None:
+        return settings
+    return SettingsWithCvTarget(**settings.model_dump(), remote_cv_consent_for=target)
 
 
 @router.put(

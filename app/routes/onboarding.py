@@ -59,7 +59,7 @@ from app.profile_store import (
     ProfileStore,
     ProfileVersionConflict,
 )
-from app.routes.profile_import import selected_for_request
+from app.routes.profile_import import require_cv_consent, selected_for_request
 from app.settings_store import (
     OnboardingPatch,
     SettingsPatch,
@@ -84,7 +84,6 @@ from domain.onboarding import (
     MAX_TEXT_BYTES,
     MAX_TOTAL_BYTES,
     ONBOARDING_STEPS,
-    REMOTE_CV_CONSENT_ERROR,
     SUPPORTED_MEDIA_TYPES,
     TEXT_EXTENSIONS,
     DocumentExtractor,
@@ -97,9 +96,9 @@ from domain.onboarding import (
     OnboardingFileInfo,
     OnboardingProvider,
     OnboardingStep,
+    RemoteCvConsent,
     ordered_steps,
     profile_is_empty,
-    remote_cv_consent_required,
     resolved_steps,
     sample_profile,
 )
@@ -206,16 +205,11 @@ class DocumentUpload(BaseModel):
     content_base64: str
 
 
-class OnboardingExtractRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class OnboardingExtractRequest(RemoteCvConsent):
     files: list[DocumentUpload] = Field(default_factory=list)
     text: str | None = None
     provider: OnboardingProvider | None = None
     model: str | None = None
-    # Per-request consent for sending CV text to the resolved remote
-    # provider. Never persisted and never inferred from stored settings.
-    confirm_remote_cv: StrictBool = False
 
     @field_validator("model")
     @classmethod
@@ -319,21 +313,6 @@ def _extraction_binding(
     if selection is not None:
         return selection.extractor, selection
     return UnavailableExtractor(), None
-
-
-def _remote_consent_required() -> HTTPException:
-    return HTTPException(
-        status_code=422,
-        detail={
-            "error": REMOTE_CV_CONSENT_ERROR,
-            "detail": (
-                "The selected model sends the CV to an outside provider. "
-                "Retry this extraction with confirm_remote_cv set to true to "
-                "agree, or choose a local model."
-            ),
-        },
-        headers={"Cache-Control": "no-store"},
-    )
 
 
 def _extraction_timeout(request: Request) -> float:
@@ -787,12 +766,7 @@ async def extract_onboarding(
             )
         )
     else:
-        # Consent follows the current stored provider, never a stale browser
-        # label. Explicit none above sends nothing and needs no remote consent.
-        if remote_cv_consent_required(
-            call_provider, confirm_remote_cv=body.confirm_remote_cv
-        ):
-            raise _remote_consent_required()
+        require_cv_consent(body, call_provider, selection)
         try:
             async with asyncio.timeout(_extraction_timeout(request)):
                 result = await active.extract(

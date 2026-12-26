@@ -61,7 +61,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatDate, formatNumber, localePath, type Locale, type MessageValues } from "@/i18n";
 import { useAccount } from "@/lib/account";
 import { API_BASE } from "@/lib/api-base";
-import { SourceCredit, linkRel } from "@/components/source-credit";
+import { SourceCredit, linkRel, postingLink } from "@/components/source-credit";
 
 const PAGE_LIMIT = 20;
 
@@ -2501,7 +2501,7 @@ function HuntsSection({ locale }: { locale: Locale }) {
                       </TableHeader>
                       <TableBody>
                         {results.items.map((result) => (
-                          <TableRow key={result.id}>
+                          postingLink(result.source, result.url) && <TableRow key={result.id}>
                             <TableCell data-label={tc(locale, "agent.hunts.columnSource")}>
                               <SourceCredit source={result.source} url={result.url} />
                             </TableCell>

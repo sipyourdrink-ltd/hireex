@@ -140,9 +140,13 @@ Cover these four topics:
    download or provider cost before a call; do not invent a price.
 3. CV: offer pasted text or a path relative to HIREEX_MCP_CV_ROOT. Send exactly
    one of text or path to extract_cv. A remote provider receives the CV text:
-   name the saved provider and ask for explicit one-request permission before
-   confirm_remote_cv=true. Never infer consent from a previous step. Show the
-   returned profile for review; stored:false means it is not committed.
+   show the provider, model and any endpoint or account in remote_cv_consent_for
+   from read_settings. Ask for explicit permission for this request and send
+   confirm_remote_cv=true with that exact object. If the settings change, read
+   them again and ask for fresh permission. Show the returned profile for review.
+   stored:false means the result has not been committed to the profile.
+   The loopback app saves a temporary onboarding draft and can return recovery
+   text to its client. The tool returns only the review result.
    setup_cv currently requires a saved local or Apple provider. If that
    requirement is met, call it with the exact reviewed profile only after I
    approve. Otherwise use Hireex's review/save UI; do not switch my provider
@@ -172,7 +176,7 @@ through another provider.
 | `hardware_check` | Platform, CPU count and memory visible to the MCP process; this may differ from the app or Ollama host |
 | `recommend_model` | Advisory model choice; the HTTP path uses the running app's recommendation |
 | `pull_model` | Explicit download confirmation; HTTP path delegates to the app, direct plugin has no puller |
-| `extract_cv` | Sanitized profile for review, `stored: false`; remote extraction needs `confirm_remote_cv: true` |
+| `extract_cv` | Sanitized profile for review, `stored: false`; remote extraction needs `confirm_remote_cv: true` and the confirmed `remote_cv_consent_for` |
 | `setup_cv` | Saves the reviewed structured profile; currently requires provider `local` or `apple_local` |
 | `read_settings` | Actual source metadata and saved selections |
 | `choose_sources` | Updates only the chosen source enable flags |

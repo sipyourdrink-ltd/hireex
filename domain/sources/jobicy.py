@@ -21,9 +21,11 @@ from domain.sources.base import (
     SourceFailure,
     SourceRefused,
     SourceRuntime,
+    SourceSyncPolicy,
     load_json,
     money_fields,
     parse_source_datetime,
+    require_feed_allowed,
     require_ok,
     text_field,
     web_url,
@@ -31,6 +33,7 @@ from domain.sources.base import (
 from domain.sources.registry import AdapterEntry
 
 CANONICAL_FEED = "https://jobicy.com/api/jobs"
+STATUS_ENDPOINT = f"{CANONICAL_FEED}/status"
 SYNC_INTERVAL_SECONDS = 3600
 MAX_CURSOR_LENGTH = 2048
 MAX_JOB_ID = 9_007_199_254_740_991
@@ -83,6 +86,7 @@ class JobicyAdapter:
         self.runtime = runtime
 
     async def fetch(self, request: FetchRequest) -> AsyncIterator[RawPosting]:
+        require_feed_allowed(self.source)
         if request.slug is not None or request.region is not None:
             raise ValueError("jobicy does not accept a board slug or region")
         if request.feed not in (None, CANONICAL_FEED):
@@ -97,8 +101,9 @@ class JobicyAdapter:
         earliest = _eligible_start(collected_at)
         if earliest > collected_at:
             raise SourceFailure(
-                self.source, f"refresh deferred until {earliest.isoformat()}; "
-                "any later sync deadline still applies"
+                self.source,
+                f"refresh deferred until {earliest.isoformat()}; "
+                "any later sync deadline still applies",
             )
         try:
             retry_at = await policy.claim(self.source, SYNC_INTERVAL_SECONDS, collected_at)
@@ -109,6 +114,9 @@ class JobicyAdapter:
                 self.source, f"refresh deferred until {_eligible_start(retry_at).isoformat()}"
             )
 
+        # Check stored IDs first, even if the feed is empty or the consumer
+        # stops reading it early. Both endpoints share this single claim.
+        await self._recheck(policy, collected_at)
         cursor: str | None = None
         seen_cursors: set[str] = set()
         seen_ids: set[str] = set()
@@ -118,31 +126,10 @@ class JobicyAdapter:
             if cursor is not None:
                 parameters["cursor"] = cursor
             url = f"{CANONICAL_FEED}?{urlencode(parameters)}"
-            if not await self.runtime.robots.allows(url, self.source):
-                raise SourceRefused(self.source, "robots.txt disallows the requested path")
-            response = await self.runtime.fetcher.get(url, self.source)
-            if response.status_code in {429, 503}:
-                retry_at = _retry_at(response, self.runtime.clock())
-                if retry_at is not None:
-                    try:
-                        await policy.defer(self.source, _eligible_start(retry_at))
-                    except Exception:
-                        raise SourceFailure(
-                            self.source, "source sync policy is unavailable"
-                        ) from None
-            require_ok(self.source, response)
-            content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-            if content_type != "application/json" and not content_type.endswith("+json"):
-                raise SourceFailure(self.source, "returned an unexpected content type")
-            payload = load_json(self.source, response.body)
-            if (
-                not isinstance(payload, Mapping)
-                or payload.get("success") is not True
-                or not isinstance(payload.get("jobs"), list)
-                or not isinstance(payload.get("hasMore"), bool)
-            ):
+            payload = await self._get_json(url, policy)
+            rows = payload.get("jobs")
+            if not isinstance(rows, list) or not isinstance(payload.get("hasMore"), bool):
                 raise SourceFailure(self.source, "returned an unexpected payload")
-            rows = payload["jobs"]
             if len(rows) > 100:
                 raise SourceFailure(self.source, "returned too many listings in one page")
             for row in rows:
@@ -171,6 +158,55 @@ class JobicyAdapter:
             seen_cursors.add(next_cursor)
             cursor = next_cursor
         raise SourceFailure(self.source, "pagination limit reached")
+
+    async def _get_json(self, url: str, policy: SourceSyncPolicy) -> Mapping[str, object]:
+        if not await self.runtime.robots.allows(url, self.source):
+            raise SourceRefused(self.source, "robots.txt disallows the requested path")
+        response = await self.runtime.fetcher.get(url, self.source)
+        if response.status_code in {429, 503}:
+            retry_at = _retry_at(response, self.runtime.clock())
+            if retry_at is not None:
+                try:
+                    await policy.defer(self.source, _eligible_start(retry_at))
+                except Exception:
+                    raise SourceFailure(self.source, "source sync policy is unavailable") from None
+        require_ok(self.source, response)
+        content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json" and not content_type.endswith("+json"):
+            raise SourceFailure(self.source, "returned an unexpected content type")
+        payload = load_json(self.source, response.body)
+        if not isinstance(payload, Mapping) or payload.get("success") is not True:
+            raise SourceFailure(self.source, "returned an unexpected payload")
+        return payload
+
+    async def _recheck(self, policy: SourceSyncPolicy, now: datetime) -> None:
+        try:
+            ids = await policy.jobicy_ids(now)
+        except Exception:
+            raise SourceFailure(self.source, "stored Jobicy IDs unavailable") from None
+        if not ids:
+            return
+        if len(ids) > 100 or any(type(key) is not int or not 1 <= key <= MAX_JOB_ID for key in ids):
+            raise SourceFailure(self.source, "invalid stored Jobicy IDs")
+        requested = set(ids)
+        url = f"{STATUS_ENDPOINT}?ids={','.join(map(str, dict.fromkeys(ids)))}"
+        payload = await self._get_json(url, policy)
+        rows = payload.get("jobs")
+        if not isinstance(rows, list) or len(rows) != len(requested):
+            raise SourceFailure(self.source, "incomplete Jobicy status batch")
+        statuses: dict[int, str] = {}
+        for row in rows:
+            key = row.get("id") if isinstance(row, Mapping) else None
+            if type(key) is not int or key not in requested or key in statuses:
+                raise SourceFailure(self.source, "invalid Jobicy status ID")
+            status = row.get("status")
+            if status not in ("active", "closed", "unknown"):
+                raise SourceFailure(self.source, "invalid Jobicy status")
+            statuses[key] = status
+        try:
+            await policy.record_jobicy_statuses(statuses, now)
+        except Exception:
+            raise SourceFailure(self.source, "Jobicy status storage unavailable") from None
 
     def _posting(self, raw: object, collected_at: datetime) -> RawPosting | None:
         if not isinstance(raw, Mapping):

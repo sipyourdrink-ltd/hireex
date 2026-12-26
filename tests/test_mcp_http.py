@@ -502,10 +502,18 @@ async def test_extract_forwards_confirm_remote_cv() -> None:
                         "num_ctx": 8192,
                         "reasoning": "off",
                         "api_key_configured": True,
-                        "updated_at": None,
+                        "updated_at": "2026-12-08T08:00:00Z",
                     },
                     request=request,
                 )
+            if request.url.path == "/api/settings":
+                assert request.url.params["include_cv_target"] == "true"
+                return httpx.Response(200, json={
+                    "sources": {},
+                    "remote_cv_consent_for": {
+                        "provider": "own_key", "model": "m", "updated_at": "2026-12-08T08:00:00Z",
+                    },
+                }, request=request)
             if request.url.path == "/api/onboarding/extract":
                 return httpx.Response(
                     200, json=_extraction_outcome(SAMPLE_PROFILE), request=request
@@ -517,8 +525,14 @@ async def test_extract_forwards_confirm_remote_cv() -> None:
             "http://127.0.0.1:8080/api", transport=RecordingTransport()
         )
     )
+    settings = await tools.call_tool(context, "read_settings", {})
+    assert len(bodies) == 1
+    target = settings["remote_cv_consent_for"]
+    assert target == {"provider": "own_key", "model": "m", "updated_at": "2026-12-08T08:00:00Z"}
     result = await tools.call_tool(
-        context, "extract_cv", {"text": SAMPLE_TEXT, "confirm_remote_cv": True}
+        context, "extract_cv", {
+            "text": SAMPLE_TEXT, "confirm_remote_cv": True, "remote_cv_consent_for": target,
+        }
     )
     assert result["ok"] is True
     assert result["profile"]["full_name"] == "Synthetic Candidate"
@@ -526,6 +540,7 @@ async def test_extract_forwards_confirm_remote_cv() -> None:
         body for body in bodies if "text" in body or "files" in body
     )
     assert extract_body["confirm_remote_cv"] is True
+    assert extract_body["remote_cv_consent_for"] == target
     await context.client.close()
 
 
@@ -665,10 +680,14 @@ async def test_pull_and_recommend_use_saved_endpoint_without_saving_settings() -
 ])
 async def test_every_remote_provider_requires_explicit_cv_consent(provider: str) -> None:
     sent: list[dict[str, Any]] = []
+    target = {"provider": provider, "model": "synthetic", "updated_at": "2026-12-08T08:00:00Z"}
 
     def responder(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/llm/settings":
-            return httpx.Response(200, json={"provider": provider, "model": "synthetic"})
+            return httpx.Response(200, json={
+                **target, "local_base_url": None, "num_ctx": 4096, "reasoning": "off",
+                "api_key_configured": True,
+            })
         assert request.url.path == "/api/onboarding/extract"
         sent.append(json.loads(request.content))
         return httpx.Response(200, json=_extraction_outcome(SAMPLE_PROFILE))
@@ -680,11 +699,20 @@ async def test_every_remote_provider_requires_explicit_cv_consent(provider: str)
             await tools.call_tool(context, "extract_cv", {"text": SAMPLE_TEXT})
         assert caught.value.code == "remote_cv_consent_required"
         assert sent == []
-        result = await tools.call_tool(context, "extract_cv", {
-            "text": SAMPLE_TEXT, "confirm_remote_cv": True,
-        })
+        request = {"text": SAMPLE_TEXT, "confirm_remote_cv": True}
+        with pytest.raises(ToolError) as caught:
+            await tools.call_tool(context, "extract_cv", request)
+        assert caught.value.code == "remote_cv_consent_required"
+        with pytest.raises(ToolError) as caught:
+            await tools.call_tool(context, "extract_cv", {
+                **request, "remote_cv_consent_for": {**target, "model": "other-model"},
+            })
+        assert caught.value.code == "remote_cv_destination_changed"
+        assert sent == []
+        confirmed = {**request, "remote_cv_consent_for": target}
+        result = await tools.call_tool(context, "extract_cv", confirmed)
         assert result["provider"] == provider
-        assert sent == [{"text": SAMPLE_TEXT, "confirm_remote_cv": True}]
+        assert sent == [confirmed]
     finally:
         await client.close()
 

@@ -361,19 +361,23 @@ it.each([200, 409])("posts only the selected ID, action and revision through Job
   }
 });
 
-it("links the selected posting to its original board while reviewing a mixed reply", async () => {
+it("links each board posting before any mixed reply choice and excludes bad old links", async () => {
   const remote = { ...a, source: "remoteok", url: "https://remoteok.com/remote-jobs/101" };
   const jobicy = { ...b, source: "jobicy", url: "https://jobicy.com/jobs/202" };
-  list.mockResolvedValue({ items: [remote, jobicy], page: 1, page_size: 50, total: 2, has_next: false });
+  const invalid = { ...remote, id: "old", title: "Old employer link", url: "https://example.org/apply" };
+  list.mockResolvedValue({ items: [remote, jobicy, invalid], page: 1, page_size: 50, total: 3, has_next: false });
   render(<ReplySuggestion locale="en" job={a} onConfirm={vi.fn()} />);
   await paste("en");
-  selectUpdate(titles.a, copy.en.rejected);
+  expect(screen.queryByText(/Old employer link/)).not.toBeInTheDocument();
   const source = screen.getByRole("link", { name: "Remote OK" });
   expect(source).toHaveAttribute("href", remote.url);
   expect(source).toHaveAttribute("rel", "noopener");
+  const other = screen.getByRole("link", { name: "Jobicy" });
+  expect(other).toHaveAttribute("href", jobicy.url);
+  expect(other.getAttribute("rel")).not.toContain("nofollow");
+  selectUpdate(titles.a, copy.en.rejected);
   selectUpdate(titles.b, copy.en.rejected);
-  expect(screen.queryByRole("link", { name: "Remote OK" })).not.toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Jobicy" })).toHaveAttribute("href", jobicy.url);
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "unlinked" } });
-  expect(screen.queryByRole("link", { name: "Jobicy" })).not.toBeInTheDocument();
+  expect(source).toBeVisible();
+  expect(other).toBeVisible();
 });

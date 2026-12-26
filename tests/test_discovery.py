@@ -91,10 +91,11 @@ class FakeClock:
 
 
 def _raw(name: str, source: str) -> RawPosting:
+    host = "remoteok.com/remote-jobs" if source == "remoteok" else f"boards.example.test/{source}"
     return RawPosting(
         source=source,
         source_job_id=f"discovery-{name}",
-        url=f"https://boards.example.test/{source}/{name}",
+        url=f"https://{host}/{name}",
         title=f"Engineer {name}",
         company=f"Synthetic {source} {name}",
         location="Remote",

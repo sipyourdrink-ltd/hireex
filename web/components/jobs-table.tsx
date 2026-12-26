@@ -50,7 +50,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { UserActionBadge } from "@/components/user-action-badge";
 import laneCopy from "@/messages/lanes/wave4.json";
-import { SourceCredit, linkRel, sourceName } from "@/components/source-credit";
+import { SourceCredit, linkRel, postingLink, sourceName } from "@/components/source-credit";
 
 export type JobPresentation = "table" | "cards" | "compact";
 export type JobDensity = "comfortable" | "compact";
@@ -1057,14 +1057,18 @@ export function JobsTable(props: JobsTableProps) {
                 </DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem asChild>
-              <a data-open-original data-touch-target="44" href={job.url} target="_blank"
-                rel={linkRel(job.url)} aria-label={`${jobText(locale, JOB_MESSAGE_KEYS.original)}: ${job.title}`}>
-                <ExternalLink className="size-4" aria-hidden="true" />
-                {labels.original}
-              </a>
-            </DropdownMenuItem>
+            {postingLink(job.source, job.url) && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem asChild>
+                  <a data-open-original data-touch-target="44" href={job.url} target="_blank"
+                    rel={linkRel(job.url)} aria-label={`${jobText(locale, JOB_MESSAGE_KEYS.original)}: ${job.title}`}>
+                    <ExternalLink className="size-4" aria-hidden="true" />
+                    {labels.original}
+                  </a>
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

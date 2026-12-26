@@ -99,7 +99,7 @@ async def _seed_job(url: str, title: str, company: str) -> None:
         "'RemoteOK', :now, :now, :now) RETURNING id",
         {
             "dedup": uuid4().hex + uuid4().hex,
-            "url": f"https://jobs.example.test/{uuid4().hex}",
+            "url": f"https://remoteok.com/remote-jobs/{uuid4().hex}",
             "title": title,
             "company": company,
             "now": moment,

@@ -114,12 +114,17 @@ question the status already answers.
    (`local` or `apple_local`), text goes to the configured Ollama server or
    supported Mac, which may be another private-network machine. For a remote
    provider (`own_key`, `openai_compatible`, `anthropic_compatible`,
-   `huggingface`, `cloudflare_workers_ai`), name the saved destination and
-   explain that it will receive the CV text. Only after explicit permission
-   for this request, call `extract_cv` with `confirm_remote_cv: true`; never
-   reuse consent from a previous attempt. If practical, let the user choose
-   a local model instead. Show the returned profile for review. It is not
-   stored yet: `extract_cv` returns `stored: false`. `setup_cv` requires the
+   `huggingface`, `cloudflare_workers_ai`), use `read_settings` to obtain
+   `remote_cv_consent_for`. Show the provider, model and any endpoint or
+   account, and explain that it will receive the CV text. Only after explicit
+   permission for this request, call `extract_cv` with `confirm_remote_cv: true`
+   and that exact `remote_cv_consent_for` object. If the settings change, show
+   the new destination and ask again. If practical, let the user choose
+   a local model instead. Show the returned profile for review. `stored: false`
+   means the result has not been committed to the profile. The loopback app
+   saves a temporary onboarding draft. It can retain CV text for recovery
+   and return it to the loopback client. The tool returns only the review
+   result. `setup_cv` requires the
    saved provider to be `local` or `apple_local`. Only when that condition is
    met and the user reviews and agrees, pass that exact unchanged `profile`
    object to `setup_cv`. Otherwise use the app's review/save UI; do not switch
@@ -153,5 +158,6 @@ question the status already answers.
   Ollama server, local CV extraction can send text to a private Ollama server
   or Mac companion, and enabled sources make job-board requests. Remote CV
   text goes only to the saved provider the user explicitly selected and
-  re-confirmed for that request with `confirm_remote_cv: true`. A local MCP
+  re-confirmed for that request with `confirm_remote_cv: true` and the matching
+  `remote_cv_consent_for`. A local MCP
   connection does not mean all processing stays on this device.

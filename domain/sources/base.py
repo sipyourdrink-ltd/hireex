@@ -481,6 +481,7 @@ class HttpFetcher:
         robots: bool = False,
         headers: Mapping[str, str] | None = None,
     ) -> HttpBody:
+        require_feed_allowed(source)
         self.budget.consume(source)
         host = urlsplit(url).hostname or ""
         await self.limiter.wait(host)
@@ -552,6 +553,12 @@ class SourceSyncPolicy(Protocol):
 
     async def resting_until(self, source: str) -> datetime | None: ...
 
+    async def jobicy_ids(self, now: datetime) -> list[int]:
+        """Return the next eligible batch of stored public Jobicy IDs."""
+        ...
+
+    async def record_jobicy_statuses(self, statuses: Mapping[int, str], now: datetime) -> None: ...
+
 
 @dataclass(frozen=True)
 class SourceRuntime:
@@ -595,6 +602,13 @@ def require_ok(source: str, response: HttpBody) -> None:
         raise SourceFailure(source, "redirect refused")
     if response.status_code != 200:
         raise SourceFailure(source, f"request failed with status {response.status_code}")
+
+
+def require_feed_allowed(source: str) -> None:
+    """Stop direct adapter calls before a feed claim, robots check or HTTP request."""
+
+    if removal_list().feed(source):
+        raise SourceFailure(source, "feed removed by board policy")
 
 
 def require_slug(request: FetchRequest, source: str, pattern: re.Pattern[str], label: str) -> str:
@@ -647,6 +661,8 @@ class SourceRegistry:
     async def stream(self, request: FetchRequest) -> AsyncGenerator[RawPosting, None]:
         source = request.source
         removed = removal_list()
+        if isinstance(source, str) and removed.feed(source):
+            raise SourceFailure(source, "feed removed by board policy")
         if isinstance(source, str) and request.slug and removed.board(source, request.slug):
             raise SourceFailure(source, REMOVED_REASON)
         adapter = self._adapters.get(source) if isinstance(source, str) else None

@@ -2,6 +2,8 @@ import { createElement } from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import startCopy from "@/messages/lanes/onboarding-path.json";
+import wave3Copy from "@/messages/lanes/wave3.json";
 
 const routerMock = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
 
@@ -231,6 +233,10 @@ describe("stored-model CV consent", () => {
   const FAKE_CV = "Test Person, Backend Engineer, Python, 5 years";
   const CONSENT_NAME = /Send my CV text to the selected provider/;
   const STORED_CONSENT_ID = "onboarding-stored-cv-consent";
+  const savedTarget = {
+    provider: "own_key", model: "synthetic-model-1", updated_at: "2026-12-08T08:00:00.123456Z",
+  };
+  const confirmed = { text: FAKE_CV, confirm_remote_cv: true, remote_cv_consent_for: savedTarget };
 
   function llmView(overrides: Record<string, unknown> = {}) {
     return {
@@ -240,17 +246,18 @@ describe("stored-model CV consent", () => {
       num_ctx: 4096,
       reasoning: "off",
       api_key_configured: false,
-      updated_at: null,
+      updated_at: savedTarget.updated_at,
       ...overrides,
     };
   }
 
   const ownKeyView = () => llmView({
-    provider: "own_key", model: "synthetic-model-1", api_key_configured: true,
+    ...savedTarget, api_key_configured: true,
   });
 
   type Options = {
     llm: () => Response | Promise<Response>;
+    recommend?: () => Response;
     onLlmWrite?: (body: Record<string, unknown>) => void;
     extract?: (body: Record<string, unknown>) => Response | Promise<Response>;
     reviewStage?: boolean;
@@ -269,6 +276,9 @@ describe("stored-model CV consent", () => {
       if (url.endsWith("/api/account")) return jsonResponse({ role: "owner", id: "u1" });
       if (url.endsWith("/api/healthz")) return jsonResponse({ ok: true });
       if (url.endsWith("/api/settings")) return jsonResponse({ experience_mode: "standard" });
+      if (url.endsWith("/api/llm/recommend")) {
+        return options.recommend?.() ?? jsonResponse({}, 503);
+      }
       if (url.endsWith("/api/llm/settings")) {
         if (method !== "GET") {
           const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
@@ -363,12 +373,13 @@ describe("stored-model CV consent", () => {
     expect(extractBodies).toEqual([]);
     await user.click(screen.getByRole("button", { name: "Read my CV" }));
     await screen.findByTestId("onboarding-step-check");
-    expect(extractBodies).toEqual([{ text: FAKE_CV, confirm_remote_cv: true }]);
+    expect(extractBodies).toEqual([confirmed]);
     expect(llmWrites).toEqual([]);
     for (const body of commitBodies) {
       expect(body).not.toHaveProperty("provider");
       expect(body).not.toHaveProperty("model");
       expect(body).not.toHaveProperty("confirm_remote_cv");
+      expect(body).not.toHaveProperty("remote_cv_consent_for");
     }
   });
 
@@ -382,7 +393,7 @@ describe("stored-model CV consent", () => {
     await user.click(await screen.findByRole("checkbox", { name: CONSENT_NAME }));
     await user.click(screen.getByRole("button", { name: "Read my CV" }));
     await screen.findByTestId("onboarding-step-check");
-    expect(extractBodies).toEqual([{ text: FAKE_CV, confirm_remote_cv: true }]);
+    expect(extractBodies).toEqual([confirmed]);
     await user.click(screen.getByRole("button", { name: "Looks right, continue" }));
     await screen.findByTestId("onboarding-step-ai");
     expect(screen.getByRole("combobox", { name: "AI provider" })).toHaveValue("stored");
@@ -394,6 +405,7 @@ describe("stored-model CV consent", () => {
       expect(body).not.toHaveProperty("provider");
       expect(body).not.toHaveProperty("model");
       expect(body).not.toHaveProperty("confirm_remote_cv");
+      expect(body).not.toHaveProperty("remote_cv_consent_for");
     }
   });
 
@@ -438,6 +450,41 @@ describe("stored-model CV consent", () => {
     expect(llmWrites).toEqual([]);
   });
 
+  it("refreshes a changed endpoint, clears consent and waits for a fresh choice", async () => {
+    const original = {
+      ...savedTarget, provider: "openai_compatible", custom_base_url: "https://a.example.test/v1",
+    };
+    const changed = {
+      ...original, custom_base_url: "https://b.example.test/v1", updated_at: "2026-12-08T08:00:00.123457Z",
+    };
+    let current = original;
+    const { extractBodies } = install({
+      llm: () => jsonResponse(llmView({ ...current, api_key_configured: true })),
+      extract: () => extractBodies.length === 1
+        ? jsonResponse({ detail: { error: "remote_cv_destination_changed" } }, 409)
+        : jsonResponse(onboardingStatus()),
+    });
+    const user = await renderUpload();
+    await pasteCv(user);
+    expect(await screen.findByTestId("onboarding-stored-model-target"))
+      .toHaveTextContent(original.custom_base_url);
+    await user.click(screen.getByRole("checkbox", { name: CONSENT_NAME }));
+    current = changed;
+    await user.click(screen.getByRole("button", { name: "Read my CV" }));
+    expect(await screen.findByText(/The saved model settings changed/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("onboarding-stored-model-target"))
+      .toHaveTextContent(changed.custom_base_url));
+    const consent = screen.getByRole("checkbox", { name: CONSENT_NAME });
+    expect(consent).not.toBeChecked();
+    await waitPastAutoRead();
+    await user.click(screen.getByRole("button", { name: "Read my CV" }));
+    expect(extractBodies).toEqual([{ ...confirmed, remote_cv_consent_for: original }]);
+    await user.click(consent);
+    await user.click(screen.getByRole("button", { name: "Read my CV" }));
+    await screen.findByTestId("onboarding-step-check");
+    expect(extractBodies[1]).toEqual({ ...confirmed, remote_cv_consent_for: changed });
+  });
+
   it("consumes consent before a failed request and requires a fresh explicit read", async () => {
     let complete: (response: Response) => void = () => undefined;
     const pending = new Promise<Response>((resolve) => { complete = resolve; });
@@ -462,8 +509,8 @@ describe("stored-model CV consent", () => {
     await user.click(screen.getByRole("button", { name: "Read my CV" }));
     await screen.findByTestId("onboarding-step-check");
     expect(extractBodies).toEqual([
-      { text: FAKE_CV, confirm_remote_cv: true },
-      { text: FAKE_CV, confirm_remote_cv: true },
+      confirmed,
+      confirmed,
     ]);
   });
 
@@ -520,9 +567,20 @@ describe("stored-model CV consent", () => {
     await user.click(screen.getByRole("button", { name: "Read my CV" }));
     expect(extractBodies).toEqual([]);
     await user.click(consent);
+    const target = {
+      ...savedTarget,
+      provider,
+      ...(provider === "cloudflare_workers_ai" ? { cloudflare_account_id: "a".repeat(32) } : {}),
+      ...(["openai_compatible", "anthropic_compatible"].includes(provider)
+        ? { custom_base_url: "https://synthetic-provider.example/v1" }
+        : {}),
+    };
+    const label = screen.getByTestId("onboarding-stored-model-target");
+    if (target.custom_base_url) expect(label).toHaveTextContent(target.custom_base_url);
+    if (target.cloudflare_account_id) expect(label).toHaveTextContent(target.cloudflare_account_id);
     await user.click(screen.getByRole("button", { name: "Read my CV" }));
     await screen.findByTestId("onboarding-step-check");
-    expect(extractBodies).toEqual([{ text: FAKE_CV, confirm_remote_cv: true }]);
+    expect(extractBodies).toEqual([{ ...confirmed, remote_cv_consent_for: target }]);
   });
 
   it.each(["local", "apple_local"])("uses the known local %s model without remote consent", async (provider) => {
@@ -601,13 +659,34 @@ describe("stored-model CV consent", () => {
     await user.click(screen.getByRole("button", { name: "Read my CV" }));
     await screen.findByTestId("onboarding-step-check");
     expect(extractBodies).toHaveLength(1);
-    expect(extractBodies[0]).toMatchObject({ text: FAKE_CV, provider: "ollama", confirm_remote_cv: true });
+    expect(extractBodies[0]).toMatchObject({ ...confirmed, provider: "ollama" });
+  });
+
+  it.each(["en", "ru", "he"] as const)("keeps the prior model when the catalog fails in %s", async (locale) => {
+    const { llmWrites, fetchMock } = install({ llm: () => jsonResponse(ownKeyView()), reviewStage: true });
+    const user = userEvent.setup();
+    render(createElement(Onboarding, { locale }));
+    await screen.findByTestId("onboarding-step-check");
+    await user.click(screen.getByRole("button", { name: wave3Copy[locale]["wave3.looksRight"] }));
+    await screen.findByTestId("onboarding-step-ai");
+    const copy = startCopy[locale];
+    await user.type(screen.getByPlaceholderText(copy["onboardingPath.keyPlaceholder"]), "synthetic-key");
+    await user.click(screen.getByRole("button", { name: copy["onboardingPath.check"] }));
+    expect(await screen.findByText(copy["onboardingPath.catalogUnavailable"])).toBeInTheDocument();
+    expect(llmWrites).toEqual([]);
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/llm/recommend"))).toHaveLength(1);
   });
 
   it("saving an own key clears a legacy opt-out without persisting a provider reset", async () => {
     let configured = false;
+    const model = "synthetic/model:free";
     const { commitBodies, extractBodies, llmWrites } = install({
-      llm: () => jsonResponse(configured ? ownKeyView() : llmView()),
+      llm: () => jsonResponse(configured ? { ...ownKeyView(), model } : llmView()),
+      recommend: () => jsonResponse({
+        models: [{ id: model, tools: true, context_length: 4096 }],
+        recommended_model: model,
+        key: { configured: true, checked: true, status: "ok", requests_today: 50, requests_per_minute: 20 },
+      }),
       onLlmWrite: () => { configured = true; },
       reviewStage: true,
     });
@@ -629,13 +708,16 @@ describe("stored-model CV consent", () => {
     expect(await screen.findByTestId("onboarding-stored-model-target")).toHaveTextContent("OpenRouter");
     expect(screen.getByRole("checkbox", { name: CONSENT_NAME })).not.toBeChecked();
     expect(llmWrites).toHaveLength(1);
-    expect(llmWrites[0]).toMatchObject({ provider: "own_key", api_key: "synthetic-onboarding-key" });
+    expect(llmWrites[0]).toEqual({
+      provider: "own_key", api_key: "synthetic-onboarding-key", model, reasoning: "off",
+    });
     expect(extractBodies).toEqual([]);
     expect(commitBodies.length).toBeGreaterThan(beforeKeySave);
     for (const body of commitBodies.slice(beforeKeySave)) {
       expect(body).not.toHaveProperty("provider");
       expect(body).not.toHaveProperty("model");
       expect(body).not.toHaveProperty("confirm_remote_cv");
+      expect(body).not.toHaveProperty("remote_cv_consent_for");
       expect(body).not.toHaveProperty("api_key");
     }
     expect(JSON.stringify(commitBodies)).not.toContain("synthetic-onboarding-key");

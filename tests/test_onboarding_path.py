@@ -21,8 +21,10 @@ from sqlalchemy.pool import NullPool
 from app.config import Settings
 from app.main import create_app
 from app.routes import llm as llm_routes
+from domain.llm import LlmSettingsPatch, LlmSettingsStore
 from test_identity_db import identity_database as identity_database
 from test_identity_db import postgres_database as postgres_database
+from test_llm_local_options import application
 from test_settings import settings_database as settings_database
 
 SECRET_KEY = "sk-or-v1-onboarding-path-secret"
@@ -105,6 +107,55 @@ async def recommend_api(
     transport = httpx.ASGITransport(app=app)  # type: ignore[arg-type]
     async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
         yield app, client
+
+
+def test_free_catalog_excludes_paid_ids_even_when_the_harness_calls_them_free() -> None:
+    output = "\n".join([
+        "example/paid ctx= 4096 tools=True free",
+        "example/model:free:paid ctx= 4096 tools=True free",
+        "example/model:paid:free ctx= 4096 tools=True free",
+        "example/no-tools:free ctx= 4096 tools=False free",
+        "example/eligible:free ctx= 4096 tools=True free",
+    ])
+    models = llm_routes.parse_harness_catalog(output, limit=1)
+    assert [model.id for model in models] == ["example/eligible:free"]
+
+
+@pytest.mark.parametrize("status", [200, 401, 503])
+async def test_free_model_preview_checks_only_the_supplied_key_without_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    transport = KeyTransport(
+        lambda request: _key_response(request=request)
+        if status == 200 else httpx.Response(status, request=request)
+    )
+    app, user = application(tmp_path, transport)
+    store = LlmSettingsStore(tmp_path)
+    store.write(user.id, LlmSettingsPatch(
+        provider="own_key", model="example/previous", api_key="synthetic-previous-key"
+    ))
+    before = store.path(user.id).read_bytes()
+    monkeypatch.setenv(llm_routes.HARNESS_BIN_ENV, str(_catalog_harness(tmp_path)))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        result = await client.post("/api/llm/recommend", json={"api_key": SECRET_KEY})
+        assert result.status_code == 200
+        assert result.headers["cache-control"] == "no-store"
+        assert SECRET_KEY not in result.text and "synthetic-previous-key" not in result.text
+        expected = {200: "ok", 401: "unauthorized", 503: "unreachable"}
+        assert result.json()["key"]["status"] == expected[status]
+        assert result.json()["recommended_model"].endswith(":free")
+        assert len(transport.requests) == 1
+        assert transport.requests[0].url == httpx.URL(AUTH_KEY_URL)
+        assert transport.requests[0].headers["authorization"] == f"Bearer {SECRET_KEY}"
+
+        monkeypatch.setenv(llm_routes.HARNESS_BIN_ENV, str(tmp_path / "missing"))
+        unavailable = await client.post("/api/llm/recommend", json={"api_key": SECRET_KEY})
+        assert unavailable.status_code == 503
+        assert SECRET_KEY not in unavailable.text
+        assert len(transport.requests) == 1
+        assert store.path(user.id).read_bytes() == before
 
 
 async def test_recommend_returns_tool_models_while_no_key_is_configured(

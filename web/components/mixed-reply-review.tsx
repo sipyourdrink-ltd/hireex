@@ -5,7 +5,7 @@ import { t, type Locale } from "@/i18n";
 import { listJobs, type JobPostingDTO } from "@/lib/jobs-api";
 import { allowsReplyAction, type ReplyEvent, type ReplySignal } from "@/lib/reply-suggestion";
 import copy from "@/messages/lanes/reply-suggestion.json";
-import { SourceCredit, sourceName } from "@/components/source-credit";
+import { postingLink, SourceCredit, sourceName } from "@/components/source-credit";
 
 type Props = {
   locale: Locale;
@@ -26,6 +26,7 @@ export function MixedReplyReview({ locale, company, signals, busy, onReview }: P
   const [attempt, setAttempt] = useState(0);
   const [choice, setChoice] = useState("");
   const loading = page !== loadedPage && !failed;
+  const linkedRows = rows.filter(row => row.source === "remoteok" || row.source === "jobicy");
   // Keep each outcome tied to its evidence without inferring a role from the pasted text.
   const choices = rows.flatMap(row => signals.map(signal => ({
     value: `${signal.action}:${row.id}`, target: row, signal,
@@ -43,6 +44,7 @@ export function MixedReplyReview({ locale, company, signals, busy, onReview }: P
       { signal: controller.signal }).then(result => {
       if (controller.signal.aborted) return;
       const active = result.items.filter(row => !row.archived &&
+        (row.source !== "remoteok" || postingLink(row.source, row.url)) &&
         ["open", "saved", "applied", "interview"].includes(row.action));
       setRows(previous => [...new Map([...(page === 1 ? [] : previous), ...active]
         .map(row => [row.id, row] as const)).values()]);
@@ -84,10 +86,14 @@ export function MixedReplyReview({ locale, company, signals, busy, onReview }: P
           ))}
         </select>
       </label>
-      {target && (target.source === "remoteok" || target.source === "jobicy") && (
-        <p className="[overflow-wrap:anywhere]" dir="auto">
-          {target.title} · {target.company} · <SourceCredit source={target.source} url={target.url} touch />
-        </p>
+      {linkedRows.length > 0 && (
+        <ul className="[overflow-wrap:anywhere]">
+          {linkedRows.map(row => (
+            <li key={row.id} dir="auto">
+              {row.title} · {row.company} · <SourceCredit source={row.source} url={row.url} touch /> · {row.id}
+            </li>
+          ))}
+        </ul>
       )}
       <div className="flex flex-wrap gap-2">
         {more && !loading && !failed && (
