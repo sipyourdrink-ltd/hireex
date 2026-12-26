@@ -21,6 +21,8 @@ from domain.sources import (
     build_registry,
 )
 
+pytestmark = pytest.mark.usefixtures("reopened_sources")
+
 CONTACT = "ops@hireex.example"
 
 SR_BASE = "https://api.smartrecruiters.com/v1/companies/Acme/postings"

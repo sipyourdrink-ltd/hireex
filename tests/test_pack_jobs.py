@@ -23,6 +23,8 @@ from test_discovery import discovery_database as discovery_database
 from test_identity_db import postgres_database as postgres_database
 from test_packs import cli, export_pack, output, seeded_store
 
+pytestmark = pytest.mark.usefixtures("reopened_sources")
+
 NOW = datetime(2026, 12, 11, tzinfo=UTC)
 DESCRIPTION = (
     "Origin text for synthetic posting. Contact fixture@example.invalid or +1 202 555 0100."

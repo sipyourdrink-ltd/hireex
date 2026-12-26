@@ -549,8 +549,11 @@ async def test_api_settings_validation_and_setup_after_restart(
                 assert sources.headers["cache-control"] == "no-store"
                 assert [row["id"] for row in sources.json()] == list(adapter_names())
                 source_states = {row["id"]: row for row in sources.json()}
-                for name in ("greenhouse", "lever", "ashby", "remoteok", "jobicy"):
+                for name in ("greenhouse", "lever", "remoteok", "jobicy"):
                     assert source_states[name]["available"] is True
+                for name in ("ashby", "smartrecruiters", "airtable"):
+                    assert source_states[name]["available"] is False
+                    assert "robots.txt" in source_states[name]["reason"]
                 assert source_states["linkedin"]["available"] is False
                 assert "approved LinkedIn read API" in source_states["linkedin"]["reason"]
                 assert all(row["enabled"] is False for row in sources.json())

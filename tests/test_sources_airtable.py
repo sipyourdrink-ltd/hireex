@@ -25,6 +25,8 @@ from domain.sources.airtable import (
 )
 from domain.sources.base import release_version
 
+pytestmark = pytest.mark.usefixtures("reopened_sources")
+
 CONTACT = "ops@hireex.example"
 SYNTHETIC_VIEW = (
     "https://airtable.com/app00000000000001/shr00000000000002/tbl00000000000003"

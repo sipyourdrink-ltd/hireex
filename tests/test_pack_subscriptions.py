@@ -37,6 +37,8 @@ from test_pack_index import EU_URL, INDEX_URL, NA_URL, Transport, pack, signed_i
 from test_pack_jobs import Origin, _pointer, _postings
 from test_sources import FakeClock, FakeWeb, make_registry
 
+pytestmark = pytest.mark.usefixtures("reopened_sources")
+
 NOW = datetime(2026, 12, 12, 9, tzinfo=UTC)
 URL = "/api/settings/pack-subscription"
 

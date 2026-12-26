@@ -40,6 +40,8 @@ from domain.sources.base import (
     release_version,
 )
 
+pytestmark = pytest.mark.usefixtures("reopened_sources")
+
 CONTACT = "ops@hireex.example"
 UA = f"Hireex/{release_version()} (+{CONTACT})"
 GREENHOUSE_JOBS_URL = (
