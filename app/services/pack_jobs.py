@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 from collections import defaultdict
 from collections.abc import Callable
@@ -17,7 +16,6 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from app.db import session_scope
-from app.services.discovery import DEFAULT_CONTACT
 from app.services.ingest import IngestRun, IngestService
 from app.services.scoring import posting_text_hash
 from app.services.source_sync import PostgresSourceSync
@@ -34,7 +32,7 @@ from domain.sources import (
     SourceRegistry,
     build_registry,
 )
-from domain.sources.base import MAX_SLUG_LENGTH
+from domain.sources.base import MAX_SLUG_LENGTH, source_contact
 from domain.sources.registry import get_adapter
 from domain.sources.removed import removal_list
 
@@ -139,7 +137,7 @@ async def export_jobs(user: UUID, ids: list[UUID]) -> list[dict[str, Any]]:
 
 def _registry() -> SourceRegistry:
     return build_registry(
-        os.environ.get("HIREEX_CONTACT", DEFAULT_CONTACT),
+        source_contact(),
         sync_policy=PostgresSourceSync(),
     )
 

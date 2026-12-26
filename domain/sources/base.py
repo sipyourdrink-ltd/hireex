@@ -14,12 +14,16 @@ import asyncio
 import json
 import logging
 import math
+import os
 import re
 import time
+import tomllib
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from importlib import metadata
+from pathlib import Path
 from typing import Protocol
 from urllib.parse import urlsplit
 
@@ -33,7 +37,8 @@ Clock = Callable[[], datetime]
 Sleep = Callable[[float], Awaitable[None]]
 Monotonic = Callable[[], float]
 
-USER_AGENT_PREFIX = "Hireex/0.1"
+# Published for employers and boards; an operator overrides it with HIREEX_CONTACT.
+DEFAULT_CONTACT = "https://hireex.ai/employers/"
 DEFAULT_PAGE_SIZE = 100
 DEFAULT_MAX_PAGES = 20
 DEFAULT_MIN_INTERVAL = 1.0
@@ -282,6 +287,26 @@ class SourceReport:
     requests_made: int
 
 
+def release_version() -> str:
+    """The installed release, or the checkout's when nothing is installed."""
+
+    try:
+        return metadata.version("hireex")
+    except metadata.PackageNotFoundError:
+        pass
+    try:
+        project = Path(__file__).resolve().parents[2] / "pyproject.toml"
+        return str(tomllib.loads(project.read_text(encoding="utf-8"))["project"]["version"])
+    except (OSError, KeyError, ValueError):
+        return "dev"
+
+
+def source_contact() -> str:
+    """The operator's contact, or the project's employer page."""
+
+    return os.environ.get("HIREEX_CONTACT") or DEFAULT_CONTACT
+
+
 def user_agent_for(contact: object) -> str:
     """Build an honest User-Agent; a blank or unusable contact is rejected."""
 
@@ -297,7 +322,7 @@ def user_agent_for(contact: object) -> str:
         parts = urlsplit(contact)
         if parts.scheme.casefold() not in {"http", "https"} or not parts.hostname:
             raise ValueError("contact must be an email address or http(s) URL")
-    return f"{USER_AGENT_PREFIX} (contact: {contact})"
+    return f"Hireex/{release_version()} (+{contact})"
 
 
 def _match_length(pattern: str, path: str) -> int | None:

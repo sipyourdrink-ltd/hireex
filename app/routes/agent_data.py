@@ -14,7 +14,6 @@ Optional collaboration points live on ``app.state``:
 
 from __future__ import annotations
 
-import os
 from typing import Any, Literal
 from uuid import UUID
 
@@ -62,11 +61,11 @@ from app.services.agent_data import (
     watch_company,
 )
 from app.tables.identity import User
+from domain.sources.base import source_contact
 from domain.sources.signals import SignalFetchRequest, SignalReport
 
 router = APIRouter()
 
-DEFAULT_CONTACT = "https://hireex.local"
 
 _CSV_HEADERS = {"Cache-Control": "no-store"}
 
@@ -235,7 +234,7 @@ async def collect_signals(
                 failures=[],
                 signals=[],
             )
-        contact = os.environ.get("HIREEX_CONTACT", DEFAULT_CONTACT)
+        contact = source_contact()
         registry = factory(contact, [company.name for company in companies])
         try:
             report: SignalReport = await registry.collect(
