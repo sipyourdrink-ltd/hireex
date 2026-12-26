@@ -294,3 +294,32 @@ test("switching permission during a request cancels all later reads of the old s
   assert.equal(calls.length, 1);
   assert.equal((await invoke("status")).schedule.source, "local");
 });
+
+test("extracts experience and residency before employer boilerplate or skill overlap", async t => {
+  const requirements = [
+    "8+ years designing collaborative software",
+    "Remote employees must live at least 35 miles from an office.",
+    "Experience testing accessible prototypes with users.",
+  ];
+  const description = [
+    "Figma offers sales incentive compensation and a bonus plan for eligible roles.",
+    "Application limits at Figma help candidates focus their time.",
+    "Figma has grown over the last 10 years.",
+    "We use Figma for prototyping.",
+    ...requirements,
+  ].map(line => "&lt;li&gt;" + line + "&lt;/li&gt;").join("");
+  const {invoke} = await fixture(t, () => page([local(9,{company:"Figma", title:"Product Designer",description})]));
+  const batch = await invoke("prepare", prepare, "Product designer, London, Figma, prototyping");
+  const {evidence} = batch.jobs[0];
+  assert.equal(evidence[0], requirements[0]);
+  assert.equal(evidence[1], requirements[1]);
+  assert.doesNotMatch(JSON.stringify(evidence), /limits|incentive|10 years/);
+});
+
+test("does not interpret an employer name as proof of software skills", async t => {
+  const description = "<p>Figma has offices worldwide.</p><p>3+ years in digital product design.</p>";
+  const {invoke} = await fixture(t, () => page([local(9,{company:"Figma", title:"Product Designer",description})]));
+  const batch = await invoke("prepare", prepare, "Product designer, London, Figma");
+  assert.equal(batch.jobs[0].evidence[0], "3+ years in digital product design.");
+  assert.ok(!batch.jobs[0].evidence.includes("Figma has offices worldwide."));
+});
