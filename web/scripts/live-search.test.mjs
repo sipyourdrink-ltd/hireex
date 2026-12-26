@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import "../public/find/engine.js";
 
-const {profile,search,validProfile} = globalThis.HireexSearch;
+const {profile,search,validProfile,locationGap} = globalThis.HireexSearch;
 const candidate = profile("Casey Example, backend engineer in London, UK. Python AWS Kubernetes. Remote UK or London.");
 const row = (id,title,location,extra={})=>({
   id, title, location:{name:location}, absolute_url:"https://job-boards.greenhouse.io/monzo/jobs/"+id,
@@ -195,4 +195,143 @@ test("the same title and location at a different employer is a distinct opportun
   }});
   assert.deepEqual(run.jobs.slice(0,2).map(job=>job.id),["monzo-10","figma-30"]);
   assert.equal(calls.length,11);
+});
+
+// Defects reproduced on 0.7 with real location strings from the five boards.
+const recent = days => new Date(Date.now() - days * 86400000).toISOString();
+const post = (id, title, location, content = "") =>
+  row(id, title, location, {first_published: recent(5), content});
+const find = async (text, rows) => (await search(profile(text), {fetch: transport(rows, [])})).jobs;
+
+test("a recognized city or country outside the old list stays a constraint", async () => {
+  const rows = [post(1, "Backend Engineer", "Tokyo"), post(2, "Backend Engineer", "New York, NY"),
+    post(3, "Backend Engineer", "Warsaw, Poland")];
+  const jobs = await find("Backend engineer in Warsaw, Python. Warsaw only.", rows);
+  assert.deepEqual(jobs.map(job => job.id), ["monzo-3"]);
+  assert.deepEqual(await find("Backend engineer, Haifa, Israel", [post(1, "Backend Engineer", "Tel Aviv, Israel")]), []);
+});
+
+test("a stated place that is not recognized is reported, never widened in silence", () => {
+  assert.equal(locationGap("Backend engineer based in Springfield. Python."), "Springfield");
+  assert.equal(locationGap("Backend engineer, Zakopane only"), "Zakopane");
+  assert.equal(locationGap("Product designer in Little Rock"), "Little Rock");
+  for (const text of ["Backend engineer, London", "Backend engineer. Remote only.", "Backend engineer, Python",
+    "Product designer with experience in Figma", "Backend engineer in Python"]) {
+    assert.equal(locationGap(text), null, text);
+  }
+});
+
+test("a city with a remote option accepts remote work in that city's country or region", async () => {
+  const rows = [
+    post(1, "Product Designer", "Remote - US"), post(2, "Product Designer", "US-Remote; US-Chicago; CA-Toronto"),
+    post(3, "Product Designer", "Canada (Remote)"), post(4, "Product Designer", "Home based - EMEA"),
+    post(5, "Product Designer", "Home Based - Americas"), post(6, "Product Designer", "SF, SEA, Remote"),
+  ];
+  const us = await find("Product designer, New York or remote", rows);
+  assert.deepEqual(new Set(us.map(job => job.id)), new Set(["monzo-1", "monzo-2", "monzo-5", "monzo-6"]));
+  const uk = await find("Product designer, London or remote", rows);
+  assert.deepEqual(uk.map(job => job.id), ["monzo-4"]);
+  assert.match(uk[0].reasons.join(" "), /Remote option listed for EMEA/);
+  const canada = await find("Product designer, remote only, Canada", rows);
+  assert.deepEqual(new Set(canada.map(job => job.id)), new Set(["monzo-3", "monzo-5"]));
+});
+
+test("remote work listed for another country is not a remote option for this person", async () => {
+  const [job] = await find("Backend engineer, London or remote", [post(1, "Backend Engineer", "Remote in Ireland; London")]);
+  assert.doesNotMatch(job.reasons.join(" "), /Remote option/);
+  assert.match(job.check, /work remotely/);
+  assert.deepEqual(await find("Backend engineer, remote only, London", [post(1, "Backend Engineer", "Remote in Ireland; London")]), []);
+});
+
+test("the same city name in another country does not match", async () => {
+  assert.deepEqual(await find("Backend engineer, London", [post(1, "Backend Engineer", "London, Ontario, Canada")]), []);
+});
+
+test("office abbreviations used by employers are understood", async () => {
+  for (const location of ["SF, SEA, NYC, CHI", "US-NYC", "NYC-Privy", "New-York, Seattle", "SEA, SF, NY, Toronto"]) {
+    const jobs = await find("Account executive, New York", [post(1, "Account Executive", location)]);
+    assert.equal(jobs.length, 1, location);
+  }
+});
+
+test("a listing that names only the country says so and ranks below a city match", async () => {
+  const jobs = await find("Account executive, New York", [
+    post(1, "Account Executive, Startups", "US"), post(2, "Account Executive", "New York, NY"),
+    post(3, "Account Executive", "Chicago, US")]);
+  assert.deepEqual(jobs.map(job => job.id), ["monzo-2", "monzo-1"]);
+  assert.match(jobs[1].check, /names only the country/);
+});
+
+test("everyday words are not skills, and an employer's name is not evidence of its tool", async () => {
+  assert.deepEqual(profile("Account executive, London. Go-to-market plans. I excel at negotiation and react quickly.").skills, ["Negotiation"]);
+  assert.deepEqual(profile("Backend engineer. Python, Go, React and Excel").skills, ["Python", "Go", "React", "Excel"]);
+  assert.deepEqual(profile("backend engineer, react, excel, golang").skills, ["Golang", "React", "Excel"]);
+  const figma = {...post(9, "Product Designer", "New York, NY", "Figma is growing. Join Figma."),
+    absolute_url: "https://job-boards.greenhouse.io/figma/jobs/9"};
+  const fetcher = async url => Response.json(url.endsWith("/figma/jobs/9") ? figma :
+    {jobs: url.includes("/figma/") ? [figma] : []});
+  const p = profile("Product designer, New York, Figma");
+  assert.doesNotMatch((await search(p, {fetch: fetcher})).jobs[0].reasons.join(" "), /Figma/);
+  figma.content = "You are proficient in Figma.";
+  assert.match((await search(p, {fetch: fetcher})).jobs[0].reasons.join(" "), /Figma/);
+});
+
+test("experience requirements are surfaced in the wording employers use", async () => {
+  for (const [content, expected] of [
+    ["At least 8 years of experience required.", /at least 8 years/i],
+    ["You have 7-10 years building services.", /7-10 years/],
+    ["A company with 10+ years of history. Minimum 3+ years required.", /Minimum 3\+ years/],
+    ["Five years of experience in design.", /Five years/],
+    ["5&amp;nbsp;years of experience", /5 years/],
+  ]) {
+    const [job] = await find("Backend engineer, London", [post(1, "Backend Engineer", "London", content)]);
+    assert.match(job.check, expected);
+  }
+  const [job] = await find("Backend engineer, London", [post(1, "Backend Engineer", "London", "We grew 10x in the last 5 years. Founded 12 years ago.")]);
+  assert.doesNotMatch(job.check, /years/);
+});
+
+test("past jobs in a CV do not become the target", () => {
+  const cv = profile("Backend engineer. Based in London. Previously a product manager at a startup in Berlin.");
+  assert.deepEqual([cv.roles, cv.places], [["Backend engineer"], ["London"]]);
+  const long = profile(["Jordan Example", "Senior Backend Engineer", "Warsaw, Poland. Open to remote work.", "",
+    "Experience", "Backend Engineer, Example Pay, Warsaw, 2021 - present",
+    "Worked with product managers, data analysts and customer support to ship payments.",
+    "Mentored a remote team in Berlin and Paris. Reported to the engineering manager.",
+    "Software Engineer, Sample Shop, Dublin, 2017 - 2021", "Education: University of London, 2013 - 2017",
+    "Skills: Python, Go, PostgreSQL, Kubernetes, AWS. Built services that handle card payments, refunds and ledgers."].join("\n"));
+  assert.deepEqual(long.roles, ["Backend engineer"]);
+  assert.deepEqual(long.places, ["Warsaw", "Poland"]);
+  assert.equal(long.remote, true);
+  assert.equal(long.remoteOnly, false);
+});
+
+test("remote wording follows what the person wrote", () => {
+  assert.equal(profile("Backend engineer in Warsaw or remotely from Poland").remote, true);
+  assert.equal(profile("Backend engineer, London, no remote").remote, false);
+  assert.equal(profile("Backend engineer, London. Managed a remote team.").remote, false);
+});
+
+test("staff roles stay available and are labelled, director titles need a matching target", async () => {
+  const staff = await find("Staff backend engineer, 12 years, London", [post(1, "Staff Backend Engineer", "London")]);
+  assert.equal(staff.length, 1);
+  assert.match(staff[0].check, /staff or principal/i);
+  const mixed = await find("Backend engineer, London", [post(1, "Principal Backend Engineer", "London"), post(2, "Backend Engineer", "London")]);
+  assert.deepEqual(mixed.map(job => job.id), ["monzo-2", "monzo-1"]);
+  assert.deepEqual(await find("Product manager, London", [post(1, "Director, Product Management", "London")]), []);
+});
+
+test("operations, people, legal, administration and entry-level sales titles are recognized", async () => {
+  for (const [text, title] of [
+    ["Project manager, London", "Junior Project Manager"], ["HR generalist, London", "HR Generalist"],
+    ["Legal counsel, London", "Legal Counsel - Commercial"], ["Office administrator, London", "Office Administrator"],
+    ["Sales development representative, London", "Graduate Sales Development Representative (UK)"],
+    ["Engineering manager, London", "Engineering Manager, Commercial Systems"],
+    ["Solutions architect, London", "Cloud Solutions Architect - Alliances"],
+    ["Marketing specialist, London", "Marketing Manager"], ["Compliance officer, London", "Compliance Manager"],
+  ]) assert.equal((await find(text, [post(1, title, "London")])).length, 1, title);
+});
+
+test("saved criteria from 0.7 stay valid", () => {
+  assert.equal(validProfile({remoteOnly: false, remote: true, roles: ["Product designer"], skills: ["Figma", "Go"], places: ["New York", "US"]}), true);
 });

@@ -95,6 +95,7 @@
           </dl>
           <p class="small">Check experience, hours and work eligibility on the posting. These are not filters.</p>
           <p id="guidance" class="small" hidden></p>
+          <p id="service" class="small" hidden></p>
           <label class="check" for="remember">
             <input type="checkbox" id="remember" autocomplete="off">
             <span>Remember this search in this browser<span class="small">Keep criteria and job IDs to spot new matches.</span></span>
@@ -106,7 +107,8 @@
         <summary>Supported roles and locations</summary>
         <p id="roleNames"></p>
         <p id="placeNames"></p>
-        <p>Use “remote only” to exclude jobs without a listed remote option. Only the terms in your search criteria count. Edit the text above to change them. To search without a location, remove place names and “remote”.</p>
+        <p>Use “remote only” to exclude jobs without a listed remote option. “Remote” with a city or country finds remote work listed for that country or its region. Only the terms in your search criteria count. Edit the text above to change them. To search without a location, remove place names and “remote”.</p>
+        <p>In a long CV, Hireex reads your target from the opening lines and phrases such as “based in” or “looking for”. Past jobs and schools do not set the location.</p>
       </details>
     </section>
 
@@ -154,6 +156,7 @@
         <span id="position" class="small"></span>
       </div>
       <p id="feedback" role="status" class="small"></p>
+      <button class="button" type="button" id="recheck" hidden>Check if still listed</button>
       <div id="jobs"></div>
       <div class="row" id="pager" hidden>
         <button class="button" type="button" id="prev">Previous job</button>
@@ -172,8 +175,9 @@
       <p>Hireex checks public Greenhouse listings for Monzo, Figma, Stripe, Grafana Labs and Canonical. It matches job titles and listed locations in English. Remote work can be limited to specific countries. Confirm eligibility on the employer’s page.</p>
       <p>When remote work is optional, jobs listing your city come first. “Remote only” requires a remote option and ranks all eligible locations together. When openings share the same employer, title and location, Hireex shows one before filling any spare spots with the others.</p>
       <p>In each location group, jobs first published up to 90 days ago come before older or undated posts. Edits do not restart that window.</p>
-      <p>Within each group, a location match adds 4 points. A remote option adds 3 if requested. Posts up to 14, 30 or 90 days old get 3, 2 or 1. Hireex checks up to six postings and adds 1 per shared skill, up to 4. You see up to five results, with newer posts first in a tie.</p>
+      <p>Within each group, a location match adds 4 points, or 2 if the listing names only the country. A remote option open to your location adds 3 if requested. Posts up to 14, 30 or 90 days old get 3, 2 or 1. Staff and principal titles lose 2. Hireex checks up to six postings and adds 1 per shared skill, up to 4. You see up to five results, with newer posts first in a tie.</p>
       <p>“New” means a job joined your shortlist since the last complete search with the same criteria. It may have been posted earlier. Searches run only when you ask. Hireex never applies for you.</p>
+      <p>Hireex is independent. Greenhouse, Monzo, Figma, Stripe, Grafana Labs and Canonical do not sponsor, endorse or operate it. Their names identify whose public postings you see. Employers can <a href="https://hireex.ai/employers/">ask for a correction or removal</a>.</p>
       <p>Greenhouse can see your IP address and which listings you request. Saving a job keeps a copy of the listing details and link in this browser. Forgetting a search leaves saved jobs alone. Clear any saved items before leaving a shared device.</p>
     </details>
     <p class="small">Hireex · <a href="https://hireex.ai/license/1.0/">Job Seeker License 1.0</a><br>

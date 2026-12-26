@@ -2,12 +2,15 @@
 // listing identifiers enter a request. No profile text, cookies or application API.
 (() => {
   "use strict";
-  const boards = {
+  // Employers that asked to be left out. A slug listed here is never requested,
+  // shown or restored from saved jobs. See docs/employer-requests.md.
+  const removed = [];
+  const boards = Object.fromEntries(Object.entries({
     monzo: "Monzo", figma: "Figma", stripe: "Stripe",
     grafanalabs: "Grafana Labs", canonical: "Canonical",
-  };
+  }).filter(([slug]) => !removed.includes(slug)));
   const roles = {
-    "Backend engineer": /\b(back[ -]?end|api engineer|server[ -]side|python (developer|engineer))\b/i,
+    "Backend engineer": /\b(back[ -]?end|api engineer|server[ -]side|(python|golang|microservices|distributed systems) (developer|engineer))\b/i,
     "Frontend engineer": /\b(front[ -]?end|web developer|ui engineer)\b/i,
     "Full stack engineer": /\bfull[ -]?stack\b/i,
     "Platform engineer": /\b(platform engineer|devops|sre|site reliability|infrastructure engineer)\b/i,
@@ -25,22 +28,100 @@
     "Finance": /\b(accountant|accounting|financial analyst|finance)\b/i,
     "Technical writer": /\b(technical writ(er|ing)|documentation engineer)\b/i,
     "Security engineer": /\bsecurity engineer(ing)?\b/i,
+    "Engineering manager": /\b(engineering manager|software development manager)\b/i,
+    "Solutions architect": /\b(solutions? (architect|engineer)|sales engineer|pre[ -]?sales engineer)\b/i,
+    "AI engineer": /\b(ai|ml|mlops) engineer\b/i,
+    "QA engineer": /\b(qa|quality assurance|test automation) (software )?(engineer|analyst|tester)\b/i,
+    "Systems engineer": /\b(systems|kernel|embedded( linux| software)?|linux) engineer\b/i,
+    "Sales development": /\b((sales|business) development representative|sdr|bdr)\b/i,
+    "Sales manager": /\bsales (team )?manager\b/i,
+    "Project manager": /\b(project|program|programme|delivery) manager\b/i,
+    "Operations": /\boperations (manager|analyst|specialist|associate|coordinator)\b/i,
+    "Marketing": /\bmarketing (manager|specialist|associate|coordinator|executive|lead)\b/i,
+    "People and HR": /\b(hr|human resources|people) (generalist|manager|specialist|business partner|partner|consultant|coordinator)\b/i,
+    "Legal counsel": /\b((legal|general|corporate|commercial) counsel|lawyer|solicitor|attorney|paralegal)\b/i,
+    "Compliance and risk": /\b((compliance|risk|fraud|financial crime|aml) (officer|manager|analyst|specialist|associate|strategist|investigator)|internal auditor)\b/i,
+    "Administrator": /\b(office (administrator|manager)|administrative (assistant|coordinator)|executive assistant|receptionist)\b/i,
+    "Brand designer": /\b(brand|graphic|visual|communication) designer\b/i,
+    "User researcher": /\b(ux|user|design) researcher\b/i,
   };
-  const cities = {
-    "London": /\blondon\b/i, "New York": /\b(new york|nyc)\b/i,
-    "San Francisco": /\b(san francisco|bay area)\b/i, "Toronto": /\btoronto\b/i,
-    "Seattle": /\bseattle\b/i, "Dublin": /\bdublin\b/i, "Tel Aviv": /\btel[ -]aviv\b/i,
-    "Berlin": /\bberlin\b/i, "Paris": /\bparis\b/i, "Sydney": /\bsydney\b/i,
-    "Singapore": /\bsingapore\b/i, "Bengaluru": /\b(bengaluru|bangalore)\b/i,
+  // Letters outside ASCII are not word characters to \b, so São and Poznań
+  // need explicit boundaries.
+  const word = source => new RegExp("(?:^|[^\\p{L}\\p{N}])(?:"+source+")(?![\\p{L}\\p{N}])", "iu");
+  // Country, the regions an employer may name instead, and its cities.
+  const atlas = {
+    "UK": ["EMEA Europe", "London, Manchester, Birmingham, Leeds, Bristol, Edinburgh, Glasgow, Cardiff, Belfast, Liverpool, Sheffield, Newcastle, Nottingham, Brighton"],
+    "US": ["Americas North-America", "New York, San Francisco, Seattle, Chicago, Boston, Austin, Denver, Los Angeles, Atlanta, Washington DC, Miami, Dallas, Houston, Philadelphia, Portland, San Diego, San Jose, Minneapolis, Detroit, Salt Lake City, Raleigh, Nashville, Pittsburgh"],
+    "Canada": ["Americas North-America", "Toronto, Vancouver, Montreal, Ottawa, Calgary, Edmonton"],
+    "Israel": ["EMEA", "Tel Aviv, Jerusalem, Haifa, Herzliya, Ramat Gan, Petah Tikva, Beer Sheva, Netanya"],
+    "India": ["APAC", "Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, Pune, Gurugram, Noida, Kolkata"],
+    "Germany": ["EMEA Europe EU", "Berlin, Munich, Hamburg, Frankfurt, Cologne, Stuttgart, Düsseldorf, Leipzig"],
+    "Ireland": ["EMEA Europe EU", "Dublin, Cork, Galway, Limerick"],
+    "France": ["EMEA Europe EU", "Paris, Lyon, Marseille, Toulouse, Bordeaux, Lille, Nantes"],
+    "Australia": ["APAC", "Sydney, Melbourne, Brisbane, Perth, Adelaide, Canberra"],
+    "Spain": ["EMEA Europe EU", "Madrid, Barcelona, Valencia, Seville, Malaga"],
+    "Netherlands": ["EMEA Europe EU", "Amsterdam, Rotterdam, Utrecht, The Hague, Eindhoven"],
+    "Poland": ["EMEA Europe EU", "Warsaw, Krakow, Wroclaw, Gdansk, Poznan"],
+    "Portugal": ["EMEA Europe EU", "Lisbon, Porto"], "Italy": ["EMEA Europe EU", "Milan, Rome, Turin"],
+    "Sweden": ["EMEA Europe EU", "Stockholm, Gothenburg, Malmo"], "Norway": ["EMEA Europe", "Oslo"],
+    "Denmark": ["EMEA Europe EU", "Copenhagen"], "Finland": ["EMEA Europe EU", "Helsinki"],
+    "Switzerland": ["EMEA Europe", "Zurich, Geneva"], "Austria": ["EMEA Europe EU", "Vienna"],
+    "Belgium": ["EMEA Europe EU", "Brussels, Antwerp, Ghent"], "Czechia": ["EMEA Europe EU", "Prague, Brno"],
+    "Romania": ["EMEA Europe EU", "Bucharest, Cluj"], "Ukraine": ["EMEA Europe", "Kyiv, Lviv"],
+    "Greece": ["EMEA Europe EU", "Athens"], "Hungary": ["EMEA Europe EU", "Budapest"],
+    "Bulgaria": ["EMEA Europe EU", ""], "Estonia": ["EMEA Europe EU", "Tallinn"], "Latvia": ["EMEA Europe EU", "Riga"],
+    "Lithuania": ["EMEA Europe EU", "Vilnius"], "Luxembourg": ["EMEA Europe EU", ""], "Croatia": ["EMEA Europe EU", "Zagreb"],
+    "Serbia": ["EMEA Europe", "Belgrade"], "Slovakia": ["EMEA Europe EU", "Bratislava"], "Slovenia": ["EMEA Europe EU", "Ljubljana"],
+    "Cyprus": ["EMEA Europe EU", ""], "Malta": ["EMEA Europe EU", ""], "Iceland": ["EMEA Europe", ""],
+    "Turkey": ["EMEA", "Istanbul, Ankara"], "UAE": ["EMEA", "Dubai, Abu Dhabi"], "Saudi Arabia": ["EMEA", "Riyadh"],
+    "Egypt": ["EMEA", "Cairo"], "South Africa": ["EMEA", "Cape Town, Johannesburg"], "Nigeria": ["EMEA", "Lagos"],
+    "Kenya": ["EMEA", "Nairobi"], "Singapore": ["APAC", "Singapore"], "Japan": ["APAC", "Tokyo, Osaka"],
+    "South Korea": ["APAC", "Seoul"], "China": ["APAC", "Shanghai, Beijing, Shenzhen"], "Taiwan": ["APAC", "Taipei"],
+    "Hong Kong": ["APAC", "Hong Kong"], "Malaysia": ["APAC", "Kuala Lumpur"], "Thailand": ["APAC", "Bangkok"],
+    "Vietnam": ["APAC", "Hanoi, Ho Chi Minh City"], "Philippines": ["APAC", "Manila"], "Indonesia": ["APAC", "Jakarta"],
+    "Pakistan": ["APAC", ""], "Bangladesh": ["APAC", ""], "New Zealand": ["APAC", "Auckland, Wellington"],
+    "Mexico": ["Americas North-America LATAM", "Mexico City, Guadalajara, Monterrey"],
+    "Brazil": ["Americas LATAM", "São Paulo, Rio de Janeiro"], "Argentina": ["Americas LATAM", "Buenos Aires"],
+    "Chile": ["Americas LATAM", ""], "Colombia": ["Americas LATAM", "Bogota, Medellin"], "Peru": ["Americas LATAM", ""],
   };
-  const places = {
-    ...cities,
+  // Spellings, abbreviations and namesakes that a plain name cannot cover.
+  const spelling = {
     "UK": /\b(uk|gb|united kingdom|great britain|england|scotland|wales)\b/i,
     "US": /\b(U\.?S\.?A?|[Uu]nited [Ss]tates|[Uu]sa)\b/,
-    "Canada": /\bcanada\b/i, "Israel": /\bisrael\b/i, "India": /\bindia\b/i,
-    "Germany": /\bgermany\b/i, "Ireland": /\bireland\b/i, "France": /\bfrance\b/i,
-    "Australia": /\baustralia\b/i, "Spain": /\bspain\b/i, "Netherlands": /\bnetherlands\b/i,
+    "UAE": word("uae|united arab emirates"), "Czechia": word("czechia|czech republic"),
+    "Turkey": word("turkey|türkiye"), "South Korea": word("(?:south )?korea"),
+    "Netherlands": word("(?:the )?netherlands|holland"),
+    "London": /\blondon\b(?!,?\s*(?:ontario|canada))/i, "New York": /\b(new[ -]york|nyc|NY)\b/i,
+    "San Francisco": /\b(san francisco|bay area|SF)\b/i, "Dublin": /\bdublin\b(?!,?\s*(?:ohio|OH\b|CA\b))/i,
+    "Paris": /\bparis\b(?!,?\s*(?:texas|TX\b))/i, "Birmingham": /\bbirmingham\b(?!,?\s*(?:alabama|AL\b))/i,
+    "Vancouver": /\bvancouver\b(?!,?\s*(?:washington|WA\b))/i, "Melbourne": /\bmelbourne\b(?!,?\s*(?:florida|FL\b))/i,
+    "Austin": /\baustin,?\s+(tx|texas)\b|\b(in|to|near) austin\b|^austin\b/i,
+    "Washington DC": /\bwashington,?\s+d\.?c\b|\bDC\b/, "Tel Aviv": /\btel[ -]aviv\b/i,
+    "Bengaluru": /\b(bengaluru|bangalore)\b/i, "Gurugram": /\b(gurugram|gurgaon)\b/i, "Montreal": word("montr[eé]al"),
+    "Munich": word("munich|münchen"), "Cologne": word("cologne|köln"), "Düsseldorf": word("d(?:ü|ue?)sseldorf"),
+    "Krakow": word("krak[oó]w|cracow"), "Wroclaw": word("wroc[lł]aw"), "Gdansk": word("gda[nń]sk"),
+    "Poznan": word("pozna[nń]"), "Zurich": word("z(?:ü|ue?)rich"), "Malmo": word("malm[oö]"),
+    "Malaga": word("m[aá]laga"), "Seville": word("seville|sevilla"), "Lisbon": word("lisbon|lisboa"),
+    "Kyiv": word("kyiv|kiev"), "Beer Sheva": word("be['’]?er[ -]she(?:v|ba?)a?"), "Petah Tikva": word("peta[ck]?h[ -]ti[kq]va"),
+    "São Paulo": word("s[aã]o paulo"), "Bogota": word("bogot[aá]"), "Medellin": word("medell[ií]n"),
+    "Mexico City": word("mexico city|cdmx|ciudad de m[eé]xico"), "Delhi": word("(?:new )?delhi"),
   };
+  const cities = {}, cityCountry = {}, countries = {}, regions = {};
+  for (const [country, [areas, names]] of Object.entries(atlas)) {
+    countries[country] = spelling[country] || word(country.toLowerCase());
+    for (const area of areas.split(" ")) (regions[area.replace("-"," ")] ||= []).push(country);
+    for (const city of names.split(", ").filter(Boolean)) {
+      cities[city] = spelling[city] || word(city.toLowerCase());
+      cityCountry[city] = country;
+    }
+  }
+  const regionNames = {
+    "EMEA": /\bemea\b/i, "Europe": /\beurope(an)?\b(?! union)/i, "EU": /\b(EU|EEA|european union)\b/i,
+    "Americas": /\b(americas|amer)\b/i, "North America": /\b(north america|noram)\b/i,
+    "LATAM": /\b(latam|latin america)\b/i, "APAC": /\b(apac|asia[ -]pacific)\b/i,
+  };
+  const places = {...cities, ...countries, "Europe": /\b(europe|european union|EU|EMEA)\b/};
+  const countriesOf = place => regions[place] || [cityCountry[place] || place];
   const skillNames = [
     "Python","Go","Golang","Java","Kotlin","Rust","TypeScript","JavaScript","React","Node.js",
     "FastAPI","Django","AWS","Azure","GCP","Kubernetes","Docker","PostgreSQL","SQL","Linux",
@@ -48,21 +129,68 @@
     "Experimentation","A/B testing","Tableau","Power BI","Salesforce","SaaS","CRM","B2B",
     "Prospecting","Negotiation","Enterprise sales","Customer support","Excel","Accounting",
   ];
+  // "Go above", "react to" and "excel at" are ordinary English. Require a
+  // capital letter without a following verb phrase, or a place in a list.
+  const listed = name => "(?:^|[,;:./(|•·]|\\n)\\s*"+name+"(?=\\s*(?:$|[,;/)|•·\\n]))|\\b"+name+"(?=\\s*[,;/]\\s*\\w)";
+  const everyday = {
+    "Go": /(?:^|[,;:./(|•·\n]\s*|\b(?:in|with|using|and|or|of|like)\s+)Go(?=\s*(?:$|[,;/)|.•·\n]|(?:and|or|developer|engineer|programming|services|microservices)\b))/m,
+    "React": new RegExp("\\bReact(?:\\.?js)?\\b(?!\\s+(?:to|quickly|fast|well|with speed)\\b)|"+listed("react(?:\\.?js)?"), "m"),
+    "Excel": new RegExp("\\b(?:Excel|EXCEL)\\b(?!\\s+(?:at|in|as|when|with)\\b)|"+listed("excel"), "m"),
+  };
   const skills = Object.fromEntries(skillNames.map(name => [
-    name, name === "Go" ? /\bGo\b/ : new RegExp("\\b"+name.replace(".", "\\.")+"\\b","i"),
+    name, everyday[name] || new RegExp("\\b"+name.replace(".", "\\.")+"\\b","i"),
   ]));
   const fields = {roles, skills, places};
   const matches = (text, dictionary) => Object.keys(dictionary).filter(k => dictionary[k].test(text));
 
+  // A CV also lists past employers, colleagues and schools. Read the target
+  // from the opening lines and explicit wishes before trusting the rest.
+  const past = /\b(previous(ly)?|former(ly)?|used to|moved from|lived in|relocated from|born|studied|university|college|school|education|degree|(19|20)\d\d\s*(-|–|—|to|until)\s*(19|20)\d\d)\b/i;
+  const wish = /\b(based in|located in|living in|live in|lives in|reside|relocat\w+|seeking|looking for|target|open to|interested in|prefer\w*|objective|only)\b/i;
+  const long = 400;
+  function sections(text) {
+    const lines = text.replace(/([.!?])\s+(?=\p{Lu})/gu, "$1\n").split("\n").filter(line=>line.trim());
+    const current = lines.filter(line=>!past.test(line));
+    const head = text.length > long ? current.filter((line,i)=>i<4 || wish.test(line)) : current;
+    return {lines, current, head};
+  }
+  const remoteWord = /\b(remote(ly)?|home[ -]based|work(ing)? from home|wfh)\b/i;
   function profile(text) {
-    const remoteOnly = /\b(remote[ -]only|only remote|fully remote|100% remote)\b/i.test(text);
-    const criteria = {remoteOnly, remote:/\b(remote|home[ -]based|work from home)\b/i.test(text)};
-    for (const [key, dictionary] of Object.entries(fields)) criteria[key] = matches(text, dictionary);
+    const {current, head} = sections(text);
+    const near = head.join("\n"), now = current.join("\n");
+    const first = dictionary => [near, now, text].map(part=>matches(part,dictionary)).find(found=>found.length) || [];
+    const wants = near.replace(/\b(no|not|non|never)[ -]+(fully )?remote\b|\bremote(ly)?[ -]+(managed|teams?|desktop|servers?|access|colleagues)\b/gi," ")
+      .replace(/\b(managed|led|mentored|supported) (a |the )?remote\b/gi," ");
+    const remoteOnly = /\b(remote[ -]only|only remote|fully remote|100% remote)\b/i.test(wants);
+    const criteria = {remoteOnly, remote:remoteWord.test(wants)};
+    for (const [key, dictionary] of Object.entries(fields)) {
+      criteria[key] = key === "skills" ? matches(text, dictionary) : first(dictionary);
+    }
+    if (text.length > long) {
+      const title = head.map(line=>matches(line,roles)).find(found=>found.length);
+      const wished = head.filter(line=>wish.test(line)).flatMap(line=>matches(line,roles));
+      if (title) criteria.roles = Object.keys(roles).filter(role=>title.includes(role) || wished.includes(role));
+    }
     // Prefer a specific engineering role over the generic title within a CV.
     if (criteria.roles.some(r=>r !== "Software engineer" && r.endsWith("engineer"))) {
       criteria.roles = criteria.roles.filter(r=>r !== "Software engineer");
     }
     return criteria;
+  }
+  // Name a stated place the vocabulary cannot enforce, so nobody gets
+  // worldwide results for a hard local constraint. Stays on the device.
+  function locationGap(text) {
+    if (profile(text).places.length) return null;
+    const name = "(\\p{Lu}[\\p{L}'’-]+(?: \\p{Lu}[\\p{L}'’-]+){0,2})";
+    const phrases = ["(?:based|located|living|live|lives|reside|resides|only) in (?:the )?"+name,
+      "relocat\\p{L}* to (?:the )?"+name, name+" only(?![\\p{L}])"];
+    if (text.length <= 200) phrases.push("(?:^|[^\\p{L}])in (?:the )?"+name);
+    for (const phrase of phrases) {
+      const found = new RegExp(phrase,"u").exec(text)?.[1];
+      if (found && !remoteWord.test(found) && !/^(English|Full|Part|Contract|Permanent|Hybrid|Office)\b/.test(found) &&
+          !matches(found,roles).length && !matches(found+",",skills).length) return found;
+    }
+    return null;
   }
   function validProfile(p) {
     return !!p && typeof p.remote === "boolean" && typeof p.remoteOnly === "boolean" &&
@@ -71,19 +199,67 @@
         new Set(p[key]).size === p[key].length && p[key].every(x=>typeof x === "string" && Object.hasOwn(d,x))) &&
       p.roles.length > 0;
   }
-  function placeMatch(p, location) {
-    const exact = p.places.filter(place=>places[place].test(location));
-    if (exact.length) {
-      const wanted = p.places.filter(place=>Object.hasOwn(cities,place));
-      if (wanted.length && !wanted.some(place=>exact.includes(place)) &&
-        !(/\b(remote|home[ -]based)\b/i.test(location) && p.remote)) return null;
-      return exact;
+  // Employers write "US-SF, SEA, Remote", "Home based - EMEA" or "London;
+  // Remote (UK)". Keep which part is remote, and where, instead of one flag.
+  const short = [[/\bS?SF\b/gi,"San Francisco"],[/\bSEA\b/gi,"Seattle"],[/\bCHI\b/gi,"Chicago"],[/\bATL\b/gi,"Atlanta"],
+    [/\bTor(o)?\b/g,"Toronto"],[/\bREM\b/g,"Remote"],[/\bCA-(?=Toronto|Remote)/g,"Canada-"],
+    [/\b(London|Dublin|Paris|Birmingham|Vancouver|Melbourne),\s*(?=(?:Ontario|Canada|Ohio|OH|CA|Texas|TX|Alabama|AL|Washington|WA|Florida|FL)\b)/g,"$1 "]];
+  const named = [countries, regionNames].flatMap(Object.values).map(re=>new RegExp(re.source,re.flags+"g"));
+  function locate(raw) {
+    const text = short.reduce((t,[from,to])=>t.replace(from,to), raw);
+    const at = {cities:new Set(), named:new Set(), wide:new Set(), remoteIn:new Set(), areas:new Set(), remote:false, world:false};
+    const near = new Set();
+    let vague = false;
+    for (const group of text.split(/[;•|/]|\s&\s|\bor\b|\band\b/i)) {
+      const inGroup = matches(group,cities);
+      for (const part of group.split(",")) {
+        const city = matches(part,cities), country = matches(part,countries), area = matches(part,regionNames);
+        const explicit = [...city.map(x=>cityCountry[x]), ...country];
+        const all = [...explicit, ...area.flatMap(x=>regions[x])];
+        city.forEach(x=>at.cities.add(x));
+        explicit.forEach(x=>at.named.add(x));
+        all.forEach(x=>near.add(x));
+        if (/\b(worldwide|anywhere|global)\b/i.test(part)) at.remote = at.world = true;
+        else if (remoteWord.test(part)) {
+          at.remote = true;
+          if (all.length) { all.forEach(x=>at.remoteIn.add(x)); area.forEach(x=>at.areas.add(x)); }
+          else vague = true;
+        } else if (!inGroup.length && all.length) {
+          // Only a bare "US" or "EMEA" is country-wide. "Leeds, UK" is not.
+          const rest = named.reduce((t,re)=>t.replace(re," "), group);
+          if (!/\p{L}/u.test(rest.replace(/\b(office|based|in|the|only)\b/gi," "))) all.forEach(x=>at.wide.add(x));
+        }
+      }
     }
-    if (/\bworldwide\b/i.test(location) && p.remote) return ["Worldwide"];
-    if (p.places.length || (p.remote && !/\b(remote|home[ -]based)\b/i.test(location))) return null;
-    return [];
+    // "Chicago, Remote" means remote within the countries listed beside it.
+    if (vague) near.forEach(x=>at.remoteIn.add(x));
+    return at;
   }
+  function placeMatch(p, location) {
+    const at = locate(location);
+    const wanted = p.places.filter(place=>Object.hasOwn(cities,place));
+    const homes = new Set(wanted.map(city=>cityCountry[city]));
+    // "London, UK" asks for London. A country counts by itself only without one of its cities.
+    const open = p.places.filter(place=>!Object.hasOwn(cities,place)).flatMap(countriesOf).filter(c=>!homes.has(c));
+    const all = new Set([...homes, ...open]);
+    const local = wanted.filter(city=>at.cities.has(city));
+    const country = open.filter(c=>at.named.has(c));
+    const wide = [...homes].filter(c=>at.wide.has(c));
+    const here = [...all].filter(c=>at.remoteIn.has(c));
+    const remote = p.remote && at.remote && (at.world || !all.size || !at.remoteIn.size || here.length > 0);
+    if (p.remoteOnly && !remote) return null;
+    if (!all.size) return p.remote && !remote ? null : {local:false, listed:[], wide:[], remote, at, where:""};
+    if (!local.length && !country.length && !wide.length && !remote) return null;
+    const area = Object.keys(regions).find(name=>at.areas.has(name));
+    const where = at.world ? "worldwide" : here.length ? "for "+(here.find(c=>at.named.has(c)) || area || here[0]) : "";
+    return {local:local.length > 0, listed:[...local, ...country], wide, remote, at, where};
+  }
+  const countryOf = place => cityCountry[place] || (Object.hasOwn(countries,place) ? place : "");
+  const inEurope = country => regions.Europe.includes(country);
+  // Let another reader of collected postings apply the same location rules.
+  const fitsLocation = (p, location) => !!placeMatch(p, location);
   const iso = x => typeof x === "string" && Number.isFinite(Date.parse(x)) ? new Date(x).toISOString() : null;
+  const managed = /manager|success|finance|marketing|operations|people|legal|compliance|administrator/i;
   function candidate(board, row, p, now) {
     if (!Number.isSafeInteger(row?.id) || row.id <= 0 || typeof row.title !== "string" ||
         typeof row.absolute_url !== "string" || typeof row.location?.name !== "string") return null;
@@ -101,26 +277,29 @@
         (row.application_deadline && !(Date.parse(row.application_deadline)>now))) return null;
     const title = row.title.trim();
     const role = p.roles.find(key=>roles[key].test(title));
-    if (!role || /\b(manager|director|head of|intern(ship)?|vice president)\b/i.test(title) &&
-        !/manager|success|finance|marketing/i.test(role)) return null;
+    if (!role || /\b(director|head of|vice president|vp|intern(ship)?)\b/i.test(title)) return null;
+    if (/\bmanager\b/i.test(title) && !managed.test(role)) return null;
     if (role === "Recruiter" && !/\b(recruiter|talent acquisition (partner|specialist|consultant))\b/i.test(title)) return null;
     if (role === "Account executive" && !/\baccount executive\b/i.test(title)) return null;
     const location = row.location.name.trim();
-    if (p.remoteOnly && !/\b(remote|home[ -]based|worldwide)\b/i.test(location)) return null;
-    if (/\b(staff|principal|distinguished)\b/i.test(title)) return null;
-    const place = placeMatch(p, location);
-    if (!place) return null;
-    const reasons = ["Title matches "+role.toLowerCase()];
-    if (place.length) reasons.push("Listed location: "+place.join(", "));
-    const remote = p.remote && /\b(remote|home[ -]based|worldwide)\b/i.test(location);
-    if (remote) reasons.push("Remote option listed");
+    const fit = placeMatch(p, location);
+    if (!fit) return null;
+    const {remote, where} = fit;
+    const reasons = ["Title matches "+(/^(AI|QA|People)/.test(role) ? role : role.toLowerCase())];
+    if (fit.listed.length) reasons.push("Listed location: "+fit.listed.join(", "));
+    else if (fit.wide.length) reasons.push("Listed location: "+fit.wide.join(", ")+", no city given");
+    if (remote) reasons.push("Remote option listed"+(where ? " "+where : ""));
     const age = published ? Math.floor((now-Date.parse(published))/86400000) : Infinity;
     const freshness = age<=14 ? 3 : age<=30 ? 2 : age<=90 ? 1 : 0;
-    const score = (place.length ? 4 : 0) + (remote ? 3 : 0) + freshness;
-    const check = p.remote && !remote ? "Confirm whether you can work remotely from your location." :
-      "Check seniority, work location and eligibility on the employer’s page.";
+    const senior = /\b(staff|principal|distinguished)\b/i.test(title);
+    const score = (fit.listed.length || where ? 4 : fit.wide.length ? 2 : 0) + (remote ? 3 : 0) + freshness - (senior ? 2 : 0);
+    const check = (senior ? "This is a staff or principal role. " : "") + (
+      p.remote && !remote ? "Confirm whether you can work remotely from your location." :
+      remote && !where ? "Confirm that remote work is allowed from your country." :
+      fit.wide.length && !fit.listed.length && !remote ? "The listing names only the country. Confirm the city." :
+      "Check seniority, work location and eligibility on the employer’s page.");
     const job = {id:board+"-"+id,company:boards[board],title,location,url:link.href,published,updated,reasons,check,score};
-    return {job,recent:freshness>0};
+    return {job,recent:freshness>0,local:fit.local};
   }
   // A recent edit cannot move an old posting into the first 90 days.
   const order = (a,b) => Number(b.recent)-Number(a.recent) || b.job.score-a.job.score ||
@@ -128,12 +307,8 @@
   function rank(p,entries) {
     // Honor an explicit city before remote fallbacks, both before the detail
     // request limit and after scoring the skills in the verified postings.
-    const wanted = p.remoteOnly ? [] : p.places.filter(place=>Object.hasOwn(cities,place));
     const local = [], rest = [];
-    for (const entry of entries) {
-      if (wanted.some(place=>cities[place].test(entry.job.location))) local.push(entry);
-      else rest.push(entry);
-    }
+    for (const entry of entries) (entry.local && !p.remoteOnly ? local : rest).push(entry);
     // Separate requisitions can look identical. Keep their IDs and links,
     // but fill the limited slots with distinct options first.
     const seen = new Set();
@@ -165,8 +340,30 @@
     }
     return JSON.parse(await new Blob(chunks).text());
   }
+  // Every board shares one provider. A refusal from it ends the search and
+  // rests that connection before another attempt.
+  const refused = err => ["401","403","429"].includes(err.message);
+  const pause = 10*60000;
+  const resting = new WeakMap();
+  // Say what the posting asks for without inferring a candidate's total years
+  // from unrelated CV entries or calling a preferred qualification mandatory.
+  function experience(plain) {
+    const number = "(?:[1-9]|[12]\\d|one|two|three|four|five|six|seven|eight|nine|ten)";
+    const pattern = new RegExp("(?:\\b(?:at least|minimum(?: of)?|more than)\\s+)?\\b"+number+
+      "(?:\\s*\\(\\d+\\))?\\s*\\+?(?:\\s*(?:-|–|—|to)\\s*\\d{1,2}\\s*\\+?)?\\s+years?\\b","gi");
+    for (const found of plain.matchAll(pattern)) {
+      const before = plain.slice(Math.max(0,found.index-50),found.index);
+      const after = plain.slice(found.index+found[0].length).slice(0,60);
+      if (/^\s*(?:of history|ago|old|in business|in a row)\b/i.test(after) ||
+          /\b(?:founded|last|past|next|over the|history|since|age)\b[^.]{0,12}$/i.test(before)) continue;
+      if (/\+|at least|minimum/i.test(found[0]) || /^[^.]*\b(?:experience|required|building|working|managing|leading|designing|developing|selling)\b/i.test(after) ||
+          /\b(?:experience|require[sd]?|minimum)\b[^.]*$/i.test(before)) return found[0].trim();
+    }
+    return "";
+  }
   function reason(err) {
     if (err.message === "429") return "The board is limiting requests. Please try later.";
+    if (["401","403"].includes(err.message)) return "The board declined this request. Visit the employer’s careers page.";
     if (err.message === "404") return "The posting or board is no longer available.";
     if (err.name === "TimeoutError") return "The board took too long to reply. Try later.";
     if (err instanceof SyntaxError || ["shape","size"].includes(err.message)) return "The board sent data Hireex could not read.";
@@ -175,6 +372,11 @@
   async function search(p,{onProgress=()=>{},fetch:fetcher=globalThis.fetch}={}) {
     if (!validProfile(p)) throw new Error("Add a supported job title before searching.");
     const now = Date.now();
+    if (resting.get(fetcher) > now) {
+      return {jobs:[],other:[],total:0,checkedAt:new Date().toISOString(),runId:crypto.randomUUID(),
+        sources:Object.entries(boards).map(([board,name])=>({name,count:0,error:reason(new Error("429")),
+          url:"https://job-boards.greenhouse.io/"+board}))};
+    }
     const sources = [];
     const pool = new Map();
     let total = 0;
@@ -194,7 +396,8 @@
         }
       } catch (e) {
         source.error = reason(e);
-        if (e.message === "429") {
+        if (refused(e)) {
+          resting.set(fetcher, now+pause);
           return {jobs:[],sources,checkedAt:new Date().toISOString(),runId:crypto.randomUUID(),total};
         }
       }
@@ -210,18 +413,19 @@
         const entry = candidate(board,row,p,now);
         if (!entry) continue;
         const {job} = entry;
-        const plain = row.content.replace(/&lt;.*?&gt;|<[^>]*>/gi," ").replace(/\s+/g," ");
-        // Surface experience wording without inferring a candidate's total years
-        // from unrelated CV entries or calling a preferred qualification mandatory.
-        const years = plain.match(/\b(?:[1-9]|[12]\d)\+\s+years?\b/i);
-        if (years) job.check = "Posting mentions " + years[0] + ". Check which experience counts. " + job.check;
-        const overlap = p.skills.filter(key=>skills[key].test(plain));
+        const plain = row.content.replace(/&(?:amp;)?(?:nbsp|#160|#xa0);/gi," ").replace(/&(?:amp;)?(?:[nm]dash|#821[12]);/gi,"-")
+          .replace(/&lt;.*?&gt;|<[^>]*>/gi," ").replace(/\s+/g," ");
+        const years = experience(plain);
+        if (years) job.check = "Posting mentions " + years + ". Check which experience counts. " + job.check;
+        // Figma's own postings name Figma everywhere. Count it there only as a tool.
+        const overlap = p.skills.filter(key=>skills[key].test(plain) && (key !== job.company ||
+          new RegExp("\\b(?:using|use|proficien\\w+ (?:in|with)|experience (?:in|with)|knowledge of|skilled in|fluen\\w+ in)\\s+"+key+"\\b","i").test(plain)));
         if (overlap.length) job.reasons.push("Also in the posting: "+overlap.join(", "));
         job.score += Math.min(4,overlap.length);
         checked.push(entry);
       } catch (e) {
         source.error = reason(e);
-        if (e.message === "429") break;
+        if (refused(e)) { resting.set(fetcher, now+pause); break; }
       }
     }
     // Exclude failed detail checks. Additional titles never enter the shortlist.
@@ -231,5 +435,20 @@
     return {jobs:jobs.slice(0,5),other,sources,checkedAt:new Date().toISOString(),
       runId:crypto.randomUUID(),total};
   }
-  globalThis.HireexSearch=Object.freeze({profile,validProfile,search,roleNames:Object.keys(roles),placeNames:Object.keys(places),skillNames});
+  // One read per saved job, only when asked. "unknown" is never reported as closed.
+  async function stillOpen(id,{fetch:fetcher=globalThis.fetch}={}) {
+    const [, board, number] = /^([a-z]+)-([1-9]\d*)$/.exec(id) || [];
+    if (!board || !Object.hasOwn(boards,board) || resting.get(fetcher) > Date.now()) return "unknown";
+    try {
+      const row = await read(fetcher,board+"/jobs/"+number);
+      if (String(row?.id) !== number) return "unknown";
+      return row.application_deadline && !(Date.parse(row.application_deadline)>Date.now()) ? "closed" : "open";
+    } catch (e) {
+      if (refused(e)) resting.set(fetcher, Date.now()+pause);
+      return e.message === "404" ? "closed" : "unknown";
+    }
+  }
+  globalThis.HireexSearch=Object.freeze({profile,validProfile,locationGap,fitsLocation,search,stillOpen,countryOf,inEurope,boards:Object.freeze({...boards}),
+    roleNames:Object.keys(roles),placeNames:Object.keys(places),
+    countryNames:Object.keys(countries),cityNames:Object.keys(cities),skillNames});
 })();
