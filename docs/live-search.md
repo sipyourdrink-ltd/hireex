@@ -45,12 +45,20 @@ not use analytics or a fallback list of examples.
   staff and principal roles. Words from previous jobs can mislead the parser,
   so remove unrelated text or enter a single target. An unrecognized place
   cannot be enforced. No match establishes a right to work or a salary fit.
-- Location evidence adds 4 points. A remote preference with a listed remote
-  option adds 3. First published within 14, 30 or 90 days adds 3, 2 or 1.
-  The six highest candidates are checked individually. A shared skill in
-  the full posting adds 1, up to 4. Ties favor newer posts. Up to five
-  verified candidates are shown. This is a sorting rule, not an interview
-  probability. An old role can still be open. An edit is not a new posting.
+- When remote work is optional, listings that include your city come before
+  broader remote matches. “Remote only” requires a remote option and ranks
+  all eligible locations together. When openings share the same employer,
+  title and location, Hireex shows one first. The others can fill spare
+  spots or appear under **Other openings** in the browser.
+- In each location group, jobs first published up to 90 days ago come before
+  older jobs and those without a publication date. Editing a listing does
+  not restart that window.
+- Within each group, location evidence adds 4 points. A listed remote option
+  adds 3 if requested. Posts up to 14, 30 or 90 days old get 3, 2 or 1.
+  Hireex checks up to six postings, adds 1 per shared skill in the full
+  posting (up to 4), then applies the same ordering to show up to five
+  verified candidates. Ties favor newer posts. The points only determine
+  search order. An old role can still be open.
 - If a board fails, see the source status, visit the employer's careers page
   or try later. A rate limit stops further requests. A failed or removed
   posting never gets replaced by a sample. Lite also supports other
