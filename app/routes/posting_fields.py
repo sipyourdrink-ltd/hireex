@@ -32,6 +32,7 @@ from app.demo import require_not_demo
 from app.services.scoring import build_client
 from app.tables.identity import User
 from app.tables.jobs import JobPostingRow
+from domain.job_query import is_withheld
 from domain.llm import (
     DEFAULT_OWN_KEY_MODEL,
     LlmSettingsStore,
@@ -54,7 +55,6 @@ from domain.posting_fields import (
     validate_overrides,
 )
 from domain.scoring import ScoringError
-from domain.sources.removed import removal_list
 
 router = APIRouter()
 _NO_STORE = {"Cache-Control": "no-store"}
@@ -219,8 +219,8 @@ def _not_found() -> HTTPException:
 async def _load_posting(user: User, posting_id: UUID) -> JobPostingRow:
     async with session_scope(user_id=user.id) as session:
         posting = await session.get(JobPostingRow, posting_id)
-    if posting is None or removal_list().posting(posting.source, posting.company, posting.url):
-        raise _not_found()
+        if posting is None or await is_withheld(session, posting_id):
+            raise _not_found()
     return posting
 
 

@@ -313,7 +313,8 @@ def upgrade() -> None:
         "RENAME TO hireex_set_user_state_rows"
     )
     op.execute(
-        f"REVOKE ALL ON FUNCTION public.hireex_set_user_state_rows{SIGNATURE} FROM {APP_ROLE}"
+        f"REVOKE ALL ON FUNCTION public.hireex_set_user_state_rows{SIGNATURE} "
+        f"FROM PUBLIC, {APP_ROLE}"
     )
     op.execute(SET_USER_STATE)
     op.execute(f"REVOKE ALL ON FUNCTION public.hireex_set_user_state{SIGNATURE} FROM PUBLIC")

@@ -36,7 +36,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import and_, func, not_, or_, select, text, true
+from sqlalchemy import and_, column, func, not_, or_, select, table, text, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.tables.discovery import DiscoveryRunRow, RunEventRow, RunNotFound, RunPostingRow
@@ -77,6 +77,7 @@ _STATES = UserJobStateRow.__table__
 _DUPLICATES = JobDuplicateLinkRow.__table__
 _SCORES = JobScoreRow.__table__
 _MEMBERS = RunPostingRow.__table__
+_OBSERVATIONS = table("posting_observations", column("posting_id"), column("canonical_url"))
 
 
 def _is_control(character: str) -> bool:
@@ -412,8 +413,9 @@ def _from_clause(user_id: UUID, run_id: UUID | None = None) -> Any:
 def listed_conditions(columns: Any) -> list[Any]:
     """Keep postings of removed employers out of any read of ``job_postings``.
 
-    ``columns`` is the ORM class or table columns carrying ``source``,
-    ``company`` and ``url``.
+    ``columns`` is the ORM class or table columns carrying ``id``, ``source``,
+    ``company`` and ``url``. A copy on another board that names the removed
+    board as its original counts too.
     """
 
     removed = removal_list()
@@ -427,7 +429,27 @@ def listed_conditions(columns: Any) -> list[Any]:
     pattern = removed.url_pattern()
     if pattern is not None:
         conditions.append(not_(columns.url.regexp_match(pattern, flags="i")))
+        conditions.append(
+            not_(
+                select(_OBSERVATIONS.c.posting_id)
+                .where(
+                    _OBSERVATIONS.c.posting_id == columns.id,
+                    _OBSERVATIONS.c.canonical_url.regexp_match(pattern, flags="i"),
+                )
+                .exists()
+            )
+        )
     return conditions
+
+
+async def is_withheld(session: AsyncSession, posting_id: UUID) -> bool:
+    """Whether a stored posting belongs to a removed employer."""
+
+    listed = listed_conditions(_JOBS.c)
+    if not listed:
+        return False
+    found = await session.scalar(select(_JOBS.c.id).where(_JOBS.c.id == posting_id, *listed))
+    return found is None
 
 
 def closed_expression(posting_id: Any) -> Any:

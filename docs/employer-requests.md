@@ -30,15 +30,24 @@ A removal is an entry in
 [{"source": "greenhouse", "slug": "example", "since": "2027-01-15"}]
 ```
 
-It is applied to the public search on hireex.ai first and ships to
+For a Greenhouse board, the same slug also goes into the `removed` list in
+[`web/public/find/engine.js`](../web/public/find/engine.js), which the job search
+page and the assistant's public search read. A test fails when the two differ.
+
+A removal is applied to the public search on hireex.ai first and ships to
 installations in the next release. An installation with the entry:
 
 - does not request that board;
-- does not show, export or score its stored postings;
+- does not show, export or score its stored postings, including a copy on another
+  board that names the removed board as the original;
 - does not accept them again from a pasted file, a company pack or another source.
 
 Rows from Jobicy, Remote OK and Airtable carry only a company name. An entry
 matches them when the name corresponds to the board ID.
+
+People keep their own records. A personal data export still names the job and the
+employer next to what the person did with it, without the link, the source credit
+or the posting's details.
 
 ## What cannot be reached
 
@@ -56,6 +65,11 @@ HIREEX_REMOVED_BOARDS="greenhouse:example, lever:example"
 ```
 
 A malformed entry stops Hireex from reading postings until it is corrected.
+
+This setting covers the jobs stored by the installation. It does not reach the job
+search page at `/find` or the assistant's public search: those run in the visitor's
+browser or on the person's own computer and check five fixed employers. They follow
+the list shipped with the release, so update Hireex to change them.
 
 Hiding does not delete. To delete the stored postings of removed employers, run
 the purge command with the database owner's connection:

@@ -3,7 +3,8 @@
 (() => {
   "use strict";
   // Employers that asked to be left out. A slug listed here is never requested,
-  // shown or restored from saved jobs. See docs/employer-requests.md.
+  // shown or restored from saved jobs. Keep it equal to the greenhouse entries in
+  // domain/sources/removed.json; a test compares them. See docs/employer-requests.md.
   const removed = [];
   const boards = Object.fromEntries(Object.entries({
     monzo: "Monzo", figma: "Figma", stripe: "Stripe",

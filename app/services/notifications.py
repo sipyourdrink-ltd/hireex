@@ -33,7 +33,8 @@ from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
-from sqlalchemy import ColumnElement, func, select, text, tuple_, update
+from sqlalchemy import ColumnElement, Text, and_, func, not_, or_, select, text, tuple_, update
+from sqlalchemy import cast as sql_cast
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import CursorResult
 
@@ -44,6 +45,7 @@ from app.tables.notifications import (
     NotificationPreferencesRow,
     NotificationRow,
 )
+from domain.job_query import listed_conditions
 from domain.search_brief import source_name
 
 Topic = Literal["good_match", "alerts", "digest"]
@@ -655,6 +657,7 @@ class NotificationService:
                 NotificationRow.in_app.is_(True),
                 NotificationRow.dismissed_at.is_(None),
                 NotificationRow.deliver_after <= moment,
+                *[not_(notice) for notice in withheld_notices()],
             )
             if cursor is not None:
                 created_at, identifier = _decode_cursor(cursor)
@@ -686,6 +689,7 @@ class NotificationService:
             NotificationRow.dismissed_at.is_(None),
             NotificationRow.read_at.is_(None),
             NotificationRow.deliver_after <= moment,
+            *[not_(notice) for notice in withheld_notices()],
         )
         return int((await session.scalar(statement)) or 0)
 
@@ -782,6 +786,30 @@ class NotificationService:
             PreferencePatch(topics={topic: TopicPreference(in_app=False, email=False)}),
         )
         return user_id, topic
+
+
+def withheld_notices() -> list[ColumnElement[bool]]:
+    """Match notices about a removed employer's posting, as the purge does."""
+
+    listed = listed_conditions(JobPostingRow)
+    if not listed:
+        return []
+    posting_id = sql_cast(JobPostingRow.id, Text)
+    words = func.concat(" ", NotificationRow.body, " ")
+    return [
+        select(JobPostingRow.id)
+        .where(
+            not_(and_(*listed)),
+            or_(
+                NotificationRow.dedup_key == func.concat("good_match:", posting_id),
+                NotificationRow.link == JobPostingRow.url,
+                func.strpos(func.concat(NotificationRow.link, " ", NotificationRow.body),
+                            posting_id) > 0,
+                func.strpos(words, func.concat(" ", JobPostingRow.url, " ")) > 0,
+            ),
+        )
+        .exists()
+    ]
 
 
 def _aware(now: datetime | None) -> datetime:

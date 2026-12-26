@@ -50,9 +50,8 @@ from app.tables.agent_data import (
 )
 from app.tables.discovery import DiscoveryRunRow, get_run, start_run
 from app.tables.jobs import JobPostingRow
-from domain.job_query import listed_conditions
+from domain.job_query import is_withheld, listed_conditions
 from domain.run_state import RunLimits
-from domain.sources.removed import removal_list
 from domain.sources.signals import (
     SIGNAL_CHANNELS,
     RawSignal,
@@ -1337,7 +1336,7 @@ async def record_hunt_result(
     if await get_run(session, user_id, run_id) is None:
         raise ValueError("discovery run does not exist")
     posting = await session.get(JobPostingRow, posting_id)
-    if posting is None or removal_list().posting(posting.source, posting.company, posting.url):
+    if posting is None or await is_withheld(session, posting_id):
         raise UnknownPosting(posting_id)
     if source is not None and source != posting.source:
         raise ValueError("hunt result source must match the posting source")

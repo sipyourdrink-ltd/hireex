@@ -47,6 +47,7 @@ from app.services.maintenance import (
     append_feedback,
     load_feedback,
 )
+from app.services.notifications import withheld_notices
 from app.settings_store import SettingsStore
 from app.tables.agent_data import (
     AgentProbeRow,
@@ -62,7 +63,9 @@ from app.tables.notifications import NotificationPreferencesRow, NotificationRow
 from app.tables.profile import UserProfileRow
 from app.tables.scoring import JobScoreRow
 from app.tables.settings import UserSettingsRow
+from domain.job_query import listed_conditions
 from domain.profile import sanitize_profile
+from domain.sources.removed import REMOVED_REASON
 
 EXPORT_FORMAT_VERSION = 1
 DELETE_CONFIRMATION = "DELETE MY DATA"
@@ -334,6 +337,26 @@ class PrivacyService:
                 | {row["posting_id"] for row in observation_rows}
                 | {UUID(str(entry["posting_id"])) for entry in feedback}
             )
+            # A removed employer's listing is not handed out again: its link, credit
+            # and claims go. The title and name stay, because the records of what
+            # this person did mean nothing without them.
+            withheld: set[UUID] = set()
+            listed = listed_conditions(JobPostingRow)
+            if posting_ids and listed:
+                withheld = set(posting_ids) - set(
+                    await session.scalars(
+                        select(JobPostingRow.id).where(JobPostingRow.id.in_(posting_ids), *listed)
+                    )
+                )
+            hidden_notices: set[UUID] = set()
+            for notice in withheld_notices():
+                hidden_notices |= set(
+                    await session.scalars(
+                        select(NotificationRow.id).where(
+                            NotificationRow.user_id == user_id, notice
+                        )
+                    )
+                )
             postings: dict[str, dict[str, Any]] = {}
             if posting_ids:
                 for posting in (
@@ -349,9 +372,15 @@ class PrivacyService:
                         "attribution": posting.attribution,
                         "url": posting.url,
                     }
+                    if posting.id in withheld:
+                        postings[str(posting.id)].update(
+                            attribution=None, url=None, withheld=REMOVED_REASON
+                        )
 
         observations: list[dict[str, Any]] = []
         for row in observation_rows:
+            if row["posting_id"] in withheld:
+                continue
             posting_credit = postings[str(row["posting_id"])]
             observations.append(
                 {
@@ -392,7 +421,15 @@ class PrivacyService:
                 "preferences": (
                     _model_row(preferences) if preferences is not None else None
                 ),
-                "items": [_model_row(row) for row in notification_rows],
+                "items": [
+                    _model_row(row)
+                    | (
+                        {"title": f"Withheld: {REMOVED_REASON}", "body": "", "link": None}
+                        if row.id in hidden_notices
+                        else {}
+                    )
+                    for row in notification_rows
+                ],
             },
             "discovery": {
                 "runs": [_model_row(row) for row in run_rows],
@@ -402,7 +439,10 @@ class PrivacyService:
                 "watched_companies": [_model_row(row) for row in company_rows],
                 "queries": [_model_row(row) for row in query_rows],
                 "probes": [_model_row(row) for row in probe_rows],
-                "results": [_model_row(row) for row in result_rows],
+                "results": [
+                    _model_row(row) | ({"url": None} if row.posting_id in withheld else {})
+                    for row in result_rows
+                ],
                 "signals": [_model_row(row) for row in signal_rows],
             },
             "sessions": [_session_row(row) for row in session_rows],

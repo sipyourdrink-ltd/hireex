@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
 import "../public/find/engine.js";
 
 const {profile,search,validProfile,locationGap,refusedPlaces,statedYears,fitsLocation} = globalThis.HireexSearch;
@@ -24,6 +26,22 @@ test("only closed-vocabulary criteria survive extraction, including JSON Resume"
   assert.deepEqual(profile(JSON.stringify({basics:{label:"Product Designer",location:{city:"New York", countryCode:"US"}}})).roles,["Product designer"]);
   assert.equal(validProfile({...candidate,skills:["private"]}),false);
   assert.equal(validProfile(profile("unknown veterinarian")),false);
+});
+
+test("an employer that asked to be left out is neither requested nor shown",async()=>{
+  const source=readFileSync(new URL("../public/find/engine.js",import.meta.url),"utf8");
+  const listed=source.replace("const removed = [];",'const removed = ["monzo"];');
+  assert.notEqual(listed,source);
+  const context=vm.createContext({URL,Response,AbortController,AbortSignal,DOMException,TextDecoder,crypto,setTimeout,clearTimeout,Intl});
+  vm.runInContext(listed,context);
+  const calls=[];
+  const run=await context.HireexSearch.search(
+    context.HireexSearch.profile("Backend engineer, London"),
+    {fetch:transport([row(11,"Backend Engineer","London")],calls)});
+  assert.ok(calls.length>0);
+  assert.ok(!calls.some(([url])=>url.includes("monzo")));
+  assert.equal(run.jobs.length,0);
+  assert.equal(context.HireexSearch.boards.monzo,undefined);
 });
 
 test("no recognized role means no network",async()=>{

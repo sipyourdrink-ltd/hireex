@@ -94,7 +94,24 @@ async def purge(database_url: str) -> dict[str, int]:
             rows = await connection.execute(
                 text("SELECT id, source, company, url FROM job_postings")
             )
-            gone = [row for row in rows if removed.posting(row.source, row.company, row.url)]
+            pattern = removed.url_pattern()
+            # Copies on another board that name the removed board as their original.
+            copies = set(
+                await connection.scalars(
+                    text(
+                        "SELECT posting_id FROM posting_observations "
+                        "WHERE canonical_url ~* :board"
+                    ),
+                    {"board": pattern},
+                )
+                if pattern
+                else ()
+            )
+            gone = [
+                row
+                for row in rows
+                if row.id in copies or removed.posting(row.source, row.company, row.url)
+            ]
             for start in range(0, len(gone), _BATCH):
                 chunk = gone[start : start + _BATCH]
                 batch = {"ids": [row.id for row in chunk]}

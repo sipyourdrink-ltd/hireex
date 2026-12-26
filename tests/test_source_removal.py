@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -10,25 +12,42 @@ from uuid import UUID
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import text
 
 from app import purge_removed
 from app.db import session_scope
-from app.services.actions import record_note
+from app.profile_store import ProfileStore
+from app.routes.posting_fields import _load_posting
+from app.services import admin
+from app.services.actions import UnknownJob, record_action, record_note
+from app.services.agent_data import (
+    UnknownPosting,
+    create_hunt,
+    list_hunt_results,
+    record_hunt_result,
+)
 from app.services.ingest import IngestRun, IngestService
+from app.services.notifications import NotificationService, PreferencePatch
 from app.services.pack_jobs import export_jobs, job_request
+from app.services.privacy import PrivacyService
+from app.services.scoring import UnknownScoreJob, score_posting
 from app.settings_store import SettingsStore, UserSettings
+from app.tables.identity import User
 from app.tables.jobs import JobPostingRow
 from domain.job_query import JobFilter, query_job_detail, query_jobs
 from domain.packs.format import JobEntry, PackError
 from domain.packs.sources import Selection, _valid_board, export_entries
+from domain.profile import CandidateProfile
 from domain.sources import FetchRequest, RawPosting, SourceFailure, build_registry
 from domain.sources.removed import ENV_VAR, SHIPPED_LIST, removal_list
 from test_discovery import _new_user
 from test_discovery import discovery_database as discovery_database
 from test_identity_db import postgres_database as postgres_database
+from test_scoring import CountingClient, _own_key_settings
 
 NOW = datetime(2026, 12, 11, tzinfo=UTC)
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _raw(source: str, company: str, url: str) -> RawPosting:
@@ -59,6 +78,16 @@ GONE = [
     _raw("airtable", "Unnamed", "https://job-boards.greenhouse.io/acme/jobs/3"),
 ]
 KEPT = _raw("greenhouse", "acme-labs", "https://boards.greenhouse.io/acme-labs/jobs/4")
+
+
+def test_the_public_search_page_follows_the_shipped_list() -> None:
+    engine = (PROJECT_ROOT / "web/public/find/engine.js").read_text(encoding="utf-8")
+    listed = re.search(r"const removed = (\[[^\]]*\]);", engine)
+    assert listed is not None
+    shipped = json.loads(SHIPPED_LIST.read_text(encoding="utf-8"))
+    assert sorted(json.loads(listed[1])) == sorted(
+        row["slug"] for row in shipped if row["source"] == "greenhouse"
+    )
 
 
 def test_the_shipped_list_is_empty_and_the_operator_can_extend_it() -> None:
@@ -206,3 +235,84 @@ async def test_the_older_runtime_neither_requests_nor_ingests_a_removed_employer
     monkeypatch.setattr(ingest._redis_cache, "single_flight", cached)
     rows = await ingest.fetch_jobs_from_source("remoteok", "engineer", adapter=object())
     assert [row["company_title"] for row in rows] == ["Globex"]
+
+
+async def test_no_reader_hands_out_a_removed_posting_or_a_copy_of_it(
+    discovery_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The copy sits on another board and names the removed board as its original."""
+
+    copy = replace(
+        _raw("jobicy", "Beta Robotics", "https://jobicy.com/jobs/9-engineer"),
+        original_url="https://boards.greenhouse.io/acme/jobs/9",
+    )
+    store = SettingsStore(tmp_path)
+    user = await _new_user()
+    await _ingest(store, user, [GONE[0], copy, KEPT])
+    notices = NotificationService("synthetic-notice-secret")
+    await notices.update_preferences(
+        user, PreferencePatch(topics={"good_match": {"in_app": True, "email": False}})
+    )
+    async with session_scope(user_id=user) as session:
+        ids = {
+            url: posting
+            for posting, url in await session.execute(text("SELECT id, url FROM job_postings"))
+        }
+        hunt = await create_hunt(session, user, now=NOW)
+        for identifier in ids.values():
+            await record_hunt_result(session, user, run_id=hunt.run_id, posting_id=identifier)
+            await record_action(session, user_id=user, posting_id=identifier, action="saved")
+    for raw in (GONE[0], copy, KEPT):
+        await notices.record_good_match(
+            user, posting_id=ids[raw.url], title=raw.title, company=raw.company,
+            score=90, threshold=80, link=raw.url,
+        )
+    assert await notices.unread_count(user) == 3
+
+    monkeypatch.setenv(ENV_VAR, "greenhouse:acme")
+    assert await _visible(user) == {KEPT.url}
+    async with session_scope(user_id=user) as session:
+        actor = await session.get(User, user)
+    assert actor is not None
+    assert [job.company for job in (await admin.list_jobs(actor)).items] == [KEPT.company]
+
+    page = await notices.list_notifications(user)
+    assert [item.link for item in page.items] == [KEPT.url]
+    assert page.unread == await notices.unread_count(user) == 1
+
+    settings = _own_key_settings(tmp_path / "keys", user)
+    model = CountingClient()
+    for raw in (GONE[0], copy):
+        posting = ids[raw.url]
+        with pytest.raises(HTTPException):
+            await _load_posting(actor, posting)
+        async with session_scope(user_id=user) as session:
+            assert [row.url for row in (await list_hunt_results(session, user)).items] == [KEPT.url]
+            detail = await query_job_detail(
+                session, user_id=user, filter=JobFilter(), job_id=posting
+            )
+            assert detail is None
+            with pytest.raises(UnknownPosting):
+                await record_hunt_result(session, user, run_id=hunt.run_id, posting_id=posting)
+            with pytest.raises(UnknownJob):
+                await record_action(session, user_id=user, posting_id=posting, action="applied")
+            with pytest.raises(UnknownScoreJob):
+                await score_posting(
+                    session, user_id=user, posting_id=posting, profile=CandidateProfile(),
+                    profile_version=1, settings=settings, client=model,
+                )
+    assert model.calls == 0
+
+    export = await PrivacyService(tmp_path, store, ProfileStore(tmp_path)).export(user)
+    shown = json.dumps(export)
+    assert GONE[0].url not in shown and copy.url not in shown and "/acme/jobs/9" not in shown
+    assert KEPT.url in shown
+    # The person's own record still says which job it was.
+    saved = {row["posting"]["company"]: row for row in export["job_actions"]["states"]}
+    assert saved["acme"]["action"] == "saved"
+    assert saved["acme"]["posting"]["withheld"] == "removed at the employer's request"
+
+    assert (await purge_removed.purge(discovery_database))["postings"] == 2
+    async with session_scope(user_id=user) as session:
+        left = set(await session.scalars(text("SELECT url FROM job_postings")))
+    assert left == {KEPT.url}
