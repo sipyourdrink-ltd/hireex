@@ -467,7 +467,7 @@
     if (gap && !gapSeen) {
       // Never turn a stated place into a worldwide search without saying so.
       gapSeen = true;
-      notice("inputError", "Hireex doesn’t recognize “" + gap + "” as a place. Add the nearest large city or your country. To search everywhere, press Search jobs again.");
+      notice("inputError", "Hireex doesn’t recognize “" + gap + "” as a place. Add the nearest large city or your country. " + (criteria.places.length ? "To use only " + criteria.places.join(", ") : "To search everywhere") + ", press Search jobs again.");
       input.setAttribute("aria-invalid", "true");
       input.focus();
       return;
@@ -623,7 +623,7 @@
   byId("next").onclick = () => move(1);
 
   byId("roleNames").textContent = "Job titles include " + engine.roleNames.join(", ") + ".";
-  byId("placeNames").textContent = "Recognized locations are remote, Europe, " + engine.countryNames.join(", ") +
+  byId("placeNames").textContent = "Recognized locations are remote, Europe, EU, EEA, EMEA, Americas, North America, LATAM, APAC, " + engine.countryNames.join(", ") +
     ", and these cities: " + engine.cityNames.join(", ") + ".";
   byId("savedCount").textContent = saved.length;
   remember.checked = memory;

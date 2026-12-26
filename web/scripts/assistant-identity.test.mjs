@@ -92,6 +92,7 @@ test("collected postings follow the public search's location rules", async t => 
   const rows = [
     row(1, "London", "onsite"), row(2, "Berlin", "onsite"), row(3, "Remote - US only", "remote"),
     row(4, "EMEA", "remote"), row(5, "Worldwide", "remote"),
+    {...row(6, "London", "onsite"), closed:true},
   ];
   const batch = await invoke(await directory(t), ["prepare", "--source", "local", "--limit", "5", "--consent"],
     "Backend engineer, London or remote, Python",
@@ -125,4 +126,15 @@ test("only the search's current boards are accepted from a saved report", async 
   const shown = await run(["show", "--dir", dir]);
   assert.deepEqual(shown.review.jobs.map(job => job.id), ["monzo-8"]);
   assert.doesNotMatch(await readFile(shown.path, "utf8"), /figma\/jobs/);
+});
+
+test("unsupported exclusions never become an unrestricted assistant search", async t => {
+  const target = "Backend engineer, remote. No US-only roles.";
+  const dir = await directory(t);
+  const stub = join(dir, "offline.mjs");
+  await writeFile(stub, "globalThis.fetch = () => { throw Error('unexpected read'); };");
+  const child = spawnSync(process.execPath, ["--import", stub, findJobs, "--search"], {input:target, encoding:"utf8"});
+  assert.equal(child.status, 2);
+  assert.match(child.stderr, /exclude US/);
+  await assert.rejects(invoke(dir, ["prepare", ...publicSearch], target, () => assert.fail("read a board")), /exclude US/);
 });

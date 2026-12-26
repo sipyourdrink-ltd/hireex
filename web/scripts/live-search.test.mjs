@@ -161,8 +161,8 @@ test("postings through day 90 beat older or undated matches before and after det
     ...[91,100,200,300,379,null].map((age,i)=>row(10+i,"Backend Engineer, team "+i,"London (remote)",{
       first_published:age===null?null:daysAgo(age),updated_at:daysAgo(1),
     })),
-    row(20,"Backend Engineer, API","London",{first_published:daysAgo(90),content:""}),
-    row(21,"Backend Engineer, Data","London",{first_published:daysAgo(89),content:""}),
+    row(20,"Backend Engineer, API","London",{first_published:daysAgo(90),content:"Build web services."}),
+    row(21,"Backend Engineer, Data","London",{first_published:daysAgo(89),content:"Build web services."}),
   ];
   const run=await search(candidate,{fetch:transport(rows,calls)});
   assert.deepEqual(run.jobs.map(job=>job.id),["monzo-21","monzo-20","monzo-10","monzo-11","monzo-12"]);
@@ -172,7 +172,7 @@ test("postings through day 90 beat older or undated matches before and after det
 
 test("remote-only and country-wide searches still prioritize stronger remote matches",async()=>{
   const rows=[
-    row(10,"Backend Engineer","London, UK (remote)",{content:""}),
+    row(10,"Backend Engineer","London, UK (remote)",{content:"Build web services."}),
     row(11,"Backend Engineer","Remote UK"),
     row(12,"Backend Engineer","London, UK"),
   ];
@@ -209,7 +209,7 @@ test("the same title and location at a different employer is a distinct opportun
   const run=await search(candidate,{fetch:async(url,options)=>{
     if(!url.includes("/figma/")) return fake(url,options);
     calls.push([url,options]);
-    return Response.json(url.endsWith("/30")?{...job,content:""}:{jobs:[job]});
+    return Response.json(url.endsWith("/30")?{...job,content:"Build web services."}:{jobs:[job]});
   }});
   assert.deepEqual(run.jobs.slice(0,2).map(job=>job.id),["monzo-10","figma-30"]);
   assert.equal(calls.length,11);
@@ -217,7 +217,7 @@ test("the same title and location at a different employer is a distinct opportun
 
 // Defects reproduced on 0.7 with real location strings from the five boards.
 const recent = days => new Date(Date.now() - days * 86400000).toISOString();
-const post = (id, title, location, content = "") =>
+const post = (id, title, location, content = "Build web services.") =>
   row(id, title, location, {first_published: recent(5), content});
 const find = async (text, rows) => (await search(profile(text), {fetch: transport(rows, [])})).jobs;
 
@@ -511,4 +511,35 @@ test("a zero result counts the same titles in other places", async () => {
   const rows = [post(1, "Backend Engineer", "Tokyo"), post(2, "Backend Engineer", "Remote - US"), post(3, "Recruiter", "Haifa")];
   const run = await search(profile("Backend engineer, Haifa"), {fetch: transport(rows, [])});
   assert.deepEqual([run.jobs.length, run.elsewhere], [0, 2]);
+});
+
+test("regions, unknown cities and remote exclusions never widen an explicit target", () => {
+  assert.deepEqual(profile("Backend engineer in Europe").places, ["Europe"]);
+  assert.equal(fits("Backend engineer in Europe", "Seattle"), false);
+  assert.equal(fits("Backend engineer, remote only, EU", "Remote - UK"), false);
+  assert.equal(fits("Backend engineer, remote only, EU", "Remote - Germany"), true);
+  assert.equal(fits("Backend engineer, remote only, EMEA", "Remote - Israel"), true);
+  assert.equal(fits("Backend engineer, EEA", "Oslo"), true);
+  assert.equal(fits("Backend engineer, EU", "Oslo"), false);
+  assert.equal(locationGap("Backend engineer in Zakopane, Poland only"), "Zakopane");
+  assert.equal(locationGap("Backend engineer based in Warsaw. Relocating to Zakopane."), "Zakopane");
+  const london = "Backend engineer in London, remote only";
+  for (const place of ["Remote - Europe excluding London", "Remote - California only", "Remote - Europe excluding Europe"]) {
+    assert.equal(fits(london, place), false, place);
+  }
+  assert.equal(fits(london, "Remote - Europe excluding Paris"), true);
+});
+
+test("empty or closed detail and incompatible residence requirements do not make the shortlist", async () => {
+  const opening = (id, content) => post(id, "Backend Engineer", "Remote", content);
+  const rows = [opening(1, "<p> </p>"), opening(2, "Applications are now closed."),
+    opening(3, "Only candidates currently based in the United States are eligible."),
+    opening(4, "We have 20+ years in the industry. We expect 3+ years of experience.")];
+  const jobs = await find("Backend engineer, remote only, London", rows);
+  assert.deepEqual(jobs.map(j=>j.id), ["monzo-4"]);
+  assert.match(jobs[0].check, /^Posting mentions 3\+ years/);
+  assert.equal(statedYears("I don't have 8 years. 3 years of experience."), 3);
+  for (const [i, expected] of ["unknown", "closed", "open"].entries()) {
+    assert.equal(await globalThis.HireexSearch.stillOpen("monzo-"+(i+1), {fetch:transport(rows,[])}), expected);
+  }
 });

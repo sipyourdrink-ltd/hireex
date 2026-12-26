@@ -74,7 +74,7 @@
     "Bulgaria": ["EMEA Europe EU", ""], "Estonia": ["EMEA Europe EU", "Tallinn"], "Latvia": ["EMEA Europe EU", "Riga"],
     "Lithuania": ["EMEA Europe EU", "Vilnius"], "Luxembourg": ["EMEA Europe EU", ""], "Croatia": ["EMEA Europe EU", "Zagreb"],
     "Serbia": ["EMEA Europe", "Belgrade"], "Slovakia": ["EMEA Europe EU", "Bratislava"], "Slovenia": ["EMEA Europe EU", "Ljubljana"],
-    "Cyprus": ["EMEA Europe EU", ""], "Malta": ["EMEA Europe EU", ""], "Iceland": ["EMEA Europe", ""],
+    "Cyprus": ["EMEA Europe EU", ""], "Malta": ["EMEA Europe EU", ""], "Iceland": ["EMEA Europe", ""], "Liechtenstein": ["EMEA Europe", ""],
     "Turkey": ["EMEA", "Istanbul, Ankara"], "UAE": ["EMEA", "Dubai, Abu Dhabi"], "Saudi Arabia": ["EMEA", "Riyadh"],
     "Egypt": ["EMEA", "Cairo"], "South Africa": ["EMEA", "Cape Town, Johannesburg"], "Nigeria": ["EMEA", "Lagos"],
     "Kenya": ["EMEA", "Nairobi"], "Singapore": ["APAC", "Singapore"], "Japan": ["APAC", "Tokyo, Osaka"],
@@ -122,11 +122,12 @@
     }
   }
   const regionNames = {
-    "EMEA": /\bemea\b/i, "Europe": /\beurope(an)?\b(?! union)/i, "EU": /\b(EU|EEA|european union)\b/i,
+    "EMEA": /\bemea\b/i, "Europe": /\beurope(an)?\b(?! union)/i, "EU": /\b(EU|european union)\b/i, "EEA": /\bEEA\b/i,
     "Americas": /\b(americas|amer)\b/i, "North America": /\b(north america|noram)\b/i,
     "LATAM": /\b(latam|latin america)\b/i, "APAC": /\b(apac|asia[ -]pacific)\b/i,
   };
-  const places = {...cities, ...countries, "Europe": /\b(europe|european union|EU|EMEA)\b/};
+  regions.EEA = [...regions.EU, "Norway", "Iceland", "Liechtenstein"];
+  const places = {...cities, ...countries, ...regionNames};
   const countriesOf = place => regions[place] || [cityCountry[place] || place];
   const skillNames = [
     "Python","Go","Golang","Java","Kotlin","Rust","TypeScript","JavaScript","React","Node.js",
@@ -290,8 +291,11 @@
       ") ?\\+? years?\\b(?! (?:old|ago|contract|degree|strong|of history|in business(?! development)))","i");
     for (const line of sections(tidy(raw)).head) {
       if (/\b(our|company (is|has)|founded|established)\b/i.test(line)) continue;
-      const years = amount(pattern.exec(line)?.[1] || "");
-      if (years > 0 && years <= 50) return years;
+      for (const match of line.matchAll(new RegExp(pattern, "gi"))) {
+        if (/\b(?:don['’]t have|do not have|not|less than)\s*$/i.test(line.slice(0,match.index))) continue;
+        const years = amount(match[1]);
+        if (years > 0 && years <= 50) return years;
+      }
     }
     return null;
   }
@@ -302,7 +306,7 @@
   const otherScript = new RegExp(otherLetter+"[\\p{L}\\p{M}'’-]*(?: "+otherLetter+"[\\p{L}\\p{M}'’-]*){0,2}","u");
   function locationGap(raw) {
     const {text} = refuse(tidy(raw));
-    if (profile(text).places.length) return null;
+    const recognized = profile(text).places;
     const near = stated(text, sections(text).head);
     const name = "(\\p{Lu}[\\p{L}'’-]+(?: \\p{Lu}[\\p{L}'’-]+){0,2})";
     const phrases = ["(?:^|\\n|[.,;] ?)(?:[Cc]urrent |[Pp]referred )?(?:[Ll]ocation|[Cc]ity|[Bb]ased)s? ?[:–—-] ?"+name,
@@ -311,13 +315,16 @@
     // "Experience in Robotics" names a field of work, not a place.
     if (text.length <= 200) phrases.push("(?<!(?:experienced?|interest(?:ed)?|skill(?:s|ed)|background|expertise|expert|degree|speciali[sz]\\p{L}*|train(?:ed|ing)|fluent|years?|work(?:ed|ing)?|focus(?:ed)?) )(?<![\\p{L}])in (?:the )?"+name);
     for (const phrase of phrases) {
-      const found = new RegExp(phrase,"u").exec(near)?.[1];
-      if (found && !remoteWord.test(found) && !field.test(found) &&
-          !matches(found,roles).length && !matches(found+",",skills).length) return found;
+      for (const [,found] of near.matchAll(new RegExp(phrase,"gu"))) {
+        if (found && !remoteWord.test(found) && !field.test(found) &&
+            !matches(found,listedCities).length && !matches(found,countries).length &&
+            !matches(found,regionNames).length && !matches(found,roles).length &&
+            !matches(found+",",skills).length) return found;
+      }
     }
     // Places are matched in the Latin alphabet only, so "Backend engineer,
     // Москва" or "… בתל אביב" would otherwise lose its place without a word.
-    return text.length <= 200 && matches(text,roles).length ? otherScript.exec(near)?.[0] || null : null;
+    return !recognized.length && text.length <= 200 && matches(text,roles).length ? otherScript.exec(near)?.[0] || null : null;
   }
   function validProfile(p) {
     return !!p && typeof p.remote === "boolean" && typeof p.remoteOnly === "boolean" &&
@@ -347,7 +354,7 @@
     const at = {cities:new Set(), named:new Set(), wide:new Set(), remoteIn:new Set(), areas:new Set(), out:new Set(), remote:false, world:false};
     const text = short.reduce((t,[from,to])=>t.replace(from,to), raw).replace(except, (_, list, single) => {
       const names = list || single;
-      for (const c of [...matches(names,countries), ...matches(names,regionNames).flatMap(x=>regions[x])]) at.out.add(c);
+      for (const c of [...matches(names,listedCities), ...matches(names,countries), ...matches(names,regionNames).flatMap(x=>regions[x])]) at.out.add(c);
       return " ";
     });
     const near = new Set();
@@ -373,7 +380,8 @@
         if (world && !all.length) at.remote = at.world = true;
         else if (world || remoteWord.test(part) || (shared && all.length)) {
           at.remote = true;
-          if (all.length) { all.forEach(x=>at.remoteIn.add(x)); area.forEach(x=>at.areas.add(x)); }
+          if (all.length) { at.restricted = true; all.forEach(x=>at.remoteIn.add(x)); area.forEach(x=>at.areas.add(x)); }
+          else if (/\bonly\b/i.test(group) && !bare(group)) at.restricted = true;
           else vague = true;
         } else if (!inGroup.length && all.length) {
           // Only a bare "US" or "EMEA" is country-wide. "Leeds, UK" is not.
@@ -394,12 +402,13 @@
     // "London, UK" asks for London. A country counts by itself only without one of its cities.
     const open = p.places.filter(place=>!Object.hasOwn(cities,place)).flatMap(countriesOf).filter(c=>!homes.has(c));
     const all = new Set([...homes, ...open]);
-    const local = wanted.filter(city=>at.cities.has(city));
-    const country = open.filter(c=>at.named.has(c));
+    const local = wanted.filter(city=>at.cities.has(city) && !at.out.has(city) && !at.out.has(cityCountry[city]));
+    const country = open.filter(c=>at.named.has(c) && !at.out.has(c));
     const wide = [...homes].filter(c=>at.wide.has(c));
     const here = [...all].filter(c=>at.remoteIn.has(c));
-    const barred = all.size > 0 && [...all].every(c=>at.out.has(c));
-    const remote = p.remote && at.remote && !barred && (at.world || !all.size || !at.remoteIn.size || here.length > 0);
+    const barred = all.size > 0 && open.every(c=>at.out.has(c)) &&
+      wanted.every(city=>at.out.has(city) || at.out.has(cityCountry[city]));
+    const remote = p.remote && at.remote && !barred && (at.world || !all.size || (!at.restricted && !at.remoteIn.size) || here.length > 0);
     if (p.remoteOnly && !remote) return null;
     if (!all.size) return p.remote && !remote ? null : {local:false, listed:[], wide:[], remote, at, where:""};
     if (!local.length && !country.length && !wide.length && !remote) return null;
@@ -514,11 +523,27 @@
       const before = plain.slice(Math.max(0,found.index-50),found.index);
       const after = plain.slice(found.index+found[0].length).slice(0,60);
       if (/^\s*(?:of history|ago|old|in business|in a row)\b/i.test(after) ||
+          /\b(?:our company|we(?:'ve| have)|the company has)\s+(?:over\s+)?$/i.test(before) ||
           /\b(?:founded|last|past|next|over the|history|since|age)\b[^.]{0,12}$/i.test(before)) continue;
       if (/\+|at least|minimum/i.test(found[0]) || /^[^.]*\b(?:experience|required|building|working|managing|leading|designing|developing|selling)\b/i.test(after) ||
           /\b(?:experience|require[sd]?|minimum)\b[^.]*$/i.test(before)) return found[0].trim();
     }
     return "";
+  }
+  function postingText(row) {
+    return typeof row.content === "string" ? row.content.replace(/&(?:amp;)?(?:nbsp|#160|#xa0);/gi," ")
+      .replace(/&(?:amp;)?(?:[nm]dash|#821[12]);/gi,"-")
+      .replace(/&lt;.*?&gt;|<[^>]*>/gi," ").replace(/\s+/g," ").trim() : "";
+  }
+  const closed = /\b(?:applications (?:are (?:now )?|have )?closed|(?:this (?:position|role|job)|the vacancy) (?:is (?:now )?closed|has been filled)|no longer accepting applications)\b/i;
+  function incompatibleResidence(p, plain) {
+    if (!p.places.length) return false;
+    const rule = /\b(?:only (?:candidates|applicants) (?:currently )?(?:based|living|located|residing) in|(?:you|applicants|candidates) must (?:be (?:based|located)|live|reside) in) ([^.;:!?]{1,100})/gi;
+    for (const [, clause] of plain.matchAll(rule)) {
+      const area = clause.split(/\s+(?:are|will|to|for|and (?:have|be))\b/i)[0];
+      if (matches(area,places).length && !fitsLocation({...p,remote:false,remoteOnly:false},area)) return true;
+    }
+    return false;
   }
   function reason(err) {
     if (err.message === "429") return "The board is limiting requests. Please try later.";
@@ -576,8 +601,8 @@
         const entry = candidate(board,row,p,now);
         if (!entry) continue;
         const {job} = entry;
-        const plain = row.content.replace(/&(?:amp;)?(?:nbsp|#160|#xa0);/gi," ").replace(/&(?:amp;)?(?:[nm]dash|#821[12]);/gi,"-")
-          .replace(/&lt;.*?&gt;|<[^>]*>/gi," ").replace(/\s+/g," ");
+        const plain = postingText(row);
+        if (!plain || closed.test(plain) || incompatibleResidence(p, plain)) continue;
         const years = experience(plain);
         // Three years short or more moves a job down. It is never hidden.
         const below = stated && years && amount(years.replace(/^\D*?(?=\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)\b)/i,"")) - stated >= 3;
@@ -608,7 +633,10 @@
     try {
       const row = await read(fetcher,board+"/jobs/"+number);
       if (String(row?.id) !== number) return "unknown";
-      return row.application_deadline && !(Date.parse(row.application_deadline)>Date.now()) ? "closed" : "open";
+      const plain = postingText(row);
+      if (closed.test(plain) || (row.application_deadline && Date.parse(row.application_deadline)<=Date.now())) return "closed";
+      if (!plain || (row.application_deadline && !iso(row.application_deadline))) return "unknown";
+      return "open";
     } catch (e) {
       if (refused(e)) resting.set(fetcher, Date.now()+pause);
       return e.message === "404" ? "closed" : "unknown";

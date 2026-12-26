@@ -29,10 +29,15 @@ async function run() {
     stderr.write("Hireex cannot filter by \""+gap+"\" yet. Name a supported city, country or region, or leave the place out.\n");
     return 2;
   }
+  const excluded = engine.refusedPlaces(text);
+  if (excluded.length) {
+    stderr.write("Hireex cannot exclude "+excluded.join(", ")+". Name the places you can work in instead.\n");
+    return 2;
+  }
   let fetcher;
   try { fetcher = identified(globalThis.fetch); }
   catch (error) { stderr.write(error.message+"\n"); return 2; }
-  const result = await engine.search(criteria, {fetch:fetcher});
+  const result = await engine.search(criteria, {fetch:fetcher, years:engine.statedYears(text)});
   stdout.write(JSON.stringify({criteria,...result},null,2)+"\n");
   return result.sources.some(source=>source.error) ? 1 : 0;
 }

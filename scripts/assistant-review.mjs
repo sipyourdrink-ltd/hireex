@@ -77,6 +77,9 @@ async function settings(args, input) {
   const gap = globalThis.HireexSearch.locationGap(target);
   requireInput(gap === null, "Hireex cannot filter by \"" + gap +
     "\" yet. Name a supported city, country or region, or leave the place out.");
+  const excluded = globalThis.HireexSearch.refusedPlaces(target);
+  requireInput(!excluded.length, "Hireex cannot exclude " + excluded.join(", ") +
+    ". Name the places you can work in instead.");
   return {source, limit, criteria, levels};
 }
 

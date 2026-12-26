@@ -163,7 +163,7 @@ async function publicJobs(criteria, fetcher) {
 function localCard(row, criteria) {
   // Deliberately select fields from the actual Lite JobItem. In particular,
   // never include a private Airtable identifier or a saved match evaluation.
-  if (row?.action !== "open" || row.archived !== false || row.duplicate ||
+  if (row?.action !== "open" || row.archived !== false || row.closed === true || row.duplicate ||
       typeof row.source !== "string" || !Object.hasOwn(credits, row.source) ||
       typeof row.id !== "string" || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(row.id)) return null;
   const title = text(row.title, 140);
