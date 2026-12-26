@@ -71,3 +71,28 @@ class PostgresSourceSync:
             raise ValueError("source name is invalid")
         async with session_scope() as session:
             await session.execute(_DEFER, {"source": source, "deadline": _moment(until)})
+
+    async def rest(self, source: str, until: datetime) -> None:
+        await self.defer(_rest_key(source), until)
+
+    async def resting_until(self, source: str) -> datetime | None:
+        async with session_scope() as session:
+            until = await session.scalar(_NEXT, {"source": _rest_key(source)})
+        return _moment(until) if isinstance(until, datetime) else None
+
+
+def _rest_key(source: str) -> str:
+    # A refusal rest is kept apart from a source's own synchronization cadence.
+    return f"rest_{source}"[:32]
+
+
+async def resting_sources(sources: list[str], now: datetime) -> dict[str, datetime]:
+    """The sources still resting after a refusal, with when each rest ends."""
+
+    policy = PostgresSourceSync()
+    resting = {}
+    for source in sources:
+        until = await policy.resting_until(source)
+        if until is not None and until > now:
+            resting[source] = until
+    return resting

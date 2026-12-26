@@ -46,6 +46,7 @@ import { PublicJobEvidence } from "@/components/public-job-evidence";
 import { DecisionPanel } from "@/components/job-decision";
 import type { JobFilter } from "@/lib/job-filters";
 import drawerCopy from "@/messages/lanes/drawer.json";
+import { SourceCredit, linkRel, sourceName } from "@/components/source-credit";
 
 /**
  * Fit and provenance detail for one posting. It deliberately lives outside
@@ -200,7 +201,8 @@ export function copySummary(
   displayScore: number | null,
   locale: Locale = "en",
 ): string {
-  const lines: string[] = [`${job.title} — ${job.company}`];
+  const heading = [`${job.title} — ${job.company}`, `${sourceName(job.source)}: ${job.url}`];
+  const lines: string[] = [];
   if (displayScore !== null && Number.isFinite(displayScore)) {
     lines.push(`${jobsCopy(locale).score}: ${Math.round(displayScore)}%`);
   }
@@ -215,10 +217,10 @@ export function copySummary(
       lines.push(`- ${criterion.label}: ${criterion.score}`);
     }
   }
-  if (lines.length > 1) {
+  if (lines.length > 0) {
     lines.push(aiCopy[locale].scores);
   }
-  return lines.join("\n");
+  return [...heading, ...lines].join("\n");
 }
 
 /**
@@ -674,6 +676,8 @@ export function JobDrawer({
             {job ? (
               <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
                 <bdi>{job.company}</bdi> · <bdi>{job.location ?? "—"}</bdi> · <bdi>{formatDate(locale, job.posted_at)}</bdi>
+                {demoPosting ? null : <> · <SourceCredit source={job.source} url={job.url} /></>}
+                {job.closed ? <> · {jobText(locale, "jobs.closedAtSource")}</> : null}
               </p>
             ) : null}
             <DialogTitle ref={drawerTitle} tabIndex={-1} className="mt-1.5 text-balance [overflow-wrap:anywhere] text-2xl font-semibold leading-tight tracking-tight text-foreground">
@@ -1028,8 +1032,8 @@ export function JobDrawer({
               <section className="rounded-lg border border-border bg-muted/30 p-4">
                 <SectionLabel>{jobText(locale, JOB_MESSAGE_KEYS.columnsSource)}</SectionLabel>
                 <p className="mt-1.5 break-words text-sm text-muted-foreground">
-                  {job.source}
-                  {job.attribution && job.attribution !== job.source
+                  <SourceCredit source={job.source} url={job.url} />
+                  {job.attribution && job.attribution !== sourceName(job.source)
                     ? ` · ${job.attribution}`
                     : ""}
                 </p>
@@ -1039,7 +1043,7 @@ export function JobDrawer({
                   className={cn(TOUCH_TARGET_CLASS, "mt-2 inline-flex items-center text-sm underline")}
                   href={job.url}
                   target="_blank"
-                  rel="noopener noreferrer"
+                  rel={linkRel(job.url)}
                 >
                   <ExternalLink className="size-4" aria-hidden="true" />{jobText(locale, JOB_MESSAGE_KEYS.original)}
                 </a>

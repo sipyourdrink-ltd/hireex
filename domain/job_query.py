@@ -36,11 +36,16 @@ from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import and_, func, or_, select, text, true
+from sqlalchemy import and_, func, not_, or_, select, text, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.tables.discovery import DiscoveryRunRow, RunEventRow, RunNotFound, RunPostingRow
-from app.tables.jobs import JobDuplicateLinkRow, JobPostingRow, UserJobStateRow
+from app.tables.jobs import (
+    JobDuplicateLinkRow,
+    JobPostingRow,
+    PostingClosureRow,
+    UserJobStateRow,
+)
 from app.tables.scoring import JobScoreRow
 from domain.job_card import (
     Observation,
@@ -52,6 +57,7 @@ from domain.job_card import (
 )
 from domain.jobs import JobAction, WorkType
 from domain.run_state import RunStatus
+from domain.sources.removed import removal_list
 
 JobSort = Literal["recent", "posted", "adjusted", "raw"]
 SortDirection = Literal["asc", "desc"]
@@ -254,6 +260,7 @@ class JobItem(BaseModel):
     score_updated_at: datetime | None = None
     run_observed_at: datetime | None = None
     duplicate: DuplicateInfo | None
+    closed: bool = False
 
 
 RunResultState = Literal[
@@ -402,8 +409,46 @@ def _from_clause(user_id: UUID, run_id: UUID | None = None) -> Any:
     return joined
 
 
+def listed_conditions(columns: Any) -> list[Any]:
+    """Keep postings of removed employers out of any read of ``job_postings``.
+
+    ``columns`` is the ORM class or table columns carrying ``source``,
+    ``company`` and ``url``.
+    """
+
+    removed = removal_list()
+    if not removed:
+        return []
+    company = func.lower(func.regexp_replace(columns.company, r"[^[:alnum:]]+", "", "g"))
+    conditions: list[Any] = [
+        not_(and_(columns.source == source, company.in_(keys)))
+        for source, keys in removed.company_keys().items()
+    ]
+    pattern = removed.url_pattern()
+    if pattern is not None:
+        conditions.append(not_(columns.url.regexp_match(pattern, flags="i")))
+    return conditions
+
+
+def closed_expression(posting_id: Any) -> Any:
+    """Whether the source's own closing time for this posting has passed."""
+
+    return (
+        select(PostingClosureRow.posting_id)
+        .where(
+            PostingClosureRow.posting_id == posting_id,
+            PostingClosureRow.closes_at <= func.now(),
+        )
+        .exists()
+    )
+
+
 def _conditions(filter: JobFilter) -> list[Any]:
-    conditions: list[Any] = []
+    conditions: list[Any] = listed_conditions(_JOBS.c)
+    # A closed posting stays only where the user has a record of it.
+    conditions.append(
+        or_(not_(closed_expression(_JOBS.c.id)), _STATES.c.posting_id.is_not(None))
+    )
     if filter.q is not None:
         conditions.append(
             or_(
@@ -510,6 +555,7 @@ def _item_columns() -> list[Any]:
         _SCORES.c.updated_at.label("score_updated_at"),
         _DUPLICATES.c.duplicate_of,
         _DUPLICATES.c.similarity,
+        closed_expression(_JOBS.c.id).label("closed"),
     ]
 
 
@@ -555,6 +601,7 @@ def _item(row: Any) -> JobItem:
         score_updated_at=score_updated,
         run_observed_at=observed,
         duplicate=duplicate,
+        closed=bool(row["closed"]),
     )
 
 

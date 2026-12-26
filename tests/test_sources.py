@@ -37,10 +37,13 @@ from domain.sources.base import (
     HttpFetcher,
     PoliteLimiter,
     amount_value,
+    release_version,
 )
 
+pytestmark = pytest.mark.usefixtures("reopened_sources")
+
 CONTACT = "ops@hireex.example"
-UA = f"Hireex/0.1 (contact: {CONTACT})"
+UA = f"Hireex/{release_version()} (+{CONTACT})"
 GREENHOUSE_JOBS_URL = (
     "https://boards-api.greenhouse.io/v1/boards/Acme-Labs/jobs"
     "?content=true&pay_transparency=true"

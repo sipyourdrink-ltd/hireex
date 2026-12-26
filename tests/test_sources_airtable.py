@@ -23,6 +23,9 @@ from domain.sources.airtable import (
     API_KEY_ENV,
     parse_shared_view_url,
 )
+from domain.sources.base import release_version
+
+pytestmark = pytest.mark.usefixtures("reopened_sources")
 
 CONTACT = "ops@hireex.example"
 SYNTHETIC_VIEW = (
@@ -252,7 +255,7 @@ async def test_api_records_normalize_to_raw_postings(
         item for item in web.requests if "tbl00000000000003" in str(item.url)
     )
     assert request.headers["authorization"] == "Bearer pat_test_key"
-    assert request.headers["user-agent"] == f"Hireex/0.1 (contact: {CONTACT})"
+    assert request.headers["user-agent"] == f"Hireex/{release_version()} (+{CONTACT})"
 
 
 async def test_explicit_feed_takes_priority_over_operator_view(

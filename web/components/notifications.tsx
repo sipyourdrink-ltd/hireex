@@ -43,6 +43,7 @@ import { Switch } from "@/components/ui/switch";
 import { formatDate, localePath, type Locale, type MessageValues } from "@/i18n";
 import { useAccount } from "@/lib/account";
 import { API_BASE } from "@/lib/api-base";
+import { linkRel } from "@/components/source-credit";
 
 const PAGE_LIMIT = 20;
 const TOPICS = ["good_match", "alerts", "digest"] as const;
@@ -1251,7 +1252,7 @@ export default function NotificationsPage({ locale }: { locale: Locale }) {
                             href={item.link}
                             className="underline underline-offset-2"
                             target="_blank"
-                            rel="noreferrer noopener"
+                            rel={linkRel(item.link)}
                           >
                             {item.link}
                           </a>

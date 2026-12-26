@@ -372,3 +372,19 @@ async def test_application_role_gains_nothing_from_the_erasure_flag(
         else:
             assert deleted == 0, table
     assert await _rows_holding(url, str(other_id)) == before
+
+
+async def test_erasure_policies_are_granted_to_the_schema_owner_only(
+    app_role_database: str,
+) -> None:
+    rows = await _admin(
+        app_role_database,
+        "SELECT p.tablename, p.roles::text[], p.qual, p.with_check, t.tableowner "
+        "FROM pg_policies p JOIN pg_tables t USING (schemaname, tablename) "
+        "WHERE p.schemaname = 'public' AND p.policyname LIKE '%\\_erasure\\_owner'",
+    )
+    assert {"users", "user_settings", "user_profiles", "user_job_states"} <= {r[0] for r in rows}
+    for table, roles, using, check, owner in rows:
+        assert roles == [owner], table
+        assert owner != "hireex_app", table
+        assert "app.erasure" in using and "app.erasure" in check, table

@@ -163,9 +163,9 @@ before confirming a proposed status. The message stays in the browser.
 ## Choose sources
 
 All sources start **off**.
-The registry includes Greenhouse, Lever, Ashby, RemoteOK, SmartRecruiters, Workable, Rippling, Airtable and the bundled Jobicy adapter.
+The registry includes Greenhouse, Lever, RemoteOK, Workable, Rippling and the bundled Jobicy adapter. Ashby and SmartRecruiters are listed as unavailable because their `robots.txt` refuses automated reading. Employers can [ask to be left out](docs/employer-requests.md).
 
-- Airtable accepts a CSV you are allowed to use. Live imports require your own view URL and authorized API access. No view is preselected.
+- Airtable accepts a CSV you are allowed to use. Live reading of shared views is unavailable.
 - Jobicy needs no key and enforces a shared refresh interval; an early retry is shown as deferred.
 - LinkedIn is listed as unavailable until an approved read API integration exists. No LinkedIn scraper is included.
 

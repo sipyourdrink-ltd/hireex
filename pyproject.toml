@@ -196,6 +196,17 @@ python_files = [
     "test_routes_contracts.py",
     "test_runtime_contracts.py",
     "test_service_log_contracts.py",
+    "test_account_erasure.py",
+    "test_model_data_policy.py",
+    "test_privacy_export.py",
+    "test_purge_removed_owner.py",
+    "test_scheduled_retention.py",
+    "test_scoring_privacy.py",
+    "test_source_closures.py",
+    "test_source_removal.py",
+    "test_source_rest.py",
+    "test_unavailable_sources.py",
+    "test_user_agent.py",
 ]
 
 [tool.ruff]

@@ -11,7 +11,6 @@ exactly as they do in their own suites.
 from __future__ import annotations
 
 import csv
-import os
 from datetime import UTC, datetime
 from typing import Any
 
@@ -35,10 +34,10 @@ from domain.sources.airtable import (
     AirtableAdapter,
     parse_shared_view_url,
 )
+from domain.sources.base import source_contact
 
 router = APIRouter()
 
-DEFAULT_CONTACT = "https://hireex.local"
 
 
 class IngestFailureView(BaseModel):
@@ -86,7 +85,7 @@ async def run_ingest(
 
     report = None
     if requests:
-        contact = os.environ.get("HIREEX_CONTACT", DEFAULT_CONTACT)
+        contact = source_contact()
         async with build_registry(
             contact, budget=RequestBudget(max_requests=60), sync_policy=PostgresSourceSync()
         ) as registry:
@@ -206,7 +205,7 @@ async def _ingest_airtable_url(request: Request, user: User, text: str) -> Inges
     # /app*/shr* shared-view page and the signed endpoint needs its policy.
     # The keyed REST path is the only live route, and the registry surfaces
     # the honest AIRTABLE_API_KEY failure instead of a false success.
-    contact = os.environ.get("HIREEX_CONTACT", DEFAULT_CONTACT)
+    contact = source_contact()
     async with build_registry(contact, budget=RequestBudget(max_requests=60)) as registry:
         report = await registry.collect([FetchRequest(source="airtable", feed=text)])
 

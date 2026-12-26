@@ -1549,7 +1549,7 @@ async def test_jobs_migration_is_reversible_and_isolated(
 ) -> None:
     url = jobs_database
     revision, tables, rls, policies = await _schema_state(url)
-    assert revision == "0024_erasure_retention"
+    assert revision == "0025_sources_closures"
     assert {"users", "user_settings", "user_profiles"} <= tables
     assert {"job_postings", "user_job_states", "job_duplicate_links"} <= tables
     assert rls == {
@@ -1564,6 +1564,7 @@ async def test_jobs_migration_is_reversible_and_isolated(
         ("job_duplicate_links_owner_link", "ALL"),
         ("user_job_states_self", "ALL"),
         ("user_job_states_admin_delete", "DELETE"),
+        ("user_job_states_erasure_owner", "ALL"),
     }
 
     function = await _function_state(url)
@@ -1610,7 +1611,7 @@ async def test_jobs_migration_is_reversible_and_isolated(
 
     await upgrade_head(url)
     revision, tables, rls, policies = await _schema_state(url)
-    assert revision == "0024_erasure_retention"
+    assert revision == "0025_sources_closures"
     assert {"job_postings", "user_job_states", "job_duplicate_links"} <= tables
     assert rls == {
         "job_postings": (True, True),
@@ -1624,6 +1625,7 @@ async def test_jobs_migration_is_reversible_and_isolated(
         ("job_duplicate_links_owner_link", "ALL"),
         ("user_job_states_self", "ALL"),
         ("user_job_states_admin_delete", "DELETE"),
+        ("user_job_states_erasure_owner", "ALL"),
     }
     restored = await _function_state(url)
     assert restored is not None

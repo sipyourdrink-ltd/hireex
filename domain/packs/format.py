@@ -17,7 +17,16 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
     Ed25519PublicKey,
 )
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    ValidationError,
+    model_serializer,
+    model_validator,
+)
 
 from domain.proof_export.store import publish_local
 
@@ -92,6 +101,18 @@ class JobEntry(WireModel):
     first_seen: CalendarDay
     last_seen: CalendarDay
     content_hash: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+    # Source credit for readers of the file. Packs made before 0.8 have none,
+    # and an import takes the credit from the origin, never from here.
+    attribution: (
+        Annotated[str, Field(min_length=1, max_length=200), AfterValidator(_printable)] | None
+    ) = None
+
+    @model_serializer(mode="wrap")
+    def _omit_missing_credit(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        document: dict[str, Any] = handler(self)
+        if document.get("attribution") is None:
+            document.pop("attribution", None)
+        return document
 
     @model_validator(mode="after")
     def _ordered_dates(self) -> Self:

@@ -34,6 +34,7 @@ from app.services.scoring import (
     select_token_ids,
 )
 from app.tables.identity import User
+from domain.job_query import listed_conditions
 from domain.llm import (
     LlmSettingsStore,
     ModelClient,
@@ -257,6 +258,7 @@ async def scoring_status(
                 .where(
                     ~JobPostingRow.id.in_(scored_subq),
                     JobPostingRow.id.in_(seen_subq),
+                    *listed_conditions(JobPostingRow),
                 )
             )
             or 0

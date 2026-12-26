@@ -9,7 +9,7 @@ There is no credential discovery, profile-based query, or Commercial API call.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Mapping
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlencode, urlsplit
 
@@ -50,6 +50,21 @@ def _retry_at(response: HttpBody, now: datetime) -> datetime | None:
     except (OverflowError, TypeError, ValueError):
         return None
     return result if result > now else None
+
+
+def _expiry(value: object) -> datetime | None:
+    """``expiryDate`` as an instant. A bare day lasts until that day ends, UTC."""
+
+    if not isinstance(value, str) or len(value) > 64:
+        return None
+    text = value.strip()
+    try:
+        if len(text) == 10:
+            return datetime.combine(date.fromisoformat(text), time.min, UTC) + timedelta(days=1)
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return parsed.astimezone(UTC) if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    except (OverflowError, ValueError):
+        return None
 
 
 class JobicyAdapter:
@@ -188,6 +203,7 @@ class JobicyAdapter:
             attribution="Jobicy",
             posted_at=parse_source_datetime(raw.get("pubDate")),
             collected_at=collected_at,
+            closes_at=_expiry(raw.get("expiryDate")),
         )
 
 

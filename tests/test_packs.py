@@ -171,6 +171,7 @@ def test_pack_cli_publisher_display_precedes_import(pack_cli_display_probe, monk
         "accepted_jobs": 0,
         "refused_jobs": 0,
         "expired_jobs": 0,
+        "source_off_jobs": 0,
         "failed_jobs": 0,
     }
     assert events == [

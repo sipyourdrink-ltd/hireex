@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal, Self
-from urllib.parse import urlsplit
+from urllib.parse import unquote_plus, urlsplit
 
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -30,6 +30,20 @@ _SOURCE_CREDITS = {
     "smartrecruiters": "SmartRecruiters",
     "workable": "Workable",
 }
+
+# These two ask for a link wherever their postings are shown.
+_LINK_REQUIRED = frozenset({"jobicy", "remoteok"})
+# Tracking and referral parameters, which never select the job.
+_TRACKING = frozenset({"gh_src", "ref", "tracking"})
+# A link carrying one of these is private to whoever was given it.
+_CREDENTIALS = frozenset(
+    {"access_token", "auth", "key", "password", "secret", "sig", "signature", "token"}
+)
+
+def source_name(source: str) -> str:
+    """The name a source is credited by."""
+    return _SOURCE_CREDITS.get(source, source)
+
 
 # JobItem serializes decimal salary amounts as strings in JSON.
 _Amount = Annotated[Decimal, Field(strict=False, gt=0, max_digits=12, decimal_places=2)]
@@ -61,12 +75,21 @@ class _Row(BaseModel):
     @field_validator("url")
     @classmethod
     def _display_link(cls, value: str | None) -> str | None:
-        # Never rewrite a signed or query-dependent job link to a different job.
+        # Keep every parameter that can select the job; drop only tracking ones.
         # Fall back to the local card by ID. No link is fetched.
         if not value or not value.lower().startswith(("https://", "http://")):
             return None
-        if any(c.isspace() or c in "\\?#" or ord(c) < 32 for c in value):
+        if any(c.isspace() or c in "\\#" or ord(c) < 32 for c in value):
             return None
+        base, _, query = value.partition("?")
+        kept = []
+        for part in filter(None, query.split("&")):
+            name = unquote_plus(part.partition("=")[0]).casefold()
+            if name in _CREDENTIALS:
+                return None
+            if not name.startswith("utm_") and name not in _TRACKING:
+                kept.append(part)
+        value = f"{base}?{'&'.join(kept)}" if kept else base
         try:
             link = AnyHttpUrl(value)
         except ValueError:
@@ -144,6 +167,7 @@ def build_search_brief(
 
     rows = [r for r in window.items if r.source.casefold() != "demo-seed"]
     synthetic = len(window.items) - len(rows)
+    rows = [r for r in rows if r.url or r.source.casefold() not in _LINK_REQUIRED]
     unknown = [r for r in rows if r.work_type is None]
     if work_type is not None:
         rows = [r for r in rows if r.work_type == work_type] + unknown
