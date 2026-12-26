@@ -7,17 +7,10 @@ environment: every decision is keyed on the validated ``Settings`` value
 ``demo_mode``, which defaults to ``False``. When it is off, every helper in
 this module is a no-op and the application behaves exactly as before.
 
-In demo mode the following are disabled because they would configure a
-provider, make a remote model/source call, change or delete user
-account data, or perform a destructive administrative operation:
-
-* provider/model configuration and tests (``/api/llm`` writes, model tests
-  and recommendations, scoring, CV/profile extraction that calls a model);
-* remote source fetching (discovery execution, ingest, agent collection);
-* account and data destruction (privacy deletion, admin user state changes
-  and purges, session revocation, maintenance purges);
-* passwordless remote login (magic-link request/consume, invitation
-  acceptance) and profile/CV writes that would install real user data.
+In demo mode every request that is not ``GET``, ``HEAD`` or ``OPTIONS`` is
+refused, except starting and ending the demo session and the read-only demo
+MCP endpoint. Saved views, job actions, notes, settings, discovery, model
+calls, sign-in and account changes are therefore all disabled.
 
 Read-only demo surfaces keep working: public postings list/detail/facets,
 stats, settings and profile reads, health and setup status. The only
@@ -47,78 +40,24 @@ from domain.jobs import JobPosting
 DEMO_DISABLED_DETAIL = "demo mode: this operation is disabled"
 DEMO_SEED_SOURCE = "demo-seed"
 
-# Exact path + method pairs that are always disabled in demo mode, whatever
-# the caller asks for. Reads that stay allowed are deliberately absent.
-# The middleware in ``app.main`` rejects these before any handler runs, so
-# the check cannot be bypassed by a route forgetting its own guard.
-_BLOCKED: frozenset[tuple[str, str]] = frozenset(
+_SAFE_METHODS: frozenset[str] = frozenset({"GET", "HEAD", "OPTIONS"})
+
+# The only writes a demo visitor may make. Everything else that is not a safe
+# method is refused, so a route added later is denied without being listed.
+# The middleware in ``app.main`` applies this before any handler runs.
+_ALLOWED_WRITES: frozenset[tuple[str, str]] = frozenset(
     {
-        # Provider / model configuration and remote model calls. The
-        # ``POST /api/jobs/{job_id}/posting-fields`` route is also blocked
-        # at the handler level: a configured model may enrich posting
-        # fields even though the deterministic extraction is local.
-        ("PUT", "/api/llm/settings"),
-        ("POST", "/api/llm/test"),
-        ("GET", "/api/llm/recommend"),
-        ("POST", "/api/llm/local/pull"),
-        ("POST", "/api/jobs/score"),
-        ("POST", "/api/jobs/{job_id}/score"),
-        ("POST", "/api/jobs/{job_id}/posting-fields"),
-        ("PUT", "/api/jobs/{job_id}/posting-fields/overrides"),
-        ("DELETE", "/api/jobs/{job_id}/posting-fields/overrides"),
-        ("POST", "/api/profile/import/extract"),
-        ("POST", "/api/onboarding/extract"),
-        # Source collection / remote fetching (discovery execution + ingest).
-        # Pausing/stopping a run is not blocked: it only ever reduces work.
-        ("POST", "/api/discovery/runs"),
-        ("POST", "/api/discovery/runs/{run_id}/execute"),
-        ("POST", "/api/discovery/runs/{run_id}/resume"),
-        ("DELETE", "/api/discovery/schedule"),
-        ("PUT", "/api/discovery/schedule"),
-        ("POST", "/api/ingest/run"),
-        ("POST", "/api/ingest/airtable-csv"),
-        # Agent-triggered remote collection / model calls.
-        ("POST", "/api/agent/signals/collect"),
-        ("POST", "/api/agent/signals/consume"),
-        ("POST", "/api/agent/queries"),
-        ("POST", "/api/agent/queries/{query_id}/fire"),
-        ("POST", "/api/agent/probes/resolve"),
-        ("POST", "/api/agent/hunts"),
-        ("POST", "/api/agent/hunts/{run_id}/results"),
-        ("POST", "/api/agent/companies"),
-        ("DELETE", "/api/agent/companies/{company_id}"),
-        # Account / data destruction and destructive admin operations.
-        ("DELETE", "/api/privacy/account"),
-        ("POST", "/api/admin/users/{user_id}/purge"),
-        ("POST", "/api/admin/users/{user_id}/state"),
-        ("POST", "/api/admin/sessions/{session_id}/revoke"),
-        ("POST", "/api/admin/users/{user_id}/sessions/revoke"),
-        ("POST", "/api/admin/invitations"),
-        ("POST", "/api/admin/discovery/runs/{run_id}/stop"),
-        ("POST", "/api/operator/maintenance/run"),
-        # Passwordless remote login (no mail transport in the demo).
-        ("POST", "/api/auth/magic-link/request"),
-        ("POST", "/api/auth/magic-link/consume"),
-        ("POST", "/api/auth/invitations/accept"),
-        # Real profile / CV writes (no real CV in the demo). Notification
-        # email preferences are also disabled: the demo configures no mail.
-        ("PUT", "/api/settings/profile"),
-        ("POST", "/api/settings/profile/import"),
-        ("POST", "/api/profile"),
-        ("POST", "/api/profile/import/commit"),
-        ("POST", "/api/onboarding/commit"),
-        ("POST", "/api/onboarding/reset"),
-        ("DELETE", "/api/settings/profile/backup"),
-        ("PUT", "/api/settings/profile/backup"),
-        ("PUT", "/api/notifications/settings"),
-        # Discovery runs and posting-field overrides in the Settings write
-        # surface: enabling a source or the auto pipeline would trigger
-        # remote collection, so the whole settings write is read-only.
-        ("PUT", "/api/settings"),
-        ("POST", "/api/settings/company-pack/preview"),
-        ("POST", "/api/settings/company-pack/import"),
+        # Start and end the one-hour synthetic session.
+        ("POST", "/api/demo/session"),
+        ("POST", "/api/auth/logout"),
+        # Read-only tools over the synthetic postings (mcp.demo); JSON-RPC
+        # needs POST.
+        ("POST", "/mcp/demo"),
     }
 )
+
+# Safe methods that are still refused because they reach a model provider.
+_BLOCKED_READS: frozenset[str] = frozenset({"/api/llm/recommend"})
 
 
 def is_demo(settings: Settings | None) -> bool:
@@ -151,31 +90,14 @@ def require_not_demo(request: Request) -> None:
         raise demo_disabled()
 
 
-def _path_matches(template: str, path: str) -> bool:
-    """Match a request path against a route template with ``{id}`` segments."""
-
-    if template == path:
-        return True
-    template_parts = template.strip("/").split("/")
-    path_parts = path.strip("/").split("/")
-    if len(template_parts) != len(path_parts):
-        return False
-    for template_part, path_part in zip(template_parts, path_parts, strict=True):
-        if template_part.startswith("{") and template_part.endswith("}"):
-            if not path_part:
-                return False
-        elif template_part != path_part:
-            return False
-    return True
-
-
 def blocked_reason(method: str, path: str) -> str | None:
     """Return the refusal detail when ``method path`` is blocked in demo mode."""
 
-    for blocked_method, template in _BLOCKED:
-        if blocked_method == method and _path_matches(template, path):
-            return DEMO_DISABLED_DETAIL
-    return None
+    if method in _SAFE_METHODS:
+        return DEMO_DISABLED_DETAIL if path in _BLOCKED_READS else None
+    if (method, path) in _ALLOWED_WRITES:
+        return None
+    return DEMO_DISABLED_DETAIL
 
 
 def is_blocked(method: str, path: str) -> bool:

@@ -15,6 +15,7 @@ endpoints are *not* blocked when ``HIREEX_DEMO_MODE`` is off.
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,7 @@ from uuid import UUID
 import httpx
 import pytest
 from fastapi import FastAPI
+from fastapi.routing import iter_route_contexts
 
 from app.auth import identity
 from app.config import DEFAULT_DATABASE_URL, Settings, load_settings
@@ -273,16 +275,51 @@ def test_blocked_paths_match_templates(method: str, path: str) -> None:
         ("POST", "/api/auth/logout"),
         ("GET", "/api/healthz"),
         ("GET", "/healthz"),
-        # Pausing/stopping only ever reduces work; it is not blocked.
-        ("POST", f"/api/discovery/runs/{JOB_ID}/pause"),
-        ("POST", f"/api/discovery/runs/{JOB_ID}/stop"),
-        ("POST", "/api/privacy/feedback"),
-        ("POST", "/api/settings/profile/export"),
+        ("HEAD", "/api/jobs"),
+        ("OPTIONS", "/api/jobs"),
+        ("POST", "/api/demo/session"),
+        ("POST", "/mcp/demo"),
     ],
 )
 def test_allowlisted_reads_are_not_blocked(method: str, path: str) -> None:
     assert is_blocked(method, path) is False
     assert blocked_reason(method, path) is None
+
+
+_DEMO_ALLOWED_WRITES = {
+    ("POST", "/api/auth/logout"),
+    ("POST", "/api/demo/session"),
+    ("POST", "/mcp/demo"),
+}
+
+
+async def test_every_mutating_route_is_refused_unless_allowlisted(tmp_path: Path) -> None:
+    """Enumerate the app's own routes, so a new write route is denied by default."""
+
+    seed = _seed_dir(tmp_path)
+    app = _app(_demo_settings(seed, tmp_path), tmp_path)
+
+    @app.post("/api/added-after-the-guard/{item_id}")
+    async def _future_route(item_id: str) -> None:
+        raise AssertionError("a demo request reached an unlisted write route")
+
+    mutating = {
+        (method, context.path)
+        for context in iter_route_contexts(app.routes)
+        for method in (context.methods or set()) - {"GET", "HEAD", "OPTIONS"}
+    }
+    assert ("POST", "/api/jobs/{job_id}/action") in mutating
+    assert _DEMO_ALLOWED_WRITES <= mutating
+    refused = mutating - _DEMO_ALLOWED_WRITES
+    async with _client(app, "demo.hireex.ai") as client:
+        for method, template in sorted(refused):
+            path = re.sub(r"\{[^}]+\}", JOB_ID, template)
+            response = await client.request(method, path, json={})
+            assert response.status_code == 403, (method, path, response.text[:200])
+            assert response.json() == {"detail": DEMO_DISABLED_DETAIL}, (method, path)
+            assert response.headers["cache-control"] == "no-store"
+        unknown = await client.patch("/api/no-such-route", json={})
+        assert unknown.status_code == 403
 
 
 # ---------------------------------------------------------------------------
