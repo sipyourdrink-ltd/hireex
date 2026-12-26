@@ -324,19 +324,26 @@ describe("jobs page", () => {
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(requests);
   });
 
-  it("uses the same mixed order across a drawer page boundary without changing the selection", async () => {
+  it("keeps the mixed order and restores keyboard focus across a drawer page boundary", async () => {
     const detailMap = Object.fromEntries(demoCatalog.map((item) =>
       [item.id, { item, previous_id: null, next_id: null }]));
     const calls = installFetch({ demoStatus: json({ available: true }), items: demoCatalog, detailMap });
+    const user = userEvent.setup();
     const view = renderPage();
     const shuffle = await screen.findByRole("button", { name: "Shuffle examples" });
+    const rows = () => screen.getByTestId("jobs-table").querySelectorAll<HTMLElement>("[data-job-id]");
     const firstPage = visibleIds();
     const lists = calls.list.length;
     navigation.params = new URLSearchParams("page=2");
     view.rerender(<JobsPage locale="en" />);
     const nextId = visibleIds()[0];
     const selected = firstPage[19];
-    navigation.params = new URLSearchParams({ job: selected });
+    navigation.params = new URLSearchParams();
+    view.rerender(<JobsPage locale="en" />);
+    rows()[0].focus();
+    await user.keyboard("{End}{Enter}");
+    navigation.params = new URL(navigation.replace.mock.calls.at(-1)![0], "http://localhost").searchParams;
+    expect(navigation.params.get("job")).toBe(selected);
     view.rerender(<JobsPage locale="en" />);
     const dialog = await screen.findByRole("dialog");
     await within(dialog).findByText(detailMap[selected].item.title);
@@ -347,6 +354,17 @@ describe("jobs page", () => {
     const params = new URL(navigation.replace.mock.calls.at(-1)![0], "http://localhost").searchParams;
     expect(params.get("job")).toBe(nextId);
     expect(params.get("page")).toBe("2");
+    navigation.params = params;
+    view.rerender(<JobsPage locale="en" />);
+    await within(dialog).findByText(detailMap[nextId].item.title);
+    await user.keyboard("{Escape}");
+    navigation.params = new URL(navigation.replace.mock.calls.at(-1)![0], "http://localhost").searchParams;
+    view.rerender(<JobsPage locale="en" />);
+    await waitFor(() => expect(rows()[0]).toHaveFocus());
+    expect(rows()[0]).toHaveAttribute("tabindex", "0");
+    expect(rows()[19]).toHaveAttribute("tabindex", "-1");
+    await user.keyboard("{ArrowDown}");
+    expect(rows()[1]).toHaveFocus();
     expect(calls.list).toHaveLength(lists);
     expect(calls.actions).toEqual([]);
   });
