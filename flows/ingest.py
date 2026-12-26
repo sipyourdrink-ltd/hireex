@@ -50,6 +50,7 @@ from core.semantic import (
 from core.sources import all_sources, get_enabled_names
 from core.sources.base import SourceUnavailable
 from core.utils.dedup import generate_job_id
+from domain.sources.removed import removal_list
 from flows.agent_ingest import (
     AgentDisabledError,
     promote_agent_postings_to_ingest,
@@ -263,6 +264,16 @@ async def fetch_jobs_from_source(
         compute_fn=_compute_batches,
         cache_predicate=bool,
     )
+    # An employer removed at its own request stays out, also when a remote board
+    # lists it or the shared cache still holds its rows.
+    removed = removal_list()
+    all_jobs = [
+        job
+        for job in all_jobs
+        if not removed.posting(
+            source_name, job.get("company_title") or "", job.get("job_posting_url")
+        )
+    ]
 
     logger.info(
         f"Total jobs fetched: {len(all_jobs)} (time_filter={time_filter}) "

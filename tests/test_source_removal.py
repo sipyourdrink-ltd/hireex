@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import httpx
@@ -162,3 +163,46 @@ def test_board_packs_neither_export_nor_import_a_removed_board(
         {"kind": "source", "adapter": "greenhouse", "slug": "other"}
     ]
     assert not _valid_board("greenhouse", "acme")
+
+
+async def test_the_older_runtime_neither_requests_nor_ingests_a_removed_employer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core.sources.ats_direct import adapter as ats
+    from flows import ingest
+
+    async def slugs(_key: str) -> list[str]:
+        return ["acme", "globex"]
+
+    async def no_wait() -> None:
+        return None
+
+    async def cached(*_args: Any, **_kwargs: Any) -> list[dict[str, str]]:
+        return [
+            {"company_title": "Acme", "job_posting_url": "https://remoteok.com/remote-jobs/1"},
+            {"company_title": "Globex", "job_posting_url": "https://remoteok.com/remote-jobs/2"},
+        ]
+
+    requested: list[str] = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        requested.append(request.url.path)
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        return httpx.Response(200, json={"jobs": []})
+
+    monkeypatch.setenv("HIREEX_REMOVED_BOARDS", "greenhouse:acme")
+    monkeypatch.setattr(ats, "load_companies_with_seed", slugs)
+    monkeypatch.setattr(ats, "_polite_sleep", no_wait)
+    adapter = ats.GreenhouseAdapter()
+    await adapter.initialize()
+    await adapter.teardown()
+    adapter._client = httpx.AsyncClient(transport=httpx.MockTransport(reply))
+    await adapter.search_jobs("engineer")
+    await adapter.teardown()
+    assert "/v1/boards/globex/jobs" in requested
+    assert not any("acme" in path for path in requested)
+
+    monkeypatch.setattr(ingest._redis_cache, "single_flight", cached)
+    rows = await ingest.fetch_jobs_from_source("remoteok", "engineer", adapter=object())
+    assert [row["company_title"] for row in rows] == ["Globex"]
