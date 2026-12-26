@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A no-install client for the same read-only search that the browser uses.
 // Pass a short, non-identifying English target through stdin, never argv.
-import "../web/public/find/engine.js";
+import { identified } from "./assistant-postings.mjs";
 import { stdin, stdout, stderr } from "node:process";
 
 async function run() {
@@ -24,7 +24,15 @@ async function run() {
     stderr.write("No supported role found. Choose one of: "+engine.roleNames.join(", ")+".\n");
     return 2;
   }
-  const result = await engine.search(criteria);
+  const gap = engine.locationGap(text);
+  if (gap !== null) {
+    stderr.write("Hireex cannot filter by \""+gap+"\" yet. Name a supported city, country or region, or leave the place out.\n");
+    return 2;
+  }
+  let fetcher;
+  try { fetcher = identified(globalThis.fetch); }
+  catch (error) { stderr.write(error.message+"\n"); return 2; }
+  const result = await engine.search(criteria, {fetch:fetcher});
   stdout.write(JSON.stringify({criteria,...result},null,2)+"\n");
   return result.sources.some(source=>source.error) ? 1 : 0;
 }
