@@ -184,7 +184,11 @@ describe("shared shell mutation controls", () => {
     render(<AppShell locale="en" user={{ role: "member" }} currentPath="/settings"><p>Settings</p></AppShell>);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/demo/status", expect.any(Object)));
     await act(async () => { await Promise.resolve(); });
-    expect(screen.getByText("Settings", { selector: "p" })).toBeVisible();
+    if (mode === "demo") {
+      expect(await screen.findByTestId("demo-workspace-notice")).toBeVisible();
+    } else {
+      expect(screen.getByText("Settings", { selector: "p" })).toBeVisible();
+    }
     expect(pipelineMount).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Start search" })).not.toBeInTheDocument();
   });
@@ -205,5 +209,15 @@ describe("shared shell mutation controls", () => {
     render(<AppShell locale="en" user={{ role: "member" }} currentPath="/jobs" showPipeline={false}><p>Jobs</p></AppShell>);
     await act(async () => { await Promise.resolve(); });
     expect(pipelineMount).not.toHaveBeenCalled();
+  });
+});
+
+describe("demo setup boundaries", () => {
+  it.each(["/settings", "/agent", "/he/settings", "/ru/agent"])("keeps setup controls out of %s", async (path) => {
+    installFetch("demo");
+    render(<AppShell locale="en" user={{ role: "member" }} currentPath={path}><input aria-label="Provider key" /></AppShell>);
+    const notice = await screen.findByTestId("demo-workspace-notice");
+    expect(notice.querySelector("a")).toHaveAttribute("href", path.replace(/(settings|agent)$/, "jobs"));
+    expect(screen.queryByLabelText("Provider key")).not.toBeInTheDocument();
   });
 });

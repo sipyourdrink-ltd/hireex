@@ -12,6 +12,22 @@ You choose the AI model, or leave AI off. Your installation holds your data.
 
 **License:** non-profit, with custom terms: the [Hireex Job Seeker License 1.0](LICENSE). Free of charge for job seekers. Source-available, not open source.
 
+## Find real openings first
+
+Open **[web/public/find/index.html](web/public/find/index.html)** in your browser
+from the extracted project, or open **[/find/](http://localhost:8080/find/)**
+on a running local installation. On GitHub, download and extract the source
+ZIP first. No account, Docker, model, key or package install is required for
+this search. Internet access is needed to check the public job boards.
+
+Paste a role, location and skills in English, or choose a text or JSON Resume
+file. Check the detected criteria, then choose **Search jobs**. The browser
+reads five public employer boards on Greenhouse. Your CV stays on your device.
+Open the posting to check requirements, or save it here to revisit. Remember
+the criteria only on a private device. Browser saves are separate from Lite.
+
+[Coverage, ranking, privacy and recovery](docs/live-search.md)
+
 ## Set up with Claude Code
 
 <a href="https://claude.com/#gh-light-mode-only"><img src="docs/assets/hireex-recommends-claude-light.svg?v=editorial-2#gh-light-mode-only" width="157" height="20" alt="Hireex recommends Claude"></a><a href="https://claude.com/#gh-dark-mode-only"><img src="docs/assets/hireex-recommends-claude-dark.svg?v=editorial-2#gh-dark-mode-only" width="157" height="20" alt="Hireex recommends Claude"></a>
@@ -19,20 +35,11 @@ You choose the AI model, or leave AI off. Your installation holds your data.
 **We recommend Claude Code.** Paste the prompt into Claude Code or another local coding agent on your computer and answer its questions.
 
 ```text
-Set up Hireex for me from https://github.com/sipyourdrink-ltd/hireex and use it to find me a good job.
+Find up to five current openings with Hireex from https://github.com/sipyourdrink-ltd/hireex using the CV I provide. Start with the first search in docs/live-search.md in the reviewed checkout. Follow skills/hireex-setup/SKILL.md and docs/agent-setup.md.
 
-Read the repository's README.md, docs/agent-setup.md and skills/hireex-setup/SKILL.md first and follow them; they are the source of truth, so where this prompt and they differ, they win.
+Use only my target role, location and skills locally. Ask once if a necessary preference or permission to read public boards is missing. Use the built-in search with Node 22+ or open web/public/find/index.html locally. Do not install Docker, change settings, use a provider, log my CV, apply or contact anyone. Show links, dates, match evidence and what to check. Report unavailable sources separately from zero matches. Never reuse old results as new ones.
 
-1. Install. Check that Git and Docker with Compose work on this computer. Clone the repo, start it with `docker compose -f compose.lite.yml up --build -d`, and wait until http://localhost:8080/api/healthz reports ready. If Docker is missing, tell me what to install and stop.
-2. Connect. Connect the local "hireex" MCP server over HTTP as docs/agent-setup.md describes, so you can work with the running app.
-3. Set it up with me. Ask one question at a time, with options where you can:
-   - AI and budget: run hardware_check and recommend_model, then offer a local model this machine can run, my own provider key (name the provider and that it bills my account), or no AI. Download a model only after I say yes.
-   - My CV: I will paste it or give a file path. Show me the extracted profile and save it only after I approve. Send my CV to a remote provider only after I allow that one request.
-   - Sources and preferences: show the available job sources and ask which to enable, plus the roles, location, remote and salary I want.
-4. Search. Start discovery only after I agree. Keep the run ID. Check read_history for that ID and report if it is still pending or failed. Do not poll indefinitely.
-5. Show up to five verified matches from that run. Use read_shortlist with run_id only if the tool offers it. If membership cannot be verified, report only what the history confirms and say that per-job results are unavailable. Zero matches is valid.
-
-Report the run state, my setup choices and anything skipped. Never fill a new run with earlier jobs. Keep keys and CV text out of logs.
+Only if I also ask for a persistent Lite installation, follow the Docker and MCP setup instructions, respect all confirmation steps and verify readiness.
 ```
 
 The agent follows the [hireex-setup skill](skills/hireex-setup/SKILL.md) and [Assisted setup](docs/agent-setup.md).
@@ -48,10 +55,10 @@ details. [Use only the review tool](docs/job-review.md) to limit this connection
 
 ## One-line install
 
-With Docker running, this pulls the released image and starts Hireex at [localhost:8080](http://localhost:8080):
+With Docker running, this pulls the verified **0.6** image (without the new browser search) and starts Hireex at [localhost:8080](http://localhost:8080):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/sipyourdrink-ltd/hireex/05e1570407a2c6307ddae505e605c093134eda24/install.sh | HIREEX_VERSION=v0.5.5 HIREEX_IMAGE_DIGEST=sha256:1b40ed042efd164575e584e27bc1d33ca91ace67d158d5e28070e8c7a88e0d73 sh
+curl -fsSL https://raw.githubusercontent.com/sipyourdrink-ltd/hireex/f467d01be808b21847ace7eb461fd37e5ac17ed2/install.sh | HIREEX_VERSION=v0.6.0 HIREEX_IMAGE_DIGEST=sha256:a937443f0e9bc68bbd9c181ace84e25465fd09760c638b1b44840034e89bbef9 sh
 ```
 
 Prefer to build from source? See [Start with Docker](#start-with-docker).
@@ -84,19 +91,24 @@ These come from a local install with synthetic postings and a synthetic profile.
 For a new installation, you need Git and Docker with Compose.
 Already running Hireex? Read [Upgrade and rollback](#upgrade-and-rollback) first.
 
-```sh
-git clone https://github.com/sipyourdrink-ltd/hireex.git
-cd hireex
-docker compose -f compose.lite.yml up --build -d
-```
+1. **Start Hireex Lite.** Build the image locally and run it in the background.
 
-Open **[localhost:8080](http://localhost:8080)**.
-The app becomes ready after its database migrations and web assets are checked.
-[Health status](http://localhost:8080/api/healthz) reports readiness.
+   ```sh
+   git clone https://github.com/sipyourdrink-ltd/hireex.git
+   cd hireex
+   docker compose -f compose.lite.yml up --build -d
+   ```
 
-This builds the image locally. A published container image is not required.
-The supplied Compose file binds to `127.0.0.1` and keeps data in the `hireex-lite-data` volume.
-The default local mode has no login: keep that port private to this computer.
+2. **Check readiness.** Open [`/api/healthz`](http://127.0.0.1:8080/api/healthz).
+   Wait for HTTP 200 and `"ready": true`. If you see 503, refresh after the
+   database migrations and web asset checks finish.
+3. **Open [localhost:8080](http://localhost:8080).** Try the
+   [first search with fictional data](docs/first-search-smoke.md) or continue below.
+4. **Stop when finished.** From the `hireex` directory, run
+   `docker compose -f compose.lite.yml stop`. Your data stays in the
+   `hireex-lite-data` volume. Run `docker compose -f compose.lite.yml start` to resume.
+
+Compose binds to `127.0.0.1`. Local mode has no login, so keep that port private to this computer.
 
 ## Your first search
 

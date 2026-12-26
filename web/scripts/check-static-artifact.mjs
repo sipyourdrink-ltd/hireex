@@ -76,7 +76,8 @@ function readArtifact(url, name, errors, encoding = "utf8") {
 }
 
 function checkFontPreloads(html, name, errors) {
-  const expected = ERROR_PAGES.has(name) ? [] : LATIN_FONT_HREFS;
+  // The portable page also opens from a folder, without Next or app fonts.
+  const expected = ERROR_PAGES.has(name) || name === "find/index.html" ? [] : LATIN_FONT_HREFS;
   const counts = new Map(expected.map((href) => [href, 0]));
   const { window } = new JSDOM(html);
   const { document } = window;
@@ -247,6 +248,16 @@ export function checkStaticArtifact(outDir) {
     checkFontPreloads(localized, artifact.name, errors);
   }
 
+  for (const file of ["index.html", "engine.js", "find.js", "find.css"]) {
+    const name = "find/" + file;
+    if (!entries.get(name)?.isFile()) {
+      errors.push("missing regular export file " + name);
+      continue;
+    }
+    const exported = readArtifact(new URL(name, directory), name, errors);
+    const source = readArtifact(new URL("../public/" + name, import.meta.url), name, errors);
+    if (exported !== source) errors.push(name + " differs from the portable search");
+  }
   checkOtherExportEntries(root, entries, errors);
   checkExportedFontAssets(directory, entries, errors);
   return { ok: errors.length === 0, errors, indexPath: indexUrl.pathname };

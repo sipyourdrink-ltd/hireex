@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -46,11 +48,55 @@ def test_review_cli_keeps_default_setup_separate(monkeypatch: pytest.MonkeyPatch
     ctx = McpContext()
     calls: list[bool] = []
     monkeypatch.setattr(main, "_context", lambda: ctx)
-    monkeypatch.setattr(main, "run_stdio", lambda c: calls.append(c.review_only))
+    monkeypatch.setattr("mcp.server.run_stdio", lambda c: calls.append(c.review_only))
     for args in (["--review-only"], []):
         monkeypatch.setattr(sys, "argv", ["hireex-mcp", *args])
         assert main.run() == 0
     assert calls == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("platform", "missing", "expect_hint"),
+    [("win32", "fcntl", True), ("win32", "other", False), ("linux", "fcntl", False)],
+)
+def test_cli_import_failure(platform: str, missing: str, expect_hint: bool) -> None:
+    # Switch platform only at the failing import. Otherwise asyncio itself
+    # tries to load Windows-only dependencies on POSIX before Hireex starts.
+    script = """
+import builtins
+import sys
+
+platform, missing = sys.argv[1:]
+sys.argv[1:] = ["--review-only"]
+original = builtins.__import__
+
+def simulate(name, globals=None, *args, **kwargs):
+    if name == "fcntl" and globals and globals.get("__name__") == "domain.llm":
+        sys.platform = platform
+        raise ModuleNotFoundError(f"No module named '{missing}'", name=missing)
+    return original(name, globals, *args, **kwargs)
+
+builtins.__import__ = simulate
+from mcp.__main__ import run
+raise SystemExit(run())
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, platform, missing],
+        cwd=Path(__file__).resolve().parents[1],
+        input='{"jsonrpc":"2.0","id":1,"method":"initialize"}\n',
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode != 0
+    assert result.stdout == ""
+    if expect_hint:
+        assert "Traceback" not in result.stderr
+        for hint in ("fcntl", "WSL 2", "container", "docs/agent-setup.md"):
+            assert hint in result.stderr
+    else:
+        assert f"ModuleNotFoundError: No module named '{missing}'" in result.stderr
+        assert "WSL 2" not in result.stderr
 
 
 @pytest.mark.parametrize(

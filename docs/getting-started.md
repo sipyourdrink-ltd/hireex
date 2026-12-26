@@ -1,5 +1,8 @@
 # Your first useful result
 
+For live openings without installation or a model, start with
+[the browser search](live-search.md). Continue below to set up the persistent Lite workspace.
+
 **Goal: collect a job, inspect it, and keep it in Saved.**
 AI setup can wait. Start with one source and leave Auto off until one manual run works.
 

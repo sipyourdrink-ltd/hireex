@@ -19,15 +19,20 @@ import argparse
 import os
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from mcp.client import HireexApiClient
-from mcp.server import run_stdio
-from mcp.tools import McpContext, ToolError
+
+if TYPE_CHECKING:
+    from mcp.tools import McpContext
 
 CV_ROOT_ENV = "HIREEX_MCP_CV_ROOT"
 
+
 def _context(transport: object | None = None) -> McpContext:
     """Production context: validated loopback app client, no database access."""
+
+    from mcp.tools import McpContext
 
     cv_root = os.environ.get(CV_ROOT_ENV)
     api_url = os.environ.get("HIREEX_MCP_API_URL", "http://127.0.0.1:8080/api")
@@ -46,10 +51,24 @@ def run() -> int:
     )
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument(
-        "--review-only", action="store_true",
+        "--review-only",
+        action="store_true",
         help="expose only find_jobs_to_review for locally collected open roles",
     )
     args = parser.parse_args()
+    # The server loads the POSIX file lock through mcp.tools and domain.llm.
+    try:
+        from mcp.server import run_http, run_stdio
+        from mcp.tools import ToolError
+    except ModuleNotFoundError as error:
+        if sys.platform != "win32" or error.name != "fcntl":
+            raise
+        print(
+            "hireex-mcp requires POSIX file locking (fcntl). "
+            "Run it in WSL 2 or inside the Hireex container. See docs/agent-setup.md.",
+            file=sys.stderr,
+        )
+        return 1
     try:
         context = _context()
         context.review_only = args.review_only
@@ -58,8 +77,6 @@ def run() -> int:
         return 1
     try:
         if args.http:
-            from mcp.server import run_http
-
             run_http(context, port=args.port)
         else:
             run_stdio(context)

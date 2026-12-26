@@ -1,0 +1,457 @@
+(() => {
+  "use strict";
+  const byId = id => document.getElementById(id);
+  const engine = window.HireexSearch;
+  const input = byId("profile");
+  const remember = byId("remember");
+  const title = byId("title");
+  const lead = byId("lead");
+  const searchKey = "hireex.find.search.v1";
+  const jobsKey = "hireex.find.saved.v1";
+  const boards = ["monzo", "figma", "stripe", "grafanalabs", "canonical"];
+  const node = (tag, text, className) => {
+    const element = document.createElement(tag);
+    element.textContent = text;
+    if (className) element.className = className;
+    return element;
+  };
+  const notice = (id, message) => {
+    byId(id).textContent = message;
+    byId(id).hidden = !message;
+  };
+  const say = message => { byId("announce").textContent = message; };
+  const date = (value, withTime = false) => {
+    if (!validDate(value)) return "Date unavailable";
+    return new Intl.DateTimeFormat("en", {
+      dateStyle: "medium", timeStyle: withTime ? "short" : undefined,
+    }).format(new Date(value));
+  };
+  const validDate = value => typeof value === "string" && Number.isFinite(Date.parse(value));
+
+  // Treat restored records as untrusted. Rebuild posting links from public identifiers.
+  function posting(job) {
+    if (typeof job?.id !== "string") return null;
+    const parts = /^([a-z]+)-([1-9]\d*)$/.exec(job.id);
+    if (!parts || !boards.includes(parts[1])) return null;
+    const [, board, number] = parts;
+    let url;
+    try { url = new URL(job.url); } catch { return null; }
+    if (url.protocol !== "https:" || url.username || url.password) return null;
+    if (board === "stripe" && url.host === "stripe.com" &&
+        url.pathname === "/jobs/search" && url.searchParams.get("gh_jid") === number) {
+      return "https://stripe.com/jobs/search?gh_jid=" + number;
+    }
+    if (["job-boards.greenhouse.io", "boards.greenhouse.io"].includes(url.host) &&
+        url.pathname === "/" + board + "/jobs/" + number) return url.origin + url.pathname;
+    return null;
+  }
+  function link(text, url) {
+    const a = node("a", text);
+    a.href = url;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.append(node("span", " (opens in a new tab)", "sr"));
+    return a;
+  }
+  function read(key) {
+    let raw;
+    try { raw = localStorage.getItem(key); } catch {
+      notice("storageNote", "Browser storage is unavailable. Saved jobs and comparisons last only in this tab.");
+      remember.disabled = true;
+      return null;
+    }
+    try { return JSON.parse(raw); } catch { return null; }
+  }
+  function write(key, data) {
+    try {
+      if (data === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, JSON.stringify(data));
+      return true;
+    } catch {
+      notice("storageNote", "Couldn’t update browser storage. This change lasts only in this tab. Earlier copies may remain in this browser.");
+      return false;
+    }
+  }
+
+  if (!engine) {
+    notice("storageNote", "Search couldn’t start. Keep engine.js and find.js beside this page, then reload.");
+    byId("setup").hidden = true;
+    byId("savedNav").disabled = true;
+    return;
+  }
+  function restoreJobs() {
+    const stored = read(jobsKey);
+    if (!Array.isArray(stored)) return [];
+    return stored.filter(job => posting(job) && validDate(job.savedAt) &&
+      [job.company, job.title, job.location].every(field => typeof field === "string"))
+      .map(({id, title, company, location, url, savedAt}) => ({id, title, company, location, url, savedAt}));
+  }
+  function restoreSearch() {
+    const stored = read(searchKey);
+    if (!engine.validProfile(stored?.criteria)) return null;
+    const {criteria, ids, checkedAt} = stored;
+    return validDate(checkedAt) && Array.isArray(ids) && ids.length <= 5 &&
+      ids.every(id => typeof id === "string" && boards.includes(id.split("-")[0]) && /^[a-z]+-\d+$/.test(id))
+      ? {criteria, ids, checkedAt} : {criteria};
+  }
+  let saved = restoreJobs();
+  let prior = restoreSearch();
+  let memory = !!prior;
+  let criteria = prior?.criteria || engine.profile("");
+  let view = "setup";
+  let showSaved = false;
+  let focusMode = false;
+  let position = 0;
+  let searchPosition = 0;
+  let matches = [];
+  let resultTitle = "";
+  let draft = 0;
+  const profileText = p =>
+    [...p.roles, ...p.places, ...(p.remote ? [p.remoteOnly ? "Remote only" : "Remote"] : []), ...p.skills].join(", ");
+  const sameCriteria = () => prior && criteria.remote === prior.criteria.remote &&
+    criteria.remoteOnly === prior.criteria.remoteOnly &&
+    ["roles", "places", "skills"].every(key => criteria[key].length === prior.criteria[key].length &&
+      criteria[key].every(term => prior.criteria[key].includes(term)));
+
+  // Restrict JSON Resume input to target, current location and skills.
+  function resumeText(raw) {
+    const {basics, skills} = JSON.parse(raw) || {};
+    const place = basics?.location;
+    const fields = [basics?.label, basics?.summary, place?.city, place?.region, place?.countryCode];
+    if (Array.isArray(skills)) {
+      for (const item of skills) {
+        fields.push(item?.name);
+        if (Array.isArray(item?.keywords)) fields.push(...item.keywords);
+      }
+    }
+    const result = fields.filter(field => typeof field === "string" && field.trim()).join("\n");
+    if (!result) throw new Error();
+    return result;
+  }
+  function preview() {
+    byId("roles").textContent = criteria.roles.join(", ") || "Add a job title to begin";
+    byId("places").textContent = [...criteria.places, ...(criteria.remote ? [criteria.remoteOnly ? "Remote only" : "Remote"] : [])].join(", ") || "Any location";
+    byId("skills").textContent = criteria.skills.join(", ") || "Optional";
+    byId("clear").hidden = !input.value;
+    byId("forget").hidden = !memory;
+    byId("search").textContent = memory && sameCriteria()
+      ? "Search again" : "Search jobs";
+    notice("guidance", byId("inputError").hidden && input.value.trim() && !criteria.roles.length
+      ? "We couldn’t identify a role. See supported titles below." : "");
+  }
+  function revise() {
+    draft++;
+    notice("inputError", "");
+    notice("fileNote", "");
+    input.removeAttribute("aria-invalid");
+    const raw = input.value.trim();
+    try {
+      criteria = engine.profile(raw.startsWith("{") ? resumeText(raw) : raw);
+    } catch {
+      criteria = engine.profile("");
+      notice("inputError", "Check the JSON Resume format or paste your role and skills as text.");
+    }
+    preview();
+  }
+  input.addEventListener("input", revise);
+  input.addEventListener("change", () => {
+    if (criteria.roles.length) say("Search criteria. " + profileText(criteria));
+  });
+  byId("clear").onclick = () => {
+    input.value = "";
+    revise();
+    input.focus();
+  };
+  byId("choose").onclick = () => byId("file").click();
+  byId("file").onchange = async event => {
+    const file = event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!/\.(txt|md|json)$/i.test(file.name) || file.size > 1000000) {
+      notice("inputError", "Choose a TXT, Markdown (.md) or RegularCV JSON Resume file up to 1 MB, or paste the text.");
+      return;
+    }
+    const revision = ++draft;
+    byId("choose").disabled = byId("search").disabled = true;
+    notice("fileNote", "Reading the file in this tab…");
+    try {
+      const raw = (await file.text()).trim();
+      if (revision !== draft) return;
+      if (!raw || raw.includes("\0")) throw new Error();
+      input.value = /\.json$/i.test(file.name) ? resumeText(raw) : raw;
+      revise();
+      notice("fileNote", "File read locally. Check the search criteria before you search.");
+      input.focus();
+    } catch {
+      notice("fileNote", "");
+      if (revision === draft) notice("inputError", "Couldn’t read this file. Use plain text or JSON Resume, or paste the text instead.");
+    } finally {
+      byId("choose").disabled = byId("search").disabled = false;
+      if (revision === draft && !byId("setup").hidden && document.activeElement === document.body) {
+        byId("choose").focus();
+      }
+    }
+  };
+
+  function forget() {
+    const removed = write(searchKey, null);
+    memory = false;
+    prior = null;
+    remember.checked = false;
+    preview();
+    notice("fileNote", removed ? "Forgot the search. Clear text to remove this draft too." : "");
+    remember.focus();
+  }
+  remember.onchange = () => { if (!remember.checked && memory) forget(); };
+  byId("forget").onclick = forget;
+
+  function screen() {
+    const active = showSaved ? "saved" : view;
+    byId(showSaved ? "searchNav" : "savedNav").removeAttribute("aria-current");
+    byId(showSaved ? "savedNav" : "searchNav").setAttribute("aria-current", "page");
+    for (const id of ["setup", "loading", "results"]) byId(id).hidden = active !== id;
+    byId("back").hidden = !showSaved;
+    byId("art").toggleAttribute("hidden", active !== "setup");
+    byId("list").hidden = !showSaved && view !== "results";
+    byId("feedback").replaceChildren();
+    const headings = {
+      saved: ["Saved jobs", saved.length ? "Saved in this browser. Reopen a posting to check if it’s still available." :
+        "No saved jobs yet. Choose “Save job” on a match to keep it here."],
+      setup: ["Find your next role.", "Search five employer boards and review up to five matches."],
+      loading: ["Checking openings…", profileText(criteria)],
+      results: [resultTitle, profileText(criteria)],
+    };
+    [title.textContent, lead.textContent] = headings[active];
+    document.title = title.textContent + " · Hireex";
+    if (!byId("list").hidden) renderJobs();
+    title.focus({preventScroll: true});
+    window.scrollTo(0, 0);
+  }
+  function select(savedView) {
+    if (showSaved !== savedView) {
+      if (savedView) searchPosition = position;
+      position = savedView ? 0 : searchPosition;
+      say("");
+    }
+    showSaved = savedView;
+    screen();
+  }
+  byId("savedNav").onclick = () => select(true);
+  byId("searchNav").onclick = byId("back").onclick = () => select(false);
+  byId("edit").onclick = () => {
+    view = "setup";
+    preview();
+    screen();
+    input.focus();
+  };
+
+  function complete(run) {
+    const {sources, jobs, checkedAt, total, runId} = run;
+    const checked = sources.filter(source => !source.error).length;
+    const full = checked === boards.length;
+    const unavailable = !jobs.length && !checked;
+    const comparable = full && sameCriteria() && Array.isArray(prior.ids);
+    const fresh = job => comparable && !prior.ids.includes(job.id);
+    matches = jobs.filter(posting).map(job => ({...job, isNew: !!fresh(job)}));
+    const count = matches.length;
+    resultTitle = unavailable ? "Couldn’t check the boards." :
+      count ? (count === 1 ? "1 matching job" : count + " matching jobs") :
+        full ? "No matches this time." : "Search incomplete.";
+    const lines = [];
+    if (!full) {
+      const limited = sources.some(source => source.error?.includes("limiting requests"));
+      if (limited) lines.push("A board is limiting requests. Wait before trying again.");
+      else lines.push(unavailable ? "Check your connection or try again later." :
+        "Some checks failed. Try again later for a full comparison.");
+    } else if (!count) lines.push("Try a broader location or edit the job title.");
+    if (comparable) {
+      const number = matches.filter(job => job.isNew).length;
+      const subject = number === 1 ? "1 new match" : (number || "No") + " new matches";
+      lines.push(subject + " since your last complete search on " + date(prior.checkedAt, true) + ".");
+    }
+    if (count && !comparable && !remember.disabled) lines.push("Saved jobs stay in this browser.");
+    if (full) lines.push("Check again tomorrow.");
+    byId("outcome").textContent = lines.join(" ");
+    byId("outcome").classList.toggle("warning", !full);
+    byId("again").classList.toggle("primary", !count);
+    byId("receipt").hidden = false;
+    byId("receipt").open = !full && !count;
+    byId("checked").textContent = checked + " of " + boards.length + " boards fully checked · " +
+      total.toLocaleString("en") + " listings read · " + date(checkedAt, true);
+    byId("sources").replaceChildren();
+    for (const source of sources) {
+      const row = node("li", "");
+      const slug = boards.find(board => source.url === "https://job-boards.greenhouse.io/" + board);
+      row.append(slug ? link(source.name, source.url) : source.name,
+        " · " + (source.error || source.count.toLocaleString("en") + " listings"));
+      byId("sources").append(row);
+    }
+    byId("receiptId").textContent = "Search ID " + runId;
+    if (full) prior = {criteria, ids: matches.map(job => job.id), checkedAt};
+    else if (!sameCriteria()) prior = {criteria};
+    if (remember.checked) memory = write(searchKey, prior);
+  }
+  async function runSearch() {
+    if (view === "loading") return;
+    if (!engine.validProfile(criteria)) {
+      notice("guidance", "");
+      if (byId("inputError").hidden) {
+        notice("inputError", "Add a supported job title in English, such as Product designer or Backend engineer.");
+      }
+      input.setAttribute("aria-invalid", "true");
+      byId("supported").open = true;
+      input.focus();
+      return;
+    }
+    view = "loading";
+    matches = [];
+    position = searchPosition = 0;
+    byId("progress").textContent = "Checking public listings…";
+    screen();
+    try {
+      const run = await engine.search(criteria, {
+        onProgress(message) { byId("progress").textContent = message; },
+      });
+      complete(run);
+    } catch {
+      matches = [];
+      resultTitle = "Search interrupted.";
+      byId("again").classList.add("primary");
+      byId("outcome").classList.add("warning");
+      byId("outcome").textContent = "Check your connection, then try again. Your criteria are still here.";
+      byId("receipt").hidden = true;
+    }
+    view = "results";
+    if (!showSaved) {
+      screen();
+      say(resultTitle + " " + byId("outcome").textContent);
+    } else say("Search finished. " + resultTitle + " Return to Search for details.");
+  }
+  byId("search").onclick = byId("again").onclick = runSearch;
+
+  function saveChange(job, remove, button) {
+    const {id, title, company, location} = job;
+    const snapshot = {id, title, company, location, url: posting(job), savedAt: new Date().toISOString()};
+    saved = saved.filter(item => item.id !== id);
+    if (!remove) saved.unshift(snapshot);
+    const stored = write(jobsKey, saved);
+    byId("savedCount").textContent = saved.length;
+    let message = remove ? "Removed from Saved." : "Saved in this browser.";
+    if (!stored) message = remove ? "Removed for this tab only." : "Saved for this tab only.";
+    if (!showSaved) {
+      markSaved(button, !remove);
+      say(message);
+      return;
+    }
+    renderJobs();
+    lead.textContent = saved.length ? "Reopen a posting to check if it’s still available." :
+      "No saved jobs yet. Choose “Save job” on a match to keep it here.";
+    const undo = node("button", "Undo", "text");
+    undo.type = "button";
+    undo.onclick = () => {
+      saved.unshift(job);
+      if (write(jobsKey, saved)) byId("feedback").textContent = "Restored to Saved.";
+      else byId("feedback").textContent = "Restored for this tab only.";
+      byId("savedCount").textContent = saved.length;
+      lead.textContent = "Reopen a posting to check if it’s still available.";
+      position = 0;
+      renderJobs();
+      focusJob();
+    };
+    byId("feedback").replaceChildren(message + " ", undo);
+    undo.focus();
+  }
+  function markSaved(button, isSaved) {
+    button.textContent = isSaved ? "Saved" : "Save job";
+    button.setAttribute("aria-pressed", String(isSaved));
+    button.title = isSaved ? "Remove from Saved" : "Save in this browser";
+  }
+  function renderJobs() {
+    const list = showSaved ? saved : matches;
+    position = Math.max(0, Math.min(position, list.length - 1));
+    byId("tools").hidden = list.length < 2;
+    byId("focusMode").setAttribute("aria-pressed", String(focusMode));
+    byId("position").textContent = focusMode ? "Job " + (position + 1) + " of " + list.length : "Show one job at a time";
+    byId("pager").hidden = !focusMode || list.length < 2;
+    byId("prev").disabled = position === 0;
+    byId("next").disabled = position >= list.length - 1;
+    byId("jobs").replaceChildren();
+    for (const job of (focusMode ? list.slice(position, position + 1) : list)) {
+      const card = document.createElement("article");
+      const meta = node("div", "", "job-meta");
+      meta.append(node("strong", job.company + (job.isNew ? " · New" : "")));
+      meta.append(node("span", showSaved ? "Saved " + date(job.savedAt) :
+        job.published ? "Posted " + date(job.published) :
+          job.updated ? "Updated " + date(job.updated) : "Posting date unavailable"));
+      const heading = node("h2", job.title);
+      heading.id = "job-" + byId("jobs").childElementCount;
+      heading.tabIndex = -1;
+      card.setAttribute("aria-labelledby", heading.id);
+      card.append(meta, heading, node("p", job.location || "Location unspecified"));
+      if (!showSaved) {
+        card.append(node("p", job.reasons.join(" · "), "fact"), node("p", job.check, "check-next"));
+      }
+      const actions = node("div", "", "actions");
+      const open = link("Open posting ↗", posting(job));
+      open.className = byId("jobs").childElementCount ? "button" : "button primary";
+      open.setAttribute("aria-describedby", heading.id);
+      const save = node("button", "Remove", "button");
+      save.type = "button";
+      save.setAttribute("aria-describedby", heading.id);
+      const isSaved = () => saved.some(item => item.id === job.id);
+      if (!showSaved) markSaved(save, isSaved());
+      save.onclick = () => saveChange(job, showSaved || isSaved(), save);
+      actions.append(open, save);
+      card.append(actions);
+      byId("jobs").append(card);
+    }
+  }
+  function focusJob() {
+    const heading = byId("jobs").querySelector("h2");
+    if (!heading) return;
+    heading.focus({preventScroll: true});
+    byId("tools").scrollIntoView({block: "start"});
+  }
+  byId("focusMode").onclick = () => {
+    focusMode = !focusMode;
+    if (!focusMode) position = 0;
+    renderJobs();
+    say(focusMode ? "Showing one job at a time." : "Showing all jobs.");
+  };
+  function move(step) {
+    position += step;
+    renderJobs();
+    focusJob();
+    say(byId("position").textContent);
+  }
+  byId("prev").onclick = () => move(-1);
+  byId("next").onclick = () => move(1);
+
+  byId("roleNames").textContent = "Job titles include " + engine.roleNames.join(", ") + ".";
+  byId("placeNames").textContent = "Recognized locations include " + engine.placeNames.join(", ") + " and remote.";
+  byId("savedCount").textContent = saved.length;
+  remember.checked = memory;
+  input.value = memory ? profileText(criteria) : "";
+  preview();
+  window.addEventListener("storage", event => {
+    if (!event.key || event.key === jobsKey) {
+      saved = restoreJobs();
+      byId("savedCount").textContent = saved.length;
+      if (showSaved) screen();
+      else if (view === "results") renderJobs();
+    }
+    if (!event.key || event.key === searchKey) {
+      // A different tab can revoke consent. Never restore it without a local choice.
+      memory = false;
+      prior = null;
+      remember.checked = false;
+      preview();
+    }
+  });
+  // A page restored from history should never bring back pasted CV text.
+  window.addEventListener("pagehide", () => {
+    draft++;
+    input.value = profileText(criteria);
+    byId("file").value = "";
+  });
+})();

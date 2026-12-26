@@ -88,7 +88,7 @@ describe("frontend toolchain", () => {
       "build:static": "node scripts/build-static.mjs",
       typecheck: "next typegen && tsc --noEmit",
       lint: "eslint .",
-      test: "vitest run --config vitest.config.mts",
+      test: "node --test scripts/live-search.test.mjs && vitest run --config vitest.config.mts",
       "test:e2e": "pnpm build:static && playwright test",
     });
     expect(manifest.engines?.node).toBe(">=22");
@@ -231,6 +231,7 @@ describe("frontend toolchain", () => {
       '<!DOCTYPE html><html lang="en"><head><title>Hireex — Page not found</title></head><body><h1>Page not found</h1></body></html>',
     );
     cpSync(join(webRoot, "public/fonts/hireex"), join(valid, "fonts/hireex"), { recursive: true });
+    cpSync(join(webRoot, "public/find"), join(valid, "find"), { recursive: true });
     const passed = runNode(checkArtifact, [valid]);
     expect(passed.status).toBe(0);
 

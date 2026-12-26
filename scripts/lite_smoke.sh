@@ -125,6 +125,17 @@ status=$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT$asset")
 [ "$status" = "200" ] || fail "asset $asset returned $status"
 say "static export and asset $asset served"
 
+# Check the exact standalone files without contacting an employer.
+find_dir=$(dirname "$0")/../web/public/find
+for part in index.html engine.js find.js find.css; do
+    path=$part
+    if [ "$part" = index.html ]; then path=""; fi
+    status=$(curl -sS -o "$OUT/$part" -w '%{http_code}' "http://127.0.0.1:$PORT/find/$path")
+    [ "$status" = "200" ] || fail "/find/$path returned $status"
+    cmp -s "$OUT/$part" "$find_dir/$part" || fail "first search file differs: $part"
+done
+say "first search page and assets served"
+
 docker logs "$NAME" >"$OUT/log" 2>&1 || true
 if grep -q 'postgresql+asyncpg://hireex:' "$OUT/log"; then
     fail "the startup log contains the database connection string"

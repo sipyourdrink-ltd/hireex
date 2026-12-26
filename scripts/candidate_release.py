@@ -26,10 +26,10 @@ from scripts.published_consumer import (
     verify,
 )
 
-# Last independently exercised release. Update both pins when advancing the baseline.
-PREVIOUS = "v0.5.1"
-PREVIOUS_SHA = "a5d71fe639a124bab7449839915f9f1c73c06030"
-INDEX = "sha256:15d6b3be306f2ca96c76d03b1593773a11f3e0f9b24b6478a32a8ac0e27c79e7"
+# Last independently exercised release. Update all three pins when advancing the baseline.
+PREVIOUS = "v0.6.0"
+PREVIOUS_SHA = "f467d01be808b21847ace7eb461fd37e5ac17ed2"
+INDEX = "sha256:a937443f0e9bc68bbd9c181ace84e25465fd09760c638b1b44840034e89bbef9"
 
 
 def archive(ref, tag, name, arch):

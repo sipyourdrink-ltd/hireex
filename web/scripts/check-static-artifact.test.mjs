@@ -50,6 +50,7 @@ function fixture(t) {
   fs.writeFileSync(join(directory, "404.html"), documentHtml(CONTENTS["404.html"], { head: "" }));
   fs.writeFileSync(join(directory, "_not-found.html"), documentHtml("Page not found", { head: "" }));
   fs.cpSync(FONT_SOURCE, join(directory, "fonts/hireex"), { recursive: true });
+  fs.cpSync(new URL("../public/find/", import.meta.url), join(directory, "find"), { recursive: true });
   return directory;
 }
 
@@ -241,4 +242,14 @@ test("error pages must not carry application font preloads", (t) => {
   assert.ok(checkStaticArtifact(directory).errors.some((error) =>
     error.startsWith("_not-found.html:") && error.includes("unexpected font preload"),
   ));
+});
+
+test("portable first search exports all four files without importing app fonts", (t) => {
+  const dir = fixture(t);
+  assert.deepEqual(checkStaticArtifact(dir).errors, []);
+  fs.renameSync(join(dir, "find"), join(dir, "elsewhere"));
+  assert.ok(checkStaticArtifact(dir).errors.some(error => error.includes("find/index.html")));
+  fs.renameSync(join(dir, "elsewhere"), join(dir, "find"));
+  fs.unlinkSync(join(dir, "find", "engine.js"));
+  assert.ok(checkStaticArtifact(dir).errors.some(error => error.includes("find/engine.js")));
 });
