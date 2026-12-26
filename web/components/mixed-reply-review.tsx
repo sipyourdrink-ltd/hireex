@@ -5,7 +5,7 @@ import { t, type Locale } from "@/i18n";
 import { listJobs, type JobPostingDTO } from "@/lib/jobs-api";
 import { allowsReplyAction, type ReplyEvent, type ReplySignal } from "@/lib/reply-suggestion";
 import copy from "@/messages/lanes/reply-suggestion.json";
-import { sourceName } from "@/components/source-credit";
+import { SourceCredit, sourceName } from "@/components/source-credit";
 
 type Props = {
   locale: Locale;
@@ -84,6 +84,11 @@ export function MixedReplyReview({ locale, company, signals, busy, onReview }: P
           ))}
         </select>
       </label>
+      {target && (target.source === "remoteok" || target.source === "jobicy") && (
+        <p className="[overflow-wrap:anywhere]" dir="auto">
+          {target.title} · {target.company} · <SourceCredit source={target.source} url={target.url} touch />
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         {more && !loading && !failed && (
           <Button type="button" variant="outline" disabled={busy}

@@ -15,7 +15,7 @@ from test_identity_db import APP_ROLE
 from test_identity_db import identity_database as identity_database
 from test_identity_db import postgres_database as postgres_database
 
-NOW = datetime(2026, 12, 9, 12, tzinfo=UTC)
+NOW = datetime(2026, 12, 9, 12, 1, tzinfo=UTC)
 
 
 async def test_source_sync_has_one_atomic_winner_and_survives_restart(

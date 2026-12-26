@@ -2,7 +2,8 @@
 
 The public contract permits apps to reuse listings with Jobicy attribution and
 the returned Jobicy URL. A new sync pass starts at most hourly, including after
-a crash or service restart; cursor pages belong to that one admitted pass.
+a crash or service restart, and avoids minute 00 UTC. Cursor pages belong to
+that one admitted pass.
 There is no credential discovery, profile-based query, or Commercial API call.
 """
 
@@ -33,6 +34,14 @@ CANONICAL_FEED = "https://jobicy.com/api/jobs"
 SYNC_INTERVAL_SECONDS = 3600
 MAX_CURSOR_LENGTH = 2048
 MAX_JOB_ID = 9_007_199_254_740_991
+
+
+def _eligible_start(moment: datetime) -> datetime:
+    """Move a start or retry in minute 00 to the first allowed UTC instant."""
+    utc = moment.astimezone(UTC)
+    if utc.minute == 0:
+        return utc.replace(minute=1, second=0, microsecond=0)
+    return utc
 
 
 def _retry_at(response: HttpBody, now: datetime) -> datetime | None:
@@ -82,12 +91,23 @@ class JobicyAdapter:
         if policy is None:
             raise SourceFailure(self.source, "durable source sync policy is not configured")
         collected_at = self.runtime.clock()
+        if collected_at.utcoffset() is None:
+            raise SourceFailure(self.source, "source sync requires a timezone-aware clock")
+        # A skipped start must not consume the durable hourly claim.
+        earliest = _eligible_start(collected_at)
+        if earliest > collected_at:
+            raise SourceFailure(
+                self.source, f"refresh deferred until {earliest.isoformat()}; "
+                "any later sync deadline still applies"
+            )
         try:
             retry_at = await policy.claim(self.source, SYNC_INTERVAL_SECONDS, collected_at)
         except Exception:
             raise SourceFailure(self.source, "source sync policy is unavailable") from None
         if retry_at is not None:
-            raise SourceFailure(self.source, f"refresh deferred until {retry_at.isoformat()}")
+            raise SourceFailure(
+                self.source, f"refresh deferred until {_eligible_start(retry_at).isoformat()}"
+            )
 
         cursor: str | None = None
         seen_cursors: set[str] = set()
@@ -105,7 +125,7 @@ class JobicyAdapter:
                 retry_at = _retry_at(response, self.runtime.clock())
                 if retry_at is not None:
                     try:
-                        await policy.defer(self.source, retry_at)
+                        await policy.defer(self.source, _eligible_start(retry_at))
                     except Exception:
                         raise SourceFailure(
                             self.source, "source sync policy is unavailable"

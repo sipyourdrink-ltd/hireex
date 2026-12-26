@@ -54,6 +54,7 @@ async def _jobicy(expiry: str | None, identifier: int = 1) -> list[RawPosting]:
     async with build_registry(
         "ops@example.org",
         transport=httpx.MockTransport(reply),
+        clock=lambda: NOW.replace(minute=1),
         min_interval=0.001,
         sync_policy=Unthrottled(),  # type: ignore[arg-type]
     ) as registry:

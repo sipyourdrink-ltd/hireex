@@ -360,3 +360,20 @@ it.each([200, 409])("posts only the selected ID, action and revision through Job
     expect(await screen.findByTestId("jobs-undo")).toBeVisible();
   }
 });
+
+it("links the selected posting to its original board while reviewing a mixed reply", async () => {
+  const remote = { ...a, source: "remoteok", url: "https://remoteok.com/remote-jobs/101" };
+  const jobicy = { ...b, source: "jobicy", url: "https://jobicy.com/jobs/202" };
+  list.mockResolvedValue({ items: [remote, jobicy], page: 1, page_size: 50, total: 2, has_next: false });
+  render(<ReplySuggestion locale="en" job={a} onConfirm={vi.fn()} />);
+  await paste("en");
+  selectUpdate(titles.a, copy.en.rejected);
+  const source = screen.getByRole("link", { name: "Remote OK" });
+  expect(source).toHaveAttribute("href", remote.url);
+  expect(source).toHaveAttribute("rel", "noopener");
+  selectUpdate(titles.b, copy.en.rejected);
+  expect(screen.queryByRole("link", { name: "Remote OK" })).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Jobicy" })).toHaveAttribute("href", jobicy.url);
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "unlinked" } });
+  expect(screen.queryByRole("link", { name: "Jobicy" })).not.toBeInTheDocument();
+});

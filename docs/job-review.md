@@ -69,7 +69,8 @@ Work mode is optional and accepts remote, hybrid or onsite.
 
 1. Read the owner's open, unarchived jobs in existing adjusted-score order
    (newest posting first when none of them has a score),
-   respecting blocked companies. Saved, applied and other action tabs are
+   excluding closed postings and blocked companies before counting and paging.
+   Saved, applied and other action tabs are
    separate. Only page one is read, up to 50 rows. The loopback path issues
    one local jobs GET, or two when more than 50 rows match and none is scored. The nested plugin uses the existing local database.
    Both inherit the app's local owner and settings resolution.
@@ -78,8 +79,10 @@ Work mode is optional and accepts remote, hybrid or onsite.
    This operation never infers a location, work authorization or a new score.
 3. Return at most three cards plus a single next check. Each includes its
    ID, title, company, source and attribution, collection timestamp, optional
-   URL, location, mode, score and pay fields. Link display omits credentials,
-   query strings and fragments by dropping the entire link. Do not fetch it.
+   URL, location, mode, score and pay fields. Hireex drops links with credentials,
+   sensitive parameters or fragments. It strips known tracking parameters.
+   Remaining parameters are kept for public boards where they can identify
+   the job. For other sources they hide the link. Do not fetch it.
    Prefer the local card by ID when absent. Display source attribution with
    every card. A board credit retains its name when the company or a displayed
    link identifies that board. Other cards use the source label, including

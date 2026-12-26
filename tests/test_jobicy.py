@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 
 import httpx
@@ -14,7 +14,7 @@ from domain.sources.jobicy import CANONICAL_FEED
 from domain.sources.registry import get_adapter
 from test_sources import FakeClock, FakeWeb
 
-NOW = datetime(2026, 12, 9, 12, tzinfo=UTC)
+NOW = datetime(2026, 12, 9, 12, 1, tzinfo=UTC)
 FIRST_PAGE = f"{CANONICAL_FEED}?count=2"
 
 
@@ -139,6 +139,41 @@ async def test_jobicy_repeated_runs_defer_before_network_and_resume_after_hour()
     assert len((await collect(web, policy, now=NOW + timedelta(hours=1))).postings) == 1
 
 
+@pytest.mark.parametrize(
+    "now",
+    [
+        NOW.replace(minute=0),
+        NOW - timedelta(microseconds=1),
+        NOW.replace(minute=0).astimezone(timezone(timedelta(hours=5, minutes=30))),
+    ],
+)
+async def test_jobicy_skips_minute_zero_utc_without_consuming_a_claim(now: datetime) -> None:
+    web = FakeWeb()
+    add_page(web, page(row()))
+    policy = MemoryPolicy()
+    deferred = await collect(web, policy, now=now)
+    assert not deferred.postings and deferred.requests_made == 0
+    assert f"refresh deferred until {NOW.isoformat()}" in deferred.failures[0].reason
+    assert not policy.claims and not policy.deadlines and not web.requests
+    assert len((await collect(web, policy, now=NOW)).postings) == 1
+    assert policy.deadlines["jobicy"] == NOW + timedelta(hours=1)
+
+
+async def test_jobicy_preserves_later_deadlines_and_skips_unusable_retry_times() -> None:
+    web = FakeWeb()
+    add_page(web, page(row()))
+    deadline = NOW + timedelta(hours=2) - timedelta(seconds=20)
+    policy = MemoryPolicy(deadlines={"jobicy": deadline})
+    retry = NOW + timedelta(hours=2)
+    for moment in (NOW, NOW + timedelta(hours=1) - timedelta(seconds=30), deadline):
+        deferred = await collect(web, policy, now=moment)
+        assert not deferred.postings and deferred.requests_made == 0
+        assert policy.deadlines["jobicy"] == deadline
+    assert f"refresh deferred until {retry.isoformat()}" in deferred.failures[0].reason
+    assert not web.requests
+    assert len((await collect(web, policy, now=retry)).postings) == 1
+
+
 async def test_jobicy_requires_durable_policy_before_network() -> None:
     web = FakeWeb()
     report = await collect(web, None)
@@ -171,6 +206,22 @@ async def test_jobicy_retry_after_extends_durable_deferral() -> None:
         "deferred" in (await collect(web, policy, now=NOW + timedelta(hours=1))).failures[0].reason
     )
     assert len(web.requests) == count
+
+
+@pytest.mark.parametrize("status", [429, 503])
+async def test_jobicy_rounds_retry_after_in_minute_zero_up_to_first_eligible_start(
+    status: int,
+) -> None:
+    web = FakeWeb()
+    web.route(FIRST_PAGE, status=status, headers={"Retry-After": "7160"})
+    policy = MemoryPolicy()
+    report = await collect(web, policy)
+    assert report.failures[0].refused is (status == 429)
+    retry = NOW + timedelta(hours=2)
+    assert policy.deadlines["jobicy"] == retry
+    deferred = await collect(web, policy, now=NOW + timedelta(hours=1))
+    assert deferred.failures[0].reason == f"refresh deferred until {retry.isoformat()}"
+    assert deferred.requests_made == 0
 
 
 @pytest.mark.parametrize("status", [429, 503])

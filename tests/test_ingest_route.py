@@ -232,9 +232,13 @@ async def test_manual_and_discovery_share_admitted_jobicy_cadence(
     async def no_wait(_seconds: float) -> None:
         pass
 
+    sync_time = NOW.replace(minute=1)
+
     def factory(contact: str, **kwargs: Any):
         assert isinstance(kwargs["sync_policy"], PostgresSourceSync)
-        kwargs.update(transport=httpx.MockTransport(upstream), clock=lambda: NOW, sleep=no_wait)
+        kwargs.update(
+            transport=httpx.MockTransport(upstream), clock=lambda: sync_time, sleep=no_wait
+        )
         return real_build_registry(contact, **kwargs)
 
     monkeypatch.setattr(ingest_module, "build_registry", factory)
@@ -256,7 +260,7 @@ async def test_manual_and_discovery_share_admitted_jobicy_cadence(
     assert posting.attribution == "Jobicy"
     assert posting.description == "Build synthetic services."
 
-    service = discovery_module.DiscoveryService(store, clock=lambda: NOW)
+    service = discovery_module.DiscoveryService(store, clock=lambda: sync_time)
     run = await service.start(second_user_id)
     result = await service.execute(second_user_id, run.id)
     assert result.requests_made == 0 and result.accepted == 0
