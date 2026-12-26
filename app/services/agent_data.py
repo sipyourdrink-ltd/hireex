@@ -288,6 +288,7 @@ class HuntResultView(BaseModel):
     query_id: UUID | None
     posting_id: UUID
     source: str
+    attribution: str | None = None
     url: str
     created_at: datetime
 
@@ -1306,13 +1307,14 @@ async def create_hunt(
     return _hunt_view(run)
 
 
-def _hunt_result_view(row: HuntResultRow) -> HuntResultView:
+def _hunt_result_view(row: HuntResultRow, attribution: str | None) -> HuntResultView:
     return HuntResultView(
         id=row.id,
         run_id=row.run_id,
         query_id=row.query_id,
         posting_id=row.posting_id,
         source=row.source,
+        attribution=attribution,
         url=row.url,
         created_at=row.created_at,
     )
@@ -1383,7 +1385,18 @@ async def record_hunt_result(
         )
     if row is None:
         raise UnknownPosting(posting_id)
-    return _hunt_result_view(row)
+    return _hunt_result_view(row, posting.attribution)
+
+
+async def _credits(session: AsyncSession, rows: Sequence[HuntResultRow]) -> dict[UUID, str]:
+    """Each result's source credit, read from the posting it points at."""
+
+    found = await session.execute(
+        select(JobPostingRow.id, JobPostingRow.attribution).where(
+            JobPostingRow.id.in_({row.posting_id for row in rows})
+        )
+    )
+    return {posting_id: attribution for posting_id, attribution in found if attribution}
 
 
 def _listed_hunt_results() -> list[Any]:
@@ -1435,8 +1448,9 @@ async def list_hunt_results(
             .order_by(func.count().desc(), HuntResultRow.source),
         )
     }
+    credits = await _credits(session, rows[:page_size])
     return HuntResultPage(
-        items=[_hunt_result_view(row) for row in rows[:page_size]],
+        items=[_hunt_result_view(row, credits.get(row.posting_id)) for row in rows[:page_size]],
         next_cursor=next_cursor,
         facets=facets,
     )
@@ -1465,7 +1479,10 @@ async def hunt_results_csv(
         ).all()
     )
     truncated = len(rows) > MAX_EXPORT_ROWS
-    header = ["id", "run_id", "query_id", "posting_id", "source", "url", "created_at"]
+    credits = await _credits(session, rows[:MAX_EXPORT_ROWS])
+    header = [
+        "id", "run_id", "query_id", "posting_id", "source", "attribution", "url", "created_at"
+    ]
     body = [
         [
             row.id,
@@ -1473,6 +1490,7 @@ async def hunt_results_csv(
             row.query_id,
             row.posting_id,
             row.source,
+            credits.get(row.posting_id),
             row.url,
             row.created_at.isoformat(),
         ]

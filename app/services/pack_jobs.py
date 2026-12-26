@@ -19,7 +19,7 @@ from app.db import session_scope
 from app.services.ingest import IngestRun, IngestService
 from app.services.scoring import posting_text_hash
 from app.services.source_sync import PostgresSourceSync
-from app.settings_store import SettingsStore
+from app.settings_store import SettingsStore, SourceFlags
 from app.tables.jobs import JobPostingRow
 from domain.job_card import approved_original_url, public_link
 from domain.job_query import closed_expression, listed_conditions
@@ -54,6 +54,7 @@ class JobImportCounts:
     refused_jobs: int = 0
     expired_jobs: int = 0
     failed_jobs: int = 0
+    source_off_jobs: int = 0
 
 
 def _canonical(url: str) -> str | None:
@@ -113,6 +114,7 @@ def _job_entry(row: JobPostingRow) -> JobEntry | None:
                 "first_seen": row.first_seen_at.astimezone(UTC).date().isoformat(),
                 "last_seen": row.last_seen_at.astimezone(UTC).date().isoformat(),
                 "content_hash": posting_text_hash(row),
+                "attribution": row.attribution or row.source,
             }
         )
     except ValidationError:
@@ -146,6 +148,13 @@ def _registry() -> SourceRegistry:
     )
 
 
+def switched_on(entries: list[JobEntry], sources: SourceFlags) -> tuple[list[JobEntry], int]:
+    """Split off pointers to sources the user has off; they are never requested."""
+    flags = sources.model_dump()
+    allowed = [entry for entry in entries if flags.get(entry.adapter)]
+    return allowed, len(entries) - len(allowed)
+
+
 async def import_jobs(
     store: SettingsStore,
     user: UUID,
@@ -153,7 +162,9 @@ async def import_jobs(
     *,
     registry_factory: Callable[[], SourceRegistry] = _registry,
 ) -> JobImportCounts:
-    fetched, counts = await fetch_job_postings(entries, registry_factory=registry_factory)
+    allowed, source_off = switched_on(entries, (await store.get(user)).sources)
+    fetched, counts = await fetch_job_postings(allowed, registry_factory=registry_factory)
+    counts.source_off_jobs = source_off
     if fetched:
         outcome = await IngestService(store).ingest(user, fetched, IngestRun(datetime.now(UTC)))
         counts.accepted_jobs = outcome.accepted

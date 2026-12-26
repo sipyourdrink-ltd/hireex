@@ -87,6 +87,7 @@ async def test_subscription_is_inactive_by_default_and_requires_manual_confirmat
 
     now = NOW
     store = SettingsStore(tmp_path)
+    await store.update(user, SettingsPatch(sources={"greenhouse": True}))
     service = PackSubscriptions(store, download=origin, read_jobs=read_jobs, clock=lambda: now)
     assert await service.refresh(user) is None
     await service.configure(user, config(interval=4))
@@ -374,6 +375,7 @@ async def test_remove_archives_only_subscription_jobs_without_personal_state(
     }
     origin = Transport(signed_index(key, packs), packs)
     store = SettingsStore(tmp_path)
+    await store.update(user, SettingsPatch(sources={"greenhouse": True}))
     await store.update(user, SettingsPatch(source_boards={"greenhouse": ["synthetic-manual"]}))
 
     async def read_jobs(entries: list[JobEntry]):
@@ -394,7 +396,7 @@ async def test_remove_archives_only_subscription_jobs_without_personal_state(
     assert await service.get(other) is None
     await service.remove(user, keep_imported=False)
     assert (await store.get(user)).source_boards.greenhouse == ["synthetic-manual"]
-    assert not (await store.get(user)).sources.greenhouse
+    assert (await store.get(user)).sources.greenhouse
     async with session_scope(user_id=user) as session:
         assert (await get_state(session, user_id=user, posting_id=untouched)).archived
         kept = await get_state(session, user_id=user, posting_id=noted)
@@ -692,6 +694,7 @@ async def test_ashby_concurrent_replay_preserves_saved_job_and_ownership(
     )
     users = (owner, other)
     for user in users:
+        await service.store.update(user, SettingsPatch(sources={"ashby": True}))
         await service.configure(user, config())
     async with asyncio.timeout(20):
         first = await asyncio.gather(*(import_first_pack(service, user) for user in users))
@@ -756,6 +759,7 @@ async def test_ashby_ambiguous_history_is_held_without_dropping_other_jobs(
     service = PackSubscriptions(
         SettingsStore(tmp_path), download=_ashby_pack(), read_jobs=_ashby_jobs, clock=lambda: NOW
     )
+    await service.store.update(user, SettingsPatch(sources={"ashby": True}))
     await service.configure(user, config())
     result = await import_first_pack(service, user)
     assert result.last_error == "Some job postings could not be verified."

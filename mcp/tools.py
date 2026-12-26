@@ -1190,6 +1190,7 @@ async def _read_history(context: McpContext, args: _ResultPage) -> dict[str, Any
 async def _check_job(context: McpContext, args: JobCheck) -> dict[str, Any]:
     canonical = args.canonical_url
     observations = list(args.observations)
+    saved: dict[str, Any] = {}
     try:
         if args.posting_id is not None:
             from domain.job_query import JobItem
@@ -1229,6 +1230,7 @@ async def _check_job(context: McpContext, args: JobCheck) -> dict[str, Any]:
             if item.id != args.posting_id or item.archived or item.action not in {"open", "saved"}:
                 raise ToolError("not_found", "saved job unavailable")
             canonical = public_card.get("canonical_url") or item.url
+            saved = {"source": item.source, "attribution": item.attribution, "url": item.url}
             from domain.job_card import listing_observations
 
             observations.extend(history or listing_observations(item))
@@ -1236,7 +1238,7 @@ async def _check_job(context: McpContext, args: JobCheck) -> dict[str, Any]:
             raise ToolError("invalid_params", "missing role")
         return resolve(
             canonical, observations, at=datetime.now(UTC), claim_fingerprint=args.claim_fingerprint,
-        )
+        ) | saved
     except (ValueError, AttributeError, OverflowError) as exc:
         raise ToolError("invalid_params", "invalid public job observations") from exc
 

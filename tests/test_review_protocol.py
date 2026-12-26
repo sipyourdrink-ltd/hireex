@@ -243,7 +243,8 @@ def test_review_only_stdio_subprocess(tmp_path: Path, modern: bool) -> None:
     hello, listing, call, denied, ping = replies
     assert [t["name"] for t in listing["result"]["tools"]] == [REVIEW_TOOL]
     brief = json.loads(call["result"]["content"][0]["text"])
-    assert brief["items"][0]["title"] == row["title"] and brief["items"][0]["url"] is None
+    assert brief["items"][0]["title"] == row["title"]
+    assert brief["items"][0]["url"] == "https://jobs.example.test/j1"
     assert brief["next_action"] == {"kind": "verify_location", "job_id": "j1"}
     if modern:
         assert hello["result"]["supportedVersions"] == ["2026-07-28"]
