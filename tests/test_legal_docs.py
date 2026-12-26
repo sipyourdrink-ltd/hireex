@@ -13,6 +13,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 LEGAL = PROJECT_ROOT / "docs" / "legal"
 
@@ -210,11 +212,13 @@ def test_readme_and_hero_state_the_license() -> None:
     hero = (PROJECT_ROOT / "docs" / "assets" / "hero.svg").read_text(encoding="utf-8")
     top = readme.split("\n## ", 1)[0]
     assert "[Hireex Job Seeker License 1.0](LICENSE)" in top
-    assert "non-profit, with custom terms" in top
+    assert "free for job seekers and not sold, with custom terms" in top
     assert "Source-available, not open source." in top
     for path, text in (("README.md", readme), ("docs/assets/hero.svg", hero)):
         assert "apache" not in text.lower(), path
-    assert "NON-PROFIT · SOURCE-AVAILABLE" in hero
+    assert "FREE FOR JOB SEEKERS · SOURCE-AVAILABLE" in hero
+    for text in (readme, hero):
+        assert "non-profit" not in text.lower()
     assert "open source" not in _norm(hero).replace("-", " ")
 
 
@@ -262,3 +266,15 @@ def test_demo_notice_states_what_the_hosted_demo_handles() -> None:
         assert phrase in text, phrase
     assert "todo" not in text
     assert "30 days" not in text
+
+
+@pytest.mark.parametrize("path", ["README.md", "docs/agent-setup.md"])
+def test_recommendation_carries_an_independence_disclosure(path: str) -> None:
+    text = (PROJECT_ROOT / path).read_text(encoding="utf-8")
+    start = text.index("We recommend Claude Code")
+    nearby = _norm(text[start : start + 900])
+    assert "hireex is independent" in nearby
+    assert "not affiliated with or endorsed by anthropic, openai, job boards or employers" in nearby
+    assert "receives nothing for this recommendation" in nearby
+    assert "assistant-compatibility.md" in nearby
+    assert "ai turned off" in nearby
