@@ -289,8 +289,14 @@
   function statedYears(raw) {
     const pattern = new RegExp("\\b"+notDecimal+"(\\d{1,2}(?:[.,]\\d)?|"+units.join("|")+
       ") ?\\+? years?\\b(?! (?:old|ago|contract|degree|strong|of history|in business(?! development)))","i");
-    for (const line of sections(tidy(raw)).head) {
-      if (/\b(our|company (is|has)|founded|established)\b/i.test(line)) continue;
+    // Count header lines before splitting sentences. "No relocation." on a
+    // location line must not displace experience stated on the fourth line.
+    const text = tidy(raw);
+    const lines = text.includes("\n") ? text.split("\n").flatMap((line,i)=>
+      sections(line).current.filter(part=>text.length <= long || i < 4 || wish.test(part))
+    ) : sections(text).head;
+    for (const line of lines) {
+      if (ongoing.test(line) || /\b(our|we have|we['’]ve|company (is|has)|founded|established|minimum|required)\b/i.test(line)) continue;
       for (const match of line.matchAll(new RegExp(pattern, "gi"))) {
         if (/\b(?:don['’]t have|do not have|not|less than)\s*$/i.test(line.slice(0,match.index))) continue;
         const years = amount(match[1]);
@@ -515,6 +521,7 @@
   // Say what the posting asks for without inferring a candidate's total years
   // from unrelated CV entries or calling a preferred qualification mandatory.
   function experience(plain) {
+    let preference = "";
     const number = "(?:[1-9]|[12]\\d|one|two|three|four|five|six|seven|eight|nine|ten)";
     const pattern = new RegExp("(?:\\b(?:at least|minimum(?: of)?|more than)\\s+)?\\b"+number+
       "(?:\\s*\\(\\d+\\))?\\s*\\+?(?:\\s*(?:-|–|—|to)\\s*\\d{1,2}\\s*\\+?)?\\s+years?\\b","gi");
@@ -525,10 +532,16 @@
       if (/^\s*(?:of history|ago|old|in business|in a row)\b/i.test(after) ||
           /\b(?:our company|we(?:'ve| have)|the company has)\s+(?:over\s+)?$/i.test(before) ||
           /\b(?:founded|last|past|next|over the|history|since|age)\b[^.]{0,12}$/i.test(before)) continue;
+      // An optional target can precede the actual minimum in the same sentence.
+      if (/\b(?:ideally|preferred|(?:do not|don't|does not|doesn't) require)\s*:?\s*$/i.test(before) ||
+          /^[^.,;:\d]*\b(?:preferred|optional|nice to have|not (?:required|necessary|mandatory))\b/i.test(after)) {
+        preference ||= found[0].trim();
+        continue;
+      }
       if (/\+|at least|minimum/i.test(found[0]) || /^[^.]*\b(?:experience|required|building|working|managing|leading|designing|developing|selling)\b/i.test(after) ||
-          /\b(?:experience|require[sd]?|minimum)\b[^.]*$/i.test(before)) return found[0].trim();
+          /\b(?:experience|require[sd]?|minimum)\b[^.]*$/i.test(before)) return {years:found[0].trim(), optional:false};
     }
-    return "";
+    return {years:preference, optional:true};
   }
   function postingText(row) {
     return typeof row.content === "string" ? row.content.replace(/&(?:amp;)?(?:nbsp|#160|#xa0);/gi," ")
@@ -612,9 +625,9 @@
         const entry = candidate(board,{...row,location},p,now);
         if (!entry) continue;
         const {job} = entry;
-        const years = experience(plain);
+        const {years, optional} = experience(plain);
         // Three years short or more moves a job down. It is never hidden.
-        const below = stated && years && amount(years.replace(/^\D*?(?=\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)\b)/i,"")) - stated >= 3;
+        const below = stated && !optional && amount(years.replace(/^\D*?(?=\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)\b)/i,"")) - stated >= 3;
         if (below) job.score -= 3;
         if (years) job.check = "Posting mentions " + years + "." + (below ? " Your text says " + stated + (stated === 1 ? " year. " : " years. ") : " Check which experience counts. ") + job.check;
         // Figma's own postings name Figma everywhere. Count it there only as a tool.

@@ -471,6 +471,19 @@ test("only years the person states are read, never past dates or ages", () => {
   ]) assert.equal(statedYears(text), expected, text);
 });
 
+test("a second sentence about moving does not push experience out of the CV header", () => {
+  const cv = line => ["Backend engineer", "Warsaw, Poland", "Remote from Poland. No relocation.",
+    line, "Skills: " + "Python, SQL, ".repeat(30)].join("\n");
+  assert.equal(statedYears(cv("5 years building backend services in Python.")), 5);
+  assert.equal(statedYears(cv("Previously 7 years in Milan.")), null);
+  assert.equal(statedYears(cv("I do not have 8 years in sales.")), null);
+  assert.equal(statedYears(cv("2020–present: 6 years at Acme.")), null);
+  assert.equal(statedYears(cv("Skills") + "\n9 years at Acme."), null);
+  assert.equal(statedYears(cv("Skills") + "\nLooking for a role using my 3 years in design."), 3);
+  assert.equal(statedYears("We have 20+ years in the industry. I have 3 years of experience."), 3);
+  assert.equal(statedYears("Minimum 8 years required. I have 3 years of experience."), 3);
+});
+
 test("a posting that asks for three more years than stated moves down and stays visible", async () => {
   const rows = [post(1, "Product Designer", "London", "You have 8+ years of experience."),
     post(2, "Product Designer, Growth", "London", "You have 3+ years of experience.")];
@@ -483,6 +496,20 @@ test("a posting that asks for three more years than stated moves down and stays 
   assert.deepEqual(jobs.map(job => job.id), ["monzo-2", "monzo-1"]);
   assert.match(jobs[1].check, /^Posting mentions 8\+ years\. Your text says 5 years\. /);
   assert.doesNotMatch(jobs[0].check, /Your text says/);
+});
+
+test("an optional or explicitly waived threshold does not outrank the actual minimum", async () => {
+  for (const excerpt of ["8+ years preferred", "8 years of experience are not required",
+    "Ideally 8 years of experience", "We do not require 8 years of experience"]) {
+    const rows = [post(1, "Product Designer", "London", excerpt + ", minimum 2 years of experience.")];
+    const {jobs} = await search(profile("Product designer, London"), {fetch: transport(rows, []), years: 3});
+    assert.match(jobs[0].check, /^Posting mentions minimum 2 years/, excerpt);
+    assert.doesNotMatch(jobs[0].check, /Your text says/);
+    const justOptional = [post(1, "Product Designer", "London", excerpt)];
+    const optional = await search(profile("Product designer, London"), {fetch: transport(justOptional, []), years: 3});
+    assert.match(optional.jobs[0].check, /^Posting mentions 8/);
+    assert.doesNotMatch(optional.jobs[0].check, /Your text says/);
+  }
 });
 
 test("stated years change the order here and never enter a request", async () => {
