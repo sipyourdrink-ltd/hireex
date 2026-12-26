@@ -547,6 +547,19 @@ describe("settings workbench", () => {
     expect(toggle).toBeDisabled();
   });
 
+  it("shows until when a refused source is resting", async () => {
+    const user = userEvent.setup();
+    installFetch({
+      sources: () => jsonResponse([{
+        id: "greenhouse", label: "Greenhouse", available: true, enabled: true,
+        board_kind: "slug", resting_until: "2027-01-01T00:00:00Z",
+      }]),
+    });
+    render(<SettingsWorkbench locale="en" />);
+    await user.click(await screen.findByRole("tab", { name: "Sources" }));
+    expect(await screen.findByTestId("source-resting-greenhouse")).toHaveTextContent(/2027/);
+  });
+
   it("test_preferences_validate_the_threshold_before_any_write", async () => {
     const user = userEvent.setup();
     const { putBodies } = installFetch();

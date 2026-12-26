@@ -9,6 +9,7 @@ import { TierRing } from "@/components/ui/tier-ring";
 import { jobText, JOB_MESSAGE_KEYS } from "@/components/job-drawer";
 import type { Locale } from "@/i18n";
 import type { JobPostingDTO } from "@/lib/jobs-api";
+import { SourceCredit } from "@/components/source-credit";
 
 /**
  * Similar jobs panel ported from the original `similar-jobs.tsx`. It shows
@@ -51,7 +52,8 @@ export function SimilarJobs({
               ) : null}
               <span className="truncate">
                 <span className="font-medium">{similar.title}</span>
-                <span className="text-muted-foreground"> · {similar.company}</span>
+                <span className="text-muted-foreground"> · {similar.company} · </span>
+                <SourceCredit source={similar.source} url={similar.url} />
               </span>
             </div>
             <Button variant="ghost"

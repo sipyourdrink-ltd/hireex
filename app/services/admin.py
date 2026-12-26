@@ -82,6 +82,7 @@ class AdminJob(BaseModel):
     title: str
     company: str
     source: str
+    url: str
     collected_at: datetime
 
 
@@ -474,6 +475,7 @@ async def list_jobs(
                 title=row.title,
                 company=row.company,
                 source=row.source,
+                url=row.url,
                 collected_at=row.collected_at,
             )
             for row in rows

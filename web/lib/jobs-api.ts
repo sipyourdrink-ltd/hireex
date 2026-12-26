@@ -48,6 +48,8 @@ export type JobPostingDTO = {
   raw_score?: number | null;
   score_origin?: "unscored" | "saved" | "reused";
   duplicate: DuplicateInfo | null;
+  /** The source's own deadline passed; kept because the user has a record. */
+  closed?: boolean;
 };
 
 /** One model criterion as the backend persists it. */

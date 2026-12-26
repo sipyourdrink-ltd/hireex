@@ -38,11 +38,13 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import CursorResult
 
 from app.db import session_scope
+from app.tables.jobs import JobPostingRow
 from app.tables.notifications import (
     TOPICS,
     NotificationPreferencesRow,
     NotificationRow,
 )
+from domain.search_brief import source_name
 
 Topic = Literal["good_match", "alerts", "digest"]
 DigestFrequency = Literal["off", "daily", "weekly"]
@@ -592,6 +594,14 @@ class NotificationService:
             return RecordOutcome(status="below_threshold")
         heading = _truncate(f"New match: {title} at {company}", MAX_TITLE)
         body = f"A posting at {company} reached your match threshold."
+        async with session_scope(user_id=user_id) as session:
+            posting = await session.get(JobPostingRow, posting_id)
+        if posting is not None:
+            body = _truncate(body, MAX_BODY // 2) + (
+                f" Source: {source_name(posting.source)} {posting.url}"
+            )
+            if len(posting.url) <= MAX_LINK:
+                link = link or posting.url
         return await self.record(
             user_id,
             "good_match",

@@ -13,6 +13,8 @@ export const SOURCE_NAMES: readonly SourceName[] = [
   "ashby",
   "remoteok",
 ];
+/** Listed so a stored choice stays visible, but cannot be turned on. */
+export const UNAVAILABLE_SOURCES: ReadonlySet<SourceName> = new Set(["ashby"]);
 export const LLM_PROVIDERS: readonly OnboardingProvider[] = [
   "none",
   "ollama",

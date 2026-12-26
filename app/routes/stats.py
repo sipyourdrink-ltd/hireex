@@ -77,6 +77,7 @@ class ScoreReceipt(BaseModel):
     title: str
     company: str
     source: str
+    url: str
     score: float
     model: str
     provider: str
@@ -305,6 +306,7 @@ async def _scores_section(
                 _JOBS.c.title,
                 _JOBS.c.company,
                 _JOBS.c.source,
+                _JOBS.c.url,
                 _SCORES.c.score,
                 _SCORES.c.model,
                 _SCORES.c.provider,
@@ -344,6 +346,7 @@ async def _scores_section(
                 title=row.title,
                 company=row.company,
                 source=row.source,
+                url=row.url,
                 score=float(row.score),
                 model=row.model,
                 provider=row.provider,

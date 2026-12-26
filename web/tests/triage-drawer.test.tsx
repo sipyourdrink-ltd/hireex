@@ -464,7 +464,7 @@ describe("triage shared job drawer", () => {
     expect(
       within(drawer).getByText("An unscored synthetic posting with a distinctive description body."),
     ).toBeInTheDocument();
-    expect(within(drawer).getByText(/greenhouse/)).toBeInTheDocument();
+    expect(within(drawer).getAllByRole("link", { name: "Greenhouse" }).length).toBeGreaterThan(0);
     expect(within(drawer).queryAllByTestId("drawer-criterion")).toHaveLength(0);
     expect(within(drawer).queryAllByTestId("drawer-evidence")).toHaveLength(0);
     await userEvent.click(within(drawer).getByRole("tab", { name: "Summary" }));

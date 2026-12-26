@@ -9,6 +9,7 @@ import { readEvidence, type EvidenceSnapshot } from "@/lib/job-evidence";
 import { COMPARISON_POOL_SIZE, isBareRemote, jobDecision, relevantRoles, similarJobsAtOtherEmployers } from "@/lib/job-decision";
 import { listJobs, type JobFilter, type JobPostingDTO, type PublicJobCard } from "@/lib/jobs-api";
 import copy from "@/messages/lanes/job-decision.json";
+import { SourceCredit, linkRel } from "@/components/source-credit";
 
 export function DecisionPanel({ job, details, locale, originalFilter, publicCheck, onOpenComparedJob }: {
   job: JobPostingDTO; details: JobDrawerDetails | null; locale: Locale; originalFilter?: JobFilter;
@@ -88,13 +89,13 @@ export function DecisionPanel({ job, details, locale, originalFilter, publicChec
         </dd></div>
         <div><dt className="font-medium">{labels.evidenceAxis}</dt><dd className={itemStyle}>
           {sourceRows.map((row, i) => (
-            <p key={i}><a className="underline" href={row.source} target="_blank" rel="noreferrer"><bdi>{row.quote}</bdi></a>
+            <p key={i}><a className="underline" href={row.source} target="_blank" rel={linkRel(row.source)}><bdi>{row.quote}</bdi></a>
               {" · "}<bdi>{new URL(row.source).hostname}</bdi></p>
           ))}
           {quote.map((e) => <p key={e.id}><bdi>{e.label}</bdi> · <q dir="auto">{e.quote}</q></p>)}
           {!sourceRows.length && !quote.length && !linked?.links.length && labels.unknown}
           {linked?.links.map((link) => <p key={link.id}><bdi>{link.source_label}</bdi> · <q dir="auto">{link.excerpt}</q> · {link.review_reasons.length ? labels.checkAgain : link.verification_status === "verified" ? labels.verified : labels.unverified}</p>)}
-          <a className="underline" href={job.url} target="_blank" rel="noreferrer">{labels.source}</a>
+          <a className="underline" href={job.url} target="_blank" rel={linkRel(job.url)}>{labels.source}</a>
         </dd></div>
         <div><dt className="font-medium">{labels.preferences}</dt><dd>
           {preferences.length ? preferences.map((c) => <div key={c.key} className={itemStyle}>
@@ -135,6 +136,7 @@ export function DecisionPanel({ job, details, locale, originalFilter, publicChec
             <Link className="underline" href={localePath(locale, `/jobs?job=${encodeURIComponent(item.id)}`)}>
               <bdi>{item.title} · {item.company}</bdi>
             </Link>
+            <> · <SourceCredit source={item.source} url={item.url} /></>
             {comparison.kind === "offers" && <span> · <bdi>{item.salary_min ?? "?"}–{item.salary_max ?? "?"} {item.salary_currency ?? "?"} / {item.salary_period ?? "?"}</bdi></span>}
           </li>)}</ul> : labels.noComparable)}
       </div>
@@ -157,6 +159,7 @@ export function DecisionPanel({ job, details, locale, originalFilter, publicChec
                     <bdi>{item.title} · {item.company}</bdi>
                   </Button>
                   <p className="text-xs text-muted-foreground">{labels.eligibilityUnconfirmed}</p>
+                  <p className="text-xs text-muted-foreground"><SourceCredit source={item.source} url={item.url} /></p>
                 </li>)}
               </ul> : labels.noOtherEmployers}
             </div>
