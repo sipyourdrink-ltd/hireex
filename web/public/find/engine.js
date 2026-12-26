@@ -26,12 +26,15 @@
     "Technical writer": /\b(technical writ(er|ing)|documentation engineer)\b/i,
     "Security engineer": /\bsecurity engineer(ing)?\b/i,
   };
-  const places = {
+  const cities = {
     "London": /\blondon\b/i, "New York": /\b(new york|nyc)\b/i,
     "San Francisco": /\b(san francisco|bay area)\b/i, "Toronto": /\btoronto\b/i,
     "Seattle": /\bseattle\b/i, "Dublin": /\bdublin\b/i, "Tel Aviv": /\btel[ -]aviv\b/i,
     "Berlin": /\bberlin\b/i, "Paris": /\bparis\b/i, "Sydney": /\bsydney\b/i,
     "Singapore": /\bsingapore\b/i, "Bengaluru": /\b(bengaluru|bangalore)\b/i,
+  };
+  const places = {
+    ...cities,
     "UK": /\b(uk|gb|united kingdom|great britain|england|scotland|wales)\b/i,
     "US": /\b(U\.?S\.?A?|[Uu]nited [Ss]tates|[Uu]sa)\b/,
     "Canada": /\bcanada\b/i, "Israel": /\bisrael\b/i, "India": /\bindia\b/i,
@@ -71,8 +74,7 @@
   function placeMatch(p, location) {
     const exact = p.places.filter(place=>places[place].test(location));
     if (exact.length) {
-      const cities = Object.keys(places).slice(0,12);
-      const wanted = p.places.filter(place=>cities.includes(place));
+      const wanted = p.places.filter(place=>Object.hasOwn(cities,place));
       if (wanted.length && !wanted.some(place=>exact.includes(place)) &&
         !(/\b(remote|home[ -]based)\b/i.test(location) && p.remote)) return null;
       return exact;
@@ -117,10 +119,34 @@
     const score = (place.length ? 4 : 0) + (remote ? 3 : 0) + freshness;
     const check = p.remote && !remote ? "Confirm whether you can work remotely from your location." :
       "Check seniority, work location and eligibility on the employer’s page.";
-    return {id:board+"-"+id,company:boards[board],title,location,url:link.href,published,updated,reasons,check,score};
+    const job = {id:board+"-"+id,company:boards[board],title,location,url:link.href,published,updated,reasons,check,score};
+    return {job,recent:freshness>0};
   }
-  const order = (a,b) => b.score-a.score || (b.published||"").localeCompare(a.published||"") ||
-    a.id.localeCompare(b.id);
+  // A recent edit cannot move an old posting into the first 90 days.
+  const order = (a,b) => Number(b.recent)-Number(a.recent) || b.job.score-a.job.score ||
+    (b.job.published||"").localeCompare(a.job.published||"") || a.job.id.localeCompare(b.job.id);
+  function rank(p,entries) {
+    // Honor an explicit city before remote fallbacks, both before the detail
+    // request limit and after scoring the skills in the verified postings.
+    const wanted = p.remoteOnly ? [] : p.places.filter(place=>Object.hasOwn(cities,place));
+    const local = [], rest = [];
+    for (const entry of entries) {
+      if (wanted.some(place=>cities[place].test(entry.job.location))) local.push(entry);
+      else rest.push(entry);
+    }
+    // Separate requisitions can look identical. Keep their IDs and links,
+    // but fill the limited slots with distinct options first.
+    const seen = new Set();
+    const distinct = [], repeated = [];
+    for (const entry of local.sort(order).concat(rest.sort(order))) {
+      const {job} = entry;
+      const key = JSON.stringify([job.company,job.title,job.location].map(s=>s.toLowerCase().replace(/\s+/g," ")));
+      if (seen.has(key)) repeated.push(entry);
+      else distinct.push(entry);
+      seen.add(key);
+    }
+    return distinct.concat(repeated);
+  }
   const api = "https://boards-api.greenhouse.io/v1/boards/";
   async function read(fetcher, path) {
     const response = await fetcher(api+path, {credentials:"omit",redirect:"error",cache:"no-store",
@@ -163,8 +189,8 @@
         source.count = jobs.length;
         total += jobs.length;
         for (const row of jobs) {
-          const job = candidate(board,row,p,now);
-          if (job) pool.set(job.id,{job,board,source,rowId:row.id});
+          const entry = candidate(board,row,p,now);
+          if (entry) pool.set(entry.job.id,{...entry,board,source,rowId:row.id});
         }
       } catch (e) {
         source.error = reason(e);
@@ -173,16 +199,17 @@
         }
       }
     }
-    const jobs = [];
-    const ranked = [...pool.values()].sort((a,b)=>order(a.job,b.job));
+    const checked = [];
+    const ranked = rank(p,pool.values());
     const finalists = ranked.slice(0,6);
     for (const {board,source,rowId} of finalists) {
       onProgress("Checking the full posting at "+source.name);
       try {
         const row = await read(fetcher,board+"/jobs/"+rowId);
         if (row?.id !== rowId || typeof row.content !== "string") throw new Error("shape");
-        const job = candidate(board,row,p,now);
-        if (!job) continue;
+        const entry = candidate(board,row,p,now);
+        if (!entry) continue;
+        const {job} = entry;
         const plain = row.content.replace(/&lt;.*?&gt;|<[^>]*>/gi," ").replace(/\s+/g," ");
         // Surface experience wording without inferring a candidate's total years
         // from unrelated CV entries or calling a preferred qualification mandatory.
@@ -191,15 +218,15 @@
         const overlap = p.skills.filter(key=>skills[key].test(plain));
         if (overlap.length) job.reasons.push("Also in the posting: "+overlap.join(", "));
         job.score += Math.min(4,overlap.length);
-        jobs.push(job);
+        checked.push(entry);
       } catch (e) {
         source.error = reason(e);
         if (e.message === "429") break;
       }
     }
     // Exclude failed detail checks. Additional titles never enter the shortlist.
-    jobs.sort(order);
-    const other = [...jobs.slice(5), ...ranked.slice(6).map(item => item.job)]
+    const jobs = rank(p,checked).map(entry=>entry.job);
+    const other = [...jobs.slice(5), ...ranked.slice(6).map(entry=>entry.job)]
       .map(({id, title, company, location, url}) => ({id, title, company, location, url}));
     return {jobs:jobs.slice(0,5),other,sources,checkedAt:new Date().toISOString(),
       runId:crypto.randomUUID(),total};
