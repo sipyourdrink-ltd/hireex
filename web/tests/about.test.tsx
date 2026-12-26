@@ -13,7 +13,7 @@ import About, { type AboutInfo } from "@/components/about";
 import copy from "@/messages/lanes/about.json";
 
 const base: AboutInfo = {
-  version: "0.7.0",
+  version: "0.8.0",
   sha: "abc1234def",
   multi_user: false,
   demo: false,
