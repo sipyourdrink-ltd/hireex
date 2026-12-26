@@ -36,10 +36,12 @@ account. It does not remove the shared postings.
 
 `GET /api/privacy/export` returns your data with model credentials omitted.
 Some sections have row limits. With typed confirmation,
-`DELETE /api/privacy/account` removes your private files and attempts to
-delete the listed user records. Check `deleted`, `retained` and `files_removed`
-in the [result](../app/services/privacy.py). Shared postings, the identity
-row and a deletion audit record remain. Backups are separate.
+`DELETE /api/privacy/account` removes your private files, then erases your
+account in one database transaction: your records, sessions, sign-in links,
+invitations and email address. `retained` in the
+[result](../app/services/privacy.py) names what stays and why. The installation
+owner keeps a record without an address. Shared postings stay. Backups are
+separate.
 
 [Maintenance](../app/services/maintenance.py) targets notifications read or
 dismissed more than 90 days ago, onboarding drafts older than 24 hours and

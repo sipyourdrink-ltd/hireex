@@ -273,7 +273,10 @@ async def test_export_delete_feedback_and_retention(
         assert outcome["deleted"]["notification_preferences"] == 1
         assert outcome["deleted"]["user_settings"] == 1
         assert outcome["deleted"]["user_profiles"] == 1
-        assert set(outcome["retained"]) == {"run_events", "discovery_runs"}
+        assert outcome["deleted"]["run_events"] == 1
+        assert outcome["deleted"]["discovery_runs"] == 1
+        assert outcome["deleted"]["users"] == 1
+        assert set(outcome["retained"]) == {"privacy-audit.jsonl"}
 
     assert not (tmp_path / str(owner_id)).exists()
     for table in (JobScoreRow, UserJobStateRow, NotificationRow, NotificationPreferencesRow):
