@@ -75,6 +75,7 @@ describe("Job drawer progressive disclosure", () => {
 
     await user.click(within(drawer).getByRole("tab", { name: "Posting" }));
     expect(within(drawer).getByText("Full synthetic posting text used to verify progressive disclosure.")).toBeInTheDocument();
+    expect(within(drawer).getByText(job.description)).toHaveClass("whitespace-pre-line");
 
     await user.click(within(drawer).getByRole("tab", { name: "Evidence" }));
     expect(within(drawer).getByText("US work authorization is required.")).toBeInTheDocument();

@@ -990,7 +990,7 @@ export function JobDrawer({
 
               <TabsContent value="posting" className="space-y-6">
                 {demoPosting ? <DemoPosting job={job} locale={locale} /> : <>
-                <p className="text-sm leading-relaxed text-foreground/90 [overflow-wrap:anywhere]" dir="auto">{job.description}</p>
+                <p className="whitespace-pre-line text-sm leading-relaxed text-foreground/90 [overflow-wrap:anywhere]" dir="auto">{job.description}</p>
 
               {job.duplicate ? (
                 <div

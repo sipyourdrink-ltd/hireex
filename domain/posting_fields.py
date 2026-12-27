@@ -129,7 +129,7 @@ _KEYWORD_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
 
 _REQUIREMENT_CUE = re.compile(
     r"\b(?:must|required|requires?|require[sd]?|experience (?:with|in)|"
-    r"proficien(?:t|cy)|knowledge of|familiar(?:ity)? with|you have)\b",
+    r"proficien(?:t|cy)|knowledge of|familiar(?:ity)? with|you have(?! (?:a )?preferred name\b))\b",
     re.IGNORECASE,
 )
 
