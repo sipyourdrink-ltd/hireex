@@ -308,6 +308,69 @@ describe("onboarding review direct editing", () => {
     }
   });
 
+  it.each(["keep", "auto", "skipped"] as const)("resumes a source draft after Skip All and reload (%s)", async (choice) => {
+    const defaults = onboardingStatus();
+    const initial = onboardingStatus({
+      initialized: true, needs_onboarding: false, sample_data: true, sample_profile: profile(),
+      profile: null, profile_version: null, draft: null,
+      settings: {
+        ...defaults.settings,
+        onboarding: {
+          ...defaults.settings.onboarding,
+          initialized: true, skipped_steps: ["profile", "sources", "ai"],
+        },
+      },
+    });
+    const user = userEvent.setup();
+    const connect = async () => {
+      await user.click(await screen.findByRole("button", { name: "Edit profile and sources" }));
+      await user.click(screen.getByRole("button", { name: "Looks right, continue" }));
+      return screen.findByRole("combobox", { name: "Search mode" });
+    };
+    const { commitBodies } = installFetch(initial);
+    const first = render(createElement(Onboarding, { locale: "en" }));
+    await connect();
+    await user.click(screen.getByRole("checkbox", { name: "Remote OK" }));
+    await waitFor(() => expect(commitBodies.at(-1)).toMatchObject({
+      complete: false, sources: { remoteok: true },
+    }), { timeout: 2000 });
+    first.unmount();
+
+    const skipped = choice === "skipped";
+    const resumed = installFetch(onboardingStatus({
+      ...initial,
+      draft: {
+        ...defaults.draft,
+        sources: commitBodies.at(-1)?.sources,
+        completed_steps: skipped ? ["profile"] : ["profile", "sources"],
+        skipped_steps: skipped ? ["sources", "ai"] : ["ai"],
+      },
+    }));
+    render(createElement(Onboarding, { locale: "en" }));
+    const picker = await connect();
+    expect(picker).toHaveValue("keep");
+    const remote = screen.getByRole("checkbox", { name: "Remote OK" });
+    const auto = screen.getByRole("option", { name: "Auto (scheduled search)" });
+    if (skipped) {
+      expect(remote).not.toBeChecked();
+      expect(auto).toBeDisabled();
+    } else {
+      expect(remote).toBeChecked();
+      expect(auto).toBeEnabled();
+    }
+    if (choice === "auto") await user.selectOptions(picker, "auto");
+    await user.click(screen.getByRole("button", { name: "Finish" }));
+    const finish = resumed.commitBodies.at(-1);
+    expect(finish).toMatchObject({ complete: true, search_mode: choice === "auto" ? "auto" : "keep" });
+    if (skipped) {
+      expect(finish).not.toHaveProperty("sources");
+      expect(finish?.skipped_steps).toContain("sources");
+    } else {
+      expect(finish).toMatchObject({ sources: { remoteok: true } });
+      expect(finish?.skipped_steps).not.toContain("sources");
+    }
+  });
+
   it("test_review_fields_are_directly_editable_without_an_edit_toggle_and_persist_via_draft", async () => {
     const { commitBodies } = installFetch();
 
