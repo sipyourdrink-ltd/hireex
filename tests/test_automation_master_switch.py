@@ -302,6 +302,78 @@ async def test_onboarding_auto_requires_an_available_source(
         assert not app.state.discovery_scheduler.store.path(owner_id).exists()
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"sources": {}},
+        {"sources": {"remoteok": False}},
+        {"sources": {"ashby": True}},
+        {"sources": {"remoteok": True}, "skipped_steps": ["sources"]},
+    ],
+)
+@pytest.mark.parametrize("recover", [False, True])
+async def test_onboarding_legacy_ignores_ineffective_or_skipped_sources(
+    onboarding_database: str, tmp_path: Path, payload: dict[str, object], recover: bool
+) -> None:
+    app = _lite_app(onboarding_database, tmp_path / "users")
+    async with await _client(app) as client:
+        owner_id = await _account_id(client)
+        if recover:
+            saved = await client.post("/api/onboarding/commit", json={**payload, "complete": False})
+            assert saved.status_code == 200
+            payload = {}
+        committed = await client.post("/api/onboarding/commit", json=payload)
+        assert committed.status_code == 200, committed.text
+        assert committed.json()["settings"]["auto_pipeline"] is False
+        assert committed.json()["settings"]["sources"]["remoteok"] is False
+        assert not app.state.discovery_scheduler.store.path(owner_id).exists()
+
+
+async def test_onboarding_legacy_all_off_preserves_an_existing_schedule(
+    onboarding_database: str, tmp_path: Path
+) -> None:
+    app = _lite_app(onboarding_database, tmp_path / "users")
+    async with await _client(app) as client:
+        owner_id = await _account_id(client)
+        await app.state.settings_store.update(owner_id, SettingsPatch(auto_pipeline=True))
+        scheduler = app.state.discovery_scheduler
+        before = await scheduler.configure(
+            owner_id, SchedulePatch(enabled=True, interval_seconds=3600)
+        )
+        committed = await client.post(
+            "/api/onboarding/commit", json={"sources": {"remoteok": False}}
+        )
+        assert committed.status_code == 200
+        assert committed.json()["settings"]["auto_pipeline"] is True
+        assert await scheduler.get(owner_id) == before
+
+
+@pytest.mark.parametrize("mode", ["manual", "auto"])
+async def test_onboarding_edit_after_skip_honors_explicit_search_mode(
+    onboarding_database: str, tmp_path: Path, mode: str
+) -> None:
+    app = _lite_app(onboarding_database, tmp_path / "users")
+    async with await _client(app) as client:
+        owner_id = await _account_id(client)
+        skipped = await client.post("/api/onboarding/skip", json={})
+        assert skipped.json()["sample_data"] is True
+        scheduler = app.state.discovery_scheduler
+        payload = {"profile": {"role_titles": ["Engineer"]}, "search_mode": mode}
+        if mode == "auto":
+            payload["sources"] = {"remoteok": True}
+        else:
+            await app.state.settings_store.update(owner_id, SettingsPatch(auto_pipeline=True))
+            await scheduler.configure(owner_id, SchedulePatch(enabled=True))
+            payload["skipped_steps"] = ["sources"]
+        committed = await client.post("/api/onboarding/commit", json=payload)
+        assert committed.status_code == 200, committed.text
+        settings = committed.json()["settings"]
+        assert settings["auto_pipeline"] is (mode == "auto")
+        assert settings["sources"]["remoteok"] is (mode == "auto")
+        assert (await scheduler.get(owner_id)).enabled is (mode == "auto")
+        assert ("sources" in settings["onboarding"]["skipped_steps"]) is (mode == "manual")
+
+
 async def test_skip_after_auto_draft_never_enables_search(
     onboarding_database: str, tmp_path: Path
 ) -> None:

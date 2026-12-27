@@ -262,6 +262,52 @@ describe("onboarding review direct editing", () => {
     expect(commitBodies.at(-1)).toMatchObject({ complete: true, search_mode: "keep" });
   });
 
+  it.each(["auto", "manual", "keep"] as const)("honors %s after editing a skipped setup", async (mode) => {
+    const defaults = onboardingStatus();
+    const skipped = ["profile", "sources", "ai"];
+    const initial = onboardingStatus({
+      initialized: true, needs_onboarding: false, sample_data: true, sample_profile: profile(),
+      draft: null, profile: null, profile_version: null,
+      settings: {
+        ...defaults.settings,
+        auto_pipeline: mode === "manual",
+        onboarding: { ...defaults.settings.onboarding, initialized: true, skipped_steps: skipped },
+      },
+    });
+    const { commitBodies } = installFetch(initial, (body) => {
+      if (!body.complete) {
+        return jsonResponse({ ...initial, draft: { ...defaults.draft, skipped_steps: skipped } });
+      }
+    });
+    const user = userEvent.setup();
+    render(createElement(Onboarding, { locale: "en" }));
+    await user.click(await screen.findByRole("button", { name: "Edit profile and sources" }));
+    await user.type(screen.getByRole("textbox", { name: /Target roles Separate/ }), ", Engineer");
+    await user.click(screen.getByRole("button", { name: "Looks right, continue" }));
+    const picker = await screen.findByRole("combobox", { name: "Search mode" });
+    expect(picker).toHaveValue("keep");
+    if (mode === "auto") {
+      const before = commitBodies.length;
+      await user.click(screen.getByRole("checkbox", { name: "Remote OK" }));
+      expect(screen.getByRole("option", { name: "Auto (scheduled search)" })).toBeEnabled();
+      await waitFor(() => expect(commitBodies.length).toBeGreaterThan(before), { timeout: 2000 });
+      expect(commitBodies.at(-1)).toMatchObject({ complete: false, sources: { remoteok: true } });
+      expect(commitBodies.at(-1)?.skipped_steps).not.toContain("sources");
+      expect(screen.getByRole("option", { name: "Auto (scheduled search)" })).toBeEnabled();
+    }
+    if (mode !== "keep") await user.selectOptions(picker, mode);
+    await user.click(screen.getByRole("button", { name: "Finish" }));
+    const finish = commitBodies.at(-1);
+    expect(finish).toMatchObject({ complete: true, search_mode: mode });
+    if (mode === "auto") {
+      expect(finish).toMatchObject({ sources: { remoteok: true } });
+      expect(finish?.skipped_steps).not.toContain("sources");
+    } else {
+      expect(finish).not.toHaveProperty("sources");
+      expect(finish?.skipped_steps).toContain("sources");
+    }
+  });
+
   it("test_review_fields_are_directly_editable_without_an_edit_toggle_and_persist_via_draft", async () => {
     const { commitBodies } = installFetch();
 

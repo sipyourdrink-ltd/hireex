@@ -908,9 +908,16 @@ async def commit_onboarding(
     skipped = set(settings.onboarding.skipped_steps) | set(draft.skipped_steps)
     completed |= set(body.completed_steps or [])
     skipped |= set(body.skipped_steps or [])
-    effective_sources = (
-        body.sources if body.sources is not None else (draft.sources or None)
-    )
+    # An explicit source selection can reopen a skipped step. A skip on this
+    # request or a skipped draft must never replay an older source selection.
+    if "sources" in (body.skipped_steps or []) or (body.sources is None and "sources" in skipped):
+        effective_sources = None
+        draft.sources = {}
+    elif body.sources is not None:
+        effective_sources = body.sources
+        draft.sources = dict(body.sources)
+    else:
+        effective_sources = draft.sources or None
     if candidate is not None:
         completed.add("profile")
     if effective_sources is not None:
@@ -924,8 +931,6 @@ async def commit_onboarding(
     draft.provider_selected = provider_selected
     draft.llm_provider = provider if provider_selected else None
     draft.llm_model = model if provider_selected else None
-    if body.sources is not None:
-        draft.sources = dict(body.sources)
 
     if not body.complete:
         draft.extracted = candidate
@@ -947,20 +952,19 @@ async def commit_onboarding(
     }
     if effective_sources is not None:
         patch_kwargs["sources"] = effective_sources
-    # Legacy clients expect Auto when a source map is submitted, even via a draft.
+    # Legacy clients expect Auto for a usable selection, including a resumed draft.
     legacy = "search_mode" not in body.model_fields_set
     search_mode = body.search_mode
-    if legacy and effective_sources is not None:
+    has_source = any(
+        source.available and (effective_sources or {}).get(source.name)
+        for source in list_adapters()
+    )
+    if legacy and has_source:
         search_mode = "auto"
-    if body.search_mode == "auto":
-        has_source = any(
-            source.available and (effective_sources or {}).get(source.name)
-            for source in list_adapters()
+    if search_mode == "auto" and not has_source:
+        raise _validation_error(
+            [_error("auto_requires_source", "Choose an available source before enabling Auto.")]
         )
-        if not has_source or "sources" in (body.skipped_steps or []):
-            raise _validation_error(
-                [_error("auto_requires_source", "Choose an available source before enabling Auto.")]
-            )
     if search_mode != "keep":
         patch_kwargs["auto_pipeline"] = search_mode == "auto"
     try:
