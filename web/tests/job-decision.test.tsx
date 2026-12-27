@@ -16,6 +16,15 @@ const detail: JobDrawerDetails = { criteria: [], evidence: [{ id: "q", label: "P
 const criterion = (kind: JobCriterion["kind"], label: string): JobCriterion => ({ kind, label, key: label, met: false, evidence_ids: [] });
 afterEach(() => vi.unstubAllGlobals());
 
+it("separates an unknown evidence status from the original posting link", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ profile_version: 2, requirements: [], links: [] })));
+  render(<DecisionPanel job={posting} details={null} locale="en" />);
+  const link = await screen.findByRole("link", { name: c.source });
+  expect(link).toHaveAttribute("href", posting.url);
+  expect(link.previousElementSibling?.tagName).toBe("P");
+  expect(link.previousElementSibling).toHaveTextContent(c.unknown);
+});
+
 it("puts an incompatible location above a high numeric score and an ambiguous salary", () => {
   const high = { ...posting, salary_period: null };
   expect(jobDecision(high, { ...detail, criteria: [criterion("preference","Hybrid"),criterion("requirement","US residency")] }))

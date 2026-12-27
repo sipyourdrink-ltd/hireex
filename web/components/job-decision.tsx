@@ -95,7 +95,7 @@ export function DecisionPanel({ job, details, locale, originalFilter, publicChec
               {" · "}<bdi>{new URL(row.source).hostname}</bdi></p>
           ))}
           {quote.map((e) => <p key={e.id}><bdi>{e.label}</bdi> · <q dir="auto">{e.quote}</q></p>)}
-          {!sourceRows.length && !quote.length && !linked?.links.length && labels.unknown}
+          {!sourceRows.length && !quote.length && !linked?.links.length && <p>{labels.unknown}</p>}
           {linked?.links.map((link) => <p key={link.id}><bdi>{link.source_label}</bdi> · <q dir="auto">{link.excerpt}</q> · {link.review_reasons.length ? labels.checkAgain : link.verification_status === "verified" ? labels.verified : labels.unverified}</p>)}
           {postingLink(job.source, job.url) && (
             <a className="underline" href={job.url} target="_blank" rel={linkRel(job.url)}>{labels.source}</a>

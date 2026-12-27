@@ -123,7 +123,8 @@ export function RequirementEvidence({ job, locale, onChanged, focusRequirement, 
         <h4 id={`evidence-requirement-${req.id}`} tabIndex={-1} className="font-medium"><bdi>{req.label}</bdi></h4>
         {!links.length && <p>{c.unknown}</p>}
         {links.map((link) => linkView(link, req))}
-        {!readOnly && <Button variant="outline" disabled={busy} onClick={() => start(req)}>{c.add} · <bdi>{req.label}</bdi></Button>}
+        {!readOnly && <Button variant="outline" disabled={busy} onClick={() => start(req)}
+          aria-label={`${c.add} · ${req.label}`}>{c.add}</Button>}
       </article>;
     })}
     {orphans.length > 0 && <section><h4>{c.previous}</h4>{orphans.map((link) => <article key={link.id}>
