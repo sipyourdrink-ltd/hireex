@@ -776,12 +776,13 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
     }
     const nextForm = formFromProfile(profile);
     const nextHidden = hiddenFromProfile(profile);
+    const draftSources = draft?.skipped_steps.includes("sources") ? undefined : draft?.sources;
+    const hasDraftSources = Object.keys(draftSources ?? {}).length > 0;
     const nextSources: Record<SourceName, boolean> = {
       ...ALL_SOURCES_OFF,
       ...(next.settings?.sources ?? {}),
-      ...(draft?.sources ?? {}),
+      ...draftSources,
     };
-    const hasDraftSources = draft !== null && Object.keys(draft.sources ?? {}).length > 0;
     const nextSourcesTouched = hasDraftSources || (next.initialized && draft === null);
     const nextProvider = draft?.llm_provider ?? next.settings?.onboarding.llm_provider ?? "none";
     const nextModel = draft?.llm_model ?? next.settings?.onboarding.llm_model ?? "";
@@ -804,7 +805,8 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
     setRecovery(draft?.recovery ?? next.recovery ?? []);
     setSources(nextSources);
     setSourcesTouched(nextSourcesTouched);
-    setSourcesEdited(false);
+    // A completed draft selection is newer than a skip in the saved settings.
+    setSourcesEdited(hasDraftSources && draft?.completed_steps.includes("sources") === true);
     setSearchChoice(null);
     setProvider(nextProvider);
     setModel(nextModel);

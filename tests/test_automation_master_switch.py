@@ -15,7 +15,9 @@ from __future__ import annotations
 import dataclasses
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import UUID
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import select
@@ -374,6 +376,31 @@ async def test_onboarding_edit_after_skip_honors_explicit_search_mode(
         assert ("sources" in settings["onboarding"]["skipped_steps"]) is (mode == "manual")
 
 
+async def test_onboarding_resumes_a_completed_source_draft_after_skip_all(
+    onboarding_database: str, tmp_path: Path
+) -> None:
+    app = _lite_app(onboarding_database, tmp_path / "users")
+    async with await _client(app) as client:
+        owner_id = await _account_id(client)
+        skipped = await client.post("/api/onboarding/skip", json={})
+        assert skipped.json()["sample_data"] is True
+        saved = await client.post(
+            "/api/onboarding/commit", json={"complete": False, "sources": {"remoteok": True}}
+        )
+        assert saved.status_code == 200
+        resumed = (await client.get("/api/onboarding/draft")).json()
+        assert "sources" in resumed["settings"]["onboarding"]["skipped_steps"]
+        assert "sources" in resumed["draft"]["completed_steps"]
+        assert "sources" not in resumed["draft"]["skipped_steps"]
+        finished = await client.post("/api/onboarding/commit", json={"search_mode": "keep"})
+        assert finished.status_code == 200
+        settings = finished.json()["settings"]
+        assert settings["sources"]["remoteok"] is True
+        assert "sources" not in settings["onboarding"]["skipped_steps"]
+        assert settings["auto_pipeline"] is False
+        assert not app.state.discovery_scheduler.store.path(owner_id).exists()
+
+
 async def test_skip_after_auto_draft_never_enables_search(
     onboarding_database: str, tmp_path: Path
 ) -> None:
@@ -457,6 +484,70 @@ async def test_onboarding_commit_persists_master_and_due_schedule(
     assert schedule.enabled is True
     assert schedule.mode == "lite"
     assert schedule.next_run_at is not None
+
+
+@pytest.mark.parametrize("written", [False, True])
+async def test_onboarding_auto_retries_a_paused_future_slot_once(
+    onboarding_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, written: bool
+) -> None:
+    app = _lite_app(onboarding_database, tmp_path / "users")
+    payload = {
+        "profile": {"role_titles": ["Engineer"]},
+        "sources": {"remoteok": True},
+        "search_mode": "auto",
+    }
+    async with await _client(app) as client:
+        owner_id = await _account_id(client)
+        scheduler = app.state.discovery_scheduler
+        before = await scheduler.configure(
+            owner_id,
+            SchedulePatch(
+                enabled=True, interval_seconds=3600, mode="standard",
+                next_run_at=datetime.now(UTC) + timedelta(days=1),
+            ),
+        )
+        original = scheduler.configure
+
+        async def fail_configure(*args, **kwargs):
+            if written:
+                await original(*args, **kwargs)
+            raise RuntimeError("synthetic schedule store failure")
+
+        monkeypatch.setattr(scheduler, "configure", fail_configure)
+        failed = await client.post("/api/onboarding/commit", json=payload)
+        assert failed.status_code == 503
+        assert failed.json()["detail"]["error"] == "onboarding_schedule_pending"
+        assert failed.json()["detail"]["profile_version"] == 1
+        assert not (await app.state.settings_store.get(owner_id)).auto_pipeline
+        after_failure = await scheduler.get(owner_id)
+        if not written:
+            assert after_failure == before
+
+        monkeypatch.setattr(scheduler, "configure", original)
+        retry = {**payload, "expected_profile_version": 1}
+        retried = await client.post("/api/onboarding/commit", json=retry)
+        assert retried.status_code == 200
+        assert retried.json()["profile_version"] == 1
+        assert retried.json()["settings"]["auto_pipeline"] is True
+        due = await scheduler.get(owner_id)
+        assert due.enabled and due.mode == "lite"
+        assert due.interval_seconds == before.interval_seconds
+        assert due.next_run_at <= datetime.now(UTC)
+        if written:
+            assert due == after_failure
+
+        start = AsyncMock(return_value=SimpleNamespace(id=uuid4()))
+        monkeypatch.setattr(scheduler.discovery, "start", start)
+        now = datetime.now(UTC)
+        assert len(await scheduler.tick(now=now)) == 1
+        advanced = await scheduler.get(owner_id)
+        assert advanced.next_run_at == now + timedelta(seconds=3600)
+        replay = await client.post("/api/onboarding/commit", json=retry)
+        assert replay.status_code == 200
+        assert replay.json()["profile_version"] == 1
+        assert await scheduler.get(owner_id) == advanced
+        assert await scheduler.tick(now=now) == []
+        start.assert_awaited_once_with(owner_id, mode="lite", now=now)
 
 
 @pytest.mark.parametrize("choice", [{}, {"search_mode": "auto"}])

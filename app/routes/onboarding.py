@@ -906,6 +906,12 @@ async def commit_onboarding(
 
     completed = set(settings.onboarding.completed_steps) | set(draft.completed_steps)
     skipped = set(settings.onboarding.skipped_steps) | set(draft.skipped_steps)
+    if (
+        draft.sources
+        and "sources" in draft.completed_steps
+        and "sources" not in draft.skipped_steps
+    ):
+        skipped.discard("sources")
     completed |= set(body.completed_steps or [])
     skipped |= set(body.skipped_steps or [])
     # An explicit source selection can reopen a skipped step. A skip on this
@@ -965,8 +971,10 @@ async def commit_onboarding(
         raise _validation_error(
             [_error("auto_requires_source", "Choose an available source before enabling Auto.")]
         )
-    if search_mode != "keep":
-        patch_kwargs["auto_pipeline"] = search_mode == "auto"
+    # Turn Auto off before disabling a schedule. A new activation waits for
+    # the schedule write so the worker cannot consume the previous slot.
+    if search_mode == "manual":
+        patch_kwargs["auto_pipeline"] = False
     try:
         settings_patch = SettingsPatch(**patch_kwargs)
     except ValidationError as error:
@@ -1008,6 +1016,7 @@ async def commit_onboarding(
             draft.profile_pending_candidate = candidate
             draft.extracted = candidate
     _save_draft(draft_store, user.id, draft)
+    saved_version = profile_snapshot.version if profile_snapshot is not None else None
 
     try:
         updated_settings = await _settings_store(request).update(user.id, settings_patch)
@@ -1015,9 +1024,7 @@ async def commit_onboarding(
         # The two stores are independent: the profile write above is already
         # durable. Keep the draft as the recovery marker and report the partial
         # state instead of pretending the whole commit succeeded.
-        raise _settings_pending(
-            profile_snapshot.version if profile_snapshot is not None else None
-        ) from None
+        raise _settings_pending(saved_version) from None
 
     if search_mode != "keep":
         from app.routes.discovery import scheduler_for
@@ -1026,17 +1033,20 @@ async def commit_onboarding(
         try:
             scheduler = scheduler_for(request)
             schedule = await scheduler.get(user.id)
+            now = datetime.now(UTC)
             if search_mode == "manual":
                 if schedule.enabled:
                     await scheduler.disable(user.id)
             elif (
-                legacy
-                or not settings.auto_pipeline
-                or not schedule.enabled
+                not schedule.enabled
                 or schedule.next_run_at is None
+                or (
+                    not updated_settings.auto_pipeline
+                    and (schedule.mode != "lite" or schedule.next_run_at > now)
+                )
             ):
-                # An explicit retry must not move an already active schedule back to now.
-                now = datetime.now(UTC)
+                # A due Lite slot can be the result of an uncertain write. An
+                # active schedule may also have advanced since the last response.
                 await scheduler.configure(
                     user.id,
                     SchedulePatch(enabled=True, mode="lite", next_run_at=now),
@@ -1046,9 +1056,15 @@ async def commit_onboarding(
             # Schedule changes are retryable: settings may already be durable,
             # but the draft must be preserved and success must not be claimed.
             # Committing again (same payload) will finish the schedule step.
-            raise _schedule_pending(
-                profile_snapshot.version if profile_snapshot is not None else None
-            ) from None
+            raise _schedule_pending(saved_version) from None
+
+    if search_mode == "auto" and not updated_settings.auto_pipeline:
+        try:
+            updated_settings = await _settings_store(request).update(
+                user.id, SettingsPatch(auto_pipeline=True)
+            )
+        except Exception:
+            raise _settings_pending(saved_version) from None
 
     draft_store.clear(user.id)
 
@@ -1063,7 +1079,7 @@ async def commit_onboarding(
         updated_settings,
         None,
         profile=profile_snapshot.profile if profile_snapshot is not None else None,
-        profile_version=profile_snapshot.version if profile_snapshot is not None else None,
+        profile_version=saved_version,
     )
 
 
