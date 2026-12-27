@@ -41,7 +41,8 @@ Open onboarding. Each step can be revisited later.
    import a CV, review the extracted fields before saving.
 2. **Sources:** enable one available source. RemoteOK is a feed and needs no
    employer board token. An ATS source such as Greenhouse needs the exact board
-   token from the employer's published careers URL.
+   token from the employer's published careers URL. Leave **Search mode** set
+   to **Search manually** for your first run.
 3. **AI:** use the model already saved in Settings, configure one when needed,
    or explicitly choose no model and enter your profile manually.
 
@@ -63,8 +64,15 @@ board, a refused request and a successful empty result mean different things;
 keep the reported reason when asking for help. See [job sources](sources.md)
 for the registry and supported source types.
 
-Save the setup. You can edit it from Settings. Draft answers expire after
-24 hours; a saved profile is separate from the draft.
+Press **Finish**. With **Search manually**, Hireex saves your profile and
+sources with Auto off. Start your first search from the header. Choosing
+**Auto (scheduled search)** makes the first Lite search due immediately and
+repeats it on a schedule, daily by default. Autosave and Skip do not enable Auto.
+When you edit an existing setup, **Keep current search settings** preserves
+both the Auto switch and the next scheduled run.
+
+You can edit the setup from Settings. Draft answers expire after 24 hours.
+A saved profile is separate from the draft.
 
 **Checkpoint:** your profile is saved, one available source is enabled, and its
 required board information is present. A successful first run confirms whether

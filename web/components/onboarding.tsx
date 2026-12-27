@@ -49,6 +49,7 @@ import {
   type ModelTarget,
   type OnboardingError,
   type OnboardingProvider,
+  type OnboardingSearchMode,
   type OnboardingStatus,
   type OnboardingStep,
   type ProfileFieldError,
@@ -440,6 +441,10 @@ function mergeSteps(
   return ONBOARDING_STEPS.filter((step) => merged.has(step));
 }
 
+function hasAvailableSource(sources: Record<SourceName, boolean>) {
+  return SOURCE_NAMES.some((source) => sources[source] && !UNAVAILABLE_SOURCES.has(source));
+}
+
 function signatureOf(input: {
   form: FormProfile;
   hiddenProfile: HiddenProfile;
@@ -501,6 +506,7 @@ type Snapshot = {
   profileTouched: boolean;
   sources: Record<SourceName, boolean>;
   sourcesTouched: boolean;
+  sourcesEdited: boolean;
   provider: OnboardingProvider;
   providerTouched: boolean;
   providerExplicit: boolean;
@@ -526,6 +532,8 @@ function buildCommitBody(
   const shouldSendProfile =
     snapshot.profileTouched || (complete && hasProfileContent);
   const skipped = new Set(snapshot.skippedSteps);
+  // A checkbox edit supersedes a prior Skip, even if a late draft response repeats it.
+  if (snapshot.sourcesEdited) skipped.delete("sources");
   const includeSources = snapshot.sourcesTouched && !skipped.has("sources");
   // A completed AI step or a saved key does not constitute a legacy provider
   // override. Omit the fields so Settings remains the source of truth.
@@ -625,6 +633,11 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
   const [sources, setSources] = useState<Record<SourceName, boolean>>(ALL_SOURCES_OFF);
   const [reviewBoards, setReviewBoards] = useState(false);
   const [sourcesTouched, setSourcesTouched] = useState(false);
+  const [sourcesEdited, setSourcesEdited] = useState(false);
+  // Only Finish applies this choice. A resumed draft never opts into background work.
+  const [searchChoice, setSearchChoice] = useState<OnboardingSearchMode | null>(null);
+  const defaultSearchMode = status?.initialized || status?.settings?.auto_pipeline ? "keep" : "manual";
+  const searchMode = searchChoice ?? defaultSearchMode;
   const [provider, setProvider] = useState<OnboardingProvider>("none");
   const [model, setModel] = useState("");
   const [providerTouched, setProviderTouched] = useState(false);
@@ -647,6 +660,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
   const recommendation = startStatus.kind === "ready" ? startStatus.recommendation : null;
   const [completedSteps, setCompletedSteps] = useState<OnboardingStep[]>([]);
   const [skippedSteps, setSkippedSteps] = useState<OnboardingStep[]>([]);
+  const canEnableAuto = hasAvailableSource(sources) && (sourcesEdited || !skippedSteps.includes("sources"));
   const [draftState, setDraftState] = useState<DraftState>("idle");
   const [savedSignature, setSavedSignature] = useState<string | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
@@ -655,9 +669,8 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
     mode: "draft" | "finish";
     version: number;
   } | null>(null);
-  const [settingsPending, setSettingsPending] = useState(false);
+  const [pendingMessage, setPendingMessage] = useState<MessageKey | null>(null);
   const [pendingVersion, setPendingVersion] = useState<number | null>(null);
-  const [pendingHasProfile, setPendingHasProfile] = useState(false);
   const [blockedStep, setBlockedStep] = useState<OnboardingStep | null>(null);
   const [focusNonce, setFocusNonce] = useState(0);
   const [notice, setNotice] = useState<MessageKey | null>(null);
@@ -710,6 +723,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
     profileTouched,
     sources,
     sourcesTouched,
+    sourcesEdited,
     provider,
     providerTouched,
     providerExplicit,
@@ -727,6 +741,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
       profileTouched,
       sources,
       sourcesTouched,
+      sourcesEdited,
       provider,
       providerTouched,
       providerExplicit,
@@ -742,6 +757,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
     profileTouched,
     sources,
     sourcesTouched,
+    sourcesEdited,
     provider,
     providerTouched,
     providerExplicit,
@@ -788,6 +804,8 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
     setRecovery(draft?.recovery ?? next.recovery ?? []);
     setSources(nextSources);
     setSourcesTouched(nextSourcesTouched);
+    setSourcesEdited(false);
+    setSearchChoice(null);
     setProvider(nextProvider);
     setModel(nextModel);
     setProviderTouched(nextProviderTouched);
@@ -805,9 +823,8 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
     setDraftState("idle");
     setActionError(null);
     setConflict(null);
-    setSettingsPending(false);
+    setPendingMessage(null);
     setPendingVersion(null);
-    setPendingHasProfile(false);
     setBlockedStep(null);
     setNotice(null);
     setActiveStep(draft?.current_step ?? "profile");
@@ -1357,6 +1374,10 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
         return;
       }
       const next = await skipOnboarding([step]);
+      if (step === "sources") {
+        setSourcesEdited(false);
+        setSearchChoice(null);
+      }
       setStatus(next);
       const nextCompleted = mergeSteps(
         completedSteps,
@@ -1482,7 +1503,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
     setBusy("finish");
     setActionError(null);
     setConflict(null);
-    setSettingsPending(false);
+    setPendingMessage(null);
     terminalRef.current = true;
     if (autosaveTimerRef.current !== null) {
       clearTimeout(autosaveTimerRef.current);
@@ -1493,7 +1514,11 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
         await inFlightRef.current;
       }
       const snapshot = latest.current;
-      await commitOnboarding(buildCommitBody(snapshot, true, overrideVersion));
+      const body = buildCommitBody(snapshot, true, overrideVersion);
+      await commitOnboarding({
+        ...body,
+        search_mode: searchChoice ?? (body.sources ? defaultSearchMode : "keep"),
+      });
       router.replace(localePath(locale, reviewBoards ? "/settings?tab=sources" : "/"));
     } catch (error) {
       if (error instanceof OnboardingRequestError) {
@@ -1505,6 +1530,8 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
             setProfileStage("check");
             focusStepRef.current = "profile";
             setFocusNonce((value) => value + 1);
+          } else if (error.errors.some((issue) => issue.code === "auto_requires_source")) {
+            setActionError("onboarding.searchNeedsSource");
           } else {
             setActionError("onboarding.error.profileInvalid");
           }
@@ -1519,11 +1546,19 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
           } else {
             setActionError("onboarding.commitError");
           }
-        } else if (error.status === 503 && error.code === "onboarding_settings_pending") {
+        } else if (
+          error.status === 503 &&
+          (error.code === "onboarding_settings_pending" || error.code === "onboarding_schedule_pending")
+        ) {
           const version = pendingVersionOf(error);
-          setSettingsPending(true);
+          setPendingMessage(
+            error.code === "onboarding_schedule_pending"
+              ? "onboarding.schedulePending"
+              : version === null
+                ? "onboarding.settingsPendingNoProfile"
+                : "onboarding.settingsPendingProfile",
+          );
           setPendingVersion(version);
-          setPendingHasProfile(version !== null);
           if (version !== null) {
             applyPendingVersion(version);
           }
@@ -1602,6 +1637,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
         profileTouched: false,
         sources: nextSources,
         sourcesTouched: false,
+        sourcesEdited: false,
         provider: nextProvider,
         providerTouched: false,
         providerExplicit: false,
@@ -1631,6 +1667,8 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
       setRecovery([]);
       setSources(nextSources);
       setSourcesTouched(false);
+      setSourcesEdited(false);
+      setSearchChoice(null);
       setProvider(nextProvider);
       setModel(nextModel);
       setProviderTouched(false);
@@ -1642,9 +1680,8 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
       setProfileStage("upload");
       setDraftState("idle");
       setConflict(null);
-      setSettingsPending(false);
+      setPendingMessage(null);
       setPendingVersion(null);
-      setPendingHasProfile(false);
       setBlockedStep(null);
       setNotice("onboarding.resetDone");
     } catch {
@@ -2223,16 +2260,9 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
             </div>
           ) : null}
 
-          {settingsPending ? (
+          {pendingMessage ? (
             <div className="shell-panel error" data-testid="onboarding-pending" role="alert">
-              <p>
-                {t(
-                  locale,
-                  pendingHasProfile
-                    ? "onboarding.settingsPendingProfile"
-                    : "onboarding.settingsPendingNoProfile",
-                )}
-              </p>
+              <p>{t(locale, pendingMessage)}</p>
               <Button
                 type="button"
                 variant="outline"
@@ -2637,8 +2667,11 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                         checked={sources[source]}
                         disabled={UNAVAILABLE_SOURCES.has(source) && !sources[source]}
                         onCheckedChange={(checked) => {
+                          const next = { ...sources, [source]: checked === true };
                           setSourcesTouched(true);
-                          setSources({ ...sources, [source]: checked === true });
+                          setSourcesEdited(true);
+                          setSources(next);
+                          if (searchMode === "auto" && !hasAvailableSource(next)) setSearchChoice(null);
                         }}
                       />
                       <span>
@@ -2650,6 +2683,27 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                     </label>
                   ))}
                 </div>
+                <label className="onboarding-field">
+                  <span>{t(locale, "onboarding.searchMode")}</span>
+                  <NativeSelect
+                    className="control onboarding-input"
+                    value={searchMode}
+                    disabled={busy !== null}
+                    aria-describedby="onboarding-search-hint"
+                    onChange={(event) => setSearchChoice(event.target.value as OnboardingSearchMode)}
+                  >
+                    {defaultSearchMode === "keep" ? (
+                      <option value="keep">{t(locale, "onboarding.searchKeep")}</option>
+                    ) : null}
+                    <option value="manual">{t(locale, "onboarding.searchManual")}</option>
+                    <option value="auto" disabled={!canEnableAuto}>
+                      {t(locale, "onboarding.searchAuto")}
+                    </option>
+                  </NativeSelect>
+                </label>
+                <p className="onboarding-hint" id="onboarding-search-hint">
+                  {t(locale, canEnableAuto ? "onboarding.searchHint" : "onboarding.searchNeedsSource")}
+                </p>
               </fieldset>
 
               <div>

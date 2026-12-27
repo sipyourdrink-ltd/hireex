@@ -93,6 +93,7 @@ function onboardingStatus(overrides: Record<string, unknown> = {}) {
     profile: profile(),
     profile_version: 1,
     settings: {
+      auto_pipeline: false,
       sources: { greenhouse: false, lever: false, ashby: false, remoteok: false },
       onboarding: {
         initialized: false,
@@ -106,7 +107,10 @@ function onboardingStatus(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function installFetch() {
+function installFetch(
+  initial = onboardingStatus(),
+  onCommit?: (body: Record<string, unknown>) => Response | undefined,
+) {
   const commitBodies: Record<string, unknown>[] = [];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -123,14 +127,18 @@ function installFetch() {
     }
     if (url.endsWith("/api/onboarding/draft")) {
       if (method === "GET" || method === undefined) {
-        return Promise.resolve(jsonResponse(onboardingStatus()));
+        return Promise.resolve(jsonResponse(initial));
       }
     }
     if (url.endsWith("/api/onboarding/commit")) {
-      commitBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      commitBodies.push(body);
+      const response = onCommit?.(body);
+      if (response) return response;
       return Promise.resolve(
         jsonResponse(
           onboardingStatus({
+            ...initial,
             draft: {
               current_step: "profile",
               files: [],
@@ -168,6 +176,138 @@ afterEach(() => {
 });
 
 describe("onboarding review direct editing", () => {
+  it("finishes a first search setup in manual mode with one source and no model", async () => {
+    const initial = onboardingStatus({ draft: null, profile: null, profile_version: null });
+    const { commitBodies } = installFetch(initial);
+    const user = userEvent.setup();
+    render(createElement(Onboarding, { locale: "en" }));
+    await user.click(await screen.findByRole("button", { name: "Enter details by hand instead" }));
+    await user.type(screen.getByRole("textbox", { name: /Target roles Separate/ }), "Engineer");
+    await user.click(screen.getByRole("button", { name: "Looks right, continue" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Remote OK" }));
+    expect(screen.getByRole("combobox", { name: "Search mode" })).toHaveValue("manual");
+    await user.selectOptions(screen.getByRole("combobox", { name: "AI provider" }), "none");
+    await user.click(screen.getByRole("button", { name: "Finish" }));
+
+    expect(commitBodies.at(-1)).toMatchObject({
+      complete: true, sources: { remoteok: true }, provider: "none", search_mode: "manual",
+    });
+    for (const draft of commitBodies.filter((body) => !body.complete)) {
+      expect(draft).not.toHaveProperty("search_mode");
+    }
+  });
+
+  it.each([
+    ["en", "Search mode", "Search manually", "Auto (scheduled search)"],
+    ["ru", "Режим поиска", "Ручной поиск", "Авто (по расписанию)"],
+    ["he", "אופן החיפוש", "חיפוש ידני", "חיפוש אוטומטי לפי לוח זמנים"],
+  ] as const)("offers scheduled search only with a selected source in %s", async (locale, label, manual, auto) => {
+    installFetch();
+    const user = userEvent.setup();
+    render(createElement(Onboarding, { locale }));
+    await user.click(await screen.findByRole("button", { name: wave3Copy[locale]["wave3.looksRight"] }));
+    const picker = await screen.findByRole("combobox", { name: label });
+    expect(picker).toHaveDisplayValue(manual);
+    const option = screen.getByRole("option", { name: auto });
+    expect(option).toBeDisabled();
+    const source = screen.getByRole("checkbox", { name: "Remote OK" });
+    await user.click(source);
+    expect(option).toBeEnabled();
+    await user.selectOptions(picker, "auto");
+    await user.click(source);
+    expect(picker).toHaveValue("manual");
+    await user.click(source);
+    expect(picker).toHaveValue("manual");
+  });
+
+  it("retries an explicit Auto choice with the version saved before a schedule failure", async () => {
+    let failed = false;
+    const { commitBodies } = installFetch(onboardingStatus(), (body) => {
+      if (!body.complete || failed) return;
+      failed = true;
+      return jsonResponse({ detail: { error: "onboarding_schedule_pending", profile_version: 3 } }, 503);
+    });
+    const user = userEvent.setup();
+    render(createElement(Onboarding, { locale: "en" }));
+    await user.click(await screen.findByRole("button", { name: "Looks right, continue" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Remote OK" }));
+    const picker = screen.getByRole("combobox", { name: "Search mode" });
+    expect(picker).toHaveAccessibleDescription(/as soon as you finish.*daily by default/i);
+    await user.selectOptions(picker, "auto");
+    await user.selectOptions(screen.getByRole("combobox", { name: "AI provider" }), "none");
+    await user.click(screen.getByRole("button", { name: "Finish" }));
+    expect(await screen.findByTestId("onboarding-pending")).toHaveTextContent(/search schedule/i);
+    expect(routerMock.replace).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Retry save" }));
+    const finishes = commitBodies.filter((body) => body.complete);
+    expect(finishes).toHaveLength(2);
+    expect(finishes[0].search_mode).toBe("auto");
+    expect(finishes[1]).toEqual({ ...finishes[0], expected_profile_version: 3 });
+    expect(routerMock.replace).toHaveBeenCalledWith("/");
+  });
+
+  it.each([false, true])("keeps the search settings on profile edits when Auto is %s", async (enabled) => {
+    const initial = onboardingStatus({ initialized: true, needs_onboarding: false, draft: null });
+    initial.settings.auto_pipeline = enabled;
+    initial.settings.sources.remoteok = true;
+    initial.settings.onboarding.initialized = true;
+    const { commitBodies } = installFetch(initial);
+    const user = userEvent.setup();
+    render(createElement(Onboarding, { locale: "en" }));
+    await user.click(await screen.findByRole("button", { name: "Edit profile and sources" }));
+    await user.type(screen.getByRole("textbox", { name: /Target roles Separate/ }), ", Engineer");
+    await user.click(screen.getByRole("button", { name: "Looks right, continue" }));
+    expect(await screen.findByRole("combobox", { name: "Search mode" })).toHaveValue("keep");
+    await user.click(screen.getByRole("button", { name: "Finish" }));
+    expect(commitBodies.at(-1)).toMatchObject({ complete: true, search_mode: "keep" });
+  });
+
+  it.each(["auto", "manual", "keep"] as const)("honors %s after editing a skipped setup", async (mode) => {
+    const defaults = onboardingStatus();
+    const skipped = ["profile", "sources", "ai"];
+    const initial = onboardingStatus({
+      initialized: true, needs_onboarding: false, sample_data: true, sample_profile: profile(),
+      draft: null, profile: null, profile_version: null,
+      settings: {
+        ...defaults.settings,
+        auto_pipeline: mode === "manual",
+        onboarding: { ...defaults.settings.onboarding, initialized: true, skipped_steps: skipped },
+      },
+    });
+    const { commitBodies } = installFetch(initial, (body) => {
+      if (!body.complete) {
+        return jsonResponse({ ...initial, draft: { ...defaults.draft, skipped_steps: skipped } });
+      }
+    });
+    const user = userEvent.setup();
+    render(createElement(Onboarding, { locale: "en" }));
+    await user.click(await screen.findByRole("button", { name: "Edit profile and sources" }));
+    await user.type(screen.getByRole("textbox", { name: /Target roles Separate/ }), ", Engineer");
+    await user.click(screen.getByRole("button", { name: "Looks right, continue" }));
+    const picker = await screen.findByRole("combobox", { name: "Search mode" });
+    expect(picker).toHaveValue("keep");
+    if (mode === "auto") {
+      const before = commitBodies.length;
+      await user.click(screen.getByRole("checkbox", { name: "Remote OK" }));
+      expect(screen.getByRole("option", { name: "Auto (scheduled search)" })).toBeEnabled();
+      await waitFor(() => expect(commitBodies.length).toBeGreaterThan(before), { timeout: 2000 });
+      expect(commitBodies.at(-1)).toMatchObject({ complete: false, sources: { remoteok: true } });
+      expect(commitBodies.at(-1)?.skipped_steps).not.toContain("sources");
+      expect(screen.getByRole("option", { name: "Auto (scheduled search)" })).toBeEnabled();
+    }
+    if (mode !== "keep") await user.selectOptions(picker, mode);
+    await user.click(screen.getByRole("button", { name: "Finish" }));
+    const finish = commitBodies.at(-1);
+    expect(finish).toMatchObject({ complete: true, search_mode: mode });
+    if (mode === "auto") {
+      expect(finish).toMatchObject({ sources: { remoteok: true } });
+      expect(finish?.skipped_steps).not.toContain("sources");
+    } else {
+      expect(finish).not.toHaveProperty("sources");
+      expect(finish?.skipped_steps).toContain("sources");
+    }
+  });
+
   it("test_review_fields_are_directly_editable_without_an_edit_toggle_and_persist_via_draft", async () => {
     const { commitBodies } = installFetch();
 
