@@ -49,8 +49,9 @@ _SOURCE_SAFE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _BLOCK_TAGS = frozenset(
     {"p", "div", "li", "ul", "ol", "br", "section", "article", "h1", "h2", "h3", "h4", "tr"}
 )
-_ENCODED_BLOCK = re.compile(
-    r"&lt;(?:p|div|ul|ol|li|section|article|h[1-4]|table|br)(?:\s|/?&gt;)", re.IGNORECASE
+_ENCODED_OPEN = re.compile(
+    r"&lt;(p|div|ul|ol|li|section|article|h[1-4]|table|strong|b|em|span|a)(?:\s|&gt;)",
+    re.IGNORECASE,
 )
 _SKIP_TAGS = frozenset({"script", "style"})
 _MAX_REASON_LENGTH = 120
@@ -88,10 +89,11 @@ def plain_description(value: str, *, source: str = "") -> str:
 
     # Greenhouse can wrap the entire HTML document in one layer of entities.
     # Decode only that envelope. Native HTML may itself quote literal markup.
+    opening = _ENCODED_OPEN.match(value.lstrip()) if source == "greenhouse" else None
     encoded = (
-        source == "greenhouse"
+        opening is not None
         and "<" not in value
-        and _ENCODED_BLOCK.match(value.lstrip()) is not None
+        and f"&lt;/{opening[1].lower()}&gt;" in value.lower()
     )
     if encoded:
         value = unescape(value)

@@ -143,12 +143,32 @@ def test_greenhouse_escaped_markup_preserves_individual_requirement_quotes() -> 
     "value",
     [
         "Keep A &amp; B and x &lt; 10 literal in this plain job description.",
+        "&lt;p&gt; is the opening paragraph tag in basic HTML.",
         "Use &lt;T&gt; when writing generic code in this job.",
         "Teach new colleagues how &lt;p&gt; and &lt;/p&gt; tags work.",
     ],
 )
 def test_greenhouse_plain_descriptions_keep_literal_entities(value: str) -> None:
     assert _normalize(_raw(description=value), IngestRun(NOW)).description == value
+
+
+def test_greenhouse_inline_heading_and_form_instructions_are_not_job_requirements() -> None:
+    value = (
+        "&lt;strong&gt;About the role&lt;/strong&gt;"
+        "&lt;p&gt;Experience with Go is required. If you have a preferred name, "
+        "enter it on the required form.&lt;/p&gt;"
+        "&lt;p&gt;You have experience with remote teams.&lt;/p&gt;"
+    )
+    posting = _normalize(_raw(description=value), IngestRun(NOW))
+    assert posting.description.startswith("About the role\n")
+    assert "preferred name" in posting.description
+    req = extract_fields(posting)["requirements"]
+    assert req.value == [
+        "Experience with Go is required.",
+        "You have experience with remote teams.",
+    ]
+    text = posting_fields_text(posting)
+    assert [text[e.start : e.end] for e in req.evidence] == req.value
 
 
 def test_other_feeds_keep_literal_markup_examples() -> None:

@@ -127,9 +127,12 @@ _KEYWORD_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (keyword, _keyword_pattern(keyword)) for keyword in _KEYWORD_VOCABULARY
 )
 
+# Application-form instructions may contain both "you have" and "required".
+_NAME_PROMPT = re.compile(r"\bif you have (?:a )?preferred name\b", re.IGNORECASE)
+
 _REQUIREMENT_CUE = re.compile(
     r"\b(?:must|required|requires?|require[sd]?|experience (?:with|in)|"
-    r"proficien(?:t|cy)|knowledge of|familiar(?:ity)? with|you have(?! (?:a )?preferred name\b))\b",
+    r"proficien(?:t|cy)|knowledge of|familiar(?:ity)? with|you have)\b",
     re.IGNORECASE,
 )
 
@@ -346,11 +349,17 @@ def _description_candidates(posting: Any) -> list[str]:
     description = getattr(posting, "description", "") or ""
     lines = [line.strip() for line in str(description).splitlines() if line.strip()]
     if len(lines) > 1:
-        return lines
+        return [
+            part
+            for line in lines
+            for part in (_sentences(line) if _NAME_PROMPT.search(line) else [line])
+        ]
+    return _sentences(" ".join(lines))
 
+
+def _sentences(text: str) -> list[str]:
     # Consume each whitespace run once, keeping the old punctuation + ASCII
     # uppercase/digit boundary without retrying a regex at every position.
-    text = " ".join(lines)
     parts: list[str] = []
     start = index = 0
     while index < len(text):
@@ -380,7 +389,7 @@ def _requirements(posting: Any, text: str) -> FieldResult:
     for candidate in _description_candidates(posting):
         if len(candidate) < 20 or len(candidate) > MAX_REQUIREMENT_LENGTH:
             continue
-        if not _REQUIREMENT_CUE.search(candidate):
+        if _NAME_PROMPT.search(candidate) or not _REQUIREMENT_CUE.search(candidate):
             continue
         index = text.find(candidate, cursor)
         if index < 0:
