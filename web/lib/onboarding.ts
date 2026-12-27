@@ -1,6 +1,7 @@
 import { API_BASE } from "@/lib/api-base";
 
 export type OnboardingStep = "profile" | "sources" | "ai";
+export type OnboardingSearchMode = "manual" | "auto" | "keep";
 export type OnboardingProvider = "none" | "ollama" | "openai" | "anthropic" | "google";
 export type WorkMode = "remote" | "hybrid" | "onsite";
 export type SalaryPeriod = "year" | "month" | "hour";
@@ -85,6 +86,7 @@ export type OnboardingDraft = {
 
 export type OnboardingSettings = {
   sources: Record<SourceName, boolean>;
+  auto_pipeline: boolean;
   onboarding: {
     initialized: boolean;
     completed_steps: OnboardingStep[];
@@ -110,6 +112,7 @@ export type OnboardingStatus = {
 export type CommitBody = {
   profile?: CandidateProfile;
   sources?: Partial<Record<SourceName, boolean>>;
+  search_mode?: OnboardingSearchMode;
   provider?: OnboardingProvider;
   model?: string | null;
   completed_steps?: OnboardingStep[];
@@ -571,7 +574,7 @@ export function conflictVersionOf(error: OnboardingRequestError): number | null 
 }
 
 export function pendingVersionOf(error: OnboardingRequestError): number | null {
-  if (error.code !== "onboarding_settings_pending") {
+  if (error.code !== "onboarding_settings_pending" && error.code !== "onboarding_schedule_pending") {
     return null;
   }
   const detail = detailRecord(error.detail);

@@ -4,7 +4,8 @@
             Manual /execute stays allowed (explicit user action).
 - true + disabled schedule -> worker may drain explicit queued runs.
 - true + due schedule      -> scheduled enqueue + worker execution.
-- Onboarding with sources  -> persists auto_pipeline=true + immediate due.
+- Legacy onboarding with sources or explicit Auto -> immediate due.
+- Manual onboarding leaves Auto off. Edits can keep the current schedule.
 - Forced schedule-store failure -> 503 onboarding_schedule_pending, draft
   preserved, retry after repair succeeds.
 """
@@ -12,10 +13,11 @@
 from __future__ import annotations
 
 import dataclasses
-from datetime import UTC
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
+import pytest
 from sqlalchemy import select
 
 from app.db import session_scope
@@ -243,6 +245,117 @@ async def test_true_with_disabled_schedule_drains_explicit_queue_only(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("mode", ["manual", "auto"])
+async def test_onboarding_search_mode_only_applies_on_finish(
+    onboarding_database: str, tmp_path: Path, mode: str
+) -> None:
+    app = _lite_app(onboarding_database, tmp_path / "users")
+    payload = {
+        "profile": {"role_titles": ["Engineer"]},
+        "sources": {"remoteok": True},
+        "provider": "none",
+        "search_mode": mode,
+    }
+    async with await _client(app) as client:
+        owner_id = await _account_id(client)
+        scheduler = app.state.discovery_scheduler
+        saved = await client.post("/api/onboarding/commit", json={**payload, "complete": False})
+        assert saved.status_code == 200
+        assert saved.json()["settings"]["auto_pipeline"] is False
+        assert not scheduler.store.path(owner_id).exists()
+
+        committed = await client.post("/api/onboarding/commit", json=payload)
+        assert committed.status_code == 200, committed.text
+        assert committed.json()["settings"]["sources"]["remoteok"] is True
+        assert committed.json()["settings"]["auto_pipeline"] is (mode == "auto")
+        schedule = await scheduler.get(owner_id)
+        assert schedule.enabled is (mode == "auto")
+        if mode == "manual":
+            assert schedule.next_run_at is None
+            assert not scheduler.store.path(owner_id).exists()
+        else:
+            assert schedule.mode == "lite"
+            assert schedule.next_run_at <= datetime.now(UTC)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"sources": {}},
+        {"sources": {"remoteok": False}},
+        {"sources": {"ashby": True}},
+        {"sources": {"remoteok": True}, "skipped_steps": ["sources"]},
+    ],
+)
+async def test_onboarding_auto_requires_an_available_source(
+    onboarding_database: str, tmp_path: Path, payload: dict[str, object]
+) -> None:
+    app = _lite_app(onboarding_database, tmp_path / "users")
+    async with await _client(app) as client:
+        owner_id = await _account_id(client)
+        rejected = await client.post(
+            "/api/onboarding/commit", json={**payload, "search_mode": "auto"}
+        )
+        assert rejected.status_code == 422
+        assert rejected.json()["detail"]["errors"][0]["code"] == "auto_requires_source"
+        assert (await app.state.settings_store.get(owner_id)).auto_pipeline is False
+        assert not app.state.discovery_scheduler.store.path(owner_id).exists()
+
+
+async def test_skip_after_auto_draft_never_enables_search(
+    onboarding_database: str, tmp_path: Path
+) -> None:
+    app = _lite_app(onboarding_database, tmp_path / "users")
+    async with await _client(app) as client:
+        owner_id = await _account_id(client)
+        saved = await client.post(
+            "/api/onboarding/commit",
+            json={"complete": False, "sources": {"remoteok": True}, "search_mode": "auto"},
+        )
+        assert saved.status_code == 200
+        skipped = await client.post("/api/onboarding/skip", json={})
+        assert skipped.status_code == 200
+        assert skipped.json()["settings"]["auto_pipeline"] is False
+        assert not app.state.discovery_scheduler.store.path(owner_id).exists()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_onboarding_edit_keeps_existing_search_settings(
+    onboarding_database: str, tmp_path: Path, enabled: bool
+) -> None:
+    app = _lite_app(onboarding_database, tmp_path / "users")
+    async with await _client(app) as client:
+        owner_id = await _account_id(client)
+        payload = {"profile": {"role_titles": ["Engineer"]}, "sources": {"remoteok": True}}
+        first = await client.post("/api/onboarding/commit", json=payload)
+        assert first.status_code == 200
+        scheduler = app.state.discovery_scheduler
+        schedule = await scheduler.configure(
+            owner_id,
+            SchedulePatch(
+                enabled=enabled,
+                interval_seconds=3600,
+                next_run_at=datetime.now(UTC) + timedelta(hours=1),
+            ),
+        )
+        await app.state.settings_store.update(owner_id, SettingsPatch(auto_pipeline=enabled))
+        edit = await client.post(
+            "/api/onboarding/commit",
+            json={**payload, "profile": {"role_titles": ["Developer"]}, "search_mode": "keep"},
+        )
+        assert edit.status_code == 200
+        assert edit.json()["settings"]["auto_pipeline"] is enabled
+        assert await scheduler.get(owner_id) == schedule
+
+        changed = await client.post(
+            "/api/onboarding/commit",
+            json={**payload, "search_mode": "manual" if enabled else "auto"},
+        )
+        assert changed.status_code == 200
+        assert changed.json()["settings"]["auto_pipeline"] is not enabled
+        assert (await scheduler.get(owner_id)).enabled is not enabled
+
+
 async def test_onboarding_commit_persists_master_and_due_schedule(
     onboarding_database: str, tmp_path: Path
 ) -> None:
@@ -264,8 +377,6 @@ async def test_onboarding_commit_persists_master_and_due_schedule(
         assert committed.status_code == 200, committed.text
     settings = await SettingsStore(data_dir).get(owner_id)
     assert settings.auto_pipeline is True
-    from datetime import datetime
-
     schedule = await Scheduler(
         store=ScheduleStore(data_dir),
         discovery=app.state.discovery_service,
@@ -276,8 +387,9 @@ async def test_onboarding_commit_persists_master_and_due_schedule(
     assert schedule.next_run_at is not None
 
 
+@pytest.mark.parametrize("choice", [{}, {"search_mode": "auto"}])
 async def test_schedule_store_failure_is_503_and_retry_succeeds(
-    onboarding_database: str, tmp_path: Path, monkeypatch
+    onboarding_database: str, tmp_path: Path, monkeypatch, choice: dict[str, str]
 ) -> None:
     data_dir = tmp_path / "users"
     app = _lite_app(onboarding_database, data_dir)
@@ -288,6 +400,7 @@ async def test_schedule_store_failure_is_503_and_retry_succeeds(
             "role_titles": ["Backend Engineer"],
         },
         "sources": {"remoteok": True},
+        **choice,
     }
     async with await _client(app) as client:
         owner_id = await _account_id(client)
@@ -301,15 +414,26 @@ async def test_schedule_store_failure_is_503_and_retry_succeeds(
         failed = await client.post("/api/onboarding/commit", json=payload)
         assert failed.status_code == 503, failed.text
         assert failed.json()["detail"]["error"] == "onboarding_schedule_pending"
+        assert failed.json()["detail"]["profile_version"] == 1
 
         # Draft preserved; settings/profile may already be durable.
         draft = await client.get("/api/onboarding/draft")
         assert draft.json()["draft"] is not None
 
         monkeypatch.setattr(scheduler, "configure", original_configure)
-        retried = await client.post("/api/onboarding/commit", json=payload)
+        retry = {**payload, "expected_profile_version": 1} if choice else payload
+        retried = await client.post("/api/onboarding/commit", json=retry)
         assert retried.status_code == 200, retried.text
         assert retried.json()["draft"] is None
+        assert retried.json()["profile_version"] == 1
+        schedule = await scheduler.get(owner_id)
+        assert schedule.enabled is True
+        assert schedule.next_run_at is not None
+        if choice:
+            repeated = await client.post("/api/onboarding/commit", json=retry)
+            assert repeated.status_code == 200
+            assert repeated.json()["profile_version"] == 1
+            assert await scheduler.get(owner_id) == schedule
 
     settings = await SettingsStore(data_dir).get(owner_id)
     assert settings.auto_pipeline is True

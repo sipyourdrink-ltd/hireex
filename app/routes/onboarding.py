@@ -30,7 +30,7 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -103,7 +103,7 @@ from domain.onboarding import (
     sample_profile,
 )
 from domain.profile import CandidateProfile, sanitize_profile
-from domain.sources.registry import adapter_names
+from domain.sources.registry import adapter_names, list_adapters
 
 router = APIRouter()
 
@@ -227,6 +227,7 @@ class OnboardingCommitRequest(BaseModel):
 
     profile: dict[str, object] | None = None
     sources: dict[str, StrictBool] | None = None
+    search_mode: Literal["manual", "auto", "keep"] = "keep"
     provider: OnboardingProvider | None = None
     model: str | None = None
     completed_steps: list[OnboardingStep] | None = None
@@ -446,7 +447,7 @@ def _settings_pending(profile_version: int | None) -> HTTPException:
 
 def _schedule_pending(profile_version: int | None) -> HTTPException:
     message = (
-        "Onboarding settings are saved, but the automatic Discovery schedule "
+        "Onboarding settings are saved, but the search schedule "
         "is still pending. Retry the same commit; the existing draft is preserved."
     )
     return HTTPException(
@@ -946,7 +947,22 @@ async def commit_onboarding(
     }
     if effective_sources is not None:
         patch_kwargs["sources"] = effective_sources
-        patch_kwargs["auto_pipeline"] = True
+    # Legacy clients expect Auto when a source map is submitted, even via a draft.
+    legacy = "search_mode" not in body.model_fields_set
+    search_mode = body.search_mode
+    if legacy and effective_sources is not None:
+        search_mode = "auto"
+    if body.search_mode == "auto":
+        has_source = any(
+            source.available and (effective_sources or {}).get(source.name)
+            for source in list_adapters()
+        )
+        if not has_source or "sources" in (body.skipped_steps or []):
+            raise _validation_error(
+                [_error("auto_requires_source", "Choose an available source before enabling Auto.")]
+            )
+    if search_mode != "keep":
+        patch_kwargs["auto_pipeline"] = search_mode == "auto"
     try:
         settings_patch = SettingsPatch(**patch_kwargs)
     except ValidationError as error:
@@ -999,23 +1015,31 @@ async def commit_onboarding(
             profile_snapshot.version if profile_snapshot is not None else None
         ) from None
 
-    if effective_sources is not None:
-        # Automatic by default after source setup: enable the lite schedule
-        # so the background worker is due immediately, never one interval
-        # later. Skip/no-source onboarding keeps the honest disabled state.
+    if search_mode != "keep":
         from app.routes.discovery import scheduler_for
         from app.services.scheduler import SchedulePatch
 
         try:
             scheduler = scheduler_for(request)
-            now = datetime.now(UTC)
-            await scheduler.configure(
-                user.id,
-                SchedulePatch(enabled=True, mode="lite", next_run_at=now),
-                now=now,
-            )
+            schedule = await scheduler.get(user.id)
+            if search_mode == "manual":
+                if schedule.enabled:
+                    await scheduler.disable(user.id)
+            elif (
+                legacy
+                or not settings.auto_pipeline
+                or not schedule.enabled
+                or schedule.next_run_at is None
+            ):
+                # An explicit retry must not move an already active schedule back to now.
+                now = datetime.now(UTC)
+                await scheduler.configure(
+                    user.id,
+                    SchedulePatch(enabled=True, mode="lite", next_run_at=now),
+                    now=now,
+                )
         except Exception:
-            # Schedule enable is retryable: settings may already be durable,
+            # Schedule changes are retryable: settings may already be durable,
             # but the draft must be preserved and success must not be claimed.
             # Committing again (same payload) will finish the schedule step.
             raise _schedule_pending(
