@@ -1,0 +1,72 @@
+name: Promote the verified Lite 0.8.0 image
+
+# One-time bootstrap of the public Lite tag. There is no earlier latest tag.
+# Run only after acceptance and the GitHub Latest decision. Never rebuild here.
+on:
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: Full accepted v0.8.0 index digest including sha256 prefix
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: hireex-lite-latest
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: github.repository == 'sipyourdrink-ltd/hireex' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/sipyourdrink-ltd/hireex-oss
+      DIGEST: sha256:8dc9a7ee064ae83147c23404ff8da49ab6674194358677d22005f1dc81fe7626
+    steps:
+      - name: Require the published release and two successful native installs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ inputs.digest }}
+        run: |
+          set -euo pipefail
+          test "$REQUESTED" = "$DIGEST"
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "$repo/releases/latest" --jq .tag_name)" = v0.8.0
+          test "$(gh api "$repo/commits/v0.8.0" --jq .sha)" = a55c690c29869cdc962490ccd9e5cf895675d623
+          gh api "$repo/actions/runs/52360728969" | jq -e '
+            .path == ".github/workflows/published-consumer.yml" and
+            .head_sha == "9800ffec62a891063b7c8ffc37191f9ebdcd042e" and
+            .event == "workflow_dispatch" and .conclusion == "success"'
+          gh api "$repo/actions/runs/52360728969/jobs" | jq -e '
+            [.jobs[] | select(.conclusion == "success") | .name] | sort ==
+            ["Published Lite (amd64)", "Published Lite (arm64)"]'
+      - name: Sign in for this job
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9  # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Copy the complete index and verify it byte for byte
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          docker buildx imagetools inspect --raw "$IMAGE:v0.8.0" > "$tmp/index"
+          echo "${DIGEST#sha256:}  $tmp/index" | sha256sum --check -
+          if docker buildx imagetools inspect --raw "$IMAGE:latest" > "$tmp/current" 2> "$tmp/err"; then
+            cmp "$tmp/index" "$tmp/current"
+            exit 0
+          fi
+          grep -Fx "ERROR: $IMAGE:latest: not found" "$tmp/err"
+          docker buildx imagetools create --prefer-index=false --tag "$IMAGE:latest" "$IMAGE@$DIGEST"
+          docker buildx imagetools inspect --raw "$IMAGE:latest" > "$tmp/current"
+          cmp "$tmp/index" "$tmp/current"
