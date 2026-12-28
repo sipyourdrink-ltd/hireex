@@ -16,7 +16,7 @@ The demo is designed for browsing. The 0.7 server can accept notes, status chang
 
 ## The session
 
-When you start the demo, the server creates a temporary guest account that lasts up to one hour. It sets a session cookie and a security (CSRF) cookie that expire with it. The current 0.7 demo checks for expired guest accounts when issuing a new guest session. Records can remain after access expires, especially if no one starts a new session.
+When you start the demo, the server creates a temporary guest account that lasts up to one hour. It sets a session cookie and a security (CSRF) cookie that expire with it. The demo application checks for expired guest accounts when issuing a new guest session. Records can remain after access expires, especially if no one starts a new session.
 
 Your browser also keeps interface choices, such as language and theme, in its own storage.
 
