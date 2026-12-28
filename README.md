@@ -5,6 +5,8 @@
 
 # Hireex
 
+[![Release v0.8.0](https://img.shields.io/badge/release-v0.8.0-206455)](https://github.com/sipyourdrink-ltd/hireex/releases/tag/v0.8.0)
+
 **A local workspace for your job search.**
 
 For people who want to collect vacancies, compare them with their profile, and keep applications and notes in one place.
@@ -28,7 +30,7 @@ the criteria only on a private device. Browser saves are separate from Lite.
 
 [Coverage, ranking, privacy and recovery](docs/live-search.md)
 
-**In this checkout after 0.7.** [Ask your own assistant to assess up to five openings](docs/assistant-review.md) from the public search or your local Lite collection. It uses your existing client and may count against your plan. Review the data before sharing. No separate key is required. The one-time chat preview and optional bounded daily checks are separate from the tagged Docker image.
+**In the 0.8.0 source checkout.** [Ask your own assistant to assess up to five openings](docs/assistant-review.md) from the public search or your local Lite collection. It uses your existing client and may count against your plan. Review the data before sharing. No separate key is required. The one-time chat preview and optional bounded daily checks are separate from the tagged Docker image.
 
 ## Set up with Claude Code
 
@@ -59,10 +61,10 @@ details. [Use only the review tool](docs/job-review.md) to limit this connection
 
 ## One-line install
 
-With Docker running, this pulls the verified **0.7** image and starts Hireex at [localhost:8080](http://localhost:8080):
+With Docker running, this pulls the verified **0.8.0** image and starts Hireex at [localhost:8080](http://localhost:8080):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/sipyourdrink-ltd/hireex/4322269bd9f556d296bddf264d2b0cc960da944f/install.sh | HIREEX_VERSION=v0.7.0 HIREEX_IMAGE_DIGEST=sha256:333a80b415a9600532afc77a0cca23ca23b0ec63eb00764880c613a6f190c781 sh
+curl -fsSL https://raw.githubusercontent.com/sipyourdrink-ltd/hireex/a55c690c29869cdc962490ccd9e5cf895675d623/install.sh | HIREEX_VERSION=v0.8.0 HIREEX_IMAGE_DIGEST=sha256:8dc9a7ee064ae83147c23404ff8da49ab6674194358677d22005f1dc81fe7626 sh
 ```
 
 Prefer to build from source? See [Start with Docker](#start-with-docker).
