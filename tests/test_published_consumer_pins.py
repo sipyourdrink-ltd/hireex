@@ -79,3 +79,39 @@ def test_file_cannot_follow_a_symlink(tmp_path):
     path.symlink_to(target)
     with pytest.raises(SystemExit):
         consumer.read_pins_file(path)
+
+
+@pytest.mark.parametrize(
+    ("headline", "version", "job_id", "saved", "archived"),
+    [
+        ("other-run", 1, "expected", True, False),
+        ("current-run", 2, "expected", True, False),
+        ("current-run", 1, "other-job", True, False),
+        ("current-run", 1, "expected", False, False),
+        ("current-run", 1, "expected", True, True),
+    ],
+)
+def test_upgrade_rejects_changed_data(monkeypatch, headline, version, job_id, saved, archived):
+    responses = {
+        "/api/settings/profile": {"version": version, "profile": {"headline": headline}},
+        "/api/jobs?action=saved&archived=false": {
+            "items": [{"id": job_id, "action": "saved" if saved else "seen", "archived": archived}]
+        },
+    }
+    monkeypatch.setattr(consumer, "request", lambda path: json.dumps(responses[path]))
+    with pytest.raises(AssertionError):
+        consumer.verify_saved("current-run", "expected")
+
+
+def test_matching_data_is_read_back_from_both_endpoints(monkeypatch):
+    calls = []
+
+    def read(path):
+        calls.append(path)
+        if path == "/api/settings/profile":
+            return b'{"version":1,"profile":{"headline":"current-run"}}'
+        return b'{"items":[{"id":"expected","action":"saved","archived":false}]}'
+
+    monkeypatch.setattr(consumer, "request", read)
+    consumer.verify_saved("current-run", "expected")
+    assert calls == ["/api/settings/profile", "/api/jobs?action=saved&archived=false"]

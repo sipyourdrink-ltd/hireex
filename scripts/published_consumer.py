@@ -210,6 +210,14 @@ def browser_job(saved_id=None):
     return job_id
 
 
+def verify_saved(headline, saved_id):
+    profile = json.loads(request("/api/settings/profile"))
+    assert profile["version"] == 1 and profile["profile"]["headline"] == headline
+    (job,) = json.loads(request("/api/jobs?action=saved&archived=false"))["items"]
+    assert job["id"] == saved_id and job["action"] == "saved" and job["archived"] is False
+    print(f"- Synthetic profile and saved job `{saved_id}` verified")
+
+
 def recover(tag, commit, volume, marker, arch, image_id, saved_id=None):
     # Tar the whole stopped volume, then compare the restored files before starting the app.
     copy = volume + "-restore"
@@ -250,8 +258,7 @@ def recover(tag, commit, volume, marker, arch, image_id, saved_id=None):
     assert verify(tag, commit, copy, marker) == image_id
     print(f"- Archive boot and restored setting verified · `sha256:{options['HIREEX_CHECKSUM']}`")
     if saved_id:
-        (job,) = json.loads(request("/api/jobs?action=saved&archived=false"))["items"]
-        assert job["id"] == saved_id and job["action"] == "saved" and not job["archived"]
+        verify_saved(marker[0], saved_id)
         print("- Restored API returned the same saved job")
     uninstall(copy)
 
@@ -272,15 +279,19 @@ def exercise(release, arch, *, check_job=False):
     install(tag, volume, f"container named {volume} already exists", **pinned)
     saved_id = browser_job() if check_job else None
     request("/api/settings", {"followed_keywords": marker})
+    if saved_id:
+        request("/api/settings/profile", {"headline": marker[0], "expected_version": 0})
+        verify_saved(marker[0], saved_id)
     docker("restart", "-t", "60", volume)
     assert verify(tag, commit, volume, marker) == image_id
     print("- Restart kept the synthetic setting")
     if saved_id:
+        verify_saved(marker[0], saved_id)
         browser_job(saved_id)
     uninstall(volume)
     install(tag, volume, f"volume named {volume} already exists", **pinned)
     recover(tag, commit, volume, marker, arch, image_id, saved_id)
-    return commit, image_id, volume, marker
+    return commit, image_id, volume, marker, saved_id
 
 
 def main():
@@ -312,13 +323,21 @@ def main():
         Path("consumer").mkdir()
         os.chdir("consumer")
         assert IMAGE not in docker("image", "ls", "--format", "{{.Repository}}").splitlines()
-        target, expected, _, _ = exercise(current, arch, check_job=True)
+        target, expected, _, _, _ = exercise(current, arch, check_job=True)
         if previous:
-            _, _, volume, marker = exercise(previous, arch)
+            # Keep older upgrade rehearsals compatible with their original UI.
+            _, _, volume, marker, saved_id = exercise(previous, arch, check_job=old >= (0, 7, 0))
             recovery = [Path(f"../{volume}-{kind}.tar") for kind in ("data", "image")]
             recovery_checksums = [sha256(path) for path in recovery]
             install(current[0], volume, HIREEX_REUSE_VOLUME="1", HIREEX_IMAGE_DIGEST=current[1])
             assert verify(current[0], target, volume, marker) == expected
+            if saved_id:
+                verify_saved(marker[0], saved_id)
+                docker("restart", "-t", "60", volume)
+                assert verify(current[0], target, volume, marker) == expected
+                verify_saved(marker[0], saved_id)
+                browser_job(saved_id)
+                print(f"- Upgrade and restart kept the profile and saved job `{saved_id}`")
             uninstall(volume)
             assert [sha256(path) for path in recovery] == recovery_checksums
             print("- The rehearsed pre-upgrade data and image archives remain unchanged")
