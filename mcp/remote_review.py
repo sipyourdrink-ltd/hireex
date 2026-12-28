@@ -112,6 +112,7 @@ async def _review(user_id: UUID, arguments: dict[str, Any], read_page: ReadPage)
             company_exact=args.company,
             action="open",
             archived=False,
+            closed=False,
             sort="adjusted",
             page=1,
             page_size=MAX_EXAMINED,

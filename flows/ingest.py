@@ -50,6 +50,8 @@ from core.semantic import (
 from core.sources import all_sources, get_enabled_names
 from core.sources.base import SourceUnavailable
 from core.utils.dedup import generate_job_id
+from domain.remoteok import posting_url
+from domain.sources.removed import removal_list
 from flows.agent_ingest import (
     AgentDisabledError,
     promote_agent_postings_to_ingest,
@@ -204,6 +206,8 @@ async def fetch_jobs_from_source(
         raise ValueError(
             f"fetch_jobs_from_source requires a pre-initialized adapter for source={source_name!r}",
         )
+    if removal_list().feed(source_name):
+        return []
 
     async def _compute_batches() -> list[dict]:
         """Run the upstream fetch once.
@@ -263,6 +267,22 @@ async def fetch_jobs_from_source(
         compute_fn=_compute_batches,
         cache_predicate=bool,
     )
+    # An employer removed at its own request stays out, also when a remote board
+    # lists it or the shared cache still holds its rows.
+    removed = removal_list()
+    all_jobs = [
+        job
+        for job in all_jobs
+        if (source_name != "remoteok" or posting_url(job.get("job_posting_url")))
+        and not removed.posting(
+            source_name,
+            job.get("company_title") or "",
+            job.get("job_posting_url"),
+            str(job["raw_payload"].get("apply_url") or "")
+            if source_name == "remoteok" and isinstance(job.get("raw_payload"), dict)
+            else None,
+        )
+    ]
 
     logger.info(
         f"Total jobs fetched: {len(all_jobs)} (time_filter={time_filter}) "

@@ -151,3 +151,34 @@ def operator_cli() -> Iterator[None]:
     operator_key.allow_for_cli()
     yield
     operator_key.reset()
+
+
+@pytest.fixture
+def reopened_sources() -> Iterator[None]:
+    """Make the unavailable adapters runnable against fake transports.
+
+    Their robots rules refuse live reading, so the registry ships them without
+    a factory. The adapter code is still exercised here.
+    """
+
+    from dataclasses import replace
+
+    from domain.sources.registry import _lazy, get_adapter, register_adapter
+
+    factories = {
+        "ashby": _lazy("domain.sources.ats", "AshbyAdapter"),
+        "smartrecruiters": _lazy("domain.sources.smartrecruiters", "SmartRecruitersAdapter"),
+        "airtable": _lazy("domain.sources.airtable", "AirtableAdapter"),
+    }
+    shipped = {name: get_adapter(name) for name in factories}
+    for name, entry in shipped.items():
+        assert entry is not None
+        register_adapter(
+            replace(entry, factory=factories[name], unavailable_reason=None), replace=True
+        )
+    try:
+        yield
+    finally:
+        for entry in shipped.values():
+            assert entry is not None
+            register_adapter(entry, replace=True)

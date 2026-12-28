@@ -40,6 +40,11 @@ from api.schemas import (
     JobStats,
 )
 from core.scoring.per_user import apply_user_rerank
+from domain.remoteok import POSTING_PATTERN
+
+_POSTING_VISIBLE = (
+    "(jl.source IS DISTINCT FROM 'remoteok' OR jl.job_posting_url ~ :remoteok_pattern)"
+)
 
 # Whitelist of work_type values accepted by list_jobs / stats / facets.
 # The DB stores the lowercase WorkType enum value; we accept the
@@ -183,8 +188,8 @@ def _build_job_filters(
     Rows with ``unified_score IS NULL`` (still being scored) are kept
     visible regardless of the floor — they sort to the bottom anyway.
     """
-    where: list[str] = []
-    params: dict[str, object] = {}
+    where: list[str] = [_POSTING_VISIBLE]
+    params: dict[str, object] = {"remoteok_pattern": POSTING_PATTERN}
     if action == "none":
         where.append("js.user_action IS NULL")
     elif action:
@@ -1206,8 +1211,8 @@ async def get_job_facets(
     if is_hit and isinstance(cached, dict):
         return JobFacets.model_validate({**cached, "cached": True})
 
-    where_clauses: list[str] = []
-    params: dict[str, object] = {"user_id": user_uuid}  # MT-584: UUID bind.
+    where_clauses: list[str] = [_POSTING_VISIBLE]
+    params: dict[str, object] = {"user_id": user_uuid, "remoteok_pattern": POSTING_PATTERN}
     if posted_after is not None:
         where_clauses.append("jl.posting_date >= :posted_after")
         params["posted_after"] = posted_after
@@ -1377,6 +1382,7 @@ async def get_digest(
                 ON js.job_id = jl.id
                AND js.user_id = :user_id
              WHERE js.unified_score IS NOT NULL
+               AND {_POSTING_VISIBLE}
                AND {_FINAL_SCORE_ADJUSTED_SQL} >= :min_score
                AND js.user_action IS NULL
                AND COALESCE(jl.first_seen, jl.collection_date)
@@ -1388,6 +1394,7 @@ async def get_digest(
         {
             "user_id": current_user.id,  # MT-584: UUID bind, not str.
             "hours": hours,
+            "remoteok_pattern": POSTING_PATTERN,
             "limit": limit,
             "min_score": min_score,
         },
@@ -1530,9 +1537,10 @@ async def get_job(
                 ON js.job_id = jl.id
                AND js.user_id = :user_id
              WHERE jl.id = :id
+               AND {_POSTING_VISIBLE}
             """,  # noqa: S608
         ),
-        {"id": job_id, "user_id": current_user.id},  # MT-584: UUID bind.
+        {"id": job_id, "user_id": current_user.id, "remoteok_pattern": POSTING_PATTERN},
     )
     row = r.mappings().first()
     if not row:

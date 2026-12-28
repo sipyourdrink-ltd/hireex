@@ -28,10 +28,11 @@ NOW = datetime.now(UTC)
 def _payload(
     source_job_id: str, *, source: str = "greenhouse", collected_at: datetime = NOW
 ) -> dict[str, Any]:
+    host = "remoteok.com/remote-jobs" if source == "remoteok" else "boards.example.test/synthetic"
     return {
         "source": source,
         "source_job_id": source_job_id,
-        "url": f"https://boards.example.test/synthetic/{source_job_id}",
+        "url": f"https://{host}/{source_job_id}",
         "title": f"Backend Engineer {source_job_id}",
         "company": "Acme Synthetic Systems",
         "location": "Remote",

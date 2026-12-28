@@ -30,7 +30,7 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -59,7 +59,7 @@ from app.profile_store import (
     ProfileStore,
     ProfileVersionConflict,
 )
-from app.routes.profile_import import selected_for_request
+from app.routes.profile_import import require_cv_consent, selected_for_request
 from app.settings_store import (
     OnboardingPatch,
     SettingsPatch,
@@ -84,7 +84,6 @@ from domain.onboarding import (
     MAX_TEXT_BYTES,
     MAX_TOTAL_BYTES,
     ONBOARDING_STEPS,
-    REMOTE_CV_CONSENT_ERROR,
     SUPPORTED_MEDIA_TYPES,
     TEXT_EXTENSIONS,
     DocumentExtractor,
@@ -97,14 +96,14 @@ from domain.onboarding import (
     OnboardingFileInfo,
     OnboardingProvider,
     OnboardingStep,
+    RemoteCvConsent,
     ordered_steps,
     profile_is_empty,
-    remote_cv_consent_required,
     resolved_steps,
     sample_profile,
 )
 from domain.profile import CandidateProfile, sanitize_profile
-from domain.sources.registry import adapter_names
+from domain.sources.registry import adapter_names, list_adapters
 
 router = APIRouter()
 
@@ -206,16 +205,11 @@ class DocumentUpload(BaseModel):
     content_base64: str
 
 
-class OnboardingExtractRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class OnboardingExtractRequest(RemoteCvConsent):
     files: list[DocumentUpload] = Field(default_factory=list)
     text: str | None = None
     provider: OnboardingProvider | None = None
     model: str | None = None
-    # Per-request consent for sending CV text to the resolved remote
-    # provider. Never persisted and never inferred from stored settings.
-    confirm_remote_cv: StrictBool = False
 
     @field_validator("model")
     @classmethod
@@ -233,6 +227,7 @@ class OnboardingCommitRequest(BaseModel):
 
     profile: dict[str, object] | None = None
     sources: dict[str, StrictBool] | None = None
+    search_mode: Literal["manual", "auto", "keep"] = "keep"
     provider: OnboardingProvider | None = None
     model: str | None = None
     completed_steps: list[OnboardingStep] | None = None
@@ -319,21 +314,6 @@ def _extraction_binding(
     if selection is not None:
         return selection.extractor, selection
     return UnavailableExtractor(), None
-
-
-def _remote_consent_required() -> HTTPException:
-    return HTTPException(
-        status_code=422,
-        detail={
-            "error": REMOTE_CV_CONSENT_ERROR,
-            "detail": (
-                "The selected model sends the CV to an outside provider. "
-                "Retry this extraction with confirm_remote_cv set to true to "
-                "agree, or choose a local model."
-            ),
-        },
-        headers={"Cache-Control": "no-store"},
-    )
 
 
 def _extraction_timeout(request: Request) -> float:
@@ -467,7 +447,7 @@ def _settings_pending(profile_version: int | None) -> HTTPException:
 
 def _schedule_pending(profile_version: int | None) -> HTTPException:
     message = (
-        "Onboarding settings are saved, but the automatic Discovery schedule "
+        "Onboarding settings are saved, but the search schedule "
         "is still pending. Retry the same commit; the existing draft is preserved."
     )
     return HTTPException(
@@ -787,12 +767,7 @@ async def extract_onboarding(
             )
         )
     else:
-        # Consent follows the current stored provider, never a stale browser
-        # label. Explicit none above sends nothing and needs no remote consent.
-        if remote_cv_consent_required(
-            call_provider, confirm_remote_cv=body.confirm_remote_cv
-        ):
-            raise _remote_consent_required()
+        require_cv_consent(body, call_provider, selection)
         try:
             async with asyncio.timeout(_extraction_timeout(request)):
                 result = await active.extract(
@@ -931,11 +906,24 @@ async def commit_onboarding(
 
     completed = set(settings.onboarding.completed_steps) | set(draft.completed_steps)
     skipped = set(settings.onboarding.skipped_steps) | set(draft.skipped_steps)
+    if (
+        draft.sources
+        and "sources" in draft.completed_steps
+        and "sources" not in draft.skipped_steps
+    ):
+        skipped.discard("sources")
     completed |= set(body.completed_steps or [])
     skipped |= set(body.skipped_steps or [])
-    effective_sources = (
-        body.sources if body.sources is not None else (draft.sources or None)
-    )
+    # An explicit source selection can reopen a skipped step. A skip on this
+    # request or a skipped draft must never replay an older source selection.
+    if "sources" in (body.skipped_steps or []) or (body.sources is None and "sources" in skipped):
+        effective_sources = None
+        draft.sources = {}
+    elif body.sources is not None:
+        effective_sources = body.sources
+        draft.sources = dict(body.sources)
+    else:
+        effective_sources = draft.sources or None
     if candidate is not None:
         completed.add("profile")
     if effective_sources is not None:
@@ -949,8 +937,6 @@ async def commit_onboarding(
     draft.provider_selected = provider_selected
     draft.llm_provider = provider if provider_selected else None
     draft.llm_model = model if provider_selected else None
-    if body.sources is not None:
-        draft.sources = dict(body.sources)
 
     if not body.complete:
         draft.extracted = candidate
@@ -972,7 +958,23 @@ async def commit_onboarding(
     }
     if effective_sources is not None:
         patch_kwargs["sources"] = effective_sources
-        patch_kwargs["auto_pipeline"] = True
+    # Legacy clients expect Auto for a usable selection, including a resumed draft.
+    legacy = "search_mode" not in body.model_fields_set
+    search_mode = body.search_mode
+    has_source = any(
+        source.available and (effective_sources or {}).get(source.name)
+        for source in list_adapters()
+    )
+    if legacy and has_source:
+        search_mode = "auto"
+    if search_mode == "auto" and not has_source:
+        raise _validation_error(
+            [_error("auto_requires_source", "Choose an available source before enabling Auto.")]
+        )
+    # Turn Auto off before disabling a schedule. A new activation waits for
+    # the schedule write so the worker cannot consume the previous slot.
+    if search_mode == "manual":
+        patch_kwargs["auto_pipeline"] = False
     try:
         settings_patch = SettingsPatch(**patch_kwargs)
     except ValidationError as error:
@@ -1014,6 +1016,7 @@ async def commit_onboarding(
             draft.profile_pending_candidate = candidate
             draft.extracted = candidate
     _save_draft(draft_store, user.id, draft)
+    saved_version = profile_snapshot.version if profile_snapshot is not None else None
 
     try:
         updated_settings = await _settings_store(request).update(user.id, settings_patch)
@@ -1021,32 +1024,47 @@ async def commit_onboarding(
         # The two stores are independent: the profile write above is already
         # durable. Keep the draft as the recovery marker and report the partial
         # state instead of pretending the whole commit succeeded.
-        raise _settings_pending(
-            profile_snapshot.version if profile_snapshot is not None else None
-        ) from None
+        raise _settings_pending(saved_version) from None
 
-    if effective_sources is not None:
-        # Automatic by default after source setup: enable the lite schedule
-        # so the background worker is due immediately, never one interval
-        # later. Skip/no-source onboarding keeps the honest disabled state.
+    if search_mode != "keep":
         from app.routes.discovery import scheduler_for
         from app.services.scheduler import SchedulePatch
 
         try:
             scheduler = scheduler_for(request)
+            schedule = await scheduler.get(user.id)
             now = datetime.now(UTC)
-            await scheduler.configure(
-                user.id,
-                SchedulePatch(enabled=True, mode="lite", next_run_at=now),
-                now=now,
-            )
+            if search_mode == "manual":
+                if schedule.enabled:
+                    await scheduler.disable(user.id)
+            elif (
+                not schedule.enabled
+                or schedule.next_run_at is None
+                or (
+                    not updated_settings.auto_pipeline
+                    and (schedule.mode != "lite" or schedule.next_run_at > now)
+                )
+            ):
+                # A due Lite slot can be the result of an uncertain write. An
+                # active schedule may also have advanced since the last response.
+                await scheduler.configure(
+                    user.id,
+                    SchedulePatch(enabled=True, mode="lite", next_run_at=now),
+                    now=now,
+                )
         except Exception:
-            # Schedule enable is retryable: settings may already be durable,
+            # Schedule changes are retryable: settings may already be durable,
             # but the draft must be preserved and success must not be claimed.
             # Committing again (same payload) will finish the schedule step.
-            raise _schedule_pending(
-                profile_snapshot.version if profile_snapshot is not None else None
-            ) from None
+            raise _schedule_pending(saved_version) from None
+
+    if search_mode == "auto" and not updated_settings.auto_pipeline:
+        try:
+            updated_settings = await _settings_store(request).update(
+                user.id, SettingsPatch(auto_pipeline=True)
+            )
+        except Exception:
+            raise _settings_pending(saved_version) from None
 
     draft_store.clear(user.id)
 
@@ -1061,7 +1079,7 @@ async def commit_onboarding(
         updated_settings,
         None,
         profile=profile_snapshot.profile if profile_snapshot is not None else None,
-        profile_version=profile_snapshot.version if profile_snapshot is not None else None,
+        profile_version=saved_version,
     )
 
 

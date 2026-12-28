@@ -53,6 +53,7 @@ from core.sources.attribution import SOURCE_NAMES
 from core.sources.base import SourceUnavailable, raise_if_refused
 from core.sources.robots import ensure_allowed
 from core.utils.user_agent import user_agent
+from domain.sources.removed import removal_list
 
 logger = logging.getLogger(__name__)
 
@@ -187,6 +188,15 @@ _SELECT_SQL = text(
        AND source IN :sources
        AND job_posting_url IS NOT NULL
        AND job_posting_url <> ''
+       -- Apply exclusions before LIMIT so old withheld rows never starve the queue.
+       AND (CAST(:excluded_url AS text) IS NULL OR job_posting_url !~* :excluded_url)
+       AND (source <> 'remoteok' OR CAST(:excluded_url AS text) IS NULL
+            OR coalesce(raw_payload ->> 'apply_url', '') !~* :excluded_url)
+       AND NOT COALESCE(
+           (CAST(:excluded_companies AS jsonb) -> source) ?
+           lower(regexp_replace(coalesce(company_title, ''), '[^[:alnum:]]+', '', 'g')),
+           FALSE
+       )
        -- MT-600: ``user_action`` writes moved to per-user job_scores so
        -- the legacy ``IS NULL`` filter (skip "any user already triaged
        -- this row") is no longer correct here. The verifier is admin-
@@ -237,10 +247,16 @@ async def _load_candidates(
     batch_size: int,
     sources: Sequence[str],
 ) -> list[dict[str, Any]]:
+    removed = removal_list()
     async with get_session() as session:
         result = await session.execute(
             _SELECT_SQL,
-            {"batch_size": batch_size, "sources": list(sources)},
+            {
+                "batch_size": batch_size,
+                "sources": list(sources),
+                "excluded_url": removed.url_pattern(),
+                "excluded_companies": json.dumps(removed.company_keys()),
+            },
         )
         return [dict(r._mapping) for r in result]
 
@@ -257,7 +273,18 @@ async def _resolve_sources(sources: Sequence[str] | None) -> list[str]:
         async with get_maintenance_session() as session:
             sources = await instance_enabled_sources(session)
     wanted = set(sources)
-    return [name for name in SOURCE_NAMES if name in wanted]
+    removed = removal_list()
+    return [name for name in SOURCE_NAMES if name in wanted and not removed.feed(name)]
+
+
+class _ExcludedPostingError(Exception):
+    """A redirect would leave the set of permitted listings."""
+
+
+async def _check_link(request: httpx.Request) -> None:
+    # HTTPX runs request hooks for each hop, before the transport sees it.
+    if removal_list().posting("", "", str(request.url)):
+        raise _ExcludedPostingError
 
 
 async def _mark_verified(job_id: int) -> None:
@@ -545,6 +572,9 @@ async def _verify_one(
         )
         return "verified"
 
+    except _ExcludedPostingError:
+        run_logger.info("verify skipped excluded link id=%s", job_id)
+        return "skipped_removed"
     except SourceUnavailable as refused:
         # A refusal is not a verification: nothing is written for the row,
         # the source is skipped for the rest of this run, nothing is retried.
@@ -602,6 +632,7 @@ def _empty_stats(start: float, sources: Sequence[str]) -> dict[str, Any]:
         "closed_content": 0,
         "errors": 0,
         "skipped_dry": 0,
+        "skipped_removed": 0,
         "source_unavailable": 0,
         "sources": list(sources),
         "unavailable_sources": [],
@@ -630,7 +661,7 @@ async def verify_jobs(
 
     Returns:
         Stats dict with ``checked / verified / closed_404 / closed_content /
-        errors / skipped_dry / source_unavailable / sources /
+        errors / skipped_dry / skipped_removed / source_unavailable / sources /
         unavailable_sources / wall_ms`` keys.
     """
     run_logger = get_run_logger()
@@ -662,6 +693,7 @@ async def verify_jobs(
     async with httpx.AsyncClient(
         timeout=GET_TIMEOUT_S,
         follow_redirects=True,
+        event_hooks={"request": [_check_link]},
         headers={"User-Agent": user_agent()},
         transport=transport,
     ) as client:
@@ -710,6 +742,7 @@ async def verify_jobs(
         "closed_content": closed_content,
         "errors": errors,
         "skipped_dry": skipped_dry,
+        "skipped_removed": decisions.count("skipped_removed"),
         "source_unavailable": refused,
         "sources": allowed,
         "unavailable_sources": sorted(unavailable),

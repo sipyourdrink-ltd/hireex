@@ -37,10 +37,13 @@ from domain.sources.base import (
     HttpFetcher,
     PoliteLimiter,
     amount_value,
+    release_version,
 )
 
+pytestmark = pytest.mark.usefixtures("reopened_sources")
+
 CONTACT = "ops@hireex.example"
-UA = f"Hireex/0.1 (contact: {CONTACT})"
+UA = f"Hireex/{release_version()} (+{CONTACT})"
 GREENHOUSE_JOBS_URL = (
     "https://boards-api.greenhouse.io/v1/boards/Acme-Labs/jobs"
     "?content=true&pay_transparency=true"
@@ -420,6 +423,50 @@ async def test_dotted_ashby_slug_is_length_capped() -> None:
     assert web.requests == []
 
 
+@pytest.mark.parametrize(
+    ("location", "mode"),
+    [
+        ("Canada (Remote)", "remote"),
+        ("Remote - US", "remote"),
+        ("Home based - Worldwide", "remote"),
+        ("Home Based - Americas; Home based - EMEA", "remote"),
+        ("Office Based - London, UK", "onsite"),
+        ("London (Hybrid)", "hybrid"),
+        # A place without a stated mode, or two different modes, is a question.
+        ("Home based - EMEA; Office Based - London, UK", None),
+        ("London or Remote", None),
+        ("Remote-Friendly (Travel-Required) | San Francisco, CA", None),
+        ("San Francisco, CA (remote possible)", None),
+        ("Berlin, non-remote", None),
+        ("Hybrid remote, Dublin", None),
+        ("Remoteville", None),
+        ("London", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_a_mode_is_read_only_from_the_boards_own_location_wording(
+    location: str | None, mode: str | None
+) -> None:
+    from domain.sources.ats import stated_location_mode
+
+    assert stated_location_mode(location) == mode
+
+
+async def test_greenhouse_keeps_the_mode_its_location_states() -> None:
+    web = FakeWeb()
+    rows = [greenhouse_row(1001), greenhouse_row(1002)]
+    rows[0]["location"] = {"name": "Home based - EMEA"}
+    rows[1].update(location={"name": "Remote - US"}, workplace_type="hybrid")
+    web.route(GREENHOUSE_JOBS_URL, {"jobs": rows})
+    registry = make_registry(web, FakeClock())
+
+    report = await registry.collect([FetchRequest(source="greenhouse", slug="Acme-Labs")])
+
+    # An explicit field from the board wins over the location wording.
+    assert [posting.work_type for posting in report.postings] == ["remote", "hybrid"]
+
+
 async def test_greenhouse_maps_original_fields_and_skips_bad_rows() -> None:
     web = FakeWeb()
     jobs_url = GREENHOUSE_JOBS_URL
@@ -687,6 +734,45 @@ async def test_ashby_accepts_official_interval_tokens() -> None:
     assert [(posting.salary_min, posting.salary_period) for posting in report.postings] == [
         (Decimal("100.00"), period) for period in tokens.values()
     ]
+
+
+@pytest.mark.parametrize("url", [
+    None,
+    123,
+    "https://example.org/apply",
+    "https://remoteok.com.example.org/remote-jobs/1",
+    "https://remoteok.com@other.example/remote-jobs/1",
+    "https://remoteok.com:4430/remote-jobs/1",
+    "https://remoteok.com/api",
+    "https://remoteok.com/remote-jobs/",
+    "https://remoteok.com/jobs/../api",
+    "https://remoteok.com/remote-jobs/%2e%2e",
+    "https://remoteok.com/remote-jobs/1\\other",
+])
+async def test_remoteok_drops_invalid_backlinks_before_the_limit(url: object) -> None:
+    from core.sources.remote_rss import adapter as legacy
+
+    from domain.sources.remoteok import CANONICAL_FEED
+
+    row = {
+        "id": "1", "position": "Engineer", "company": "Synthetic",
+        "description": "Synthetic description.", "apply_url": "https://example.org/apply",
+    }
+    if url is not None:
+        row["url"] = url
+    valid = "https://remoteOK.com/remote-jobs/remote-synthetic-engineer-2?ref=api"
+    items = [row, {**row, "id": "2", "url": valid}]
+    web = FakeWeb()
+    web.route(CANONICAL_FEED, items)
+    report = await make_registry(web, FakeClock()).collect([FetchRequest(source="remoteok")])
+    assert [posting.url for posting in report.postings] == [valid]
+    old = legacy.RemoteOKAdapter()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json=items)
+    )) as client:
+        old._client = client
+        result = await old.search_jobs("Engineer", limit=1)
+    assert [posting["job_posting_url"] for posting in result] == [valid]
 
 
 async def test_remoteok_skips_metadata_and_keeps_attribution() -> None:

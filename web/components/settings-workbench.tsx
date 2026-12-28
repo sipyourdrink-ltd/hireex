@@ -53,9 +53,10 @@ import { formatNumber, localePath, t, type Locale, type MessageValues } from "@/
 import { useAccount } from "@/lib/account";
 import { API_BASE } from "@/lib/api-base";
 import { MAX_BOARD_TOKENS, registryPlan, type RegistryAccepts, type RegistryEntry } from "@/lib/local-registry";
-import { getOnboardingStatus, type OnboardingStatus } from "@/lib/onboarding";
+import {
+  getOnboardingStatus, isFreeModelId, startFreeModel, type OnboardingStatus, type StartStatus,
+} from "@/lib/onboarding";
 
-const DEFAULT_OWN_KEY_MODEL = "deepseek/deepseek-v4.1-flash-1017";
 const DEFAULT_LOCAL_MODEL = "qwen2.5:1.5b-instruct";
 const APPLE_MODEL = "apple-foundation-model";
 const MIN_THRESHOLD = 0.97;
@@ -204,6 +205,7 @@ type SourceState = {
   description: string;
   reason: string | null;
   enabledByDefault: boolean;
+  restingUntil: string | null;
   slugPattern: string | null;
   boardKind: "none" | "slug" | "feed";
 };
@@ -229,35 +231,6 @@ type AiForm = {
   reasoning: Reasoning;
   apiKey: string;
 };
-
-type RecommendedModel = {
-  id: string;
-  context_length: number;
-};
-
-type KeyAllowance = {
-  configured: boolean;
-  checked: boolean;
-  status: "ok" | "unauthorized" | "unreachable" | "not_configured";
-  limit_usd: number | null;
-  limit_remaining_usd: number | null;
-  requests_today: number;
-  requests_per_minute: number;
-  is_free_tier: boolean | null;
-};
-
-type Recommendation = {
-  models: RecommendedModel[];
-  recommended_model: string | null;
-  key: KeyAllowance;
-};
-
-type StartStatus =
-  | { kind: "idle" }
-  | { kind: "checking" }
-  | { kind: "invalid" }
-  | { kind: "error"; reason: "save" | "network" }
-  | { kind: "ready"; catalog: boolean };
 
 type PreferencesForm = {
   followedCompanies: string;
@@ -369,52 +342,6 @@ function parseScoringStatus(body: unknown): ScoringStatus | null {
   };
 }
 
-function finiteNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function parseRecommendation(body: unknown): Recommendation | null {
-  if (!isRecord(body) || !Array.isArray(body.models) || !isRecord(body.key)) {
-    return null;
-  }
-  const models: RecommendedModel[] = [];
-  for (const entry of body.models) {
-    if (
-      !isRecord(entry) ||
-      typeof entry.id !== "string" ||
-      typeof entry.context_length !== "number"
-    ) {
-      return null;
-    }
-    models.push({ id: entry.id, context_length: entry.context_length });
-  }
-  const key = body.key;
-  const status = key.status;
-  if (
-    status !== "ok" &&
-    status !== "unauthorized" &&
-    status !== "unreachable" &&
-    status !== "not_configured"
-  ) {
-    return null;
-  }
-  return {
-    models,
-    recommended_model: typeof body.recommended_model === "string" ? body.recommended_model : null,
-    key: {
-      configured: key.configured === true,
-      checked: key.checked === true,
-      status,
-      limit_usd: finiteNumber(key.limit_usd),
-      limit_remaining_usd: finiteNumber(key.limit_remaining_usd),
-      requests_today: typeof key.requests_today === "number" ? key.requests_today : 50,
-      requests_per_minute:
-        typeof key.requests_per_minute === "number" ? key.requests_per_minute : 20,
-      is_free_tier: typeof key.is_free_tier === "boolean" ? key.is_free_tier : null,
-    },
-  };
-}
-
 function parseSources(body: unknown): SourceState[] | null {  if (!Array.isArray(body)) {
     return null;
   }
@@ -437,6 +364,7 @@ function parseSources(body: unknown): SourceState[] | null {  if (!Array.isArray
       description: typeof entry.description === "string" ? entry.description : "",
       reason: typeof entry.reason === "string" ? entry.reason : null,
       enabledByDefault: entry.enabled_by_default === true,
+      restingUntil: typeof entry.resting_until === "string" ? entry.resting_until : null,
       slugPattern: typeof entry.slug_pattern === "string" ? entry.slug_pattern : null,
       boardKind: entry.board_kind === "feed" ? "feed" : entry.board_kind === "slug" || typeof entry.slug_pattern === "string" ? "slug" : "none",
     });
@@ -463,7 +391,7 @@ async function request(path: string, init: RequestInit): Promise<{ response: Res
 function toAiForm(view: LlmSettings): AiForm {
   return {
     provider: view.provider,
-    model: view.provider === "apple_local" ? APPLE_MODEL : view.model ?? (view.provider === "own_key" ? DEFAULT_OWN_KEY_MODEL : ""),
+    model: view.provider === "apple_local" ? APPLE_MODEL : view.model ?? "",
     localBaseUrl: view.local_base_url ?? "",
     customBaseUrl: view.custom_base_url ?? "",
     cloudflareAccountId: view.cloudflare_account_id ?? "",
@@ -610,8 +538,9 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
   const [aiStatus, setAiStatus] = useState<SectionStatus>({ kind: "idle" });
   const [testStatus, setTestStatus] = useState<TestStatus>({ kind: "idle" });
   const [startKey, setStartKey] = useState("");
+  const [paidModelConsent, setPaidModelConsent] = useState<string | null>(null);
   const [startStatus, setStartStatus] = useState<StartStatus>({ kind: "idle" });
-  const [recommendation, setRecommendation] = useState<Recommendation | null>(null);
+  const recommendation = startStatus.kind === "ready" ? startStatus.recommendation : null;
 
   const [settings, setSettings] = useState<UserSettings | null>(null);
   const [sources, setSources] = useState<SourceState[] | null>(null);
@@ -1013,66 +942,46 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
   }, [hit]);
 
   const checkStartKey = async () => {
-    if (!aiForm) {
-      return;
-    }
+    if (startStatus.kind === "checking") return;
     const key = startKey.trim();
     if (!key) {
       setStartStatus({ kind: "invalid" });
       return;
     }
     setStartStatus({ kind: "checking" });
-    try {
-      const saved = await request("/llm/settings", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          provider: "own_key",
-          api_key: key,
-          model: aiForm.model.trim() || DEFAULT_OWN_KEY_MODEL,
-        }),
-      });
-      const view = saved.response.ok ? parseLlm(saved.body) : null;
-      if (!view) {
-        setStartStatus({ kind: "error", reason: "save" });
-        return;
-      }
-      setStartKey("");
-
-      let next = view;
-      let rec: Recommendation | null = null;
-      const answer = await request("/llm/recommend", { method: "GET" });
-      if (answer.response.ok) {
-        rec = parseRecommendation(answer.body);
-      }
-      if (rec?.recommended_model && rec.recommended_model !== view.model) {
-        const applied = await request("/llm/settings", {
-          method: "PUT",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ model: rec.recommended_model }),
-        });
-        const appliedView = applied.response.ok ? parseLlm(applied.body) : null;
-        if (appliedView) {
-          next = appliedView;
-        }
-      }
-      setLlm(next);
-      providerDrafts.current = {};
-      setAiForm(toAiForm(next));
-      setRecommendation(rec);
-      setStartStatus({ kind: "ready", catalog: rec !== null });
-    } catch {
-      setStartStatus({ kind: "error", reason: "network" });
+    const result = await startFreeModel(key);
+    if (result.kind === "error") {
+      setStartStatus(result);
+      return;
     }
+    const view = parseLlm(result.settings);
+    if (!view) {
+      setStartStatus({ kind: "error", message: "saveFailed" });
+      return;
+    }
+    setLlm(view);
+    providerDrafts.current = {};
+    setAiForm(toAiForm(view));
+    setAiStatus({ kind: "idle" });
+    setTestStatus({ kind: "idle" });
+    setPaidModelConsent(null);
+    setStartKey("");
+    setStartStatus({ kind: "ready", recommendation: result.recommendation });
   };
+
+  const ownKeyModel = aiForm?.provider === "own_key" ? aiForm.model.trim() : null;
+  const needsPaidConsent = !!ownKeyModel && !isFreeModelId(ownKeyModel);
+  const aiSaveBlocked = ownKeyModel === "" || (needsPaidConsent && paidModelConsent !== ownKeyModel);
 
   const changeProvider = (provider: Provider) => {
     if (!aiForm || provider === aiForm.provider) return;
+    setPaidModelConsent(null);
+    setStartStatus({ kind: "idle" });
     providerDrafts.current[aiForm.provider] = { ...aiForm };
     const previous = providerDrafts.current[provider];
     setAiForm(previous ?? {
       provider,
-      model: provider === "own_key" ? DEFAULT_OWN_KEY_MODEL : provider === "local" ? DEFAULT_LOCAL_MODEL : provider === "apple_local" ? APPLE_MODEL : "",
+      model: provider === "local" ? DEFAULT_LOCAL_MODEL : provider === "apple_local" ? APPLE_MODEL : "",
       localBaseUrl: provider === "local" ? "http://localhost:11434" : "",
       customBaseUrl: "",
       cloudflareAccountId: "",
@@ -1084,7 +993,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
   };
 
   const saveAi = async () => {
-    if (!aiForm) {
+    if (!aiForm || aiSaveBlocked || startStatus.kind === "checking") {
       return;
     }
     setAiStatus({ kind: "saving" });
@@ -1127,6 +1036,8 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
       setLlm(next);
       providerDrafts.current = {};
       setAiForm(toAiForm(next));
+      setPaidModelConsent(null);
+      setStartStatus({ kind: "idle" });
       setAiStatus({ kind: "saved" });
     } catch {
       setAiStatus({ kind: "error", status: 0 });
@@ -1780,6 +1691,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                           className="h-11 flex-1 sm:h-8"
                           type="password"
                           value={startKey}
+                          disabled={startStatus.kind === "checking"}
                           onChange={(event) => {
                             setStartKey(event.target.value);
                             setStartStatus({ kind: "idle" });
@@ -1793,7 +1705,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                           variant="outline"
                           className="min-h-11 shrink-0 sm:min-h-8"
                           onClick={() => void checkStartKey()}
-                          disabled={startStatus.kind === "checking"}
+                          disabled={startStatus.kind === "checking" || aiStatus.kind === "saving"}
                         >
                           {startStatus.kind === "checking"
                             ? tp(locale, "onboardingPath.checking")
@@ -1823,65 +1735,41 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                     {startStatus.kind === "error" ? (
                       <p className="flex items-center gap-1.5 text-sm text-destructive" role="alert">
                         <CircleAlert className="size-4" aria-hidden />
-                        {tp(locale, "onboardingPath.saveFailed")}
+                        {tp(locale, `onboardingPath.${startStatus.message}`)}
                       </p>
                     ) : null}
-                    {startStatus.kind === "ready" ? (
+                    {recommendation ? (
                       <div className="grid gap-2 text-sm" role="status">
                         <p className="flex items-center gap-1.5 font-medium">
                           <CircleCheck className="size-4" aria-hidden />
                           {tp(locale, "onboardingPath.checked")}
                         </p>
-                        {!startStatus.catalog || !recommendation ? (
-                          <p className="text-xs text-muted-foreground">
-                            {tp(locale, "onboardingPath.catalogUnavailable")}
-                          </p>
-                        ) : null}
-                        {recommendation?.key.status === "unauthorized" ? (
-                          <p className="text-sm text-destructive" role="alert">
-                            {tp(locale, "onboardingPath.keyUnauthorized")}
-                          </p>
-                        ) : null}
-                        {recommendation?.key.status === "unreachable" ? (
-                          <p className="text-sm text-muted-foreground">
-                            {tp(locale, "onboardingPath.keyUnreachable")}
-                          </p>
-                        ) : null}
-                        {recommendation?.key.status === "ok" ? (
-                          <>
-                            <p>
-                              {tp(locale, "onboardingPath.budget", {
-                                requests: formatNumber(locale, recommendation.key.requests_today),
-                                rate: formatNumber(locale, recommendation.key.requests_per_minute),
-                              })}
-                            </p>
-                            <p className="text-xs text-muted-foreground">
-                              {recommendation.key.limit_usd !== null &&
-                              recommendation.key.limit_remaining_usd !== null
-                                ? tp(locale, "onboardingPath.limit", {
-                                    remaining: formatNumber(
-                                      locale,
-                                      recommendation.key.limit_remaining_usd,
-                                      { minimumFractionDigits: 2, maximumFractionDigits: 4 },
-                                    ),
-                                    limit: formatNumber(locale, recommendation.key.limit_usd, {
-                                      minimumFractionDigits: 2,
-                                      maximumFractionDigits: 4,
-                                    }),
-                                  })
-                                : recommendation.key.limit_usd === null &&
-                                    recommendation.key.limit_remaining_usd === null
-                                  ? tp(locale, "onboardingPath.noLimit")
-                                  : tp(locale, "onboardingPath.limitUnknown")}
-                            </p>
-                            {recommendation.key.requests_today <= 50 ? (
-                              <p className="text-xs text-muted-foreground">
-                                {tp(locale, "onboardingPath.budgetPurchaseHint")}
-                              </p>
-                            ) : null}
-                          </>
-                        ) : null}
-                        {recommendation && recommendation.models.length > 0 ? (
+                        <p>
+                          {tp(locale, "onboardingPath.budget", {
+                            requests: formatNumber(locale, recommendation.key.requests_today),
+                            rate: formatNumber(locale, recommendation.key.requests_per_minute),
+                          })}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {recommendation.key.limit_usd !== null &&
+                          recommendation.key.limit_remaining_usd !== null
+                            ? tp(locale, "onboardingPath.limit", {
+                                remaining: formatNumber(
+                                  locale,
+                                  recommendation.key.limit_remaining_usd,
+                                  { minimumFractionDigits: 2, maximumFractionDigits: 4 },
+                                ),
+                                limit: formatNumber(locale, recommendation.key.limit_usd, {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 4,
+                                }),
+                              })
+                            : recommendation.key.limit_usd === null &&
+                                recommendation.key.limit_remaining_usd === null
+                              ? tp(locale, "onboardingPath.noLimit")
+                              : tp(locale, "onboardingPath.limitUnknown")}
+                        </p>
+                        {recommendation.models.length > 0 ? (
                           <div className="grid gap-1">
                             <p className="text-xs font-medium">
                               {tp(locale, "onboardingPath.modelsTitle")}
@@ -1909,7 +1797,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                           </div>
                         ) : null}
                         <p className="text-xs text-muted-foreground">
-                          {tp(locale, "onboardingPath.applied")}
+                          {tp(locale, "onboardingPath.applied", { model: recommendation.recommended_model })}
                         </p>
                       </div>
                     ) : null}
@@ -1919,6 +1807,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                     <Label htmlFor="settings-provider">{t(locale, "settings.provider")}</Label>
                     <Select
                       value={aiForm?.provider ?? "none"}
+                      disabled={startStatus.kind === "checking"}
                       onValueChange={(value) => {
                         if (!aiForm || !isProvider(value)) {
                           return;
@@ -2024,14 +1913,17 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                       id="settings-model"
                       className="h-11 sm:h-8"
                       value={aiForm?.model ?? ""}
+                      disabled={startStatus.kind === "checking"}
                       onChange={(event) => {
                         if (!aiForm) {
                           return;
                         }
+                        setPaidModelConsent(null);
+                        setStartStatus({ kind: "idle" });
                         setAiForm({ ...aiForm, model: event.target.value });
                         setAiStatus({ kind: "idle" });
                       }}
-                      placeholder={aiForm?.provider === "huggingface" ? "org/model:provider" : aiForm?.provider === "cloudflare_workers_ai" ? "@cf/provider/model" : aiForm?.provider === "own_key" ? DEFAULT_OWN_KEY_MODEL : ""}
+                      placeholder={aiForm?.provider === "huggingface" ? "org/model:provider" : aiForm?.provider === "cloudflare_workers_ai" ? "@cf/provider/model" : ""}
                       autoComplete="off"
                     />
                     <p className="text-xs text-muted-foreground">
@@ -2040,13 +1932,22 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                     <p className="text-xs text-muted-foreground">
                       {t(locale, "settings.advancedModelIdHint")}
                     </p>
+                    {needsPaidConsent && aiDirty ? (
+                      <label className="flex items-start gap-2 text-sm">
+                        <Checkbox
+                          checked={paidModelConsent === ownKeyModel}
+                          onCheckedChange={(checked) => setPaidModelConsent(checked === true ? ownKeyModel : null)}
+                        />
+                        <span>{tp(locale, "onboardingPath.paidConsent", { model: ownKeyModel })}</span>
+                      </label>
+                    ) : null}
                   </div>
 
                   <div className="grid gap-2">
                     <Label htmlFor="settings-reasoning">{t(locale, "settings.reasoning")}</Label>
                     <Select
                       value={aiForm?.reasoning ?? "off"}
-                      disabled={aiForm?.provider !== "own_key"}
+                      disabled={aiForm?.provider !== "own_key" || startStatus.kind === "checking"}
                       onValueChange={(value) => {
                         if (!aiForm || !isReasoning(value)) {
                           return;
@@ -2078,10 +1979,12 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                         className="h-11 sm:h-8"
                         type="password"
                         value={aiForm?.apiKey ?? ""}
+                        disabled={startStatus.kind === "checking"}
                         onChange={(event) => {
                           if (!aiForm) {
                             return;
                           }
+                          setPaidModelConsent(null);
                           setAiForm({ ...aiForm, apiKey: event.target.value });
                           setAiStatus({ kind: "idle" });
                         }}
@@ -2103,7 +2006,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                   <Button
                     aria-busy={aiStatus.kind === "saving"}
                     onClick={saveAi}
-                    disabled={!aiDirty || aiStatus.kind === "saving"}
+                    disabled={!aiDirty || aiSaveBlocked || aiStatus.kind === "saving" || startStatus.kind === "checking"}
                     className="min-h-11 sm:min-h-8"
                   >
                     <Save aria-hidden /> {t(locale, "settings.save")}
@@ -2116,11 +2019,12 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                         setAiForm(toAiForm(llm));
                       }
                       setStartKey("");
+                      setPaidModelConsent(null);
                       setStartStatus({ kind: "idle" });
                       setAiStatus({ kind: "idle" });
                       setTestStatus({ kind: "idle" });
                     }}
-                    disabled={!aiDirty || aiStatus.kind === "saving"}
+                    disabled={!aiDirty || aiStatus.kind === "saving" || startStatus.kind === "checking"}
                     className="min-h-11 sm:min-h-8"
                   >
                     <Undo2 aria-hidden /> {t(locale, "settings.revert")}
@@ -2130,7 +2034,7 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                     variant="outline"
                     aria-busy={testStatus.kind === "running"}
                     onClick={testModel}
-                    disabled={testStatus.kind === "running" || aiDirty || aiForm?.provider === "none"}
+                    disabled={testStatus.kind === "running" || aiDirty || aiForm?.provider === "none" || startStatus.kind === "checking"}
                     className="min-h-11 sm:min-h-8"
                   >
                     <Activity aria-hidden />
@@ -2199,6 +2103,12 @@ export default function SettingsWorkbench({ locale }: { locale: Locale }) {
                               {source.description ? (
                                 <span className="text-xs text-muted-foreground">
                                   {source.description}
+                                </span>
+                              ) : null}
+                              {source.restingUntil ? (
+                                <span className="text-xs text-destructive" data-testid={`source-resting-${source.id}`}>
+                                  {t(locale, "settings.sourceResting")}{" "}
+                                  <bdi>{new Date(source.restingUntil).toLocaleString(locale)}</bdi>
                                 </span>
                               ) : null}
                               {source.available || !source.reason ? null : (

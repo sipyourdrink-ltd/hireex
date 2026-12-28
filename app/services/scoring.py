@@ -34,7 +34,7 @@ from app.db import session_scope
 from app.profile_store import ProfileStore
 from app.tables.jobs import JobPostingRow
 from app.tables.scoring import JobScoreRow
-from domain.job_query import JobFilter, query_jobs
+from domain.job_query import JobFilter, closed_expression, is_withheld, query_jobs
 from domain.llm import (
     DEFAULT_APPLE_LOCAL_MODEL,
     DEFAULT_OWN_KEY_MODEL,
@@ -272,7 +272,11 @@ async def score_posting(
     )
     existing = await session.get(JobScoreRow, (user_id, posting_id))
     posting = await session.get(JobPostingRow, posting_id)
-    if posting is None:
+    if (
+        posting is None
+        or await is_withheld(session, posting_id)
+        or await session.scalar(select(closed_expression(posting_id)))
+    ):
         raise UnknownScoreJob(posting_id)
     posting_hash = posting_text_hash(posting)
     if existing is not None and _matches(
@@ -461,8 +465,10 @@ async def select_token_ids(
         stored = JobFilter.model_validate(decoded.filters)
     except ValidationError:
         raise TokenError("selection token filter is invalid") from None
+    if stored.closed is True:
+        return []
     effective = stored.with_blocked(blocked_companies).model_copy(
-        update={"page": 1, "page_size": MAX_SCORE_BATCH}
+        update={"page": 1, "page_size": MAX_SCORE_BATCH, "closed": False}
     )
     page = await query_jobs(session, user_id=user_id, filter=effective)
     return [item.id for item in page.items]

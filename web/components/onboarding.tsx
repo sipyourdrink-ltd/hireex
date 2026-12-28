@@ -17,7 +17,6 @@ import companyCopy from "@/messages/lanes/company-pack.json";
 import onboardingPathCopy from "@/messages/lanes/onboarding-path.json";
 import wave3Copy from "@/messages/lanes/wave3.json";
 import { t, localePath, type Locale, type MessageKey, type MessageValues } from "@/i18n";
-import { API_BASE } from "@/lib/api-base";
 import { useAccount } from "@/lib/account";
 import { useDemoMode } from "@/lib/use-demo-mode";
 import { demoCopyFor } from "@/lib/demo-copy";
@@ -28,6 +27,7 @@ import {
   LLM_PROVIDERS,
   ONBOARDING_STEPS,
   SOURCE_NAMES,
+  UNAVAILABLE_SOURCES,
   SUPPORTED_EXTENSIONS,
   OnboardingRequestError,
   commitOnboarding,
@@ -37,6 +37,9 @@ import {
   fileToBase64,
   getOnboardingStatus,
   getStoredModel,
+  parseStoredModel,
+  startFreeModel,
+  type StartStatus,
   resetOnboarding,
   skipOnboarding,
   validateSelectedFiles,
@@ -46,6 +49,7 @@ import {
   type ModelTarget,
   type OnboardingError,
   type OnboardingProvider,
+  type OnboardingSearchMode,
   type OnboardingStatus,
   type OnboardingStep,
   type ProfileFieldError,
@@ -60,39 +64,11 @@ type Screen = "loading" | "error" | "flow" | "completed";
 type DraftState = "idle" | "saving" | "saved" | "error" | "blocked";
 type Busy = "extract" | "skip" | "skipAll" | "finish" | "reset" | "rebase" | null;
 
-const DEFAULT_OWN_KEY_MODEL = "deepseek/deepseek-v4.1-flash-1017";
 const OPENROUTER_KEYS_PAGE =
   "https://openrouter.ai/sign-in?redirect_url=%2Fworkspace-redirect%2Fkeys";
 
 type StartCopyKey = keyof (typeof onboardingPathCopy)["en"];
 type Wave3CopyKey = keyof (typeof wave3Copy)["en"];
-
-type RecommendedModel = {
-  id: string;
-  context_length: number;
-};
-
-type KeyAllowance = {
-  checked: boolean;
-  status: "ok" | "unauthorized" | "unreachable" | "not_configured";
-  limit_usd: number | null;
-  limit_remaining_usd: number | null;
-  requests_today: number;
-  requests_per_minute: number;
-};
-
-type Recommendation = {
-  models: RecommendedModel[];
-  recommended_model: string | null;
-  key: KeyAllowance;
-};
-
-type StartStatus =
-  | { kind: "idle" }
-  | { kind: "checking" }
-  | { kind: "invalid" }
-  | { kind: "error" }
-  | { kind: "ready"; catalog: boolean };
 
 function tp(locale: Locale, key: StartCopyKey, values: MessageValues = {}): string {
   const catalog = onboardingPathCopy[locale] as Partial<Record<StartCopyKey, string>>;
@@ -108,54 +84,6 @@ function tw(locale: Locale, key: Wave3CopyKey, values: MessageValues = {}): stri
   return template.replace(/\{(\w+)\}/g, (_match, name: string) =>
     String(values[name] ?? ""),
   );
-}
-
-function finiteNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function recordOf(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
-function parseRecommendation(body: unknown): Recommendation | null {
-  const root = recordOf(body);
-  const key = recordOf(root?.key);
-  if (!root || !key || !Array.isArray(root.models)) {
-    return null;
-  }
-  const models: RecommendedModel[] = [];
-  for (const entry of root.models) {
-    const model = recordOf(entry);
-    if (!model || typeof model.id !== "string" || typeof model.context_length !== "number") {
-      return null;
-    }
-    models.push({ id: model.id, context_length: model.context_length });
-  }
-  const status = key.status;
-  if (
-    status !== "ok" &&
-    status !== "unauthorized" &&
-    status !== "unreachable" &&
-    status !== "not_configured"
-  ) {
-    return null;
-  }
-  return {
-    models,
-    recommended_model: typeof root.recommended_model === "string" ? root.recommended_model : null,
-    key: {
-      checked: key.checked === true,
-      status,
-      limit_usd: finiteNumber(key.limit_usd),
-      limit_remaining_usd: finiteNumber(key.limit_remaining_usd),
-      requests_today: typeof key.requests_today === "number" ? key.requests_today : 50,
-      requests_per_minute:
-        typeof key.requests_per_minute === "number" ? key.requests_per_minute : 20,
-    },
-  };
 }
 
 function formatMoney(locale: Locale, value: number): string {
@@ -302,13 +230,13 @@ const STORED_PROVIDER_KEYS: Record<string, MessageKey> = {
 function modelTargetLabel(locale: Locale, target: ModelTarget): string {
   const providerKey = STORED_PROVIDER_KEYS[target.provider];
   const provider = providerKey ? t(locale, providerKey) : target.provider;
-  const model =
-    target.model ?? (target.provider === "own_key" ? DEFAULT_OWN_KEY_MODEL : null);
-  return [provider, model, target.endpoint].filter(Boolean).join(" · ");
+  return [provider, target.model, target.custom_base_url, target.cloudflare_account_id]
+    .filter(Boolean).join(" · ");
 }
 
 const ERROR_KEYS: Record<string, MessageKey> = {
   remote_cv_consent_required: "onboarding.error.remote_cv_consent_required",
+  remote_cv_destination_changed: "onboarding.error.remote_cv_destination_changed",
   empty_input: "onboarding.error.empty_input",
   empty: "onboarding.error.empty",
   unsupported_type: "onboarding.error.unsupported_type",
@@ -513,6 +441,10 @@ function mergeSteps(
   return ONBOARDING_STEPS.filter((step) => merged.has(step));
 }
 
+function hasAvailableSource(sources: Record<SourceName, boolean>) {
+  return SOURCE_NAMES.some((source) => sources[source] && !UNAVAILABLE_SOURCES.has(source));
+}
+
 function signatureOf(input: {
   form: FormProfile;
   hiddenProfile: HiddenProfile;
@@ -574,6 +506,7 @@ type Snapshot = {
   profileTouched: boolean;
   sources: Record<SourceName, boolean>;
   sourcesTouched: boolean;
+  sourcesEdited: boolean;
   provider: OnboardingProvider;
   providerTouched: boolean;
   providerExplicit: boolean;
@@ -599,6 +532,8 @@ function buildCommitBody(
   const shouldSendProfile =
     snapshot.profileTouched || (complete && hasProfileContent);
   const skipped = new Set(snapshot.skippedSteps);
+  // A checkbox edit supersedes a prior Skip, even if a late draft response repeats it.
+  if (snapshot.sourcesEdited) skipped.delete("sources");
   const includeSources = snapshot.sourcesTouched && !skipped.has("sources");
   // A completed AI step or a saved key does not constitute a legacy provider
   // override. Omit the fields so Settings remains the source of truth.
@@ -698,6 +633,11 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
   const [sources, setSources] = useState<Record<SourceName, boolean>>(ALL_SOURCES_OFF);
   const [reviewBoards, setReviewBoards] = useState(false);
   const [sourcesTouched, setSourcesTouched] = useState(false);
+  const [sourcesEdited, setSourcesEdited] = useState(false);
+  // Only Finish applies this choice. A resumed draft never opts into background work.
+  const [searchChoice, setSearchChoice] = useState<OnboardingSearchMode | null>(null);
+  const defaultSearchMode = status?.initialized || status?.settings?.auto_pipeline ? "keep" : "manual";
+  const searchMode = searchChoice ?? defaultSearchMode;
   const [provider, setProvider] = useState<OnboardingProvider>("none");
   const [model, setModel] = useState("");
   const [providerTouched, setProviderTouched] = useState(false);
@@ -717,9 +657,10 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
   const [confirmRemoteCv, setConfirmRemoteCv] = useState(false);
   const [startKey, setStartKey] = useState("");
   const [startStatus, setStartStatus] = useState<StartStatus>({ kind: "idle" });
-  const [recommendation, setRecommendation] = useState<Recommendation | null>(null);
+  const recommendation = startStatus.kind === "ready" ? startStatus.recommendation : null;
   const [completedSteps, setCompletedSteps] = useState<OnboardingStep[]>([]);
   const [skippedSteps, setSkippedSteps] = useState<OnboardingStep[]>([]);
+  const canEnableAuto = hasAvailableSource(sources) && (sourcesEdited || !skippedSteps.includes("sources"));
   const [draftState, setDraftState] = useState<DraftState>("idle");
   const [savedSignature, setSavedSignature] = useState<string | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
@@ -728,9 +669,8 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
     mode: "draft" | "finish";
     version: number;
   } | null>(null);
-  const [settingsPending, setSettingsPending] = useState(false);
+  const [pendingMessage, setPendingMessage] = useState<MessageKey | null>(null);
   const [pendingVersion, setPendingVersion] = useState<number | null>(null);
-  const [pendingHasProfile, setPendingHasProfile] = useState(false);
   const [blockedStep, setBlockedStep] = useState<OnboardingStep | null>(null);
   const [focusNonce, setFocusNonce] = useState(0);
   const [notice, setNotice] = useState<MessageKey | null>(null);
@@ -783,6 +723,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
     profileTouched,
     sources,
     sourcesTouched,
+    sourcesEdited,
     provider,
     providerTouched,
     providerExplicit,
@@ -800,6 +741,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
       profileTouched,
       sources,
       sourcesTouched,
+      sourcesEdited,
       provider,
       providerTouched,
       providerExplicit,
@@ -815,6 +757,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
     profileTouched,
     sources,
     sourcesTouched,
+    sourcesEdited,
     provider,
     providerTouched,
     providerExplicit,
@@ -833,12 +776,13 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
     }
     const nextForm = formFromProfile(profile);
     const nextHidden = hiddenFromProfile(profile);
+    const draftSources = draft?.skipped_steps.includes("sources") ? undefined : draft?.sources;
+    const hasDraftSources = Object.keys(draftSources ?? {}).length > 0;
     const nextSources: Record<SourceName, boolean> = {
       ...ALL_SOURCES_OFF,
       ...(next.settings?.sources ?? {}),
-      ...(draft?.sources ?? {}),
+      ...draftSources,
     };
-    const hasDraftSources = draft !== null && Object.keys(draft.sources ?? {}).length > 0;
     const nextSourcesTouched = hasDraftSources || (next.initialized && draft === null);
     const nextProvider = draft?.llm_provider ?? next.settings?.onboarding.llm_provider ?? "none";
     const nextModel = draft?.llm_model ?? next.settings?.onboarding.llm_model ?? "";
@@ -861,6 +805,9 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
     setRecovery(draft?.recovery ?? next.recovery ?? []);
     setSources(nextSources);
     setSourcesTouched(nextSourcesTouched);
+    // A completed draft selection is newer than a skip in the saved settings.
+    setSourcesEdited(hasDraftSources && draft?.completed_steps.includes("sources") === true);
+    setSearchChoice(null);
     setProvider(nextProvider);
     setModel(nextModel);
     setProviderTouched(nextProviderTouched);
@@ -878,9 +825,8 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
     setDraftState("idle");
     setActionError(null);
     setConflict(null);
-    setSettingsPending(false);
+    setPendingMessage(null);
     setPendingVersion(null);
-    setPendingHasProfile(false);
     setBlockedStep(null);
     setNotice(null);
     setActiveStep(draft?.current_step ?? "profile");
@@ -1183,78 +1129,35 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
   };
 
   const checkStartKey = async () => {
-    if (startStatus.kind === "checking") {
-      return;
-    }
+    if (startStatus.kind === "checking") return;
     const key = startKey.trim();
     if (!key) {
       setStartStatus({ kind: "invalid" });
       return;
     }
-    const previousModel = storedModel?.provider === "own_key" ? storedModel.model : null;
-    ++storedModelRequestRef.current;
-    setStoredModel(undefined);
-    setStoredModelLoading(true);
-    clearRemoteCvConsent();
     setStartStatus({ kind: "checking" });
-    try {
-      const saved = await fetch(`${API_BASE}/llm/settings`, {
-        method: "PUT",
-        cache: "no-store",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          provider: "own_key",
-          api_key: key,
-          model: previousModel || DEFAULT_OWN_KEY_MODEL,
-        }),
-      });
-      if (!saved.ok) {
-        setStartStatus({ kind: "error" });
-        return;
-      }
-      const savedView = (await saved.json().catch(() => null)) as { model?: unknown } | null;
-      const savedModel =
-        savedView && typeof savedView.model === "string" ? savedView.model : DEFAULT_OWN_KEY_MODEL;
-      setStartKey("");
-      // Saving an OpenRouter key selects that actual stored connection. It
-      // must not manufacture a legacy "none" or "openai" draft override.
-      setProviderExplicit(false);
-      setProviderTouched(true);
-      latest.current = { ...latest.current, providerExplicit: false, providerTouched: true };
-
-      let selected = savedModel;
-      let rec: Recommendation | null = null;
-      const answer = await fetch(`${API_BASE}/llm/recommend`, { cache: "no-store" });
-      if (answer.ok) {
-        rec = parseRecommendation(await answer.json().catch(() => null));
-      }
-      if (rec?.recommended_model && rec.recommended_model !== savedModel) {
-        const applied = await fetch(`${API_BASE}/llm/settings`, {
-          method: "PUT",
-          cache: "no-store",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ model: rec.recommended_model }),
-        });
-        if (applied.ok) {
-          selected = rec.recommended_model;
-        }
-      }
-      setModel(selected);
-      setRecommendation(rec);
-      setStartStatus({ kind: "ready", catalog: rec !== null });
-    } catch {
-      setStartStatus({ kind: "error" });
-    } finally {
-      await loadStoredModel();
+    const result = await startFreeModel(key);
+    if (result.kind === "error") {
+      setStartStatus(result);
+      return;
     }
+    ++storedModelRequestRef.current;
+    setStoredModel(parseStoredModel(result.settings));
+    setStoredModelLoading(false);
+    clearRemoteCvConsent();
+    setProviderExplicit(false);
+    setProviderTouched(true);
+    setModel(result.recommendation.recommended_model);
+    latest.current = { ...latest.current, providerExplicit: false, providerTouched: true };
+    setStartKey("");
+    setStartStatus({ kind: "ready", recommendation: result.recommendation });
   };
 
   // "No model" picked in this session is an explicit opt-out: nothing is sent.
   const optedOut = providerExplicit && provider === "none";
   // Legacy select labels cannot change the actual saved destination.
   const selectedTarget = !optedOut && storedModel ? storedModel : null;
-  const remoteTarget: ModelTarget | null =
-    selectedTarget?.remote ? selectedTarget : null;
+  const remoteTarget = selectedTarget?.remote ? selectedTarget : null;
   const autoExtractAllowed = selectedTarget !== null && !selectedTarget.remote;
 
   const handleExtract = async (explicit = false) => {
@@ -1265,7 +1168,15 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
       clearTimeout(extractTimerRef.current);
       extractTimerRef.current = null;
     }
-    const consentForRequest = explicit && remoteTarget !== null && remoteCvConsentRef.current;
+    const consentForRequest = explicit && remoteTarget && remoteCvConsentRef.current
+      ? {
+          provider: remoteTarget.provider,
+          model: remoteTarget.model,
+          updated_at: remoteTarget.updated_at,
+          custom_base_url: remoteTarget.custom_base_url,
+          cloudflare_account_id: remoteTarget.cloudflare_account_id,
+        }
+      : null;
     // Consume before validation, file encoding, or any await. Neither a second
     // click nor a later navigation/debounce can reuse this acknowledgement.
     if (explicit) {
@@ -1306,18 +1217,18 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
           content_base64: await fileToBase64(file),
         })),
       );
+      const input = {
+        ...(encoded.length > 0 ? { files: encoded } : {}),
+        ...(pasteText.trim() ? { text: pasteText } : {}),
+        // Only a provider the user picked in this session is sent. Without
+        // one the server reads the model stored in Settings; a rehydrated
+        // "none" label must never opt out on the user's behalf.
+        ...(providerExplicit ? { provider, model: model.trim() || null } : {}),
+      };
       const next = await extractOnboarding(
-        {
-          ...(encoded.length > 0 ? { files: encoded } : {}),
-          ...(pasteText.trim() ? { text: pasteText } : {}),
-          // Only a provider the user picked in this session is sent. Without
-          // one the server reads the model stored in Settings; a rehydrated
-          // "none" label must never opt out on the user's behalf.
-          ...(providerExplicit
-            ? { provider, model: model.trim() || null }
-            : {}),
-          ...(consentForRequest ? { confirm_remote_cv: true as const } : {}),
-        },
+        consentForRequest
+          ? { ...input, confirm_remote_cv: true, remote_cv_consent_for: consentForRequest }
+          : input,
         controller.signal,
       );
       applyExtractionStatus(next);
@@ -1335,7 +1246,10 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
       if (error instanceof Error && error.name === "AbortError") {
         setActionError("onboarding.error.timeout");
       } else if (error instanceof OnboardingRequestError) {
-        if (error.errors.length > 0) {
+        if (error.code === "remote_cv_destination_changed" || error.code === "remote_cv_consent_required") {
+          setActionError("onboarding.error.remote_cv_destination_changed");
+          await loadStoredModel();
+        } else if (error.errors.length > 0) {
           setApiErrors(error.errors);
         } else if (error.code !== null && ERROR_KEYS[error.code] !== undefined) {
           setActionError(ERROR_KEYS[error.code]);
@@ -1462,6 +1376,10 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
         return;
       }
       const next = await skipOnboarding([step]);
+      if (step === "sources") {
+        setSourcesEdited(false);
+        setSearchChoice(null);
+      }
       setStatus(next);
       const nextCompleted = mergeSteps(
         completedSteps,
@@ -1587,7 +1505,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
     setBusy("finish");
     setActionError(null);
     setConflict(null);
-    setSettingsPending(false);
+    setPendingMessage(null);
     terminalRef.current = true;
     if (autosaveTimerRef.current !== null) {
       clearTimeout(autosaveTimerRef.current);
@@ -1598,7 +1516,11 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
         await inFlightRef.current;
       }
       const snapshot = latest.current;
-      await commitOnboarding(buildCommitBody(snapshot, true, overrideVersion));
+      const body = buildCommitBody(snapshot, true, overrideVersion);
+      await commitOnboarding({
+        ...body,
+        search_mode: searchChoice ?? (body.sources ? defaultSearchMode : "keep"),
+      });
       router.replace(localePath(locale, reviewBoards ? "/settings?tab=sources" : "/"));
     } catch (error) {
       if (error instanceof OnboardingRequestError) {
@@ -1610,6 +1532,8 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
             setProfileStage("check");
             focusStepRef.current = "profile";
             setFocusNonce((value) => value + 1);
+          } else if (error.errors.some((issue) => issue.code === "auto_requires_source")) {
+            setActionError("onboarding.searchNeedsSource");
           } else {
             setActionError("onboarding.error.profileInvalid");
           }
@@ -1624,11 +1548,19 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
           } else {
             setActionError("onboarding.commitError");
           }
-        } else if (error.status === 503 && error.code === "onboarding_settings_pending") {
+        } else if (
+          error.status === 503 &&
+          (error.code === "onboarding_settings_pending" || error.code === "onboarding_schedule_pending")
+        ) {
           const version = pendingVersionOf(error);
-          setSettingsPending(true);
+          setPendingMessage(
+            error.code === "onboarding_schedule_pending"
+              ? "onboarding.schedulePending"
+              : version === null
+                ? "onboarding.settingsPendingNoProfile"
+                : "onboarding.settingsPendingProfile",
+          );
           setPendingVersion(version);
-          setPendingHasProfile(version !== null);
           if (version !== null) {
             applyPendingVersion(version);
           }
@@ -1707,6 +1639,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
         profileTouched: false,
         sources: nextSources,
         sourcesTouched: false,
+        sourcesEdited: false,
         provider: nextProvider,
         providerTouched: false,
         providerExplicit: false,
@@ -1736,6 +1669,8 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
       setRecovery([]);
       setSources(nextSources);
       setSourcesTouched(false);
+      setSourcesEdited(false);
+      setSearchChoice(null);
       setProvider(nextProvider);
       setModel(nextModel);
       setProviderTouched(false);
@@ -1747,9 +1682,8 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
       setProfileStage("upload");
       setDraftState("idle");
       setConflict(null);
-      setSettingsPending(false);
+      setPendingMessage(null);
       setPendingVersion(null);
-      setPendingHasProfile(false);
       setBlockedStep(null);
       setNotice("onboarding.resetDone");
     } catch {
@@ -2328,16 +2262,9 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
             </div>
           ) : null}
 
-          {settingsPending ? (
+          {pendingMessage ? (
             <div className="shell-panel error" data-testid="onboarding-pending" role="alert">
-              <p>
-                {t(
-                  locale,
-                  pendingHasProfile
-                    ? "onboarding.settingsPendingProfile"
-                    : "onboarding.settingsPendingNoProfile",
-                )}
-              </p>
+              <p>{t(locale, pendingMessage)}</p>
               <Button
                 type="button"
                 variant="outline"
@@ -2455,6 +2382,12 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                 <p className="onboarding-hint" id="cv-paste-hint">
                   {t(locale, "onboarding.pasteHint")}
                 </p>
+                <p className="onboarding-hint">
+                  {/* A new tab keeps the pasted CV on this step. */}
+                  <Link className="underline" href={localePath(locale, "/legal/privacy")} target="_blank" rel="noopener">
+                    {onboardingPathCopy[locale]["onboardingPath.privacy"]}
+                  </Link>
+                </p>
                 {files.length === 0 && !pasteText.trim() && profileIsEmpty(profileNow) && !status?.profile ? (
                   <ProfileHelp locale={locale} />
                 ) : null}
@@ -2513,7 +2446,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                         variant="outline"
                         className="min-h-11 min-w-11 whitespace-normal"
                         onClick={() => void loadStoredModel()}
-                        disabled={busy !== null || startStatus.kind === "checking"}
+                        disabled={busy !== null}
                       >
                         {t(locale, "onboarding.storedModel.retry")}
                       </Button>
@@ -2734,15 +2667,45 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                     <label key={source} className="onboarding-checkbox">
                       <Checkbox
                         checked={sources[source]}
+                        disabled={UNAVAILABLE_SOURCES.has(source) && !sources[source]}
                         onCheckedChange={(checked) => {
+                          const next = { ...sources, [source]: checked === true };
                           setSourcesTouched(true);
-                          setSources({ ...sources, [source]: checked === true });
+                          setSourcesEdited(true);
+                          setSources(next);
+                          if (searchMode === "auto" && !hasAvailableSource(next)) setSearchChoice(null);
                         }}
                       />
-                      <span>{t(locale, SOURCE_LABEL_KEYS[source])}</span>
+                      <span>
+                        {t(locale, SOURCE_LABEL_KEYS[source])}
+                        {UNAVAILABLE_SOURCES.has(source) ? (
+                          <span className="onboarding-hint"> · {t(locale, "onboarding.source.ashbyUnavailable")}</span>
+                        ) : null}
+                      </span>
                     </label>
                   ))}
                 </div>
+                <label className="onboarding-field">
+                  <span>{t(locale, "onboarding.searchMode")}</span>
+                  <NativeSelect
+                    className="control onboarding-input"
+                    value={searchMode}
+                    disabled={busy !== null}
+                    aria-describedby="onboarding-search-hint"
+                    onChange={(event) => setSearchChoice(event.target.value as OnboardingSearchMode)}
+                  >
+                    {defaultSearchMode === "keep" ? (
+                      <option value="keep">{t(locale, "onboarding.searchKeep")}</option>
+                    ) : null}
+                    <option value="manual">{t(locale, "onboarding.searchManual")}</option>
+                    <option value="auto" disabled={!canEnableAuto}>
+                      {t(locale, "onboarding.searchAuto")}
+                    </option>
+                  </NativeSelect>
+                </label>
+                <p className="onboarding-hint" id="onboarding-search-hint">
+                  {t(locale, canEnableAuto ? "onboarding.searchHint" : "onboarding.searchNeedsSource")}
+                </p>
               </fieldset>
 
               <div>
@@ -2769,6 +2732,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                         className="onboarding-input flex-1"
                         type="password"
                         value={startKey}
+                        disabled={startStatus.kind === "checking"}
                         onChange={(event) => {
                           setStartKey(event.target.value);
                           setStartStatus({ kind: "idle" });
@@ -2804,50 +2768,34 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                   ) : null}
                   {startStatus.kind === "error" ? (
                     <p className="onboarding-hint" role="alert">
-                      {tp(locale, "onboardingPath.saveFailed")}
+                      {tp(locale, `onboardingPath.${startStatus.message}`)}
                     </p>
                   ) : null}
-                  {startStatus.kind === "ready" ? (
+                  {recommendation ? (
                     <div className="onboarding-hint" role="status">
                       <p>{tp(locale, "onboardingPath.checked")}</p>
-                      {!startStatus.catalog || !recommendation ? (
-                        <p>{tp(locale, "onboardingPath.catalogUnavailable")}</p>
-                      ) : null}
-                      {recommendation?.key.status === "unauthorized" ? (
-                        <p role="alert">{tp(locale, "onboardingPath.keyUnauthorized")}</p>
-                      ) : null}
-                      {recommendation?.key.status === "unreachable" ? (
-                        <p>{tp(locale, "onboardingPath.keyUnreachable")}</p>
-                      ) : null}
-                      {recommendation?.key.status === "ok" ? (
-                        <>
-                          <p>
-                            {tp(locale, "onboardingPath.budget", {
-                              requests: recommendation.key.requests_today,
-                              rate: recommendation.key.requests_per_minute,
-                            })}
-                          </p>
-                          <p>
-                            {recommendation.key.limit_usd !== null &&
-                            recommendation.key.limit_remaining_usd !== null
-                              ? tp(locale, "onboardingPath.limit", {
-                                  remaining: formatMoney(
-                                    locale,
-                                    recommendation.key.limit_remaining_usd,
-                                  ),
-                                  limit: formatMoney(locale, recommendation.key.limit_usd),
-                                })
-                              : recommendation.key.limit_usd === null &&
-                                  recommendation.key.limit_remaining_usd === null
-                                ? tp(locale, "onboardingPath.noLimit")
-                                : tp(locale, "onboardingPath.limitUnknown")}
-                          </p>
-                          {recommendation.key.requests_today <= 50 ? (
-                            <p>{tp(locale, "onboardingPath.budgetPurchaseHint")}</p>
-                          ) : null}
-                        </>
-                      ) : null}
-                      {recommendation && recommendation.models.length > 0 ? (
+                      <p>
+                        {tp(locale, "onboardingPath.budget", {
+                          requests: recommendation.key.requests_today,
+                          rate: recommendation.key.requests_per_minute,
+                        })}
+                      </p>
+                      <p>
+                        {recommendation.key.limit_usd !== null &&
+                        recommendation.key.limit_remaining_usd !== null
+                          ? tp(locale, "onboardingPath.limit", {
+                              remaining: formatMoney(
+                                locale,
+                                recommendation.key.limit_remaining_usd,
+                              ),
+                              limit: formatMoney(locale, recommendation.key.limit_usd),
+                            })
+                          : recommendation.key.limit_usd === null &&
+                              recommendation.key.limit_remaining_usd === null
+                            ? tp(locale, "onboardingPath.noLimit")
+                            : tp(locale, "onboardingPath.limitUnknown")}
+                      </p>
+                      {recommendation.models.length > 0 ? (
                         <>
                           <p>{tp(locale, "onboardingPath.modelsTitle")}</p>
                           <ul>
@@ -2865,7 +2813,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                           </ul>
                         </>
                       ) : null}
-                      <p>{tp(locale, "onboardingPath.applied")}</p>
+                      <p>{tp(locale, "onboardingPath.applied", { model: recommendation.recommended_model })}</p>
                       <p>{tp(locale, "onboardingPath.ready")}</p>
                     </div>
                   ) : null}
@@ -2875,6 +2823,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                   <NativeSelect
                     className="control onboarding-input"
                     value={providerExplicit ? provider : "stored"}
+                    disabled={startStatus.kind === "checking"}
                     onChange={(event) => {
                       const next = event.target.value;
                       setProviderTouched(true);
@@ -2903,7 +2852,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                   <Input
                     className="onboarding-input"
                     value={providerExplicit ? model : storedModel?.model ?? ""}
-                    disabled={!providerExplicit || provider === "none"}
+                    disabled={!providerExplicit || provider === "none" || startStatus.kind === "checking"}
                     onChange={(event) => {
                       setProviderTouched(true);
                       setProviderExplicit(true);
@@ -2928,7 +2877,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                 variant="outline"
                 className="min-h-11 min-w-11 whitespace-normal"
                 onClick={() => void handleBack()}
-                disabled={busy !== null}
+                disabled={busy !== null || startStatus.kind === "checking"}
               >
                 <ArrowLeft aria-hidden className="rtl:rotate-180" /> {t(locale, "onboarding.back")}
               </Button>
@@ -2941,7 +2890,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                   className="min-h-11 min-w-11 whitespace-normal"
                   onClick={() => void handleSkip(activeStep)}
                   aria-busy={busy === "skip" ? "true" : undefined}
-                  disabled={busy !== null}
+                  disabled={busy !== null || startStatus.kind === "checking"}
                 >
                   {t(locale, "onboarding.skipStep")}
                 </Button>
@@ -2951,7 +2900,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                   className="min-h-11 min-w-11 whitespace-normal"
                   onClick={() => void handleSkipAll()}
                   aria-busy={busy === "skipAll" ? "true" : undefined}
-                  disabled={busy !== null}
+                  disabled={busy !== null || startStatus.kind === "checking"}
                 >
                   {t(locale, "onboarding.skipAll")}
                 </Button>
@@ -2963,7 +2912,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                 className="min-h-11 min-w-11 whitespace-normal"
                 onClick={() => void finish()}
                 aria-busy={busy === "finish" ? "true" : undefined}
-                disabled={busy !== null}
+                disabled={busy !== null || startStatus.kind === "checking"}
               >
                 <Check aria-hidden />
                 {busy === "finish"
@@ -2975,7 +2924,7 @@ function OnboardingFlow({ locale }: { locale: Locale }) {
                 type="button"
                 className="min-h-11 min-w-11 whitespace-normal"
                 onClick={() => void handleContinue()}
-                disabled={busy !== null}
+                disabled={busy !== null || startStatus.kind === "checking"}
               >
                 {tw(locale, "wave3.looksRight")} <ArrowRight aria-hidden className="rtl:rotate-180" />
               </Button>

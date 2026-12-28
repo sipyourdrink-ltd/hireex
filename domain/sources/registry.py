@@ -253,7 +253,12 @@ def _register_builtins() -> None:
             base_url="https://api.ashbyhq.com",
             slug_pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}(?:\\.[A-Za-z0-9][A-Za-z0-9_-]{0,63})*",
             enabled_by_default=False,
-            factory=_lazy("domain.sources.ats", "AshbyAdapter"),
+            # The adapter stays for when the rules change; see AshbyAdapter.
+            factory=None,
+            unavailable_reason=(
+                "Unavailable: Ashby's robots.txt refuses automated reading of its job "
+                "API."
+            ),
         ),
         AdapterEntry(
             name="remoteok",
@@ -271,7 +276,12 @@ def _register_builtins() -> None:
             base_url="https://api.smartrecruiters.com",
             slug_pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}",
             enabled_by_default=False,
-            factory=_lazy("domain.sources.smartrecruiters", "SmartRecruitersAdapter"),
+            # The adapter stays for when the rules change; see SmartRecruitersAdapter.
+            factory=None,
+            unavailable_reason=(
+                "Unavailable: SmartRecruiters' robots.txt refuses automated reading of "
+                "its job API."
+            ),
         ),
         AdapterEntry(
             name="workable",
@@ -294,14 +304,16 @@ def _register_builtins() -> None:
         AdapterEntry(
             name="airtable",
             label="Airtable shared view",
-            description=(
-                "Paste an authorized CSV or provide your own shared view URL. "
-                "Live access requires AIRTABLE_API_KEY."
-            ),
+            description="Paste an authorized CSV export of a shared view.",
             base_url="https://api.airtable.com",
             slug_pattern=None,
             enabled_by_default=False,
-            factory=_lazy("domain.sources.airtable", "AirtableAdapter"),
+            # The adapter stays for when the rules change; see AirtableAdapter.
+            factory=None,
+            unavailable_reason=(
+                "Live import is unavailable: Airtable's robots.txt refuses it. Paste a "
+                "CSV export."
+            ),
             feed_boards=True,
             requires_feed=True,
         ),

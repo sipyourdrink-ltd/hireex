@@ -41,10 +41,12 @@ details were checked. No request starts when the page opens. The page does
 not use analytics or a fallback list of examples.
 
 - The current title must match a recognized role. A recognized location limits
-  results. Worldwide is considered for remote profiles. Use “remote only” to require a listed remote option. This first pass omits
-  staff and principal roles. Words from previous jobs can mislead the parser,
-  so remove unrelated text or enter a single target. An unrecognized place
-  cannot be enforced. No match establishes a right to work or a salary fit.
+  results. Worldwide is considered for remote profiles. Use “remote only”
+  to require a listed remote option. For a hard location constraint, write
+  “Location: Little Rock” on its own line and check the detected criteria.
+  The parser can miss a place, especially a multiword name after a comma.
+  If your city is missing, edit the request before searching. No match
+  establishes a right to work or a salary fit.
 - When remote work is optional, listings that include your city come before
   broader remote matches. “Remote only” requires a remote option and ranks
   all eligible locations together. When openings share the same employer,
@@ -55,9 +57,13 @@ not use analytics or a fallback list of examples.
   not restart that window.
 - Within each group, location evidence adds 4 points. A listed remote option
   adds 3 if requested. Posts up to 14, 30 or 90 days old get 3, 2 or 1.
-  Hireex checks up to six postings, adds 1 per shared skill in the full
-  posting (up to 4), then applies the same ordering to show up to five
-  verified candidates. Ties favor newer posts. The points only determine
+  Staff, principal and distinguished roles lose 2 points. A technology in
+  the title can add 1 for a match or subtract 2 for a missing skill.
+  Hireex checks up to six postings and adds 1 per shared skill in the full
+  posting (up to 4). A detected requirement at least three years above
+  your stated experience subtracts 3. A preference alone should not lower
+  a job. Hireex then shows up to five checked postings. Ties favor newer
+  posts. The points only determine
   search order. An old role can still be open.
 - If a board fails, see the source status, visit the employer's careers page
   or try later. A rate limit stops further requests. A failed or removed

@@ -96,6 +96,7 @@ _SAVED_QUERY_FIELDS: tuple[str, ...] = (
     "collected_to",
     "action",
     "archived",
+    "closed",
     "min_score",
     "max_score",
     "sort",
@@ -212,9 +213,9 @@ def canonical_saved_query(value: object) -> str:
             raise ValueError(f"unsupported saved view query parameter: {key}")
         if key in params:
             raise ValueError(f"duplicate saved view query parameter: {key}")
-        if key == "archived":
+        if key in ("archived", "closed"):
             if item not in ("true", "false"):
-                raise ValueError("archived must be true or false")
+                raise ValueError(f"{key} must be true or false")
             params[key] = item == "true"
         else:
             params[key] = item

@@ -360,3 +360,24 @@ it.each([200, 409])("posts only the selected ID, action and revision through Job
     expect(await screen.findByTestId("jobs-undo")).toBeVisible();
   }
 });
+
+it("links each board posting before any mixed reply choice and excludes bad old links", async () => {
+  const remote = { ...a, source: "remoteok", url: "https://remoteok.com/remote-jobs/101" };
+  const jobicy = { ...b, source: "jobicy", url: "https://jobicy.com/jobs/202" };
+  const invalid = { ...remote, id: "old", title: "Old employer link", url: "https://example.org/apply" };
+  list.mockResolvedValue({ items: [remote, jobicy, invalid], page: 1, page_size: 50, total: 3, has_next: false });
+  render(<ReplySuggestion locale="en" job={a} onConfirm={vi.fn()} />);
+  await paste("en");
+  expect(screen.queryByText(/Old employer link/)).not.toBeInTheDocument();
+  const source = screen.getByRole("link", { name: "Remote OK" });
+  expect(source).toHaveAttribute("href", remote.url);
+  expect(source).toHaveAttribute("rel", "noopener");
+  const other = screen.getByRole("link", { name: "Jobicy" });
+  expect(other).toHaveAttribute("href", jobicy.url);
+  expect(other.getAttribute("rel")).not.toContain("nofollow");
+  selectUpdate(titles.a, copy.en.rejected);
+  selectUpdate(titles.b, copy.en.rejected);
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "unlinked" } });
+  expect(source).toBeVisible();
+  expect(other).toBeVisible();
+});

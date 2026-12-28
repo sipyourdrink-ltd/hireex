@@ -74,6 +74,12 @@ async function settings(args, input) {
     .filter(level => new RegExp("\\b" + level + "\\b", "i").test(target));
   requireInput(globalThis.HireexSearch.validProfile(criteria),
     "Give a short English target with a supported role, location and skills.");
+  const gap = globalThis.HireexSearch.locationGap(target);
+  requireInput(gap === null, "Hireex cannot filter by \"" + gap +
+    "\" yet. Name a supported city, country or region, or leave the place out.");
+  const excluded = globalThis.HireexSearch.refusedPlaces(target);
+  requireInput(!excluded.length, "Hireex cannot exclude " + excluded.join(", ") +
+    ". Name the places you can work in instead.");
   return {source, limit, criteria, levels};
 }
 
@@ -110,6 +116,14 @@ async function transaction(dir, change) {
       {version:1, schedule:null, lastRunDay:null, pending:null, latest:null};
     if (state.version !== 1) throw new Error("Unsupported receipt");
     const before = JSON.stringify(state);
+    // An employer the search no longer covers leaves saved and pending lists too.
+    for (const batch of [state.latest, state.pending]) {
+      if (batch?.source !== "public" || !batch.jobs) continue;
+      batch.jobs = batch.jobs.filter(job => {
+        const board = /^([a-z\d]+)-\d+$/.exec(job.id)?.[1];
+        return !board || Object.hasOwn(globalThis.HireexSearch.boards, board);
+      });
+    }
     const hasReport = Boolean(state.latest);
     const paused = await inspect(marker);
     if (state.schedule && paused) state.schedule.paused = true;

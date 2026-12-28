@@ -186,7 +186,11 @@ class Database:
 
     def __init__(self, database_url: str, *, runtime_role: str | None = None) -> None:
         self._runtime_role = _validated_runtime_role(runtime_role)
-        self._engine = create_async_engine(database_url, pool_pre_ping=True)
+        # Statement parameters carry addresses and CV text; keep them out of
+        # error messages and therefore out of logs.
+        self._engine = create_async_engine(
+            database_url, pool_pre_ping=True, hide_parameters=True
+        )
         self._sessionmaker = async_sessionmaker(
             self._engine,
             class_=_RuntimeRoleSession,

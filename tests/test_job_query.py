@@ -45,10 +45,11 @@ def _posting(
     collected_at: datetime,
     description: str = "Synthetic posting used only to exercise query semantics.",
 ) -> dict[str, Any]:
+    host = "remoteok.com/remote-jobs" if source == "remoteok" else f"boards.example.test/{source}"
     return {
         "source": source,
         "source_job_id": source_job_id,
-        "url": f"https://boards.example.test/{source}/{source_job_id or uuid4().hex}",
+        "url": f"https://{host}/{source_job_id or uuid4().hex}",
         "title": title,
         "company": company,
         "location": location,
@@ -204,6 +205,28 @@ async def _universe(owner_id: UUID) -> list[dict[str, Any]]:
         {"id": row.id, "collected_at": row.collected_at, "posted_at": row.posted_at}
         for row in rows
     ]
+
+
+async def test_old_remoteok_employer_link_is_hidden_without_deleting_history(
+    corpus: tuple[str, UUID, dict[str, UUID]],
+) -> None:
+    _, owner_id, ids = corpus
+    async with session_scope(user_id=owner_id) as session:
+        row = await session.get(JobPostingRow, ids["e"])
+        assert row is not None
+        row.url = "https://example.org/apply"
+        await session.flush()
+        page = await query_jobs(session, user_id=owner_id, filter=JobFilter())
+        assert page.total == 6
+        assert ids["e"] not in {job.id for job in page.items}
+        assert await query_job_detail(
+            session, user_id=owner_id, filter=JobFilter(), job_id=ids["e"]
+        ) is None
+        assert await session.scalar(
+            select(UserJobStateRow.action).where(
+                UserJobStateRow.posting_id == ids["e"], UserJobStateRow.user_id == owner_id
+            )
+        ) == "skipped"
 
 
 async def test_every_filter_sort_and_total_is_consistent(
@@ -407,7 +430,8 @@ async def test_detail_resolves_off_page_id_with_neighbours(
     assert first.next_id == recent[1]
     assert last is not None and last.next_id is None
     assert last.previous_id == recent[-2]
-    assert detail.item.url.startswith("https://boards.example.test/")
+    host = "remoteok.com/remote-jobs" if detail.item.source == "remoteok" else "boards.example.test"
+    assert detail.item.url.startswith(f"https://{host}/")
     assert detail.item.source in {"greenhouse", "lever", "remoteok", "ashby"}
     assert detail.item.score is None
     assert detail.item.action in {"open", "saved", "applied", "interview", "skipped"}

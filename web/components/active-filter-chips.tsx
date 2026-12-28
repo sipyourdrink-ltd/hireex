@@ -32,6 +32,7 @@ const FILTER_PARAM_KEYS = [
   "min_score",
   "max_score",
   "archived",
+  "closed",
   "posted_from",
   "posted_to",
   "collected_from",
@@ -161,6 +162,13 @@ function buildChips(controls: JobsFilterControls, locale: Locale): Chip[] {
       key: "archived",
       label: filter.archived ? t(locale, "applications.archivedBadge") : copy.notArchived,
       onClear: () => updateParams(setParam("archived", null)),
+    });
+  }
+  if (filter.closed != null) {
+    chips.push({
+      key: "closed",
+      label: filter.closed ? t(locale, "jobs.closedAtSource") : copy.notClosed,
+      onClear: () => updateParams(setParam("closed", null)),
     });
   }
   if (filter.q) {

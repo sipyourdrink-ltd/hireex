@@ -15,11 +15,16 @@ This page is a summary. It is not the license. Where the two differ, the [licens
 - Charge nothing, and give everyone you admit the same functions.
 - Never ask for a card or any other payment details.
 - Require no more than an email address for a sign-in link. Other sign-in methods are fine only when the person chooses them.
-- Use people's data only to run their own job search. No marketing data, no behavior analytics, no trackers, no selling or sharing of data, no model training on it.
-- Keep only the records you need for security and error diagnosis, and delete them within 30 days.
-- Let people export and delete their data at any time.
-- Show no advertising and promote no paid products.
-- Say who runs the service, link to the license, offer the source code of the version you run including your changes, and list the installed plugins.
+- Use personal data as the person directs to provide the service. Section 9.4 limits additional work for security, abuse prevention, fault diagnosis, operation and legal compliance. Delete these records when no longer needed and within 30 days unless the law, an open security incident or a legal claim requires longer.
+- Do not use trackers, behavioural analytics or personal data for marketing. Training is limited to a model that serves only the person whose data it uses.
+- Disclose personal data only to a processor acting for you under the same limits, to a recipient the person chose, or when the law compels disclosure.
+- Keep free export and deletion available, subject to the records exception in section 9.4. Send only necessary messages and those separately requested.
+- Show no advertising and promote no paid products. See section 8(h) for the donation link rule.
+- Identify the operator and contact details, link to the license, offer the full source of the running version including changes at no charge, and list the installed plugins and providers receiving data on your behalf.
+
+Check [sections 8 and 9](../LICENSE) before opening access. The list of
+available providers in About does not identify which processors you use.
+Supply the disclosures for your own installation.
 
 ## You cannot
 

@@ -39,6 +39,7 @@ from app.db import (
 from app.demo import blocked_reason, import_seed_postings, is_demo
 from app.middleware import HostAllowlistMiddleware
 from app.profile_store import ProfileStore
+from app.routes.about import router as about_router
 from app.routes.account import router as account_router
 from app.routes.actions import router as actions_router
 from app.routes.admin import router as admin_router
@@ -457,6 +458,14 @@ def create_app(
     ):
         raise ValueError("explicit data_dir conflicts with Settings.data_dir")
 
+    if settings.operator_missing:
+        logger.warning(
+            "No operator is configured for this multi-user installation. LICENSE section 9.8 "
+            "requires you to tell users who runs it, how to reach them and where the source "
+            "of your version is: set HIREEX_OPERATOR_NAME, HIREEX_OPERATOR_CONTACT and "
+            "HIREEX_SOURCE_URL."
+        )
+
     readiness = Readiness(static_required=require_web)
     effective_data_dir = data_dir if data_dir is not None else settings.data_dir
     resolved_data_dir = (
@@ -538,6 +547,7 @@ def create_app(
     app.add_middleware(DemoGuardMiddleware, settings=settings)
     app.add_middleware(HostAllowlistMiddleware, allowed_hosts=settings.allowed_hosts)
     app.include_router(setup_router)
+    app.include_router(about_router)
     app.include_router(account_router)
     app.include_router(settings_router)
     app.include_router(company_packs_router)

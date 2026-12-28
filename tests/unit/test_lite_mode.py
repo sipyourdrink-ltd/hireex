@@ -294,7 +294,7 @@ def _board_routes(router: respx.MockRouter) -> list[respx.Route]:
                     "id": "1",
                     "position": "Python Engineer",
                     "company": "Acme",
-                    "url": "https://remote.example.com/remote-jobs/1",
+                    "url": "https://remoteok.com/remote-jobs/1",
                     "description": "<p>Build reliable data pipelines</p>",
                     "date": "2026-12-01T00:00:00Z",
                 },

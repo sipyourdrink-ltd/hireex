@@ -15,11 +15,12 @@ from core.checkpoint import IngestCheckpoint
 from sqlalchemy import select, text
 
 from app.db import session_scope
-from app.services.ingest import IngestFailure, IngestResult, IngestRun, IngestService
+from app.services.ingest import IngestFailure, IngestResult, IngestRun, IngestService, _normalize
 from app.settings_store import SettingsPatch, SettingsStore, WorkspacePreferences
 from app.tables.jobs import JobPostingRow
 from domain.dedup import SemanticMatcher, SemanticOutcome, cosine_similarity, validate_embedding
 from domain.jobs import JobPosting, dedup_key, normalize_posting
+from domain.posting_fields import extract_fields, posting_fields_text
 from domain.sources.base import RawPosting, SourceFailureInfo
 from test_identity_db import _app_role_session, _create_user, _sqlstate
 from test_identity_db import identity_database as identity_database
@@ -115,6 +116,74 @@ def _raw(
     return RawPosting(**values)
 
 
+def test_greenhouse_escaped_markup_preserves_individual_requirement_quotes() -> None:
+    body = (
+        "&lt;p&gt;About our team &amp;amp; the role&lt;/p&gt;"
+        "&lt;ul&gt;&lt;li&gt;You have strong\n &lt;b&gt;backend&lt;/b&gt; experience.&lt;/li&gt;"
+        "&lt;li&gt;Experience with Go and distributed systems.&lt;/li&gt;&lt;/ul&gt;"
+        "&lt;p&gt;If you have a preferred name, enter it on the form.&lt;/p&gt;"
+        "&lt;style&gt;hidden&lt;/style&gt;&lt;script&gt;ignored&lt;/script&gt;"
+    )
+    posting = _normalize(_raw(description=body), IngestRun(NOW))
+    lines = [
+        "About our team & the role",
+        "You have strong backend experience.",
+        "Experience with Go and distributed systems.",
+        "If you have a preferred name, enter it on the form.",
+    ]
+    assert posting.description.splitlines() == lines
+    fields = extract_fields(posting)["requirements"]
+    assert fields.value == lines[1:3]
+    assert [item.quote for item in fields.evidence] == lines[1:3]
+    text = posting_fields_text(posting)
+    assert all(text[item.start : item.end] == item.quote for item in fields.evidence)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "Keep A &amp; B and x &lt; 10 literal in this plain job description.",
+        "&lt;p&gt; is the opening paragraph tag in basic HTML.",
+        "Use &lt;T&gt; when writing generic code in this job.",
+        "Teach new colleagues how &lt;p&gt; and &lt;/p&gt; tags work.",
+    ],
+)
+def test_greenhouse_plain_descriptions_keep_literal_entities(value: str) -> None:
+    assert _normalize(_raw(description=value), IngestRun(NOW)).description == value
+
+
+def test_greenhouse_inline_heading_and_form_instructions_are_not_job_requirements() -> None:
+    value = (
+        "&lt;strong&gt;About the role&lt;/strong&gt;"
+        "&lt;p&gt;Experience with Go is required. If you have a preferred name, "
+        "enter it on the required form.&lt;/p&gt;"
+        "&lt;p&gt;You have experience with remote teams.&lt;/p&gt;"
+    )
+    posting = _normalize(_raw(description=value), IngestRun(NOW))
+    assert posting.description.startswith("About the role\n")
+    assert "preferred name" in posting.description
+    req = extract_fields(posting)["requirements"]
+    assert req.value == [
+        "Experience with Go is required.",
+        "You have experience with remote teams.",
+    ]
+    text = posting_fields_text(posting)
+    assert [text[e.start : e.end] for e in req.evidence] == req.value
+
+
+def test_other_feeds_keep_literal_markup_examples() -> None:
+    example = "The guide shows &lt;p&gt; and &lt;/p&gt; in a plain example."
+    posting = _normalize(_raw(source="lever", description=example), IngestRun(NOW))
+    assert posting.description == example
+
+
+def test_native_html_keeps_escaped_code_as_text() -> None:
+    value = "<p>Explain &lt;T&gt; syntax and a &lt; b in a technical interview.</p>"
+    assert _normalize(_raw(description=value), IngestRun(NOW)).description == (
+        "Explain <T> syntax and a < b in a technical interview."
+    )
+
+
 def _cosine(left: Sequence[float], right: Sequence[float]) -> float:
     dot = sum(a * b for a, b in zip(left, right, strict=True))
     left_norm = math.sqrt(sum(a * a for a in left))
@@ -168,7 +237,7 @@ async def test_ingest_is_idempotent_and_isolates_failures(
     missing_work_type = _raw(
         source="remoteok",
         source_job_id=None,
-        url="https://remoteok.example.test/synthetic/42",
+        url="https://remoteok.com/remote-jobs/synthetic-42",
         title="Platform Engineer (Synthetic)",
         company="Globex Synthetic",
         work_type=None,
@@ -379,7 +448,7 @@ async def test_ingest_migration_restores_nullable_work_type_and_links(
         return revision, nullable, tables, link_is_definer
 
     revision, nullable, tables, definer = await state()
-    assert revision == "0023_posting_observations"
+    assert revision == "0027_jobicy_status"
     assert nullable == "YES"
     assert "job_duplicate_links" in tables
     assert definer is True
@@ -393,7 +462,7 @@ async def test_ingest_migration_restores_nullable_work_type_and_links(
 
     await asyncio.to_thread(_upgrade, url)
     revision, nullable, tables, definer = await state()
-    assert revision == "0023_posting_observations"
+    assert revision == "0027_jobicy_status"
     assert nullable == "YES"
     assert "job_duplicate_links" in tables
     assert definer is True
@@ -612,7 +681,7 @@ async def test_null_work_type_downgrade_fails_honestly_then_recovers(
     async with session_scope() as session:
         revision = await session.scalar(text("SELECT version_num FROM alembic_version"))
         links = await session.scalar(text("SELECT count(*) FROM job_duplicate_links"))
-    assert revision == "0023_posting_observations"
+    assert revision == "0027_jobicy_status"
     assert links == 1
 
     async with session_scope() as session:
@@ -630,7 +699,7 @@ async def test_null_work_type_downgrade_fails_honestly_then_recovers(
     async with session_scope() as session:
         assert (
             await session.scalar(text("SELECT version_num FROM alembic_version"))
-        ) == "0023_posting_observations"
+        ) == "0027_jobicy_status"
     async with _app_role_session(jobs_database, user_id) as session:
         assert await session.scalar(
             text("SELECT public.link_job_duplicate(:a, :b, 0.995)"),

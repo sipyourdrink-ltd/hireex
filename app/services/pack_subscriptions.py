@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.pack_subscription import PackSubscription, PackSubscriptionConfig
 from app.services.ingest import IngestRun, IngestService
 from app.services.pack_downloads import PackUnavailable, download_pack_document
-from app.services.pack_jobs import JobImportCounts, fetch_job_postings
+from app.services.pack_jobs import JobImportCounts, fetch_job_postings, switched_on
 from app.settings_store import MAX_BOARD_TOKENS, SettingsStore, UserSettings
 from domain.packs.format import JobEntry, PackError
 from domain.packs.index import Download, PublisherKeyChanged, fetch_index, fetch_snapshot
@@ -96,6 +96,14 @@ async def _remove_jobs(session: AsyncSession, user: UUID, ids: list[UUID]) -> No
         """),
         {"user_id": user, "posting_ids": ids},
     )
+
+
+def _job_note(counts: JobImportCounts) -> str | None:
+    if counts.failed_jobs:
+        return "Some job postings could not be verified."
+    if counts.source_off_jobs:
+        return "Some job postings were not read because their source is off."
+    return None
 
 
 @dataclass(frozen=True)
@@ -203,7 +211,9 @@ class PackSubscriptions:
                         for pointer in pack.entries:
                             if isinstance(pointer, JobEntry):
                                 jobs[pointer.url] = pointer
-                    postings, job_counts = await self.read_jobs(list(jobs.values()))
+                    allowed, source_off = switched_on(list(jobs.values()), settings.sources)
+                    postings, job_counts = await self.read_jobs(allowed)
+                    job_counts.source_off_jobs = source_off
             except (PackError, TimeoutError) as error:
                 temporary = isinstance(error, (PackUnavailable, TimeoutError))
                 if confirming and isinstance(error, PublisherKeyChanged):
@@ -237,9 +247,7 @@ class PackSubscriptions:
                     **_CLEAR_PREVIEW,
                     "last_attempt_at": attempt,
                     "last_success_at": self.clock(),
-                    "last_error": "Some job postings could not be verified."
-                    if job_counts.failed_jobs
-                    else None,
+                    "last_error": _job_note(job_counts),
                     "managed_boards": managed,
                     "managed_source_flags": managed_flags,
                     "managed_job_ids": sorted(managed_jobs),

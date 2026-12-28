@@ -171,13 +171,14 @@ describe("stored model for step 1", () => {
     num_ctx: 4096,
     reasoning: "off",
     api_key_configured: true,
-    updated_at: null,
+    updated_at: "2026-12-08T08:00:00.123456Z",
   };
 
-  it("test_parse_stored_model_reads_provider_model_and_remote_flag_only", () => {
+  it("reads the public destination and exact settings revision", () => {
     expect(parseStoredModel(view)).toEqual({
       provider: "own_key",
       model: "synthetic-model-1",
+      updated_at: view.updated_at,
       remote: true,
     });
     // The result carries no key-shaped field, whatever the view holds.
@@ -185,6 +186,7 @@ describe("stored model for step 1", () => {
       "provider",
       "model",
       "remote",
+      "updated_at",
     ]);
     expect(
       parseStoredModel({ ...view, provider: "local", local_base_url: "http://localhost:11434" })
@@ -200,6 +202,15 @@ describe("stored model for step 1", () => {
     // Anything that is not the settings view is unknown, never "nothing stored".
     expect(parseStoredModel({ ok: true })).toBeUndefined();
     expect(parseStoredModel(null)).toBeUndefined();
+  });
+
+  it("uses the effective OpenRouter model supplied by the server for legacy settings", () => {
+    const model = "deepseek/deepseek-v4.1-flash-1017";
+    expect(parseStoredModel({ ...view, model })).toEqual({
+      provider: "own_key", model, updated_at: view.updated_at, remote: true,
+    });
+    expect(parseStoredModel({ ...view, model, updated_at: null })).toBeUndefined();
+    expect(parseStoredModel({ ...view, model: null })).toBeUndefined();
   });
 
   it("test_get_stored_model_is_best_effort_and_never_throws", async () => {
@@ -241,9 +252,11 @@ describe("stored model for step 1", () => {
     expect(target).toEqual({
       provider,
       model: "synthetic-model-1",
+      updated_at: view.updated_at,
       remote: true,
+      ...(provider === "cloudflare_workers_ai" ? { cloudflare_account_id: "a".repeat(32) } : {}),
       ...(["openai_compatible", "anthropic_compatible"].includes(provider)
-        ? { endpoint: "https://synthetic-provider.example/v1" }
+        ? { custom_base_url: "https://synthetic-provider.example/v1" }
         : {}),
     });
     expect(parseStoredModel({ ...view, provider, api_key_configured: false })).toBeNull();
@@ -269,6 +282,8 @@ describe("stored model for step 1", () => {
     { provider: "on_device" },
     { provider: 7 },
     { api_key_configured: "true" },
+    { updated_at: null },
+    { updated_at: "invalid" },
   ])("keeps malformed or unrecognised settings unknown: %j", (override) => {
     expect(parseStoredModel({ ...view, ...override })).toBeUndefined();
   });
@@ -286,7 +301,7 @@ describe("stored model for step 1", () => {
     vi.stubGlobal("fetch", fetchMock);
     const controller = new AbortController();
     expect(await getStoredModel(controller.signal)).toEqual({
-      provider: "own_key", model: "synthetic-model-1", remote: true,
+      provider: "own_key", model: "synthetic-model-1", remote: true, updated_at: view.updated_at,
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
@@ -323,8 +338,15 @@ describe("stored model for step 1", () => {
       return new Response(JSON.stringify({ initialized: false, needs_onboarding: true }), { status: 200 });
     });
     vi.stubGlobal("fetch", fetchMock);
-    await extractOnboarding({ text: "synthetic CV", confirm_remote_cv: true });
-    expect(bodies).toEqual([{ text: "synthetic CV", confirm_remote_cv: true }]);
+    const request = {
+      text: "synthetic CV",
+      confirm_remote_cv: true as const,
+      remote_cv_consent_for: {
+        provider: "own_key", model: "synthetic-model-1", updated_at: "2026-12-08T08:00:00.123456Z",
+      },
+    };
+    await extractOnboarding(request);
+    expect(bodies).toEqual([request]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

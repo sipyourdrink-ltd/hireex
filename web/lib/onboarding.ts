@@ -1,6 +1,7 @@
 import { API_BASE } from "@/lib/api-base";
 
 export type OnboardingStep = "profile" | "sources" | "ai";
+export type OnboardingSearchMode = "manual" | "auto" | "keep";
 export type OnboardingProvider = "none" | "ollama" | "openai" | "anthropic" | "google";
 export type WorkMode = "remote" | "hybrid" | "onsite";
 export type SalaryPeriod = "year" | "month" | "hour";
@@ -13,6 +14,8 @@ export const SOURCE_NAMES: readonly SourceName[] = [
   "ashby",
   "remoteok",
 ];
+/** Listed so a stored choice stays visible, but cannot be turned on. */
+export const UNAVAILABLE_SOURCES: ReadonlySet<SourceName> = new Set(["ashby"]);
 export const LLM_PROVIDERS: readonly OnboardingProvider[] = [
   "none",
   "ollama",
@@ -83,6 +86,7 @@ export type OnboardingDraft = {
 
 export type OnboardingSettings = {
   sources: Record<SourceName, boolean>;
+  auto_pipeline: boolean;
   onboarding: {
     initialized: boolean;
     completed_steps: OnboardingStep[];
@@ -108,6 +112,7 @@ export type OnboardingStatus = {
 export type CommitBody = {
   profile?: CandidateProfile;
   sources?: Partial<Record<SourceName, boolean>>;
+  search_mode?: OnboardingSearchMode;
   provider?: OnboardingProvider;
   model?: string | null;
   completed_steps?: OnboardingStep[];
@@ -121,13 +126,10 @@ export type ExtractBody = {
   text?: string;
   provider?: OnboardingProvider;
   model?: string | null;
-  /**
-   * Per-request consent to send CV text to the resolved remote provider.
-   * Only include this key when the user explicitly checked the consent box
-   * for the currently selected provider; never persist or default it.
-   */
-  confirm_remote_cv?: true;
-};
+} & (
+  | { confirm_remote_cv?: never; remote_cv_consent_for?: never }
+  | { confirm_remote_cv: true; remote_cv_consent_for: RemoteCvConsentTarget }
+);
 
 export class OnboardingRequestError extends Error {
   readonly status: number;
@@ -297,6 +299,105 @@ async function onboardingRequest(
   return statusFrom(body);
 }
 
+type FreeModelRecommendation = {
+  models: { id: string; context_length: number }[];
+  recommended_model: string;
+  key: {
+    limit_usd: number | null;
+    limit_remaining_usd: number | null;
+    requests_today: number;
+    requests_per_minute: number;
+  };
+};
+
+type StartError = "catalogUnavailable" | "keyUnauthorized" | "keyUnreachable" | "saveFailed";
+export type StartStatus =
+  | { kind: "idle" | "checking" | "invalid" }
+  | { kind: "error"; message: StartError }
+  | { kind: "ready"; recommendation: FreeModelRecommendation };
+
+export function isFreeModelId(id: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9._/-]{0,114}:free$/.test(id);
+}
+
+function parseFreeRecommendation(body: unknown): FreeModelRecommendation | null {
+  const root = detailRecord(body);
+  const key = detailRecord(root?.key);
+  if (!root || !key || !Array.isArray(root.models) || typeof root.recommended_model !== "string") {
+    return null;
+  }
+  const models: FreeModelRecommendation["models"] = [];
+  for (const entry of root.models) {
+    const model = detailRecord(entry);
+    if (
+      !model || typeof model.id !== "string" || !isFreeModelId(model.id) || model.tools !== true ||
+      typeof model.context_length !== "number" || !Number.isSafeInteger(model.context_length) ||
+      model.context_length <= 0
+    ) return null;
+    models.push({ id: model.id, context_length: model.context_length });
+  }
+  if (!models.some(({ id }) => id === root.recommended_model)) return null;
+  const { requests_today, requests_per_minute } = key;
+  if (
+    typeof requests_today !== "number" || !Number.isSafeInteger(requests_today) || requests_today < 0 ||
+    typeof requests_per_minute !== "number" || !Number.isSafeInteger(requests_per_minute) ||
+    requests_per_minute < 0
+  ) return null;
+  return {
+    models,
+    recommended_model: root.recommended_model,
+    key: {
+      requests_today,
+      requests_per_minute,
+      limit_usd: typeof key.limit_usd === "number" ? key.limit_usd : null,
+      limit_remaining_usd: typeof key.limit_remaining_usd === "number" ? key.limit_remaining_usd : null,
+    },
+  };
+}
+
+/** A failed check leaves the saved provider, key and model untouched. */
+export async function startFreeModel(apiKey: string): Promise<
+  { kind: "error"; message: StartError } |
+  { kind: "ready"; recommendation: FreeModelRecommendation; settings: unknown }
+> {
+  const options = {
+    cache: "no-store" as const,
+    headers: { "content-type": "application/json" },
+  };
+  let message: StartError = "catalogUnavailable";
+  try {
+    const check = await fetch(`${API_BASE}/llm/recommend`, {
+      ...options, method: "POST", body: JSON.stringify({ api_key: apiKey }),
+    });
+    if (!check.ok) return { kind: "error", message };
+    const body: unknown = await check.json();
+    const key = detailRecord(detailRecord(body)?.key);
+    if (key?.status === "unauthorized") return { kind: "error", message: "keyUnauthorized" };
+    if (key?.status !== "ok" || key.checked !== true || key.configured !== true) {
+      return { kind: "error", message: "keyUnreachable" };
+    }
+    const recommendation = parseFreeRecommendation(body);
+    if (!recommendation) return { kind: "error", message };
+    message = "saveFailed";
+    const saved = await fetch(`${API_BASE}/llm/settings`, {
+      ...options, method: "PUT",
+      body: JSON.stringify({
+        provider: "own_key", api_key: apiKey, model: recommendation.recommended_model,
+        reasoning: "off",
+      }),
+    });
+    if (!saved.ok) return { kind: "error", message };
+    const settings: unknown = await saved.json();
+    const view = parseStoredModel(settings);
+    if (!view || view.provider !== "own_key" || view.model !== recommendation.recommended_model) {
+      return { kind: "error", message };
+    }
+    return { kind: "ready", recommendation, settings };
+  } catch {
+    return { kind: "error", message };
+  }
+}
+
 /** These are saved API identifiers, not the legacy onboarding select labels. */
 const LOCAL_STORED_PROVIDERS: ReadonlySet<string> = new Set(["local", "apple_local"]);
 const REMOTE_STORED_PROVIDERS: ReadonlySet<string> = new Set([
@@ -307,16 +408,18 @@ const REMOTE_STORED_PROVIDERS: ReadonlySet<string> = new Set([
   "cloudflare_workers_ai",
 ]);
 
-/** Where reading the CV would send it: provider and model only, never a key. */
+/** Where reading the CV would send it. Never include credentials. */
 export type ModelTarget = {
   provider: string;
-  /** null when the server falls back to its default model for the provider. */
   model: string | null;
-  /** The non-secret custom recipient, when the protocol alone cannot name it. */
-  endpoint?: string;
+  custom_base_url?: string;
+  cloudflare_account_id?: string;
 };
 
-export type StoredModel = ModelTarget & { remote: boolean };
+export type RemoteCvConsentTarget = ModelTarget & { model: string; updated_at: string };
+export type StoredModel =
+  | (ModelTarget & { remote: false })
+  | (RemoteCvConsentTarget & { remote: true });
 
 /**
  * Read the non-secret view returned by GET /api/llm/settings.
@@ -357,8 +460,16 @@ export function parseStoredModel(body: unknown): StoredModel | null | undefined 
   ) {
     return null;
   }
-  if (remote && provider !== "own_key" && model === null) {
-    return null;
+  if (!remote) {
+    return { provider, model, remote: false };
+  }
+  if (typeof record.updated_at !== "string" || !Number.isFinite(Date.parse(record.updated_at))) {
+    return undefined;
+  }
+  // Keep the original precision. Converting to a Date would lose microseconds.
+  const updated_at = record.updated_at;
+  if (model === null) {
+    return undefined;
   }
   if (
     provider === "cloudflare_workers_ai" &&
@@ -379,12 +490,15 @@ export function parseStoredModel(body: unknown): StoredModel | null | undefined 
       ) {
         return undefined;
       }
-      return { provider, model, remote, endpoint: record.custom_base_url };
+      return { provider, model, remote, updated_at, custom_base_url: record.custom_base_url };
     } catch {
       return undefined;
     }
   }
-  return { provider, model, remote };
+  if (provider === "cloudflare_workers_ai" && typeof record.cloudflare_account_id === "string") {
+    return { provider, model, remote, updated_at, cloudflare_account_id: record.cloudflare_account_id };
+  }
+  return { provider, model, remote, updated_at };
 }
 
 /**
@@ -460,7 +574,7 @@ export function conflictVersionOf(error: OnboardingRequestError): number | null 
 }
 
 export function pendingVersionOf(error: OnboardingRequestError): number | null {
-  if (error.code !== "onboarding_settings_pending") {
+  if (error.code !== "onboarding_settings_pending" && error.code !== "onboarding_schedule_pending") {
     return null;
   }
   const detail = detailRecord(error.detail);

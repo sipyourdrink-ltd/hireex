@@ -15,11 +15,16 @@ def _row(source: str, url: str | None) -> dict:
 
 
 def test_remoteok_posting_carries_followed_link_back() -> None:
-    url = "https://remote.example.com/remote-jobs/1"
+    url = "https://remoteok.com/remote-jobs/1"
     body = _row("remoteok", url)
     assert body["source_name"] == "Remote OK"
     assert body["original_url"] == url
     assert body["attribution"] == {"name": "Remote OK", "url": url, "nofollow": False}
+
+
+def test_remoteok_employer_url_is_withheld_from_legacy_responses() -> None:
+    body = _row("remoteok", "https://example.org/apply")
+    assert body["url"] is body["original_url"] is body["attribution"] is None
 
 
 def test_other_sources_carry_name_and_url_only() -> None:

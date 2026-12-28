@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate section 3 (Python dependencies) of THIRD_PARTY_NOTICES.md from uv.lock.
+"""Regenerate sections 3 (Python) and 4 (Node) of THIRD_PARTY_NOTICES.md from the lockfiles.
 
     python3 scripts/third_party_notices.py           # rewrite the section in place
     python3 scripts/third_party_notices.py --check   # exit 1 if the section is out of date
@@ -12,7 +12,8 @@ files read below are the ones the image actually carries. Installing needs the
 package index; nothing outside the temporary directories is written except the
 notices file itself.
 
-Sections 1, 2 and 4 (shadcn/ui, Lucide, Node packages) are kept byte for byte.
+Section 4 is built by web_notices.py from web/pnpm-lock.yaml and needs the npm
+registry. Sections 1, 2, 5 and 6 are kept byte for byte.
 """
 
 from __future__ import annotations
@@ -25,6 +26,8 @@ import re
 import subprocess
 import sys
 import tempfile
+
+import web_notices
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 NOTICES = ROOT / "THIRD_PARTY_NOTICES.md"
@@ -244,7 +247,7 @@ def build() -> str:
     if not sep or END not in rest:
         raise SystemExit("THIRD_PARTY_NOTICES.md: section 3 or 4 heading not found")
     tail = rest[rest.index(END) :]
-    return head + render(runtime, dev) + tail
+    return web_notices.replace_section(head + render(runtime, dev) + tail)
 
 
 def main() -> int:
@@ -257,7 +260,7 @@ def main() -> int:
     if args.check:
         if new != NOTICES.read_text(encoding="utf-8"):
             print(
-                "THIRD_PARTY_NOTICES.md section 3 is out of date; "
+                "THIRD_PARTY_NOTICES.md is out of date; "
                 "run scripts/third_party_notices.py",
                 file=sys.stderr,
             )

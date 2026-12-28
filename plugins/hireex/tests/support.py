@@ -45,7 +45,7 @@ class FixtureRegistry:
             yield RawPosting(
                 source="remoteok",
                 source_job_id=item["source_job_id"],
-                url="https://jobs.example.test/" + item["source_job_id"],
+                url="https://remoteok.com/remote-jobs/" + item["source_job_id"],
                 title=item["title"],
                 company=item["company"],
                 location="Remote",

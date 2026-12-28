@@ -2,6 +2,8 @@ import { createElement } from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import startCopy from "@/messages/lanes/onboarding-path.json";
+import wave3Copy from "@/messages/lanes/wave3.json";
 
 const routerMock = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
 
@@ -91,6 +93,7 @@ function onboardingStatus(overrides: Record<string, unknown> = {}) {
     profile: profile(),
     profile_version: 1,
     settings: {
+      auto_pipeline: false,
       sources: { greenhouse: false, lever: false, ashby: false, remoteok: false },
       onboarding: {
         initialized: false,
@@ -104,7 +107,10 @@ function onboardingStatus(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function installFetch() {
+function installFetch(
+  initial = onboardingStatus(),
+  onCommit?: (body: Record<string, unknown>) => Response | undefined,
+) {
   const commitBodies: Record<string, unknown>[] = [];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -121,14 +127,18 @@ function installFetch() {
     }
     if (url.endsWith("/api/onboarding/draft")) {
       if (method === "GET" || method === undefined) {
-        return Promise.resolve(jsonResponse(onboardingStatus()));
+        return Promise.resolve(jsonResponse(initial));
       }
     }
     if (url.endsWith("/api/onboarding/commit")) {
-      commitBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      commitBodies.push(body);
+      const response = onCommit?.(body);
+      if (response) return response;
       return Promise.resolve(
         jsonResponse(
           onboardingStatus({
+            ...initial,
             draft: {
               current_step: "profile",
               files: [],
@@ -166,6 +176,201 @@ afterEach(() => {
 });
 
 describe("onboarding review direct editing", () => {
+  it("finishes a first search setup in manual mode with one source and no model", async () => {
+    const initial = onboardingStatus({ draft: null, profile: null, profile_version: null });
+    const { commitBodies } = installFetch(initial);
+    const user = userEvent.setup();
+    render(createElement(Onboarding, { locale: "en" }));
+    await user.click(await screen.findByRole("button", { name: "Enter details by hand instead" }));
+    await user.type(screen.getByRole("textbox", { name: /Target roles Separate/ }), "Engineer");
+    await user.click(screen.getByRole("button", { name: "Looks right, continue" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Remote OK" }));
+    expect(screen.getByRole("combobox", { name: "Search mode" })).toHaveValue("manual");
+    await user.selectOptions(screen.getByRole("combobox", { name: "AI provider" }), "none");
+    await user.click(screen.getByRole("button", { name: "Finish" }));
+
+    expect(commitBodies.at(-1)).toMatchObject({
+      complete: true, sources: { remoteok: true }, provider: "none", search_mode: "manual",
+    });
+    for (const draft of commitBodies.filter((body) => !body.complete)) {
+      expect(draft).not.toHaveProperty("search_mode");
+    }
+  });
+
+  it.each([
+    ["en", "Search mode", "Search manually", "Auto (scheduled search)"],
+    ["ru", "Режим поиска", "Ручной поиск", "Авто (по расписанию)"],
+    ["he", "אופן החיפוש", "חיפוש ידני", "חיפוש אוטומטי לפי לוח זמנים"],
+  ] as const)("offers scheduled search only with a selected source in %s", async (locale, label, manual, auto) => {
+    installFetch();
+    const user = userEvent.setup();
+    render(createElement(Onboarding, { locale }));
+    await user.click(await screen.findByRole("button", { name: wave3Copy[locale]["wave3.looksRight"] }));
+    const picker = await screen.findByRole("combobox", { name: label });
+    expect(picker).toHaveDisplayValue(manual);
+    const option = screen.getByRole("option", { name: auto });
+    expect(option).toBeDisabled();
+    const source = screen.getByRole("checkbox", { name: "Remote OK" });
+    await user.click(source);
+    expect(option).toBeEnabled();
+    await user.selectOptions(picker, "auto");
+    await user.click(source);
+    expect(picker).toHaveValue("manual");
+    await user.click(source);
+    expect(picker).toHaveValue("manual");
+  });
+
+  it("retries an explicit Auto choice with the version saved before a schedule failure", async () => {
+    let failed = false;
+    const { commitBodies } = installFetch(onboardingStatus(), (body) => {
+      if (!body.complete || failed) return;
+      failed = true;
+      return jsonResponse({ detail: { error: "onboarding_schedule_pending", profile_version: 3 } }, 503);
+    });
+    const user = userEvent.setup();
+    render(createElement(Onboarding, { locale: "en" }));
+    await user.click(await screen.findByRole("button", { name: "Looks right, continue" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Remote OK" }));
+    const picker = screen.getByRole("combobox", { name: "Search mode" });
+    expect(picker).toHaveAccessibleDescription(/as soon as you finish.*daily by default/i);
+    await user.selectOptions(picker, "auto");
+    await user.selectOptions(screen.getByRole("combobox", { name: "AI provider" }), "none");
+    await user.click(screen.getByRole("button", { name: "Finish" }));
+    expect(await screen.findByTestId("onboarding-pending")).toHaveTextContent(/search schedule/i);
+    expect(routerMock.replace).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Retry save" }));
+    const finishes = commitBodies.filter((body) => body.complete);
+    expect(finishes).toHaveLength(2);
+    expect(finishes[0].search_mode).toBe("auto");
+    expect(finishes[1]).toEqual({ ...finishes[0], expected_profile_version: 3 });
+    expect(routerMock.replace).toHaveBeenCalledWith("/");
+  });
+
+  it.each([false, true])("keeps the search settings on profile edits when Auto is %s", async (enabled) => {
+    const initial = onboardingStatus({ initialized: true, needs_onboarding: false, draft: null });
+    initial.settings.auto_pipeline = enabled;
+    initial.settings.sources.remoteok = true;
+    initial.settings.onboarding.initialized = true;
+    const { commitBodies } = installFetch(initial);
+    const user = userEvent.setup();
+    render(createElement(Onboarding, { locale: "en" }));
+    await user.click(await screen.findByRole("button", { name: "Edit profile and sources" }));
+    await user.type(screen.getByRole("textbox", { name: /Target roles Separate/ }), ", Engineer");
+    await user.click(screen.getByRole("button", { name: "Looks right, continue" }));
+    expect(await screen.findByRole("combobox", { name: "Search mode" })).toHaveValue("keep");
+    await user.click(screen.getByRole("button", { name: "Finish" }));
+    expect(commitBodies.at(-1)).toMatchObject({ complete: true, search_mode: "keep" });
+  });
+
+  it.each(["auto", "manual", "keep"] as const)("honors %s after editing a skipped setup", async (mode) => {
+    const defaults = onboardingStatus();
+    const skipped = ["profile", "sources", "ai"];
+    const initial = onboardingStatus({
+      initialized: true, needs_onboarding: false, sample_data: true, sample_profile: profile(),
+      draft: null, profile: null, profile_version: null,
+      settings: {
+        ...defaults.settings,
+        auto_pipeline: mode === "manual",
+        onboarding: { ...defaults.settings.onboarding, initialized: true, skipped_steps: skipped },
+      },
+    });
+    const { commitBodies } = installFetch(initial, (body) => {
+      if (!body.complete) {
+        return jsonResponse({ ...initial, draft: { ...defaults.draft, skipped_steps: skipped } });
+      }
+    });
+    const user = userEvent.setup();
+    render(createElement(Onboarding, { locale: "en" }));
+    await user.click(await screen.findByRole("button", { name: "Edit profile and sources" }));
+    await user.type(screen.getByRole("textbox", { name: /Target roles Separate/ }), ", Engineer");
+    await user.click(screen.getByRole("button", { name: "Looks right, continue" }));
+    const picker = await screen.findByRole("combobox", { name: "Search mode" });
+    expect(picker).toHaveValue("keep");
+    if (mode === "auto") {
+      const before = commitBodies.length;
+      await user.click(screen.getByRole("checkbox", { name: "Remote OK" }));
+      expect(screen.getByRole("option", { name: "Auto (scheduled search)" })).toBeEnabled();
+      await waitFor(() => expect(commitBodies.length).toBeGreaterThan(before), { timeout: 2000 });
+      expect(commitBodies.at(-1)).toMatchObject({ complete: false, sources: { remoteok: true } });
+      expect(commitBodies.at(-1)?.skipped_steps).not.toContain("sources");
+      expect(screen.getByRole("option", { name: "Auto (scheduled search)" })).toBeEnabled();
+    }
+    if (mode !== "keep") await user.selectOptions(picker, mode);
+    await user.click(screen.getByRole("button", { name: "Finish" }));
+    const finish = commitBodies.at(-1);
+    expect(finish).toMatchObject({ complete: true, search_mode: mode });
+    if (mode === "auto") {
+      expect(finish).toMatchObject({ sources: { remoteok: true } });
+      expect(finish?.skipped_steps).not.toContain("sources");
+    } else {
+      expect(finish).not.toHaveProperty("sources");
+      expect(finish?.skipped_steps).toContain("sources");
+    }
+  });
+
+  it.each(["keep", "auto", "skipped"] as const)("resumes a source draft after Skip All and reload (%s)", async (choice) => {
+    const defaults = onboardingStatus();
+    const initial = onboardingStatus({
+      initialized: true, needs_onboarding: false, sample_data: true, sample_profile: profile(),
+      profile: null, profile_version: null, draft: null,
+      settings: {
+        ...defaults.settings,
+        onboarding: {
+          ...defaults.settings.onboarding,
+          initialized: true, skipped_steps: ["profile", "sources", "ai"],
+        },
+      },
+    });
+    const user = userEvent.setup();
+    const connect = async () => {
+      await user.click(await screen.findByRole("button", { name: "Edit profile and sources" }));
+      await user.click(screen.getByRole("button", { name: "Looks right, continue" }));
+      return screen.findByRole("combobox", { name: "Search mode" });
+    };
+    const { commitBodies } = installFetch(initial);
+    const first = render(createElement(Onboarding, { locale: "en" }));
+    await connect();
+    await user.click(screen.getByRole("checkbox", { name: "Remote OK" }));
+    await waitFor(() => expect(commitBodies.at(-1)).toMatchObject({
+      complete: false, sources: { remoteok: true },
+    }), { timeout: 2000 });
+    first.unmount();
+
+    const skipped = choice === "skipped";
+    const resumed = installFetch(onboardingStatus({
+      ...initial,
+      draft: {
+        ...defaults.draft,
+        sources: commitBodies.at(-1)?.sources,
+        completed_steps: skipped ? ["profile"] : ["profile", "sources"],
+        skipped_steps: skipped ? ["sources", "ai"] : ["ai"],
+      },
+    }));
+    render(createElement(Onboarding, { locale: "en" }));
+    const picker = await connect();
+    expect(picker).toHaveValue("keep");
+    const remote = screen.getByRole("checkbox", { name: "Remote OK" });
+    const auto = screen.getByRole("option", { name: "Auto (scheduled search)" });
+    if (skipped) {
+      expect(remote).not.toBeChecked();
+      expect(auto).toBeDisabled();
+    } else {
+      expect(remote).toBeChecked();
+      expect(auto).toBeEnabled();
+    }
+    if (choice === "auto") await user.selectOptions(picker, "auto");
+    await user.click(screen.getByRole("button", { name: "Finish" }));
+    const finish = resumed.commitBodies.at(-1);
+    expect(finish).toMatchObject({ complete: true, search_mode: choice === "auto" ? "auto" : "keep" });
+    if (skipped) {
+      expect(finish).not.toHaveProperty("sources");
+      expect(finish?.skipped_steps).toContain("sources");
+    } else {
+      expect(finish).toMatchObject({ sources: { remoteok: true } });
+      expect(finish?.skipped_steps).not.toContain("sources");
+    }
+  });
+
   it("test_review_fields_are_directly_editable_without_an_edit_toggle_and_persist_via_draft", async () => {
     const { commitBodies } = installFetch();
 
@@ -231,6 +436,10 @@ describe("stored-model CV consent", () => {
   const FAKE_CV = "Test Person, Backend Engineer, Python, 5 years";
   const CONSENT_NAME = /Send my CV text to the selected provider/;
   const STORED_CONSENT_ID = "onboarding-stored-cv-consent";
+  const savedTarget = {
+    provider: "own_key", model: "synthetic-model-1", updated_at: "2026-12-08T08:00:00.123456Z",
+  };
+  const confirmed = { text: FAKE_CV, confirm_remote_cv: true, remote_cv_consent_for: savedTarget };
 
   function llmView(overrides: Record<string, unknown> = {}) {
     return {
@@ -240,17 +449,18 @@ describe("stored-model CV consent", () => {
       num_ctx: 4096,
       reasoning: "off",
       api_key_configured: false,
-      updated_at: null,
+      updated_at: savedTarget.updated_at,
       ...overrides,
     };
   }
 
   const ownKeyView = () => llmView({
-    provider: "own_key", model: "synthetic-model-1", api_key_configured: true,
+    ...savedTarget, api_key_configured: true,
   });
 
   type Options = {
     llm: () => Response | Promise<Response>;
+    recommend?: () => Response;
     onLlmWrite?: (body: Record<string, unknown>) => void;
     extract?: (body: Record<string, unknown>) => Response | Promise<Response>;
     reviewStage?: boolean;
@@ -269,6 +479,9 @@ describe("stored-model CV consent", () => {
       if (url.endsWith("/api/account")) return jsonResponse({ role: "owner", id: "u1" });
       if (url.endsWith("/api/healthz")) return jsonResponse({ ok: true });
       if (url.endsWith("/api/settings")) return jsonResponse({ experience_mode: "standard" });
+      if (url.endsWith("/api/llm/recommend")) {
+        return options.recommend?.() ?? jsonResponse({}, 503);
+      }
       if (url.endsWith("/api/llm/settings")) {
         if (method !== "GET") {
           const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
@@ -330,6 +543,14 @@ describe("stored-model CV consent", () => {
     await screen.findByTestId("onboarding-step-profile");
   }
 
+  it("links the privacy notice at the CV step without leaving the page", async () => {
+    install({ llm: () => jsonResponse(ownKeyView()) });
+    await renderUpload();
+    const link = screen.getByRole("link", { name: "How your data is handled" });
+    expect(link).toHaveAttribute("href", "/legal/privacy");
+    expect(link).toHaveAttribute("target", "_blank");
+  });
+
   it("preserves a named saved remote model and sends consent only on explicit Read my CV", async () => {
     const { extractBodies, commitBodies, llmWrites } = install({ llm: () => jsonResponse(ownKeyView()) });
     const user = await renderUpload();
@@ -355,12 +576,13 @@ describe("stored-model CV consent", () => {
     expect(extractBodies).toEqual([]);
     await user.click(screen.getByRole("button", { name: "Read my CV" }));
     await screen.findByTestId("onboarding-step-check");
-    expect(extractBodies).toEqual([{ text: FAKE_CV, confirm_remote_cv: true }]);
+    expect(extractBodies).toEqual([confirmed]);
     expect(llmWrites).toEqual([]);
     for (const body of commitBodies) {
       expect(body).not.toHaveProperty("provider");
       expect(body).not.toHaveProperty("model");
       expect(body).not.toHaveProperty("confirm_remote_cv");
+      expect(body).not.toHaveProperty("remote_cv_consent_for");
     }
   });
 
@@ -374,7 +596,7 @@ describe("stored-model CV consent", () => {
     await user.click(await screen.findByRole("checkbox", { name: CONSENT_NAME }));
     await user.click(screen.getByRole("button", { name: "Read my CV" }));
     await screen.findByTestId("onboarding-step-check");
-    expect(extractBodies).toEqual([{ text: FAKE_CV, confirm_remote_cv: true }]);
+    expect(extractBodies).toEqual([confirmed]);
     await user.click(screen.getByRole("button", { name: "Looks right, continue" }));
     await screen.findByTestId("onboarding-step-ai");
     expect(screen.getByRole("combobox", { name: "AI provider" })).toHaveValue("stored");
@@ -386,6 +608,7 @@ describe("stored-model CV consent", () => {
       expect(body).not.toHaveProperty("provider");
       expect(body).not.toHaveProperty("model");
       expect(body).not.toHaveProperty("confirm_remote_cv");
+      expect(body).not.toHaveProperty("remote_cv_consent_for");
     }
   });
 
@@ -430,6 +653,41 @@ describe("stored-model CV consent", () => {
     expect(llmWrites).toEqual([]);
   });
 
+  it("refreshes a changed endpoint, clears consent and waits for a fresh choice", async () => {
+    const original = {
+      ...savedTarget, provider: "openai_compatible", custom_base_url: "https://a.example.test/v1",
+    };
+    const changed = {
+      ...original, custom_base_url: "https://b.example.test/v1", updated_at: "2026-12-08T08:00:00.123457Z",
+    };
+    let current = original;
+    const { extractBodies } = install({
+      llm: () => jsonResponse(llmView({ ...current, api_key_configured: true })),
+      extract: () => extractBodies.length === 1
+        ? jsonResponse({ detail: { error: "remote_cv_destination_changed" } }, 409)
+        : jsonResponse(onboardingStatus()),
+    });
+    const user = await renderUpload();
+    await pasteCv(user);
+    expect(await screen.findByTestId("onboarding-stored-model-target"))
+      .toHaveTextContent(original.custom_base_url);
+    await user.click(screen.getByRole("checkbox", { name: CONSENT_NAME }));
+    current = changed;
+    await user.click(screen.getByRole("button", { name: "Read my CV" }));
+    expect(await screen.findByText(/The saved model settings changed/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("onboarding-stored-model-target"))
+      .toHaveTextContent(changed.custom_base_url));
+    const consent = screen.getByRole("checkbox", { name: CONSENT_NAME });
+    expect(consent).not.toBeChecked();
+    await waitPastAutoRead();
+    await user.click(screen.getByRole("button", { name: "Read my CV" }));
+    expect(extractBodies).toEqual([{ ...confirmed, remote_cv_consent_for: original }]);
+    await user.click(consent);
+    await user.click(screen.getByRole("button", { name: "Read my CV" }));
+    await screen.findByTestId("onboarding-step-check");
+    expect(extractBodies[1]).toEqual({ ...confirmed, remote_cv_consent_for: changed });
+  });
+
   it("consumes consent before a failed request and requires a fresh explicit read", async () => {
     let complete: (response: Response) => void = () => undefined;
     const pending = new Promise<Response>((resolve) => { complete = resolve; });
@@ -454,8 +712,8 @@ describe("stored-model CV consent", () => {
     await user.click(screen.getByRole("button", { name: "Read my CV" }));
     await screen.findByTestId("onboarding-step-check");
     expect(extractBodies).toEqual([
-      { text: FAKE_CV, confirm_remote_cv: true },
-      { text: FAKE_CV, confirm_remote_cv: true },
+      confirmed,
+      confirmed,
     ]);
   });
 
@@ -512,9 +770,20 @@ describe("stored-model CV consent", () => {
     await user.click(screen.getByRole("button", { name: "Read my CV" }));
     expect(extractBodies).toEqual([]);
     await user.click(consent);
+    const target = {
+      ...savedTarget,
+      provider,
+      ...(provider === "cloudflare_workers_ai" ? { cloudflare_account_id: "a".repeat(32) } : {}),
+      ...(["openai_compatible", "anthropic_compatible"].includes(provider)
+        ? { custom_base_url: "https://synthetic-provider.example/v1" }
+        : {}),
+    };
+    const label = screen.getByTestId("onboarding-stored-model-target");
+    if (target.custom_base_url) expect(label).toHaveTextContent(target.custom_base_url);
+    if (target.cloudflare_account_id) expect(label).toHaveTextContent(target.cloudflare_account_id);
     await user.click(screen.getByRole("button", { name: "Read my CV" }));
     await screen.findByTestId("onboarding-step-check");
-    expect(extractBodies).toEqual([{ text: FAKE_CV, confirm_remote_cv: true }]);
+    expect(extractBodies).toEqual([{ ...confirmed, remote_cv_consent_for: target }]);
   });
 
   it.each(["local", "apple_local"])("uses the known local %s model without remote consent", async (provider) => {
@@ -593,13 +862,34 @@ describe("stored-model CV consent", () => {
     await user.click(screen.getByRole("button", { name: "Read my CV" }));
     await screen.findByTestId("onboarding-step-check");
     expect(extractBodies).toHaveLength(1);
-    expect(extractBodies[0]).toMatchObject({ text: FAKE_CV, provider: "ollama", confirm_remote_cv: true });
+    expect(extractBodies[0]).toMatchObject({ ...confirmed, provider: "ollama" });
+  });
+
+  it.each(["en", "ru", "he"] as const)("keeps the prior model when the catalog fails in %s", async (locale) => {
+    const { llmWrites, fetchMock } = install({ llm: () => jsonResponse(ownKeyView()), reviewStage: true });
+    const user = userEvent.setup();
+    render(createElement(Onboarding, { locale }));
+    await screen.findByTestId("onboarding-step-check");
+    await user.click(screen.getByRole("button", { name: wave3Copy[locale]["wave3.looksRight"] }));
+    await screen.findByTestId("onboarding-step-ai");
+    const copy = startCopy[locale];
+    await user.type(screen.getByPlaceholderText(copy["onboardingPath.keyPlaceholder"]), "synthetic-key");
+    await user.click(screen.getByRole("button", { name: copy["onboardingPath.check"] }));
+    expect(await screen.findByText(copy["onboardingPath.catalogUnavailable"])).toBeInTheDocument();
+    expect(llmWrites).toEqual([]);
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/llm/recommend"))).toHaveLength(1);
   });
 
   it("saving an own key clears a legacy opt-out without persisting a provider reset", async () => {
     let configured = false;
+    const model = "synthetic/model:free";
     const { commitBodies, extractBodies, llmWrites } = install({
-      llm: () => jsonResponse(configured ? ownKeyView() : llmView()),
+      llm: () => jsonResponse(configured ? { ...ownKeyView(), model } : llmView()),
+      recommend: () => jsonResponse({
+        models: [{ id: model, tools: true, context_length: 4096 }],
+        recommended_model: model,
+        key: { configured: true, checked: true, status: "ok", requests_today: 50, requests_per_minute: 20 },
+      }),
       onLlmWrite: () => { configured = true; },
       reviewStage: true,
     });
@@ -621,13 +911,16 @@ describe("stored-model CV consent", () => {
     expect(await screen.findByTestId("onboarding-stored-model-target")).toHaveTextContent("OpenRouter");
     expect(screen.getByRole("checkbox", { name: CONSENT_NAME })).not.toBeChecked();
     expect(llmWrites).toHaveLength(1);
-    expect(llmWrites[0]).toMatchObject({ provider: "own_key", api_key: "synthetic-onboarding-key" });
+    expect(llmWrites[0]).toEqual({
+      provider: "own_key", api_key: "synthetic-onboarding-key", model, reasoning: "off",
+    });
     expect(extractBodies).toEqual([]);
     expect(commitBodies.length).toBeGreaterThan(beforeKeySave);
     for (const body of commitBodies.slice(beforeKeySave)) {
       expect(body).not.toHaveProperty("provider");
       expect(body).not.toHaveProperty("model");
       expect(body).not.toHaveProperty("confirm_remote_cv");
+      expect(body).not.toHaveProperty("remote_cv_consent_for");
       expect(body).not.toHaveProperty("api_key");
     }
     expect(JSON.stringify(commitBodies)).not.toContain("synthetic-onboarding-key");

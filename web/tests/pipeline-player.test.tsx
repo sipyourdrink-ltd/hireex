@@ -225,6 +225,9 @@ describe("PipelinePlayer", () => {
   });
 
   it("scores only discovered unscored ids and itemizes retryable failures", async () => {
+    const page = jobPage(["expired", "job-1", "job-2"]);
+    page.items[0].closed = true;
+    jobsApi.listJobs.mockResolvedValue(page);
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith("/settings/profile")) return response({ version: 1, profile: { headline: "Synthetic engineer" } });
@@ -241,6 +244,7 @@ describe("PipelinePlayer", () => {
     render(<PipelinePlayer locale="en" />);
 
     await user.click(await screen.findByRole("button", { name: "Start matching" }));
+    expect(jobsApi.listJobs).toHaveBeenCalledWith(expect.objectContaining({ closed: false }), expect.anything());
     await waitFor(() => expect(jobsApi.scoreJobs).toHaveBeenCalledWith(["job-1", "job-2"], expect.anything()));
     expect(await screen.findByTestId("pipeline-match-status")).toHaveTextContent("1 matched · 1 failed");
     await user.click(screen.getByRole("button", { name: "Retry 1 failed match" }));

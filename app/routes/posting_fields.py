@@ -32,6 +32,7 @@ from app.demo import require_not_demo
 from app.services.scoring import build_client
 from app.tables.identity import User
 from app.tables.jobs import JobPostingRow
+from domain.job_query import is_withheld
 from domain.llm import (
     DEFAULT_OWN_KEY_MODEL,
     LlmSettingsStore,
@@ -218,8 +219,8 @@ def _not_found() -> HTTPException:
 async def _load_posting(user: User, posting_id: UUID) -> JobPostingRow:
     async with session_scope(user_id=user.id) as session:
         posting = await session.get(JobPostingRow, posting_id)
-    if posting is None:
-        raise _not_found()
+        if posting is None or await is_withheld(session, posting_id):
+            raise _not_found()
     return posting
 
 

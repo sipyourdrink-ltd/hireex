@@ -33,6 +33,14 @@ RUN addgroup --system --gid 1001 nodejs \
 COPY --from=builder --chown=nextjs:nodejs /app/web/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/web/.next/static ./.next/static
 COPY --from=builder --chown=nextjs:nodejs /app/web/public ./public
+# Every copy carries the license and the required notices (LICENSE section 12).
+COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md ./
+ARG HIREEX_BUILD_SHA=dev
+ARG HIREEX_VERSION=dev
+LABEL org.opencontainers.image.source="https://github.com/sipyourdrink-ltd/hireex" \
+      org.opencontainers.image.licenses="LicenseRef-Hireex-JSL-1.0" \
+      org.opencontainers.image.version="${HIREEX_VERSION}" \
+      org.opencontainers.image.revision="${HIREEX_BUILD_SHA}"
 USER nextjs
 RUN test -s server.js
 EXPOSE 3000

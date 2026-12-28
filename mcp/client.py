@@ -31,6 +31,8 @@ DEFAULT_OLLAMA_URL = "http://localhost:11434"
 _ERROR_CODES = frozenset(
     {
         "profile_version_conflict",
+        "remote_cv_consent_required",
+        "remote_cv_destination_changed",
         "profile_invalid",
         "profile_too_large",
         "invalid_request",
@@ -200,7 +202,7 @@ class HireexApiClient:
         return payload
 
     async def read_settings(self) -> dict[str, Any]:
-        return await self._document("GET", "/settings")
+        return await self._document("GET", "/settings?include_cv_target=true")
 
     async def choose_sources(self, sources: Mapping[str, bool]) -> dict[str, Any]:
         return await self._document("PUT", "/settings", json={"sources": dict(sources)})
@@ -225,11 +227,14 @@ class HireexApiClient:
     async def read_shortlist(
         self, *, page: int, page_size: int, q: str | None = None,
         run_id: str | None = None, company_exact: str | None = None,
+        sort: str = "adjusted", closed: bool | None = None,
     ) -> dict[str, Any]:
         params: dict[str, str | int] = {
             "page": page, "page_size": page_size,
-            "action": "open", "archived": "false", "sort": "adjusted",
+            "action": "open", "archived": "false", "sort": sort,
         }
+        if closed is not None:
+            params["closed"] = str(closed).lower()
         if run_id is not None:
             params["run_id"] = run_id
         if q is not None:
@@ -286,17 +291,19 @@ class HireexApiClient:
         files: list[dict[str, Any]] | None = None,
         text: str | None = None,
         confirm_remote_cv: bool = False,
+        remote_cv_consent_for: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Extract via the app's onboarding endpoint.
 
-        The response is the ``OnboardingStatus`` document: the sanitized
-        profile (when present) lives under ``draft.extracted`` and raw CV text
-        is never returned there. ``confirm_remote_cv`` is the per-request
-        consent contract (default false) and is always sent so the app can
-        enforce it against the resolved provider.
+        The app saves a temporary onboarding draft. The response can contain
+        the sanitized profile in ``draft.extracted`` or recovery text in
+        ``draft.paste_text``. Forward the caller's confirmed destination
+        unchanged so the app can compare it to the client it will use.
         """
 
         payload: dict[str, Any] = {"confirm_remote_cv": bool(confirm_remote_cv)}
+        if remote_cv_consent_for is not None:
+            payload["remote_cv_consent_for"] = remote_cv_consent_for
         if files:
             payload["files"] = files
         if text is not None:

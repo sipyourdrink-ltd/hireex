@@ -34,12 +34,15 @@ from app.routes.onboarding import (
     OnboardingDraftStore,
 )
 from app.routes.onboarding import router as onboarding_router
+from app.routes.profile_import import router as profile_router
+from app.routes.settings import router as settings_router
 from app.settings_store import SettingsStore, UserSettings
 from app.tables.identity import User
 from domain.llm import (
     APPLE_LOCAL_TOKEN_ENV,
     APPLE_LOCAL_URL_ENV,
     DEFAULT_APPLE_LOCAL_MODEL,
+    DEFAULT_OWN_KEY_MODEL,
     OPENROUTER_ENDPOINT,
     LlmSettingsPatch,
     LlmSettingsStore,
@@ -1665,6 +1668,23 @@ def _test_resolver(host: str, port: int) -> list[str]:
     return ["127.0.0.1"]
 
 
+def _confirmed_cv(view: dict[str, object]) -> dict[str, object]:
+    return {
+        "confirm_remote_cv": True,
+        "remote_cv_consent_for": {
+            name: view[name]
+            for name in (
+                "provider", "model", "updated_at", "custom_base_url", "cloudflare_account_id"
+            )
+            if view.get(name) is not None
+        },
+    }
+
+
+async def _current_cv_consent(client: httpx.AsyncClient) -> dict[str, object]:
+    return _confirmed_cv((await client.get("/api/llm/settings")).json())
+
+
 async def test_onboarding_extract_refuses_remote_provider_without_consent(
     onboarding_database: str, tmp_path: Path
 ) -> None:
@@ -1722,7 +1742,7 @@ async def test_onboarding_extract_refuses_remote_provider_without_consent(
 
         accepted = await client.post(
             "/api/onboarding/extract",
-            json={"text": "Synthetic Candidate CV text", "confirm_remote_cv": True},
+            json={"text": "Synthetic Candidate CV text", **await _current_cv_consent(client)},
         )
         assert accepted.status_code == 200
         assert accepted.json()["draft"]["extraction_status"] == "ok"
@@ -1740,7 +1760,7 @@ async def test_onboarding_extract_refuses_remote_provider_without_consent(
 async def test_onboarding_extract_custom_providers_require_consent(
     onboarding_database: str, tmp_path: Path
 ) -> None:
-    """openai_compatible / anthropic_compatible both gate on the flag."""
+    """Both compatible protocols require confirmation of the saved endpoint."""
 
     data_dir = tmp_path / "users"
     app = _lite_app(onboarding_database, data_dir)
@@ -1786,7 +1806,7 @@ async def test_onboarding_extract_custom_providers_require_consent(
 
             accepted = await client.post(
                 "/api/onboarding/extract",
-                json={"text": "Synthetic Candidate CV text", "confirm_remote_cv": True},
+                json={"text": "Synthetic Candidate CV text", **await _current_cv_consent(client)},
             )
             assert accepted.status_code == 200, provider
             assert len(transport.requests) == 1, provider
@@ -1843,6 +1863,8 @@ def _stored_model_app(data_dir: Path) -> tuple[FastAPI, UUID]:
     app.state.llm_resolver = _test_resolver
     app.dependency_overrides[identity] = current_user
     app.include_router(onboarding_router)
+    app.include_router(profile_router)
+    app.include_router(settings_router)
     app.include_router(llm_router)
     return app, owner.id
 
@@ -1889,7 +1911,7 @@ async def test_stored_model_remote_consent_is_required_per_request(
         assert public_settings.json()["provider"] == "own_key"
         assert public_settings.json()["api_key_configured"] is True
         assert STORED_KEY not in public_settings.text
-        for consent in ({}, {"confirm_remote_cv": False}):
+        for consent in ({}, {"confirm_remote_cv": False}, {"confirm_remote_cv": True}):
             refused = await client.post(
                 "/api/onboarding/extract", json={"text": STORED_CV_TEXT, **consent}
             )
@@ -1901,7 +1923,7 @@ async def test_stored_model_remote_consent_is_required_per_request(
 
         accepted = await client.post(
             "/api/onboarding/extract",
-            json={"text": STORED_CV_TEXT, "confirm_remote_cv": True},
+            json={"text": STORED_CV_TEXT, **await _current_cv_consent(client)},
         )
         assert accepted.status_code == 200
         assert accepted.json()["draft"]["extraction_status"] == "ok"
@@ -1927,6 +1949,55 @@ async def test_stored_model_remote_consent_is_required_per_request(
     assert STORED_KEY not in caplog.text
     assert STORED_KEY.encode() not in draft_before
     assert b"confirm_remote_cv" not in draft_before
+    assert b"remote_cv_consent_for" not in draft_before
+
+
+@pytest.mark.parametrize("path", ["/api/onboarding/extract", "/api/profile/import/extract"])
+@pytest.mark.parametrize("has_revision", [True, False])
+async def test_stored_model_legacy_openrouter_default_requires_revision(
+    tmp_path: Path, path: str, has_revision: bool
+) -> None:
+    app, owner_id = _stored_model_app(tmp_path)
+    transport = _stored_model_transport()
+    app.state.llm_transport = transport
+    store = _store_remote_model(tmp_path, owner_id)
+    saved = store.read(owner_id)
+    legacy = saved.model_copy(
+        update={"model": None, "updated_at": saved.updated_at if has_revision else None}
+    )
+    store.path(owner_id).write_text(legacy.model_dump_json(), encoding="utf-8")
+    async with await _client(app) as client:
+        public = await client.get("/api/llm/settings")
+        assert public.status_code == 200
+        assert STORED_KEY not in public.text
+        view = public.json()
+        assert view["model"] == DEFAULT_OWN_KEY_MODEL
+        assert view["updated_at"] == legacy.model_dump(mode="json")["updated_at"]
+        assert store.read(owner_id) == legacy
+        plain = await client.get("/api/settings")
+        assert "remote_cv_consent_for" not in plain.json()
+        mcp_view = await client.get("/api/settings?include_cv_target=true")
+        assert mcp_view.status_code == 200
+        assert "pack_subscription" not in mcp_view.json()
+        assert STORED_KEY not in mcp_view.text
+        if has_revision:
+            target = mcp_view.json()["remote_cv_consent_for"]
+            assert target["model"] == view["model"]
+            assert target["updated_at"] == view["updated_at"]
+        else:
+            assert "remote_cv_consent_for" not in mcp_view.json()
+        if not has_revision:
+            # A caller cannot make an unversioned configuration usable by supplying a date.
+            view["updated_at"] = saved.model_dump(mode="json")["updated_at"]
+        response = await client.post(path, json={"text": STORED_CV_TEXT, **_confirmed_cv(view)})
+    if not has_revision:
+        assert response.status_code == 409
+        assert response.json()["detail"]["error"] == "remote_cv_destination_changed"
+        assert transport.requests == []
+        return
+    assert response.status_code == 200
+    assert len(transport.requests) == 1
+    assert json.loads(transport.requests[0].content)["model"] == DEFAULT_OWN_KEY_MODEL
 
 
 @pytest.mark.parametrize("consent", ["true", "false", 1, 0])
@@ -2010,7 +2081,7 @@ async def test_stored_model_overrides_stale_draft_or_request(
         assert refused.json()["detail"]["error"] == "remote_cv_consent_required"
         assert transport.requests == []
         accepted = await client.post(
-            "/api/onboarding/extract", json={**payload, "confirm_remote_cv": True}
+            "/api/onboarding/extract", json={**payload, **await _current_cv_consent(client)}
         )
 
     assert accepted.status_code == 200
@@ -2019,6 +2090,61 @@ async def test_stored_model_overrides_stale_draft_or_request(
     assert transport.requests[0].url == httpx.URL(OPENROUTER_ENDPOINT)
     assert json.loads(transport.requests[0].content)["model"] == STORED_MODEL
     assert store.path(owner_id).read_bytes() == before
+
+
+@pytest.mark.parametrize("path", ["/api/onboarding/extract", "/api/profile/import/extract"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        LlmSettingsPatch(provider="own_key", model=STORED_MODEL, api_key=STORED_KEY),
+        LlmSettingsPatch(model="synthetic/other-model"),
+        LlmSettingsPatch(custom_base_url="https://b.example.test/v1", api_key=STORED_KEY),
+        LlmSettingsPatch(num_ctx=8192),
+    ],
+    ids=["provider", "model", "endpoint", "revision-only"],
+)
+async def test_stored_model_rejects_stale_cv_consent_on_both_routes(
+    tmp_path: Path, path: str, change: LlmSettingsPatch
+) -> None:
+    app, owner_id = _stored_model_app(tmp_path)
+    transport = _stored_model_transport()
+    app.state.llm_transport = transport
+    store = LlmSettingsStore(tmp_path)
+    store.write(
+        owner_id,
+        LlmSettingsPatch(
+            provider="openai_compatible",
+            model=STORED_MODEL,
+            api_key=STORED_KEY,
+            custom_base_url="https://a.example.test/v1",
+        ),
+    )
+    async with await _client(app) as client:
+        displayed = (await client.get("/api/llm/settings")).json()
+        store.write(owner_id, change)
+        current = (await client.get("/api/llm/settings")).json()
+        assert displayed["updated_at"] != current["updated_at"]
+        stale_views = [displayed]
+        if change.num_ctx is None:
+            # Even the new revision alone cannot authorize the old destination.
+            stale_views.append({**displayed, "updated_at": current["updated_at"]})
+        for stale in stale_views:
+            refused = await client.post(path, json={"text": STORED_CV_TEXT, **_confirmed_cv(stale)})
+            assert refused.status_code == 409
+            assert refused.headers["cache-control"] == CACHE_HEADERS
+            assert refused.json()["detail"]["error"] == "remote_cv_destination_changed"
+            assert STORED_KEY not in refused.text and STORED_CV_TEXT not in refused.text
+            assert transport.requests == []
+            assert app.state.onboarding_store.load(owner_id) is None
+        accepted = await client.post(path, json={"text": STORED_CV_TEXT, **_confirmed_cv(current)})
+        assert accepted.status_code == 200
+        assert len(transport.requests) == 1
+        sent = transport.requests[0]
+        assert json.loads(sent.content)["model"] == current["model"]
+        if current["custom_base_url"]:
+            assert sent.headers["host"] == httpx.URL(current["custom_base_url"]).host
+        else:
+            assert sent.url == httpx.URL(OPENROUTER_ENDPOINT)
 
 
 @pytest.mark.parametrize("initial_provider", ["none", "local", "own_key"])
@@ -2057,7 +2183,7 @@ async def test_stored_model_is_resolved_after_settings_change(
         assert transport.requests == []
         accepted = await client.post(
             "/api/onboarding/extract",
-            json={"text": STORED_CV_TEXT, "confirm_remote_cv": True},
+            json={"text": STORED_CV_TEXT, **await _current_cv_consent(client)},
         )
 
     assert accepted.status_code == 200
@@ -2176,7 +2302,7 @@ async def test_stored_model_injected_extractor_keeps_resolved_consent(tmp_path: 
         assert extractor.calls == []
         accepted = await client.post(
             "/api/onboarding/extract",
-            json={"text": STORED_CV_TEXT, "confirm_remote_cv": True},
+            json={"text": STORED_CV_TEXT, **await _current_cv_consent(client)},
         )
     assert accepted.status_code == 200
     assert accepted.json()["draft"]["extraction_status"] == "ok"

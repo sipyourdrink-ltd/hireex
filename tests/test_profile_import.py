@@ -972,10 +972,26 @@ async def test_profile_extract_refuses_remote_provider_without_consent(
         assert refused_false.json()["detail"]["error"] == "remote_cv_consent_required"
         assert transport.requests == []
 
-        # Explicit true makes the single remote call.
-        accepted = await client.post(
+        # A Boolean alone cannot authorize an undisclosed destination.
+        unbound = await client.post(
             "/api/profile/import/extract",
             json={"text": "Synthetic Candidate CV text", "confirm_remote_cv": True},
+        )
+        assert unbound.status_code == 422
+        assert unbound.json()["detail"]["error"] == "remote_cv_consent_required"
+        assert transport.requests == []
+
+        # Explicit confirmation of the current destination makes the single remote call.
+        view = LlmSettingsStore(store.data_dir).view(user_id)
+        accepted = await client.post(
+            "/api/profile/import/extract",
+            json={
+                "text": "Synthetic Candidate CV text",
+                "confirm_remote_cv": True,
+                "remote_cv_consent_for": view.model_dump(
+                    mode="json", include={"provider", "model", "updated_at"}
+                ),
+            },
         )
         assert accepted.status_code == 200
         assert accepted.json()["status"] == "ok"
@@ -1035,7 +1051,7 @@ async def test_profile_extract_requires_a_strict_consent_boolean(
 async def test_profile_extract_custom_providers_require_consent(
     tmp_path: Path,
 ) -> None:
-    """openai_compatible / anthropic_compatible both gate on the flag."""
+    """Both compatible protocols require confirmation of the saved endpoint."""
 
     from uuid import uuid4
 
@@ -1091,9 +1107,16 @@ async def test_profile_extract_custom_providers_require_consent(
             assert refused.json()["detail"]["error"] == "remote_cv_consent_required"
             assert transport.requests == [], provider
 
+            view = LlmSettingsStore(store.data_dir).view(user_id)
             accepted = await client.post(
                 "/api/profile/import/extract",
-                json={"text": "Synthetic Candidate CV text", "confirm_remote_cv": True},
+                json={
+                    "text": "Synthetic Candidate CV text",
+                    "confirm_remote_cv": True,
+                    "remote_cv_consent_for": view.model_dump(
+                        mode="json", include={"provider", "model", "updated_at", "custom_base_url"}
+                    ),
+                },
             )
             assert accepted.status_code == 200, provider
             assert len(transport.requests) == 1, provider

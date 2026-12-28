@@ -18,9 +18,10 @@ lack required settings or encounter a refusal.
 
 | Source | What to supply |
 |---|---|
-| Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Rippling | The board ID published by the employer. Hireex does not guess or enumerate IDs. |
+| Greenhouse, Lever, Workable, Rippling | The board ID published by the employer. Hireex does not guess or enumerate IDs. |
+| Ashby, SmartRecruiters | Unavailable: their `robots.txt` refuses automated reading. |
 | RemoteOK, Jobicy | No board ID. Jobicy shares a refresh limit across the installation, at most one new sync per hour. |
-| Airtable | Your authorized shared view URL and a configured `AIRTABLE_API_KEY` for live reads. A pasted CSV is parsed on your Hireex server without contacting Airtable. |
+| Airtable | A pasted CSV, parsed on your Hireex server without contacting Airtable. Live shared views are unavailable: `robots.txt` refuses them. |
 | LinkedIn | Unavailable in this build. |
 
 `GET /api/settings` reads your choices. `PUT /api/settings` updates
@@ -56,8 +57,8 @@ The examples do not verify live source access or deployment.
 - `POST /api/ingest/run` collects directly from enabled sources using your
   saved boards. The limit is 60 HTTP requests, including robots checks and
   pagination. A missing required board yields `no board configured`.
-- `POST /api/ingest/airtable-csv` accepts a `csv` field containing CSV text
-  or an Airtable shared view URL. Only the URL path uses the live API.
+- `POST /api/ingest/airtable-csv` accepts a `csv` field containing CSV text.
+  An Airtable shared view URL is refused because live reading is unavailable.
 - For a tracked [discovery run](../app/routes/discovery.py),
   `POST /api/discovery/runs` creates the run and
   `POST /api/discovery/runs/{run_id}/execute` executes one bounded step.
@@ -66,9 +67,12 @@ The examples do not verify live source access or deployment.
 The [ingest response](../app/routes/ingest.py) reports `requests_made`,
 raw counts by source in `by_source`, and `failures`. Check the reason and
 `refused` flag even when the request succeeds. HTTP 401, 403, 429 or a
-robots.txt exclusion stops that source for the rest of the run. Other sources
-can still contribute results. Operators can set `HIREEX_CONTACT` to an email
-address or HTTP(S) URL for the request User-Agent. [Request policy](../domain/sources/base.py)
+robots.txt exclusion stops that source for the rest of the run. After 401, 403
+or 429 the source also [rests across runs](sources.md#refusals-closed-postings-and-removals).
+Other sources can still contribute results. Requests identify themselves with
+`https://hireex.ai/employers/` as the contact; operators can set
+`HIREEX_CONTACT` to their own email address or HTTP(S) URL.
+[Request policy](../domain/sources/base.py)
 
 ## What gets stored
 

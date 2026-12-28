@@ -442,6 +442,9 @@ async def test_cursor_pagination_has_no_duplicates_and_csv_matches_filters(
             session, user_id, run_id=hunt.run_id, posting_id=await _posting_id(), now=NOW
         )
         hunt_csv, _ = await hunt_results_csv(session, user_id, run_id=hunt.run_id)
+        assert hunt_csv.splitlines()[0] == (
+            "id,run_id,query_id,posting_id,source,attribution,url,created_at"
+        )
         assert "greenhouse" in hunt_csv
 
 

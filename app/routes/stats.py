@@ -29,7 +29,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import identity
@@ -38,6 +38,7 @@ from app.tables.discovery import DiscoveryRunRow
 from app.tables.identity import User
 from app.tables.jobs import JobPostingRow, UserJobStateRow
 from app.tables.scoring import JobScoreRow
+from domain.job_query import closed_expression, listed_conditions
 
 router = APIRouter()
 
@@ -73,9 +74,11 @@ class DayActivity(BaseModel):
 
 class ScoreReceipt(BaseModel):
     job_id: UUID
+    closed: bool
     title: str
     company: str
     source: str
+    url: str
     score: float
     model: str
     provider: str
@@ -143,7 +146,8 @@ def _since(window: StatsWindow, now: datetime) -> datetime | None:
 
 
 def _collected_conditions(since: datetime | None) -> list[Any]:
-    return [] if since is None else [_JOBS.c.collected_at >= since]
+    window = [] if since is None else [_JOBS.c.collected_at >= since]
+    return [*listed_conditions(_JOBS.c), *window]
 
 
 def _score_conditions(since: datetime | None) -> list[Any]:
@@ -179,7 +183,8 @@ async def _jobs_section(
                     ),
                 )
             )
-            .where(*conditions)
+            # An expired job still contributes to the historic source total.
+            .where(*conditions, or_(actions != "open", ~closed_expression(_JOBS.c.id)))
             .group_by(actions)
             .order_by(func.count().desc(), actions)
         )
@@ -245,6 +250,7 @@ async def _scores_section(
 ) -> ScoresSection:
     joined = _SCORES.join(_JOBS, and_(_JOBS.c.id == _SCORES.c.posting_id))
     conditions = [_SCORES.c.user_id == user_id, *_score_conditions(since)]
+    listed = listed_conditions(_JOBS.c)
 
     scored, average, minimum, maximum, tokens, cost = (
         await session.execute(
@@ -302,6 +308,8 @@ async def _scores_section(
                 _JOBS.c.title,
                 _JOBS.c.company,
                 _JOBS.c.source,
+                _JOBS.c.url,
+                closed_expression(_JOBS.c.id).label("closed"),
                 _SCORES.c.score,
                 _SCORES.c.model,
                 _SCORES.c.provider,
@@ -311,7 +319,7 @@ async def _scores_section(
                 _SCORES.c.updated_at,
             )
             .select_from(joined)
-            .where(*conditions)
+            .where(*conditions, *listed)
             .order_by(_SCORES.c.updated_at.desc(), _JOBS.c.id)
             .limit(RECEIPT_LIMIT)
         )
@@ -338,9 +346,11 @@ async def _scores_section(
         receipts=[
             ScoreReceipt(
                 job_id=row.id,
+                closed=bool(row.closed),
                 title=row.title,
                 company=row.company,
                 source=row.source,
+                url=row.url,
                 score=float(row.score),
                 model=row.model,
                 provider=row.provider,
@@ -357,14 +367,15 @@ async def _scores_section(
 async def _ingest_section(
     session: AsyncSession, *, since: datetime | None, now: datetime
 ) -> IngestSection:
-    newest = await session.scalar(select(func.max(_JOBS.c.collected_at)))
+    listed = listed_conditions(_JOBS.c)
+    newest = await session.scalar(select(func.max(_JOBS.c.collected_at)).where(*listed))
 
     window_start = since if since is not None else now - timedelta(days=DAY_BUCKETS)
     day = func.date(_JOBS.c.first_seen_at).label("day")
     first_rows = (
         await session.execute(
             select(day, func.count().label("count"))
-            .where(_JOBS.c.first_seen_at >= window_start)
+            .where(_JOBS.c.first_seen_at >= window_start, *listed)
             .group_by(day)
         )
     ).all()
@@ -372,7 +383,7 @@ async def _ingest_section(
     last_rows = (
         await session.execute(
             select(last_day, func.count().label("count"))
-            .where(_JOBS.c.last_seen_at >= window_start)
+            .where(_JOBS.c.last_seen_at >= window_start, *listed)
             .group_by(last_day)
         )
     ).all()

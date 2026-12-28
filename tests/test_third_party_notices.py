@@ -12,9 +12,13 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 
 import pytest
 from packaging.markers import Marker
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+import web_notices
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 LINUX_CP312 = {
@@ -89,3 +93,58 @@ def test_runtime_count_heading_matches_rows() -> None:
         ).group(1)
     )
     assert count == len(_listed_runtime())
+
+
+def _web_section() -> str:
+    text = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+    return text.split(web_notices.START, 1)[1].split(web_notices.END, 1)[0]
+
+
+def test_web_notices_cover_every_production_lockfile_package() -> None:
+    section = _web_section()
+    parts = re.split(r"^### 4\.[1-4] .*$", section, flags=re.M)
+    for part, expected in zip(parts[1:4], web_notices.lock_sets(), strict=True):
+        rows = re.findall(r"^\| ([^|]+?) \| ([^|]+?) \| [^|]+ \| [^|]+ \| [^|]+ \|$", part, re.M)
+        listed = [f"{n}@{v}" for n, v in rows if n not in ("Package", "---")]
+        assert sorted(listed) == expected, (
+            "THIRD_PARTY_NOTICES.md section 4 differs from web/pnpm-lock.yaml; "
+            "run scripts/third_party_notices.py. "
+            f"missing={sorted(set(expected) - set(listed))} "
+            f"stale={sorted(set(listed) - set(expected))}"
+        )
+
+
+def test_every_web_package_has_a_licence_text_or_is_named_without_one() -> None:
+    section = _web_section()
+    rows = re.findall(
+        r"^\| ([^|]+?) \| ([^|]+?) \| ([^|]+?) \| [^|]+ \| (JS-\d+|—) \|$", section, re.M
+    )
+    assert rows
+    for name, version, licence, text_id in rows:
+        assert licence != "UNKNOWN", name
+        if text_id == "—":
+            assert f"\n- {name} {version}: {licence}" in section, name
+        else:
+            assert f"#### Text {text_id}\n" in section, name
+
+
+def test_images_carry_oci_labels_and_the_notices() -> None:
+    for path in ("Dockerfile", "web/Dockerfile"):
+        docker = (ROOT / path).read_text(encoding="utf-8")
+        for label in (
+            'org.opencontainers.image.source="https://github.com/sipyourdrink-ltd/hireex"',
+            'org.opencontainers.image.licenses="LicenseRef-Hireex-JSL-1.0"',
+            'org.opencontainers.image.version="${HIREEX_VERSION}"',
+            'org.opencontainers.image.revision="${HIREEX_BUILD_SHA}"',
+        ):
+            assert label in docker, (path, label)
+        assert "LICENSE NOTICE THIRD_PARTY_NOTICES.md" in docker, path
+    release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    assert "HIREEX_VERSION=${{ github.event.release.tag_name }}" in release
+
+
+def test_notices_cover_the_operating_system_packages() -> None:
+    text = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+    section = text.split("## 6. Operating-system packages in the container image", 1)[1]
+    for fact in ("/usr/share/doc/", "/usr/share/common-licenses", "snapshot.debian.org"):
+        assert fact in section

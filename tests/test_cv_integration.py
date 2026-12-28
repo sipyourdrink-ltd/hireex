@@ -368,6 +368,16 @@ async def test_task30_adapter_maps_errors_to_content_free_codes(
 # --------------------------------------------------------------------------- #
 
 
+def _confirmed_cv(data_dir: Path, user_id: UUID) -> dict[str, Any]:
+    view = LlmSettingsStore(data_dir).view(user_id)
+    return {
+        "confirm_remote_cv": True,
+        "remote_cv_consent_for": view.model_dump(
+            mode="json", include={"provider", "model", "updated_at"}
+        ),
+    }
+
+
 async def test_onboarding_pdf_is_parsed_locally_and_reaches_selected_own_key_client(
     cv_database: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -386,7 +396,7 @@ async def test_onboarding_pdf_is_parsed_locally_and_reaches_selected_own_key_cli
         )
         response = await client.post(
             "/api/onboarding/extract",
-            json={"files": [_upload("private-cv.pdf", pdf)], "confirm_remote_cv": True},
+            json={"files": [_upload("private-cv.pdf", pdf)], **_confirmed_cv(data_dir, owner_id)},
         )
 
         assert response.status_code == 200
@@ -503,12 +513,12 @@ async def test_two_users_cannot_share_selected_model_clients(
     async with await _client(app, "http://hireex.ai") as client:
         first = await client.post(
             "/api/onboarding/extract",
-            json={"text": "Synthetic profile for user A.", "confirm_remote_cv": True},
+            json={"text": "Synthetic profile for user A.", **_confirmed_cv(data_dir, user_a)},
             headers={"x-test-user": "a"},
         )
         second = await client.post(
             "/api/onboarding/extract",
-            json={"text": "Synthetic profile for user B.", "confirm_remote_cv": True},
+            json={"text": "Synthetic profile for user B.", **_confirmed_cv(data_dir, user_b)},
             headers={"x-test-user": "b"},
         )
 
@@ -559,7 +569,7 @@ async def test_provider_and_malformed_replies_map_to_content_free_recovery(
 
         provider_error = await client.post(
             "/api/onboarding/extract",
-            json={"files": [_upload("cv.pdf", pdf)], "confirm_remote_cv": True},
+            json={"files": [_upload("cv.pdf", pdf)], **_confirmed_cv(data_dir, owner_id)},
         )
         assert provider_error.status_code == 200
         assert provider_error.json()["draft"]["extraction_status"] == "recovery"
@@ -569,7 +579,7 @@ async def test_provider_and_malformed_replies_map_to_content_free_recovery(
         state["mode"] = "malformed"
         malformed = await client.post(
             "/api/onboarding/extract",
-            json={"files": [_upload("cv.pdf", pdf)], "confirm_remote_cv": True},
+            json={"files": [_upload("cv.pdf", pdf)], **_confirmed_cv(data_dir, owner_id)},
         )
         assert malformed.status_code == 200
         assert malformed.json()["draft"]["extraction_status"] == "recovery"
@@ -594,7 +604,7 @@ async def test_profile_import_route_uses_the_selected_client(
         )
         response = await client.post(
             "/api/profile/import/extract",
-            json={"files": [_upload("cv.pdf", pdf)], "confirm_remote_cv": True},
+            json={"files": [_upload("cv.pdf", pdf)], **_confirmed_cv(data_dir, owner_id)},
         )
 
     assert response.status_code == 200

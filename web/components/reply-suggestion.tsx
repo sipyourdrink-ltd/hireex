@@ -8,8 +8,10 @@ import { TodayFollowup, TodayReplyButton } from "@/components/today-reminders";
 import { getJobState, type JobAction, type JobPostingDTO, type ReviewedJobState } from "@/lib/jobs-api";
 import { mixedReplySignals, reviewReply, type ReplyEvent, type ReplyReview } from "@/lib/reply-suggestion";
 import copy from "@/messages/lanes/reply-suggestion.json";
+import { SourceCredit } from "@/components/source-credit";
 
-type Target = Pick<JobPostingDTO, "id" | "title" | "company" | "action">;
+type Target = Pick<JobPostingDTO, "id" | "title" | "company" | "action"> &
+  Partial<Pick<JobPostingDTO, "source" | "url">>;
 
 const REVIEW_WINDOW_MS = 10 * 60_000;
 
@@ -128,7 +130,8 @@ export function ReplySuggestion({ locale, job, onConfirm, ownerId }: Props) {
                 <p><q dir="auto">{result.evidence}</q></p>
                 <p>{text.suggest} · {t(locale, `jobs.status.${result.target.action}`)} → {t(locale, `jobs.status.${result.action}`)}</p>
                 <p>{text.verify}</p>
-                <p className="font-medium"><bdi>{result.target.company}</bdi> · <bdi>{result.target.title}</bdi></p>
+                <p className="font-medium"><bdi>{result.target.company}</bdi> · <bdi>{result.target.title}</bdi>
+                  {result.target.source && <> · <SourceCredit source={result.target.source} url={result.target.url} /></>}</p>
               </>
             ) : result ? <p>{text[result.kind]}</p> : null}
           </div>

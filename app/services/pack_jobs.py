@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 from collections import defaultdict
 from collections.abc import Callable
@@ -17,13 +16,13 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from app.db import session_scope
-from app.services.discovery import DEFAULT_CONTACT
 from app.services.ingest import IngestRun, IngestService
 from app.services.scoring import posting_text_hash
 from app.services.source_sync import PostgresSourceSync
-from app.settings_store import SettingsStore
+from app.settings_store import SettingsStore, SourceFlags
 from app.tables.jobs import JobPostingRow
 from domain.job_card import approved_original_url, public_link
+from domain.job_query import closed_expression, listed_conditions
 from domain.packs.format import JobEntry, PackError
 from domain.sources import (
     FetchRequest,
@@ -33,8 +32,9 @@ from domain.sources import (
     SourceRegistry,
     build_registry,
 )
-from domain.sources.base import MAX_SLUG_LENGTH
+from domain.sources.base import MAX_SLUG_LENGTH, source_contact
 from domain.sources.registry import get_adapter
+from domain.sources.removed import removal_list
 
 # A pointer may select a board in its shipped adapter. The adapter constructs
 # the API URL. The signed file never supplies the network destination.
@@ -54,6 +54,7 @@ class JobImportCounts:
     refused_jobs: int = 0
     expired_jobs: int = 0
     failed_jobs: int = 0
+    source_off_jobs: int = 0
 
 
 def _canonical(url: str) -> str | None:
@@ -66,6 +67,8 @@ def _canonical(url: str) -> str | None:
 def job_request(entry: JobEntry) -> FetchRequest | None:
     adapter = get_adapter(entry.adapter)
     if adapter is None or not adapter.available or _canonical(entry.url) != entry.url:
+        return None
+    if removal_list().posting(entry.adapter, entry.company, entry.url):
         return None
     url = urlsplit(entry.url)
     if entry.adapter == "remoteok":
@@ -111,6 +114,7 @@ def _job_entry(row: JobPostingRow) -> JobEntry | None:
                 "first_seen": row.first_seen_at.astimezone(UTC).date().isoformat(),
                 "last_seen": row.last_seen_at.astimezone(UTC).date().isoformat(),
                 "content_hash": posting_text_hash(row),
+                "attribution": row.attribution or row.source,
             }
         )
     except ValidationError:
@@ -124,7 +128,11 @@ async def export_jobs(user: UUID, ids: list[UUID]) -> list[dict[str, Any]]:
     async with session_scope(user_id=user) as session:
         rows = await session.scalars(
             select(JobPostingRow)
-            .where(JobPostingRow.id.in_(ids))
+            .where(
+                JobPostingRow.id.in_(ids),
+                ~closed_expression(JobPostingRow.id),
+                *listed_conditions(JobPostingRow),
+            )
             .order_by(JobPostingRow.url, JobPostingRow.id)
         )
         entries = [_job_entry(row) for row in rows]
@@ -135,9 +143,16 @@ async def export_jobs(user: UUID, ids: list[UUID]) -> list[dict[str, Any]]:
 
 def _registry() -> SourceRegistry:
     return build_registry(
-        os.environ.get("HIREEX_CONTACT", DEFAULT_CONTACT),
+        source_contact(),
         sync_policy=PostgresSourceSync(),
     )
+
+
+def switched_on(entries: list[JobEntry], sources: SourceFlags) -> tuple[list[JobEntry], int]:
+    """Split off pointers to sources the user has off; they are never requested."""
+    flags = sources.model_dump()
+    allowed = [entry for entry in entries if flags.get(entry.adapter)]
+    return allowed, len(entries) - len(allowed)
 
 
 async def import_jobs(
@@ -147,7 +162,9 @@ async def import_jobs(
     *,
     registry_factory: Callable[[], SourceRegistry] = _registry,
 ) -> JobImportCounts:
-    fetched, counts = await fetch_job_postings(entries, registry_factory=registry_factory)
+    allowed, source_off = switched_on(entries, (await store.get(user)).sources)
+    fetched, counts = await fetch_job_postings(allowed, registry_factory=registry_factory)
+    counts.source_off_jobs = source_off
     if fetched:
         outcome = await IngestService(store).ingest(user, fetched, IngestRun(datetime.now(UTC)))
         counts.accepted_jobs = outcome.accepted
@@ -177,7 +194,10 @@ async def fetch_job_postings(
                     async for posting in postings:
                         canonical = _canonical(posting.url)
                         if canonical is not None and canonical in targets:
-                            fetched.append(posting)
+                            if posting.closes_at and posting.closes_at <= datetime.now(UTC):
+                                counts.expired_jobs += 1
+                            else:
+                                fetched.append(posting)
                             targets.remove(canonical)
                         if not targets:
                             break

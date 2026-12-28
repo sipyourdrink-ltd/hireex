@@ -275,7 +275,7 @@ export function jobFilterFromSearchParamsAndView(
       return filter;
     case "review":
     case "next":
-      return { ...filter, action: "open", archived: false };
+      return { ...filter, action: "open", archived: false, closed: false };
     case "saved":
       return { ...filter, action: "saved", archived: false };
     case "archived":
@@ -685,9 +685,10 @@ export function JobsWorkbench({
 
   function setView(next: JobView) {
     replaceParams((params) => {
-      // Only the view param is written: the derived filter layer (the same
-      // precedence as jobFilterFromUrl) applies the view's action/archived
-      // constraint, so a stray action param can never outrank the view.
+      // A link from open-job counts must not hide historical records on another tab.
+      if (params.get("action") === "open" && params.get("closed") === "false") {
+        params.delete("closed");
+      }
       if (next === initialView) {
         params.delete(JOB_VIEW_PARAM);
       } else {
@@ -743,7 +744,7 @@ export function JobsWorkbench({
     // Other combinations (e.g. archived + applied) stay explicit on All.
     let targetView: JobView = ALL_VIEW;
     if (stored.archived === true && !stored.action) targetView = "archived";
-    else if (stored.archived === false && stored.action === "open") targetView = "review";
+    else if (stored.archived === false && stored.action === "open" && !stored.closed) targetView = "review";
     else if (stored.archived === false && stored.action === "saved") targetView = "saved";
     else if (stored.archived == null && stored.action && stored.action !== "saved" && stored.action !== "open") {
       targetView = stored.action;
@@ -753,6 +754,7 @@ export function JobsWorkbench({
       for (const key of ["sort", "direction", "page_size"]) next.delete(key);
       for (const [key, value] of jobFilterToSearchParams(stored)) {
         if (targetView !== ALL_VIEW && (key === "action" || key === "archived")) continue;
+        if (targetView === "review" && key === "closed") continue;
         next.set(key, value);
       }
       if (targetView === initialView) next.delete(JOB_VIEW_PARAM);
@@ -1136,6 +1138,7 @@ export function JobsWorkbench({
     delete removable.action;
     delete removable.archived;
   }
+  if (view === "review" || view === "next") delete removable.closed;
   const chipControls = {
     filter: removable,
     updateParams: (mutate: (params: URLSearchParams) => void) => {

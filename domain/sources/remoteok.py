@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Mapping
 from datetime import datetime
 
+from domain.remoteok import posting_url
 from domain.sources.base import (
     NO_SALARY,
     FetchRequest,
@@ -24,6 +25,7 @@ from domain.sources.base import (
     load_json,
     money_fields,
     parse_source_datetime,
+    require_feed_allowed,
     require_ok,
     text_field,
     web_url,
@@ -39,6 +41,7 @@ class RemoteOkAdapter:
         self.runtime = runtime
 
     async def fetch(self, request: FetchRequest) -> AsyncIterator[RawPosting]:
+        require_feed_allowed(self.source)
         if request.slug is not None:
             raise ValueError("remoteok does not accept a board slug")
         if request.region is not None:
@@ -64,7 +67,7 @@ class RemoteOkAdapter:
             return None
         job_id = identifier_field(raw.get("id"))
         title = text_field(raw.get("position"))
-        url = web_url(raw.get("url"))
+        url = posting_url(raw.get("url"))
         company = text_field(raw.get("company"))
         description = text_field(raw.get("description"))
         if job_id is None or title is None or url is None or company is None:

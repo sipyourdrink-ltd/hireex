@@ -21,6 +21,8 @@ from domain.sources import (
     build_registry,
 )
 
+pytestmark = pytest.mark.usefixtures("reopened_sources")
+
 CONTACT = "ops@hireex.example"
 
 SR_BASE = "https://api.smartrecruiters.com/v1/companies/Acme/postings"
@@ -384,3 +386,38 @@ async def test_budget_exhaustion_mid_rippling_is_reported_not_hidden() -> None:
     assert report.postings == ()
     assert report.failures[0].refused is False
     assert "budget" in report.failures[0].reason
+
+
+async def test_smartrecruiters_detail_pages_pass_robots_like_the_list() -> None:
+    web = FakeWeb()
+    web.route(
+        "https://api.smartrecruiters.com/robots.txt",
+        "User-agent: *\nDisallow: /v1/companies/Acme/postings/\n",
+    )
+    page = {"offset": 0, "limit": 2, "totalFound": 1, "content": [sr_row("sr-1")]}
+    web.route(f"{SR_BASE}?limit=2&offset=0", page)
+
+    report = await make_registry(web, FakeClock()).collect(
+        [FetchRequest(source="smartrecruiters", slug="Acme")]
+    )
+
+    assert report.postings == ()
+    assert report.failures[0].refused is True and "robots" in report.failures[0].reason
+    assert f"{SR_BASE}/sr-1" not in web.urls
+
+
+async def test_rippling_detail_pages_pass_robots_like_the_list() -> None:
+    web = FakeWeb()
+    web.route(
+        "https://api.rippling.com/robots.txt",
+        "User-agent: *\nDisallow: /platform/api/ats/v1/board/acme/jobs/\n",
+    )
+    web.route(RP_BASE, [{"uuid": "rp-1", "name": "Synthetic Role"}])
+
+    report = await make_registry(web, FakeClock()).collect(
+        [FetchRequest(source="rippling", slug="acme")]
+    )
+
+    assert report.postings == ()
+    assert report.failures[0].refused is True and "robots" in report.failures[0].reason
+    assert f"{RP_BASE}/rp-1" not in web.urls

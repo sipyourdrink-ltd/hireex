@@ -44,11 +44,11 @@ async function nextUnscoredIds(signal: AbortSignal): Promise<string[]> {
   const ids: string[] = [];
   for (let page = 1; page <= 5 && ids.length < MAX_SCORE_BATCH; page += 1) {
     const result = await listJobs(
-      { sort: "recent", action: "open", archived: false, page, page_size: 50 },
+      { sort: "recent", action: "open", archived: false, closed: false, page, page_size: 50 },
       { signal },
     );
     for (const job of result.items) {
-      if (job.score === null && job.action === "open" && !job.archived && !ids.includes(job.id)) {
+      if (job.score === null && job.action === "open" && !job.archived && !job.closed && !ids.includes(job.id)) {
         ids.push(job.id);
         if (ids.length === MAX_SCORE_BATCH) break;
       }

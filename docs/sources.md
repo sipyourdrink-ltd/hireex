@@ -6,7 +6,15 @@ All sources are **off by default**. Users choose sources and boards explicitly. 
 
 ## Built-in adapters
 
-Greenhouse, Lever, Ashby, RemoteOK, SmartRecruiters, Workable, Rippling and Airtable.
+Greenhouse, Lever, RemoteOK, Workable and Rippling read live feeds. Airtable
+reads pasted CSV. Three reads are listed but unavailable, with the reason shown in
+`GET /api/sources` and in the app:
+
+- Ashby: its `robots.txt` refuses automated reading of the job API.
+- SmartRecruiters: the same.
+- Airtable live shared views: `robots.txt` refuses it. Paste a CSV export.
+
+Hireex does not work around a `robots.txt` exclusion.
 
 Jobicy is a separately admitted bundled adapter, also off by default. It needs no key and uses a shared refresh deadline across the installation. LinkedIn is registered as unavailable until an approved read API integration is supplied.
 
@@ -27,14 +35,32 @@ and all sources off. This fictional example will stay in your workspace.
 4. Press **Escape**, select **Saved**, and reload. The same job should still appear.
 
 Paste a CSV you have permission to use. Hireex parses the CSV locally without
-contacting Airtable. For live import, paste your own shared view URL and
-configure `AIRTABLE_API_KEY` with read access to the base. A public link
-alone does not grant API access or redistribution rights.
+contacting Airtable. Live import of a shared view is unavailable. There is no
+bundled table.
 
-Scheduled discovery uses the views saved in your own source settings.
-Enabling Airtable with no saved URL sends no Airtable requests, even when
-the operator has configured a view for direct adapter use. There is no
-bundled table. New postings retain the source label without a view ID.
+## Credit and links
+
+Job cards link the named source to the posting. Exports and tools can carry a
+plain URL or omit a withheld link. Remote OK requires a followed link back.
+Jobicy requires clear credit with a direct link. Keep the credit and link if
+you use a listing elsewhere. Check the publisher's terms before you share,
+republish or send a description to a model provider. Access to a public feed
+does not by itself grant permission for those uses.
+
+## Refusals, closed postings and removals
+
+- After a 401, 403 or 429, Lite uses the source's `Retry-After` value or waits
+  one hour after 429 and one day after 401 or 403. The general wait is capped
+  at seven days. Jobicy can impose a longer delay after 429 or 503.
+- When Jobicy is enabled, a permitted refresh checks up to 100 stored public
+  Jobicy IDs before reading the feed. The oldest checks go first. Larger
+  collections take several refreshes. A confirmed closure or elapsed expiry
+  removes the posting from active results. Your history can still contain
+  the job and your notes. An unknown result preserves the previous state
+  until the next check. A confirmed closure needs an active result to reopen. Leaving the seven-day feed does not prove closure.
+  Check the original before acting.
+- Employers and boards can ask to be left out. See
+  [requests from employers and job boards](employer-requests.md).
 
 ## Add a source
 
@@ -77,7 +103,7 @@ Use the actual existing helpers for the selected source shape; the example is in
 
 The settings model derives enable flags and board storage from registered adapters. Registered slug, bare-feed and URL-feed sources become real `FetchRequest`s through the shared builder in `app/services/discovery.py`; the ingest route uses the same builder. There is no second per-source dispatch table to update.
 
-Use the existing request budget, per-host politeness, size and timeout controls. Every request, including robots checks, counts against the run budget. A source failure is itemized and does not roll back successful sources.
+Use the existing request budget, per-host politeness, size and timeout controls. Every request, including robots checks, counts against the run budget. A source failure is itemized and does not roll back successful sources. Every request identifies itself as `Hireex/<version> (+https://hireex.ai/employers/)`; an operator sets `HIREEX_CONTACT` to their own email address or URL.
 
 ## Optional plugins and installation trust
 

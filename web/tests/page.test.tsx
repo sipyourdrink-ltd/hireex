@@ -468,6 +468,32 @@ describe("today dashboard", () => {
     expect(screen.queryByText(oldJob.title)).not.toBeInTheDocument();
   });
 
+  it.each([false, true])("excludes expired scored roles from Today with run history = %s", async (withRun) => {
+    const expired = job({ id: "expired", title: "Expired role", source: "jobicy", score: 99, closed: true });
+    const current = job({ id: "current", title: "Current role", score: 95, closed: false });
+    const fetchMock = installFetch({
+      history: () => jsonResponse({ items: withRun ? [{ id: "latest" }] : [], total: withRun ? 1 : 0, page: 1, page_size: 1 }),
+      jobs: (_, input) => jsonResponse({
+        ...emptyPage, items: [expired, current], total: 1,
+        ...(String(input).includes("run_id=latest")
+          ? { scope: "run", run: { id: "latest", status: "completed", state: "ok", observed_count: 2 } }
+          : {}),
+      }),
+      stats: () => jsonResponse({ total: 1, scored: 1 }),
+      details: () => jsonResponse({ item: current, previous_id: null, next_id: null }),
+    });
+    render(<Home locale="en" />);
+    expect(await screen.findByTestId(withRun ? "today-action" : "match-card")).toHaveTextContent("Current role");
+    expect(screen.queryByText("Expired role")).toBeNull();
+    const reads = fetchMock.mock.calls.map(([input]) => new URL(String(input), "http://localhost"))
+      .filter(({ pathname }) => ["/api/jobs", "/api/jobs/stats"].includes(pathname));
+    expect(reads.some(({ pathname }) => pathname.endsWith("/stats"))).toBe(true);
+    expect(reads.some(({ searchParams }) => searchParams.has("run_id"))).toBe(withRun);
+    for (const { searchParams } of reads) {
+      expect(searchParams.get("closed")).toBe("false");
+    }
+  });
+
   it("test_live_jobs_render_three_match_cards_with_tone_and_reason", async () => {
     const jobs = [
       job({ id: "a", title: "Staff Engineer", score: 84.4 }),
@@ -553,6 +579,7 @@ describe("today dashboard", () => {
     });
     render(<Home locale="en" />);
     expect(await screen.findByTestId("match-reason")).toHaveTextContent("Owns the platform.");
+    expect(screen.getByTestId("match-reason")).toHaveTextContent("AI-generated");
     const next = screen.getByTestId("next-step");
     expect(next).toHaveTextContent("Synthetic engineer");
     expect(screen.getAllByTestId("match-card")).toHaveLength(1);
@@ -608,6 +635,7 @@ describe("today dashboard", () => {
                   job({ id: "b", title: "Second Engineer", score: 84 }),
                 ]
               : [
+                  job({ id: "expired", title: "Expired job", closed: true }),
                   job({ id: "a", title: "Staff Engineer", score: null }),
                   job({ id: "b", title: "Second Engineer", score: null }),
                 ],
@@ -644,6 +672,8 @@ describe("today dashboard", () => {
     expect(bulkIndex).toBeGreaterThanOrEqual(callsBeforeClick + 1);
     const bulkBody = JSON.parse(String(bulkCalls(fetchMock)[0][1].body));
     expect(bulkBody).toEqual({ kind: "ids", ids: ["a", "b"] });
+    const batchRead = fetchMock.mock.calls.find(([input]) => String(input).includes("sort=recent"));
+    expect(String(batchRead?.[0])).toContain("closed=false");
     expect(bulkCalls(fetchMock)).toHaveLength(1);
     await waitFor(() => expect(screen.getByText("Refreshed Server Title")).toBeInTheDocument());
     expect(listCalls(fetchMock)).toBeGreaterThan(callsBeforeClick + 1);

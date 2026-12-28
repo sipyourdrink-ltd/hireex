@@ -21,7 +21,7 @@ from domain.search_brief import MAX_EXAMINED
 _FIELDS = {
     "id", "title", "company", "source", "attribution", "url", "collected_at", "location",
     "work_type", "salary_min", "salary_max", "salary_currency", "salary_period", "score",
-    "action", "archived",
+    "action", "archived", "closed",
 }
 
 
@@ -38,7 +38,7 @@ def fixture_run_reader(*, database: Database, approved_runs: Mapping[UUID, UUID]
             raise ValueError("Missing approved fixture run")
         if query != JobFilter(
             q=query.q, company_exact=query.company_exact, action="open", archived=False,
-            sort="adjusted", page=1, page_size=MAX_EXAMINED,
+            closed=False, sort="adjusted", page=1, page_size=MAX_EXAMINED,
         ):
             raise ValueError("Unexpected review filter")
 

@@ -201,6 +201,41 @@ def _validate_smtp(smtp_url: object, smtp_from: object, smtp_timeout_seconds: ob
         raise ValueError("smtp_timeout_seconds must be between 0.1 and 60 seconds")
 
 
+_MAX_OPERATOR_TEXT = 200
+_MAX_PUBLIC_URL = 500
+
+
+def _operator_text(name: str, value: object) -> str | None:
+    """One line of operator-supplied public text; blank means unset."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"{name} must be a string")
+    text = value.strip()
+    if len(text) > _MAX_OPERATOR_TEXT or not text.isprintable():
+        raise ValueError(f"{name} must be one line of at most {_MAX_OPERATOR_TEXT} characters")
+    return text
+
+
+def _public_url(name: str, value: object) -> str | None:
+    """A web address shown to visitors, so it never carries credentials."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    message = f"{name} must be an http:// or https:// URL without credentials"
+    if not isinstance(value, str):
+        raise ValueError(message)
+    url = value.strip()
+    if len(url) > _MAX_PUBLIC_URL or not url.isprintable() or " " in url:
+        raise ValueError(message)
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        raise ValueError(message) from None
+    if parts.scheme not in ("http", "https") or not parts.hostname or "@" in parts.netloc:
+        raise ValueError(message)
+    return url
+
+
 def _is_loopback(host: str) -> bool:
     return host in LOOPBACK_HOSTS
 
@@ -231,6 +266,11 @@ class Settings:
     demo_mode: bool = False
     demo_seed: Path | None = field(default=None, repr=False)
     demo_reset_on_start: bool = False
+    # Shown on the "About this installation" page (LICENSE section 9.8).
+    operator_name: str | None = None
+    operator_contact: str | None = None
+    source_url: str | None = None
+    privacy_url: str | None = None
 
     def __post_init__(self) -> None:
         _validate_url("database_url", self.database_url)
@@ -243,6 +283,12 @@ class Settings:
         object.__setattr__(self, "smtp_timeout_seconds", float(self.smtp_timeout_seconds))
         object.__setattr__(self, "data_dir", _normalize_data_dir(self.data_dir))
         object.__setattr__(self, "demo_seed", _normalize_data_dir(self.demo_seed))
+        for name in ("operator_name", "operator_contact"):
+            value = _operator_text(f"HIREEX_{name.upper()}", getattr(self, name))
+            object.__setattr__(self, name, value)
+        for name in ("source_url", "privacy_url"):
+            value = _public_url(f"HIREEX_{name.upper()}", getattr(self, name))
+            object.__setattr__(self, name, value)
         self.validate_for_startup()
         if self.allow_remote and self.data_dir is None:
             raise ValueError("remote access requires an explicit data_dir")
@@ -263,6 +309,11 @@ class Settings:
                 raise ValueError("demo mode requires an explicit seed directory")
             if self.demo_reset_on_start:
                 raise ValueError("demo reset must be explicit, never automatic at startup")
+
+    @property
+    def operator_missing(self) -> bool:
+        """A multi-user service that does not say who runs it and how to reach them."""
+        return not self.local_single_user and not (self.operator_name and self.operator_contact)
 
     @property
     def smtp_enabled(self) -> bool:
@@ -313,4 +364,8 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         demo_mode=_parse_bool(env, "HIREEX_DEMO_MODE", False),
         demo_seed=Path(raw_seed) if raw_seed is not None else None,
         demo_reset_on_start=_parse_bool(env, "HIREEX_DEMO_RESET_ON_START", False),
+        operator_name=env.get("HIREEX_OPERATOR_NAME"),
+        operator_contact=env.get("HIREEX_OPERATOR_CONTACT"),
+        source_url=env.get("HIREEX_SOURCE_URL"),
+        privacy_url=env.get("HIREEX_PRIVACY_URL"),
     )

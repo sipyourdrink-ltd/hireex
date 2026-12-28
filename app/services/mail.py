@@ -297,8 +297,9 @@ class SmtpMailer:
             raise
         except Exception as error:  # smtplib, socket, ssl, OSError - all wrapped
             raise MailTransportError(_safe_error("send", error)) from None
-        logger.info("mail sent to=%s", recipient)
-        self._logs.append(f"sent to={recipient}")
+        # No address in logs: they outlive account deletion.
+        logger.info("mail sent")
+        self._logs.append("sent")
         return True
 
     def as_email_sender(self) -> EmailSender:

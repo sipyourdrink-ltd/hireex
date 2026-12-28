@@ -39,6 +39,7 @@ from app.services.notifications import (
     quiet_hours_end,
 )
 from app.tables.identity import User
+from app.tables.jobs import JobPostingRow
 from app.tables.notifications import NotificationPreferencesRow, NotificationRow
 from test_identity_db import _app_role_session, _create_user, _reset_schema
 from test_identity_db import postgres_database as postgres_database
@@ -642,3 +643,37 @@ async def test_duplicate_open_dedup_is_enforced_by_the_database(
             session.add(NotificationRow(id=uuid4(), **values))
             await session.flush()
 
+
+async def test_a_good_match_notice_names_the_source_and_links_the_posting(
+    notification_database: str,
+) -> None:
+    user = await _create_user()
+    await _enable(user, "good_match")
+    posting_id = uuid4()
+    async with session_scope() as session:
+        session.add(
+            JobPostingRow(
+                id=posting_id,
+                url="https://remoteok.com/remote-jobs/1",
+                attribution="Remote OK",
+                source="remoteok",
+                title="Backend Engineer",
+                company="Acme",
+                description="Synthetic role.",
+                dedup_key="b" * 64,
+                collected_at=datetime.now(UTC),
+                first_seen_at=datetime.now(UTC),
+                last_seen_at=datetime.now(UTC),
+            )
+        )
+    await NotificationService(SECRET).record_good_match(
+        user,
+        posting_id=posting_id,
+        title="Backend Engineer",
+        company="Acme",
+        score=0.9,
+        threshold=0.7,
+    )
+    [row] = await _rows(user)
+    assert "Source: Remote OK https://remoteok.com/remote-jobs/1" in row.body
+    assert row.link == "https://remoteok.com/remote-jobs/1"

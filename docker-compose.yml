@@ -160,6 +160,8 @@ services:
       # GoTrue container's ``GOTRUE_JWT_SECRET`` (HS256 verification).
       HIREEX_AUTH__GOTRUE_URL: http://auth:9999
       HIREEX_AUTH__JWT_SECRET: ${GOTRUE_JWT_SECRET:?GOTRUE_JWT_SECRET is required}
+      HIREEX_REMOVED_BOARDS: ${HIREEX_REMOVED_BOARDS:-}
+      HIREEX_CONTACT: ${HIREEX_CONTACT:-}
       HIREEX_AUTH__COOKIE_NAME: ${HIREEX_AUTH__COOKIE_NAME:-hireex-session}
       HIREEX_AUTH__COOKIE_DOMAIN: ${HIREEX_AUTH__COOKIE_DOMAIN:-}
       HIREEX_AUTH__COOKIE_SECURE: ${HIREEX_AUTH__COOKIE_SECURE:-true}
@@ -201,6 +203,8 @@ services:
       HIREEX_DATABASE__MAINTENANCE_URL: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:-postgres}
       REDIS_URL: redis://redis:6379/0
       HIREEX_AUTH__JWT_SECRET: ${GOTRUE_JWT_SECRET:?GOTRUE_JWT_SECRET is required}
+      HIREEX_REMOVED_BOARDS: ${HIREEX_REMOVED_BOARDS:-}
+      HIREEX_CONTACT: ${HIREEX_CONTACT:-}
     depends_on:
       db:
         condition: service_healthy

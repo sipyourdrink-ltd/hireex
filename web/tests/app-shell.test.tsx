@@ -959,6 +959,28 @@ describe("espresso palette and build footer", () => {
     expect(link).toHaveAttribute("href", "https://github.com/sipyourdrink-ltd/hireex");
   });
 
+  it("footer links to the operator's source URL when the instance configures one", async () => {
+    fetchMock.mockImplementation((url) =>
+      Promise.resolve(new Response(JSON.stringify(String(url).endsWith("/about")
+        ? { source_url: "https://code.example.test/hireex", source_url_configured: true }
+        : {
+          status: "ready", ready: true,
+          build: { version: "0.8.0", sha: "abcdef1234567890abcdef1234567890abcdef1234" },
+          checks: { migrations: true, database: true, static: true, static_required: true, demo_seed: true },
+        }), { status: 200, headers: { "content-type": "application/json" } })),
+    );
+    renderShell();
+    await waitFor(() =>
+      expect(screen.getByTestId("shell-build-footer")).toHaveAttribute("href", "https://code.example.test/hireex"),
+    );
+  });
+
+  it("preferences link to the About this installation page", async () => {
+    renderShell();
+    fireEvent.click(screen.getByTestId("account-role"));
+    expect(await screen.findByRole("link", { name: "About this installation" })).toHaveAttribute("href", "/about");
+  });
+
   it("Dockerfile and CI forward the full SHA", () => {
     const docker = readFileSync(join(REPO_ROOT, "Dockerfile"), "utf8");
     expect(docker).toMatch(/ARG HIREEX_BUILD_SHA/);

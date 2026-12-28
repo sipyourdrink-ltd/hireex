@@ -7,7 +7,7 @@
  * user-visible contracts on that shared surface:
  *
  *   - Heading/total/pagination identify the review queue, and the list
- *     request asks for action=open&archived=false.
+ *     request asks for action=open&archived=false&closed=false.
  *   - Row/bulk actions go through POST /api/jobs/actions; undo runs through
  *     POST /api/jobs/undo while a token is present.
  *   - All-matching selection is a server token (POST /api/jobs/selection)
@@ -579,6 +579,7 @@ describe("triage queue", () => {
     const initialParams = lastListParams(server);
     expect(initialParams.get("action")).toBe("open");
     expect(initialParams.get("archived")).toBe("false");
+    expect(initialParams.get("closed")).toBe("false");
     expect(initialParams.get("page_size")).toBe(String(PAGE_SIZE));
 
     // Apply: the row leaves the open queue and the server records the mutation.
@@ -695,7 +696,7 @@ describe("bulk selection and durable undo", () => {
     await waitFor(() => expect(server.callsFor("/api/jobs/selection")).toHaveLength(1));
     const selectionBody = server.callsFor("/api/jobs/selection")[0].body as Record<string, unknown>;
     const issuedFilter = (selectionBody.filter ?? selectionBody) as Record<string, unknown>;
-    expect(issuedFilter).toMatchObject({ action: "open", archived: false });
+    expect(issuedFilter).toMatchObject({ action: "open", archived: false, closed: false });
     expect(issuedFilter.page).toBeUndefined();
     expect(issuedFilter.page_size).toBeUndefined();
     expect(screen.getByText("5 selected")).toBeInTheDocument();

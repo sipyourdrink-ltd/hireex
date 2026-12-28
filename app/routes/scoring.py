@@ -241,26 +241,10 @@ async def scoring_status(
     async with session_scope(user_id=user.id) as session:
         from sqlalchemy import func, select
 
-        from app.tables.jobs import JobPostingRow, UserJobStateRow
-        from app.tables.scoring import JobScoreRow
+        from app.services.automation import unscored_backlog_query
 
-        scored_subq = select(JobScoreRow.posting_id).where(
-            JobScoreRow.user_id == user.id
-        )
-        seen_subq = select(UserJobStateRow.posting_id).where(
-            UserJobStateRow.user_id == user.id
-        )
-        unscored = int(
-            await session.scalar(
-                select(func.count())
-                .select_from(JobPostingRow)
-                .where(
-                    ~JobPostingRow.id.in_(scored_subq),
-                    JobPostingRow.id.in_(seen_subq),
-                )
-            )
-            or 0
-        )
+        scope = unscored_backlog_query(user.id).subquery()
+        unscored = int(await session.scalar(select(func.count()).select_from(scope)) or 0)
     skipped: list[str] = []
     if not settings.auto_pipeline:
         skipped.append("auto_pipeline disabled")
@@ -270,10 +254,12 @@ async def scoring_status(
         stored = None
         skipped.append("model settings unavailable")
     if stored is not None:
-        from app.services.automation import is_free_model
+        from app.services.automation import awaiting_background_consent, is_free_model
 
         if not is_free_model(stored.provider, stored.model):
             skipped.append("paid model not auto-scored: only free/local models")
+        elif awaiting_background_consent(stored):
+            skipped.append("remote model not confirmed for background scoring")
     runner = getattr(request.app.state, "automation_runner", None)
     # Per-user accessor only: a runner that predates it (the old global
     # last_match attribute) is never read here.

@@ -18,6 +18,7 @@ from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime
+from html import unescape
 from html.parser import HTMLParser
 from uuid import UUID
 
@@ -31,6 +32,7 @@ from app.tables.discovery import RunPostingRow
 from app.tables.jobs import (
     AmbiguousAshbyPosting,
     JobPostingRow,
+    PostingClosureRow,
     ashby_history,
     link_duplicate,
     upsert_posting,
@@ -38,12 +40,18 @@ from app.tables.jobs import (
 from domain.dedup import SemanticMatcher, SemanticOutcome, cosine_similarity
 from domain.job_card import Observation, approved_original_url, listing_observations, public_link
 from domain.jobs import JobPosting, dedup_key, normalize_posting
+from domain.remoteok import posting_url
 from domain.sources.base import RawPosting, SourceFailureInfo
+from domain.sources.removed import REMOVED_REASON, feed_key, removal_list
 
 _WHITESPACE = re.compile(r"\s+")
 _SOURCE_SAFE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _BLOCK_TAGS = frozenset(
     {"p", "div", "li", "ul", "ol", "br", "section", "article", "h1", "h2", "h3", "h4", "tr"}
+)
+_ENCODED_OPEN = re.compile(
+    r"&lt;(p|div|ul|ol|li|section|article|h[1-4]|table|strong|b|em|span|a)(?:\s|&gt;)",
+    re.IGNORECASE,
 )
 _SKIP_TAGS = frozenset({"script", "style"})
 _MAX_REASON_LENGTH = 120
@@ -69,21 +77,35 @@ class _TextExtractor(HTMLParser):
 
     def handle_data(self, data: str) -> None:
         if not self._skip:
-            self._parts.append(data)
+            self._parts.append(_WHITESPACE.sub(" ", data))
 
     @property
     def text(self) -> str:
         return "".join(self._parts)
 
 
-def plain_description(value: str) -> str:
+def plain_description(value: str, *, source: str = "") -> str:
     """Strip markup without inventing content when the source sent plain text."""
 
+    # Greenhouse can wrap the entire HTML document in one layer of entities.
+    # Decode only that envelope. Native HTML may itself quote literal markup.
+    opening = _ENCODED_OPEN.match(value.lstrip()) if source == "greenhouse" else None
+    encoded = (
+        opening is not None
+        and "<" not in value
+        and f"&lt;/{opening[1].lower()}&gt;" in value.lower()
+    )
+    if encoded:
+        value = unescape(value)
     if "<" not in value:
         return value
     parser = _TextExtractor()
     parser.feed(value)
     parser.close()
+    if encoded:
+        # Keep list items distinct for requirement quotes and evidence offsets.
+        lines = (" ".join(line.split()) for line in parser.text.splitlines())
+        return "\n".join(line for line in lines if line)
     return _WHITESPACE.sub(" ", parser.text).strip()
 
 
@@ -165,7 +187,7 @@ def _normalize(raw: RawPosting, run: IngestRun) -> JobPosting:
             "salary_currency": raw.salary_currency,
             "salary_period": raw.salary_period,
             "keywords": list(raw.keywords),
-            "description": plain_description(raw.description),
+            "description": plain_description(raw.description, source=raw.source),
             "attribution": raw.attribution,
             "posted_at": raw.posted_at,
             "collected_at": collected_at,
@@ -205,22 +227,39 @@ class IngestService:
         invalid = 0
 
         normalized: list[JobPosting] = []
-        origins: list[tuple[str | None, str | None]] = []
+        origins: list[tuple[str | None, str | None, str | None, datetime | None]] = []
+        removed = removal_list()
+        skipped: set[str] = set()
         for raw in postings:
             if not isinstance(raw, RawPosting):
                 invalid += 1
                 failures.append(IngestFailure("unknown", "invalid posting"))
                 continue
+            source = _safe_source(raw.source)
+            if removed.posting(source, raw.company, raw.url, raw.original_url):
+                skipped.add(source)
+                continue
             try:
+                if source == "remoteok" and posting_url(raw.url) is None:
+                    raise ValueError("invalid Remote OK posting URL")
                 normalized.append(_normalize(raw, run))
                 try:
                     lineage = public_link(raw.source_lineage) if raw.source_lineage else None
                 except ValueError:
                     lineage = None
-                origins.append((approved_original_url(raw.original_url), lineage))
+                origins.append(
+                    (
+                        approved_original_url(raw.original_url),
+                        feed_key(raw.original_url),
+                        lineage,
+                        raw.closes_at,
+                    )
+                )
             except (TypeError, ValueError):
                 invalid += 1
                 failures.append(IngestFailure(_safe_source(raw.source), "invalid posting"))
+
+        failures.extend(IngestFailure(source, REMOVED_REASON) for source in sorted(skipped))
 
         vectors: list[tuple[float, ...] | None] = [None] * len(normalized)
         threshold = preferences.dedup_threshold
@@ -272,7 +311,7 @@ class IngestService:
                 )
                 known_keys.update(k for k in history.values() if k is not None)
             for posting, vector, origin in zip(normalized, vectors, origins, strict=True):
-                original, lineage = origin
+                original, feed, lineage, closes_at = origin
                 snapshots: list[Observation] = []
                 try:
                     snapshots = listing_observations(posting, from_adapter=True, lineage=lineage)
@@ -286,6 +325,24 @@ class IngestService:
                     failures.append(IngestFailure(posting.source, "ambiguous posting history"))
                     continue
                 key = row.dedup_key
+                if closes_at is not None:
+                    await session.execute(
+                        insert(PostingClosureRow)
+                        .values(posting_id=row.id, closes_at=closes_at)
+                        .on_conflict_do_update(
+                            index_elements=["posting_id"], set_={"closes_at": closes_at}
+                        )
+                    )
+                if original is not None or feed is not None:
+                    await session.execute(
+                        text("""
+                            INSERT INTO posting_boards (posting_id, board)
+                            SELECT :job, coalesce(:feed, public.posting_board(:original))
+                            WHERE :feed IS NOT NULL OR public.posting_board(:original) IS NOT NULL
+                            ON CONFLICT DO NOTHING
+                        """),
+                        {"job": row.id, "original": original, "feed": feed},
+                    )
                 if snapshots:
                     await session.execute(
                         text("""

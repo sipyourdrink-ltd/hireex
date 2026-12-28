@@ -18,9 +18,18 @@ services:
       - "127.0.0.1:8080:8080"
     environment:
       HIREEX_PORT: "8080"
+      # Shown on the About page (LICENSE section 9.8).
+      HIREEX_OPERATOR_NAME: ${HIREEX_OPERATOR_NAME:-}
+      HIREEX_OPERATOR_CONTACT: ${HIREEX_OPERATOR_CONTACT:-}
+      HIREEX_SOURCE_URL: ${HIREEX_SOURCE_URL:-}
+      HIREEX_PRIVACY_URL: ${HIREEX_PRIVACY_URL:-}
       # Optional Mac host companion; blank means native/local discovery only.
       HIREEX_APPLE_LOCAL_URL: ${HIREEX_APPLE_LOCAL_URL:-}
       HIREEX_APPLE_LOCAL_TOKEN: ${HIREEX_APPLE_LOCAL_TOKEN:-}
+      # Removed employers on top of the shipped list, as source:slug,source:slug.
+      HIREEX_REMOVED_BOARDS: ${HIREEX_REMOVED_BOARDS:-}
+      # Contact published in the User-Agent; blank uses the project page.
+      HIREEX_CONTACT: ${HIREEX_CONTACT:-}
     volumes:
       - hireex-lite-data:/data
     healthcheck:

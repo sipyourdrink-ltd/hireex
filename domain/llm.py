@@ -67,7 +67,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 ProviderName = Literal[
     "none",
@@ -91,6 +91,9 @@ ReasoningEffort = Literal["off", "low", "medium", "high"]
 MessageRole = Literal["system", "user", "assistant"]
 
 OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+# Route only to providers that do not collect prompts. The service default is
+# "allow". https://openrouter.ai/docs/guides/routing/provider-selection
+OPENROUTER_PROVIDER_PREFERENCES: Mapping[str, str] = {"data_collection": "deny"}
 HUGGINGFACE_ENDPOINT = "https://router.huggingface.co/v1/chat/completions"
 CLOUDFLARE_API_BASE = "https://api.cloudflare.com/client/v4/accounts"
 # Explicit provider names from HF's routing/provider documentation, reviewed 2026-12-09.
@@ -185,6 +188,10 @@ class ModelError(Exception):
 
 class ModelConfigurationError(ModelError):
     """The provider, endpoint, model, or key is missing or invalid (422)."""
+
+
+class BackgroundConsentConflict(ModelConfigurationError):
+    """The request did not confirm the current background scoring destination."""
 
 
 class ModelUnavailable(ModelError):
@@ -732,6 +739,7 @@ class OwnKeyClient:
             payload["reasoning"] = {"effort": request.reasoning}
         if request.json_object_mode:
             payload["response_format"] = {"type": "json_object"}
+        payload["provider"] = dict(OPENROUTER_PROVIDER_PREFERENCES)
 
         started = time.monotonic()
         response = await self._post(payload)
@@ -1501,6 +1509,16 @@ def _reject_apple_json_constant(value: str) -> Any:
     raise ValueError("non-finite JSON constant")
 
 
+class BackgroundConsentTarget(BaseModel):
+    """The non-secret settings snapshot shown beside the consent checkbox."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["own_key"]
+    model: str
+    updated_at: datetime | None
+
+
 class LlmSettingsPatch(BaseModel):
     """Only writable model settings; an omitted field keeps its stored value."""
 
@@ -1514,6 +1532,8 @@ class LlmSettingsPatch(BaseModel):
     num_ctx: int | None = Field(default=None, ge=MIN_NUM_CTX, le=MAX_NUM_CTX)
     reasoning: ReasoningEffort | None = None
     api_key: str | None = None
+    background_consent: StrictBool | None = None
+    background_consent_for: BackgroundConsentTarget | None = None
 
     @field_validator("model")
     @classmethod
@@ -1548,12 +1568,21 @@ class LlmStoredSettings(BaseModel):
     api_key_scope: str | None = Field(default=None, repr=False)
     api_keys: dict[str, str] = Field(default_factory=dict, repr=False)
     verified_fingerprint: str | None = Field(default=None, repr=False)
+    # The user's yes to unattended sending to the selected remote model.
+    background_consent: bool = False
     updated_at: datetime | None = None
 
     @field_validator("api_key")
     @classmethod
     def _hide_key(cls, value: str | None) -> str | None:
         return value or None
+
+    @property
+    def effective_model(self) -> str | None:
+        """Older OpenRouter settings may omit the model used by OwnKeyClient."""
+        if self.provider == "own_key" and not self.model:
+            return DEFAULT_OWN_KEY_MODEL
+        return self.model
 
 
 class LlmSettingsView(BaseModel):
@@ -1569,7 +1598,60 @@ class LlmSettingsView(BaseModel):
     num_ctx: int
     reasoning: ReasoningEffort
     api_key_configured: bool
+    background_consent: bool = False
     updated_at: datetime | None
+
+    @classmethod
+    def from_stored(cls, stored: LlmStoredSettings) -> LlmSettingsView:
+        return cls(
+            provider=stored.provider,
+            model=stored.effective_model,
+            local_base_url=stored.local_base_url,
+            custom_base_url=stored.custom_base_url,
+            cloudflare_account_id=stored.cloudflare_account_id,
+            num_ctx=stored.num_ctx,
+            reasoning=stored.reasoning,
+            api_key_configured=configured_api_key(stored) is not None,
+            background_consent=stored.background_consent,
+            updated_at=stored.updated_at,
+        )
+
+
+class RemoteCvConsentTarget(BaseModel):
+    """Public destination and revision of the settings used to build a CV client."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    provider: ProviderName
+    model: str
+    updated_at: AwareDatetime
+    custom_base_url: str | None = None
+    cloudflare_account_id: str | None = None
+
+    @classmethod
+    def from_settings(
+        cls, settings: LlmStoredSettings | LlmSettingsView
+    ) -> RemoteCvConsentTarget | None:
+        if settings.provider not in REMOTE_PROVIDER_NAMES or settings.updated_at is None:
+            return None
+        model = (
+            settings.effective_model if isinstance(settings, LlmStoredSettings) else settings.model
+        )
+        if not model or settings.updated_at.utcoffset() is None:
+            return None
+        return cls(
+            provider=settings.provider,
+            model=model,
+            updated_at=settings.updated_at,
+            custom_base_url=(
+                settings.custom_base_url if settings.provider in CUSTOM_PROVIDER_NAMES else None
+            ),
+            cloudflare_account_id=(
+                settings.cloudflare_account_id
+                if settings.provider == "cloudflare_workers_ai"
+                else None
+            ),
+        )
 
 
 def credential_scope(settings: LlmStoredSettings) -> str | None:
@@ -1720,18 +1802,7 @@ class LlmSettingsStore:
             raise ModelConfigurationError("stored model settings are unreadable") from None
 
     def view(self, user_id: UUID) -> LlmSettingsView:
-        stored = self.read(user_id)
-        return LlmSettingsView(
-            provider=stored.provider,
-            model=stored.model,
-            local_base_url=stored.local_base_url,
-            custom_base_url=stored.custom_base_url,
-            cloudflare_account_id=stored.cloudflare_account_id,
-            num_ctx=stored.num_ctx,
-            reasoning=stored.reasoning,
-            api_key_configured=configured_api_key(stored) is not None,
-            updated_at=stored.updated_at,
-        )
+        return LlmSettingsView.from_stored(self.read(user_id))
 
     def write(self, user_id: UUID, patch: LlmSettingsPatch) -> LlmStoredSettings:
         identifier = _validate_user_id(user_id)
@@ -1741,6 +1812,22 @@ class LlmSettingsStore:
     def _write_locked(self, identifier: UUID, patch: LlmSettingsPatch) -> LlmStoredSettings:
         current = self.read(identifier)
         changes = patch.model_dump(exclude_unset=True)
+
+        # Confirm the displayed snapshot under the same lock that protects the
+        # write. A grant cannot also select a new model or change its endpoint.
+        if patch.background_consent is True:
+            target = patch.background_consent_for
+            if (
+                target is None
+                or changes.keys() - {"background_consent", "background_consent_for"}
+                or current.provider != target.provider
+                or current.model != target.model
+                or not target.model.endswith(":free")
+                or current.updated_at != target.updated_at
+            ):
+                raise BackgroundConsentConflict(
+                    "Reload model settings and confirm the current model for background scoring."
+                )
 
         document: dict[str, Any] = current.model_dump(mode="python")
         keys = dict(current.api_keys)
@@ -1828,6 +1915,22 @@ class LlmSettingsStore:
             if not document["api_key"] and "api_key" not in changes:
                 raise ModelConfigurationError("an API key for the selected provider is required")
         document["api_keys"] = keys
+
+        # A yes covers one destination. Another one needs a new yes, even if
+        # the user later switches back.
+        if any(
+            document[field] != getattr(current, field)
+            for field in (
+                "provider",
+                "model",
+                "local_base_url",
+                "custom_base_url",
+                "cloudflare_account_id",
+            )
+        ):
+            document["background_consent"] = False
+        if changes.get("background_consent") is not None:
+            document["background_consent"] = changes["background_consent"]
 
         document["updated_at"] = datetime.now(UTC)
         updated = LlmStoredSettings.model_validate(document)
@@ -1946,6 +2049,8 @@ __all__ = [
     "OWN_KEY_MODEL_ALIAS",
     "AppleLocalModelClient",
     "AnthropicCompatibleClient",
+    "BackgroundConsentConflict",
+    "BackgroundConsentTarget",
     "CloudflareWorkersAiClient",
     "HuggingFaceClient",
     "LlmSettingsPatch",

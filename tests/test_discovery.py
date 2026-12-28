@@ -46,6 +46,8 @@ from domain.sources import (
 from test_identity_db import PROJECT_ROOT
 from test_identity_db import postgres_database as postgres_database
 
+pytestmark = pytest.mark.usefixtures("reopened_sources")
+
 NOW = datetime(2026, 12, 8, 9, tzinfo=UTC)
 COLLECTED = datetime(2026, 12, 8, 8, tzinfo=UTC)
 
@@ -89,10 +91,11 @@ class FakeClock:
 
 
 def _raw(name: str, source: str) -> RawPosting:
+    host = "remoteok.com/remote-jobs" if source == "remoteok" else f"boards.example.test/{source}"
     return RawPosting(
         source=source,
         source_job_id=f"discovery-{name}",
-        url=f"https://boards.example.test/{source}/{name}",
+        url=f"https://{host}/{name}",
         title=f"Engineer {name}",
         company=f"Synthetic {source} {name}",
         location="Remote",

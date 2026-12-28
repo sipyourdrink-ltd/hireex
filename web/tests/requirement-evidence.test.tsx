@@ -11,6 +11,18 @@ import { evidence, posting, requirement } from "./fixtures/review-jobs";
 const c = copy.en;
 const url = "/api/jobs/"+posting.id+"/evidence";
 afterEach(() => vi.unstubAllGlobals());
+
+it("keeps long requirements in headings and distinct accessible action names", async () => {
+  const labels = ["Backend experience ".repeat(12).trim(), "תשתיות ".repeat(25).trim()];
+  const requirements = labels.map((label, i) => ({ ...requirement, id: String(i), label }));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ profile_version: 2, requirements, links: [] })));
+  render(<RequirementEvidence job={posting.id} locale="en" />);
+  for (const label of labels) {
+    const button = await screen.findByRole("button", { name: `${c.add} · ${label}` });
+    expect(screen.getByRole("heading", { name: label })).toBeVisible();
+    expect(button).toHaveTextContent(new RegExp(`^${c.add}$`));
+  }
+});
 it("links real requirements without a score, explicitly records external attribution and requires confirmation for removal", async () => {
   let links: EvidenceLink[] = [];
   const requests: [string,string,Record<string,unknown> | null][] = [];

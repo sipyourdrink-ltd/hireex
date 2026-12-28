@@ -11,6 +11,7 @@ answers ``422`` and an unreachable provider ``503`` before any call is made.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import shutil
@@ -19,7 +20,7 @@ from typing import Any, Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
 
 from app.auth import identity
 from app.demo import require_not_demo
@@ -32,6 +33,7 @@ from domain.llm import (
     OPENROUTER_ENDPOINT,
     OWN_KEY_MODEL_ALIAS,
     AppleLocalModelClient,
+    BackgroundConsentConflict,
     LlmSettingsPatch,
     LlmSettingsStore,
     LlmSettingsView,
@@ -64,6 +66,7 @@ router = APIRouter()
 
 OPENROUTER_KEY_ENDPOINT = "https://openrouter.ai/api/v1/auth/key"
 OPENROUTER_KEYS_PAGE = "https://openrouter.ai/sign-in?redirect_url=%2Fworkspace-redirect%2Fkeys"
+OPENROUTER_MODELS_ENDPOINT = "https://openrouter.ai/api/v1/models?supported_parameters=tools"
 HARNESS_BIN_ENV = "HIREEX_OPENROUTER_HARNESS"
 HARNESS_BIN_NAME = "openrouter-harness"
 HARNESS_TIMEOUT_SECONDS = 10.0
@@ -180,6 +183,20 @@ class ModelRecommendation(BaseModel):
     keys_url: str
 
 
+class OpenRouterKeyCheck(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    api_key: SecretStr
+
+    @field_validator("api_key")
+    @classmethod
+    def _valid_key(cls, value: SecretStr) -> SecretStr:
+        key = value.get_secret_value()
+        if not key or len(key) > 4096 or not re.fullmatch(r"[!-~]+", key):
+            raise ValueError("invalid OpenRouter key")
+        return value
+
+
 def _harness_path() -> Path | None:
     value = os.environ.get(HARNESS_BIN_ENV) or shutil.which(HARNESS_BIN_NAME)
     if not value:
@@ -198,7 +215,7 @@ def parse_harness_catalog(output: str, limit: int) -> list[RecommendedModel]:
         if match is None or match.group("tools") != "True":
             continue
         identifier = match.group("id")
-        if identifier in seen:
+        if not identifier.endswith(":free") or identifier.count(":") != 1 or identifier in seen:
             continue
         seen.add(identifier)
         models.append(
@@ -211,6 +228,58 @@ def parse_harness_catalog(output: str, limit: int) -> list[RecommendedModel]:
         if len(models) >= limit:
             break
     return models
+
+
+async def _lite_catalog(transport: httpx.AsyncBaseTransport | None) -> list[RecommendedModel]:
+    """Stock Lite has no harness. Only Check key initiates this public request."""
+    unavailable = HTTPException(
+        status_code=503,
+        detail="no eligible free model could be confirmed",
+        headers={"Cache-Control": "no-store"},
+    )
+    try:
+        async with (
+            asyncio.timeout(HARNESS_TIMEOUT_SECONDS),
+            httpx.AsyncClient(transport=transport, follow_redirects=False) as client,
+            client.stream("GET", OPENROUTER_MODELS_ENDPOINT) as response,
+        ):
+            response.raise_for_status()
+            body = bytearray()
+            async for chunk in response.aiter_bytes():
+                if len(body) + len(chunk) > 8 * 1024 * 1024:
+                    raise unavailable
+                body.extend(chunk)
+        payload = json.loads(body)
+    except (httpx.HTTPError, TimeoutError, ValueError, RecursionError):
+        raise unavailable from None
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    models: dict[str, RecommendedModel] = {}
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        identifier = row.get("id")
+        context = row.get("context_length")
+        supported = row.get("supported_parameters")
+        pricing = row.get("pricing")
+        if (
+            isinstance(identifier, str)
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,114}:free", identifier)
+            and type(context) is int
+            and 0 < context <= 2**31 - 1
+            and isinstance(supported, list)
+            and "tools" in supported
+            and isinstance(pricing, dict)
+            and all(
+                re.fullmatch(r"0(?:\.0+)?", str(pricing.get(key, "")))
+                for key in ("prompt", "completion", "request")
+            )
+        ):
+            models[identifier] = RecommendedModel(id=identifier, tools=True, context_length=context)
+            if len(models) == RECOMMENDED_MODEL_LIMIT:
+                break
+    if not models:
+        raise unavailable
+    return list(models.values())
 
 
 async def _run_harness_catalog(limit: int) -> list[RecommendedModel]:
@@ -339,7 +408,9 @@ def _store(request: Request) -> LlmSettingsStore:
 
 
 def _http_error(error: ModelError) -> HTTPException:
-    if isinstance(error, ModelConfigurationError):
+    if isinstance(error, BackgroundConsentConflict):
+        status = 409
+    elif isinstance(error, ModelConfigurationError):
         status = 422
     elif isinstance(error, ModelUnavailable):
         status = 503
@@ -558,12 +629,12 @@ async def write_model_settings(
             base = validate_custom_base_url(patch.custom_base_url)
             if not settings.local_single_user and base.startswith("http://"):
                 raise ModelConfigurationError("remote model endpoints must use HTTPS")
-        _store(request).write(user.id, patch)
+        updated = _store(request).write(user.id, patch)
     except ModelError as error:
         raise _http_error(error) from None
     except UnsafeLlmPath:
         raise HTTPException(status_code=500, detail="model settings are unavailable") from None
-    return _store(request).view(user.id)
+    return LlmSettingsView.from_stored(updated)
 
 
 @router.post("/api/llm/test", response_model=ModelTestResult)
@@ -639,8 +710,28 @@ async def recommend_models(
     except (ModelError, UnsafeLlmPath):
         raise HTTPException(status_code=500, detail="model settings are unavailable") from None
 
-    models = await _run_harness_catalog(RECOMMENDED_MODEL_LIMIT)
     openrouter_key = configured_api_key(stored.model_copy(update={"provider": "own_key"}))
+    return await _recommend_for_key(request, openrouter_key)
+
+
+@router.post("/api/llm/recommend", response_model=ModelRecommendation)
+async def check_openrouter_key(
+    body: OpenRouterKeyCheck,
+    request: Request,
+    response: Response,
+    user: User = Depends(identity),
+) -> ModelRecommendation:
+    """Check the supplied key and catalog before changing any saved settings."""
+    require_not_demo(request)
+    response.headers["Cache-Control"] = "no-store"
+    return await _recommend_for_key(request, body.api_key.get_secret_value())
+
+
+async def _recommend_for_key(request: Request, openrouter_key: str | None) -> ModelRecommendation:
+    if request.method == "POST" and not os.environ.get(HARNESS_BIN_ENV) and _harness_path() is None:
+        models = await _lite_catalog(_transport(request))
+    else:
+        models = await _run_harness_catalog(RECOMMENDED_MODEL_LIMIT)
     if openrouter_key:
         allowance = await _check_openrouter_key(openrouter_key, _transport(request))
     else:

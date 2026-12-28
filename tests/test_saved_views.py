@@ -35,6 +35,7 @@ from app.settings_store import (
     SettingsPatch,
     SettingsStore,
     UserSettings,
+    canonical_saved_query,
 )
 from app.tables.identity import User
 from domain.job_query import JobFilter
@@ -235,6 +236,7 @@ async def test_old_documents_without_views_stay_valid_and_delete_is_idempotent(
         "posted_from=2026-02-01&posted_to=2026-01-01",
         "posted_from=not-a-date",
         "archived=yes",
+        "closed=1",
         "q",
         "q=100%",
         "q=bad\x00name",
@@ -449,3 +451,8 @@ async def test_settings_roundtrip_canonicalizes_saved_views(
             "query": "q=engineer&sort=posted&direction=asc",
         }
     ]
+
+def test_saved_closure_filter_round_trips_without_changing_existing_views() -> None:
+    assert canonical_saved_query("action=open") == "action=open"
+    assert canonical_saved_query("closed=false&action=open") == "action=open&closed=false"
+    assert canonical_saved_query("closed=true") == "closed=true"

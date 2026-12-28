@@ -273,9 +273,54 @@ def scoring_posting_text(posting: Any) -> str:
     return scoring_evidence_text(posting_text(posting), posting)
 
 
+# A year, optionally with its month and day on either side.
+_DATE = r"(?:(?:\d{1,2}[./-]){0,2}(?:19|20)\d\d(?:[./-]\d{1,2}){0,2})"
+_CONTACT_PATTERN = re.compile(
+    # Matched first and put back: employment dates have as many digits as a
+    # phone number and the ranking needs them.
+    rf"(?P<dates>(?<![\w+./-])\(?{_DATE}(?:\s*[-\u2013\u2014]\s*|\s+){_DATE}(?!\w|[./-]\d))|"
+    r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"  # email
+    r"|(?:https?://|www\.)[^\s,;)]*[^\s,;).]"  # web address
+    r"|\b(?:[\w-]+\.)+[a-z]{2,}/[^\s,;)]*[^\s,;).]"  # domain with a path
+    r"|\+\d(?:[ ().-]*\d){6,}"  # international phone number
+    r"|(?<![\w.,])\(?\d(?:[ ().-]{0,2}\d){8,}(?!\w)",  # national phone number
+    re.IGNORECASE,
+)
+
+
+def _name_pattern(full_name: str | None) -> re.Pattern[str] | None:
+    """The whole name in any case, and each of its parts as the user wrote it."""
+
+    if not full_name or not full_name.strip():
+        return None
+    parts = [f"(?i:{re.escape(full_name.strip())})"]
+    parts.extend(re.escape(word) for word in full_name.split() if len(word) >= 3)
+    return re.compile(rf"(?<!\w)(?:{'|'.join(parts)})(?!\w)")
+
+
 def profile_text(profile: CandidateProfile) -> str:
+    """The profile as a model may see it: no name and no contact detail.
+
+    Ranking needs neither. Free text is cleaned too, because a headline or
+    summary often repeats both. A street address written in prose is not
+    detected.
+    """
+
+    name = _name_pattern(profile.full_name)
+
+    def clean(value: Any) -> Any:
+        if isinstance(value, str):
+            value = _CONTACT_PATTERN.sub(
+                lambda found: found["dates"] or "[removed]", value
+            )
+            return name.sub("[removed]", value) if name is not None else value
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        return value
+
+    document = profile.model_dump(mode="json", exclude={"full_name"})
     return json.dumps(
-        profile.model_dump(mode="json"),
+        {key: clean(value) for key, value in document.items()},
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),

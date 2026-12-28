@@ -42,7 +42,9 @@ Sources: [Jobicy API and fair use](https://github.com/Jobicy/remote-jobs-api),
 ### Cadence and outcomes
 
 A new synchronization pass starts at most once per hour per Hireex database,
-across users, API instances and workers. An atomic PostgreSQL claim commits
+across users, API instances and workers. During minute 00 of each UTC hour,
+Hireex defers the start to minute 01 without using the hourly slot. A later
+retry deadline still applies. An atomic PostgreSQL claim commits
 **before** the first HTTP request. Cursor pages are part of that same pass.
 `Retry-After` on 429/503 can extend the durable deadline. A crashed or failed
 attempt retains its deadline; restarting a service does not reset it.

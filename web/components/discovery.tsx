@@ -61,6 +61,7 @@ import { formatDate, formatNumber, localePath, type Locale, type MessageValues }
 import { useAccount } from "@/lib/account";
 import { API_BASE } from "@/lib/api-base";
 import { listRunJobs, type RunJobPage } from "@/lib/jobs-api";
+import { SourceCredit } from "@/components/source-credit";
 
 const PAGE_SIZE = 10;
 const RUN_POLL_MS = 5_000;
@@ -832,6 +833,7 @@ function SelectedRunJobs({ runId, locale, revision }: { runId: string; locale: L
                 <Link className="underline" href={localePath(locale, `/jobs?job=${encodeURIComponent(job.id)}`)}>
                   <bdi>{job.title} · {job.company}</bdi>
                 </Link>
+                <> · <SourceCredit source={job.source} url={job.url} /></>
                 {job.score !== null && (
                   <span> · {tc(locale, job.score_origin === "reused" ? "discovery.reusedScore" : "discovery.savedScore",
                     { score: formatNumber(locale, job.score) })}</span>

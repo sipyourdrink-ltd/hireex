@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -13,13 +14,14 @@ from app.profile_store import ProfileStore
 from app.services.automation import AutomationRunner
 from app.services.discovery import DiscoveryService
 from app.settings_store import SettingsPatch, SettingsStore
+from app.tables.jobs import UserJobStateRow
 from app.tables.scoring import JobScoreRow
 from domain.llm import LlmSettingsPatch, LlmSettingsStore
 from test_automation import _new_user, _score_count, _seed_posting, _service
 from test_discovery import FakeClock, FakeRegistry, _raw
 from test_discovery import discovery_database as discovery_database
 from test_identity_db import postgres_database as postgres_database
-from test_scoring import CountingClient, _valid_v2_content, _write_profile
+from test_scoring import POSTING_LINE, CountingClient, _valid_v2_content, _write_profile
 
 
 def _desc(text: str) -> str:
@@ -113,6 +115,43 @@ async def test_provenance_scores_only_this_runs_postings(
     new_id = next(iter(scored))
     assert new_id != backlog_id
     assert backlog_id not in scored
+
+
+async def test_run_filters_closed_and_skipped_before_batch_limit(
+    discovery_database: str, tmp_path: Path
+) -> None:
+    clock = FakeClock()
+    user = await _new_user()
+    other = await _new_user()
+    store = SettingsStore(tmp_path / "expiry")
+    await store.update(user, SettingsPatch(sources={"jobicy": True}, auto_pipeline=True))
+    await _setup_profile_and_local_provider(store.data_dir, user)
+    jobs = [
+        dataclasses.replace(_raw("expired", "jobicy"), closes_at=datetime(2026, 1, 1, tzinfo=UTC)),
+        _raw("skipped", "jobicy"),
+        dataclasses.replace(
+            _raw("live", "jobicy"), description=POSTING_LINE,
+            closes_at=datetime(2099, 1, 1, tzinfo=UTC),
+        ),
+    ]
+    service = _service(store, clock, FakeRegistry(clock, {("jobicy", None): jobs}))
+    run = await service.start(user)
+    outcome = await service.execute(user, run.id)
+    assert outcome.executed and outcome.run.status == "completed"
+    closed, skipped, live = outcome.posting_ids
+    async with session_scope(user_id=user) as session:
+        session.add(UserJobStateRow(user_id=user, posting_id=skipped, action="skipped"))
+    async with session_scope(user_id=other) as session:
+        session.add(UserJobStateRow(user_id=other, posting_id=live, action="skipped"))
+
+    fake = CountingClient(content=_valid_v2_content())
+    runner = _run_runner(store, service, clock, fake)
+    runner.max_score_batch = 1
+    assert await runner._unscored_among((closed, skipped), user) == []
+    await runner._auto_match(outcome)
+    assert fake.calls == 1
+    assert await _scored_posting_ids(user) == {live}
+    assert await _scored_posting_ids(other) == set()
 
 
 async def test_second_run_scores_only_its_own_new_posting(

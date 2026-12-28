@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, suppress
 from dataclasses import dataclass, field
@@ -75,13 +74,13 @@ from domain.sources import (
     SourceRefused,
     build_registry,
 )
+from domain.sources.base import source_contact
 from domain.sources.registry import list_adapters
 
 logger = logging.getLogger("hireex.discovery")
 
 RunMode = Literal["lite", "standard"]
 
-DEFAULT_CONTACT = "https://hireex.local"
 
 TICK_WALL_SECONDS = 120
 TICK_MAX_NETWORK_CALLS = 500
@@ -787,7 +786,7 @@ class DiscoveryService:
     def _registry(self, requests: Sequence[FetchRequest]) -> AbstractAsyncContextManager[Any]:
         if self._registry_factory is not None:
             return self._registry_factory(self.tick_limits.max_network_calls)
-        contact = self._contact or os.environ.get("HIREEX_CONTACT", DEFAULT_CONTACT)
+        contact = self._contact or source_contact()
 
         def factory(max_requests: int) -> AbstractAsyncContextManager[Any]:
             from domain.sources import RequestBudget
@@ -1057,7 +1056,6 @@ async def start_discovery(
 
 
 __all__ = [
-    "DEFAULT_CONTACT",
     "ExecutionOutcome",
     "LITE_LIMITS",
     "MODE_LIMITS",

@@ -33,6 +33,7 @@ import { formatDate, formatNumber, localePath, t, type Locale, type MessageValue
 import { isJobAction } from "@/lib/job-filters";
 import { useAccount } from "@/lib/account";
 import { API_BASE } from "@/lib/api-base";
+import { SourceCredit } from "@/components/source-credit";
 
 const WINDOWS = ["7d", "30d", "90d", "all"] as const;
 
@@ -63,6 +64,8 @@ type ScoreReceipt = {
   title: string;
   company: string;
   source: string;
+  closed?: boolean;
+  url: string | null;
   score: number;
   model: string;
   provider: string;
@@ -213,6 +216,8 @@ function parseStats(body: unknown): StatsPayload | null {
             title,
             company,
             source,
+            closed: entry.closed === true,
+            url: asString(entry.url),
             score,
             model,
             provider,
@@ -576,7 +581,8 @@ function ActionPanel({ locale, data }: { locale: Locale; data: StatsPayload }) {
                 <TableRow key={row.action}>
                   <TableCell className="font-medium">
                     {isJobAction(row.action) ? (
-                      <Link className="agent-link" href={localePath(locale, `/jobs?action=${row.action}`)}>
+                      <Link className="agent-link" href={localePath(locale, row.action === "open"
+                        ? "/jobs?action=open&closed=false" : `/jobs?action=${row.action}`)}>
                         {actionLabel(locale, row.action)}
                       </Link>
                     ) : actionLabel(locale, row.action)}
@@ -1195,7 +1201,7 @@ export function ScorePage({
                 <CardDescription>{tc(locale, "score.receiptsDescription")}</CardDescription>
               </CardHeader>
               <CardContent className="grid gap-3">
-                {scores.receipts.length > 0 ? (
+                {scores.receipts.some((receipt) => !receipt.closed) ? (
                   <div ref={recovery} tabIndex={-1} aria-live="polite">
                     {gate === "missing" ? (
                       <Button asChild className="min-h-11">
@@ -1254,8 +1260,11 @@ export function ScorePage({
                               <span className="block text-xs text-muted-foreground">
                                 {receipt.company}
                               </span>
+                              {receipt.closed && (
+                                <span className="block text-xs">{t(locale, "jobs.closedAtSource")}</span>
+                              )}
                             </TableCell>
-                            <TableCell data-label={tc(locale, "score.source")}>{receipt.source}</TableCell>
+                            <TableCell data-label={tc(locale, "score.source")}><SourceCredit source={receipt.source} url={receipt.url} /></TableCell>
                             <TableCell data-label={tc(locale, "score.score")} className="text-end tabular-nums">
                               {scoreValue(locale, receipt.score)}
                             </TableCell>
@@ -1273,7 +1282,7 @@ export function ScorePage({
                             </TableCell>
                             <TableCell data-label={tc(locale, "score.scoredAt")}>{when(locale, receipt.scored_at)}</TableCell>
                             <TableCell>
-                              <div className="grid gap-1">
+                              {!receipt.closed && (
                                 <Button
                                   type="button"
                                   size="sm"
@@ -1288,7 +1297,7 @@ export function ScorePage({
                                     ? tc(locale, "score.rescoring")
                                     : tc(locale, "score.rescore")}
                                 </Button>
-                              </div>
+                              )}
                             </TableCell>
                           </TableRow>
                         );

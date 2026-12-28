@@ -5,6 +5,8 @@ schedule/worker/auto-match **only**; explicit manual ``POST /execute`` stays
 allowed and may auto-match (``execute_with_auto_match`` is shared by both).
 One runner owns the background lifecycle that the lifespan starts and stops:
 
+* expired records about people are purged at start and then every
+  ``purge_interval_seconds``, whatever ``auto_pipeline`` says;
 * scheduled due runs are enqueued via :meth:`Scheduler.tick` (disabled
   schedules never fire);
 * queued runs are claimed FIFO and executed through the existing
@@ -12,10 +14,10 @@ One runner owns the background lifecycle that the lifespan starts and stops:
   route makes — so pause/stop is honored at every checkpoint;
 * after a run that reaches ``completed`` AND was actually executed by this
   caller (``outcome.executed``), Match scores only ``outcome.posting_ids``
-  — the exact canonical ids this execution ingested — that still have no
-  score row for this user, capped at ``MAX_SCORE_BATCH``. This is run
-  provenance, not a global corpus diff: a posting re-collected by this run
-  *is* eligible when still unscored (the canonical corpus is shared; each
+  — the exact canonical ids this execution ingested — that are still listed,
+  unexpired, unskipped and unscored for this user, capped at ``MAX_SCORE_BATCH``.
+  This is run provenance, not a global corpus diff: a posting re-collected by
+  this run *is* eligible when still unscored (the canonical corpus is shared; each
   run contributes its own ingest IDs). Only when the caller's
   provider+model is explicitly free (``local``/``apple_local`` or an
   ``own_key`` model ending ``:free``): paid models and non-``:free``
@@ -41,14 +43,15 @@ import contextlib
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import exists, select
+from sqlalchemy import Select, and_, select
 
 from app.db import session_scope
 from app.profile_store import ProfileStore
 from app.services.discovery import DiscoveryService, ExecutionOutcome
+from app.services.maintenance import MaintenanceService
 from app.services.scheduler import Scheduler
 from app.services.scoring import (
     MAX_SCORE_BATCH,
@@ -59,8 +62,9 @@ from app.services.scoring import (
 )
 from app.settings_store import SettingsStore
 from app.tables.identity import User
-from app.tables.jobs import JobPostingRow
+from app.tables.jobs import JobPostingRow, UserJobStateRow
 from app.tables.scoring import JobScoreRow
+from domain.job_query import closed_expression, listed_conditions
 from domain.llm import LlmSettingsStore, LlmStoredSettings
 from domain.scoring import FORMULA_VERSION_V2, MissingScoreModel, MissingScoreProfile
 
@@ -73,6 +77,37 @@ logger = logging.getLogger("hireex.automation")
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+def _unscored_postings(user_id: UUID) -> Select[UUID]:
+    """Apply automatic eligibility before either path takes its scoring batch."""
+    scored = (
+        select(JobScoreRow.posting_id)
+        .where(JobScoreRow.user_id == user_id, JobScoreRow.posting_id == JobPostingRow.id)
+        .exists()
+    )
+    return (
+        select(JobPostingRow.id)
+        .outerjoin(
+            UserJobStateRow,
+            and_(
+                UserJobStateRow.user_id == user_id,
+                UserJobStateRow.posting_id == JobPostingRow.id,
+            ),
+        )
+        .where(
+            ~scored,
+            ~closed_expression(JobPostingRow.id),
+            *listed_conditions(JobPostingRow),
+            # A fresh discovery result need not have a user state yet.
+            UserJobStateRow.action.is_distinct_from("skipped"),
+        )
+    )
+
+
+def unscored_backlog_query(user_id: UUID) -> Select[UUID]:
+    """Shared scope for the settings count and the next automatic batch."""
+    return _unscored_postings(user_id).where(UserJobStateRow.posting_id.is_not(None))
 
 
 def is_free_local_provider(provider: str) -> bool:
@@ -97,6 +132,23 @@ def is_free_model(provider: str, model: str | None) -> bool:
     return False
 
 
+_ON_DEVICE_PROVIDERS = frozenset({"local", "apple_local"})
+
+
+def awaiting_background_consent(settings: LlmStoredSettings) -> bool:
+    """True for a remote model the user has not yet allowed to run unattended.
+
+    Providers of free models may retain or train on what they receive, so a
+    ``:free`` name alone never authorizes background sending.
+    """
+
+    return (
+        settings.provider not in _ON_DEVICE_PROVIDERS
+        and is_free_model(settings.provider, settings.model)
+        and not settings.background_consent
+    )
+
+
 @dataclass
 class AutomationRunner:
     """Background loop: enqueue due schedule, execute queued, auto-match."""
@@ -110,6 +162,8 @@ class AutomationRunner:
     local_single_user: bool = True
     poll_seconds: float = 1.0
     max_score_batch: int = MAX_SCORE_BATCH
+    purge_interval_seconds: float = 900.0
+    _next_purge: datetime | None = field(default=None, init=False, repr=False)
     client_factory: Callable[[LlmStoredSettings], object] | None = None
 
     _task: asyncio.Task[None] | None = field(default=None, init=False, repr=False)
@@ -188,6 +242,10 @@ class AutomationRunner:
         assert self._stop is not None
         while not self._stop.is_set():
             try:
+                await self._purge_if_due()
+            except Exception:
+                logger.warning("retention purge failed", exc_info=True)
+            try:
                 await self.tick()
             except asyncio.CancelledError:
                 raise
@@ -197,6 +255,15 @@ class AutomationRunner:
                 await asyncio.wait_for(self._stop.wait(), timeout=self.poll_seconds)
             except TimeoutError:
                 continue
+
+    async def _purge_if_due(self) -> None:
+        now = self.clock()
+        if self._next_purge is not None and now < self._next_purge:
+            return
+        self._next_purge = now + timedelta(seconds=self.purge_interval_seconds)
+        run = await MaintenanceService(self.settings_store.data_dir).purge_expired()
+        if run.errors:
+            logger.warning("retention purge incomplete: %s", sorted(run.errors))
 
     # ------------------------------------------------------------------ tick
 
@@ -276,6 +343,9 @@ class AutomationRunner:
         limit = settings.score_limit
         if self._backoff_active(user_id, now):
             return
+        # No backoff here: scoring starts on the first tick after the user agrees.
+        if awaiting_background_consent(self.llm_store.read(user_id)):
+            return
         attempted = 0
         # score_limit==0 means "all eligible" — still paged MAX_SCORE_BATCH
         # at a time so memory stays bounded. There is no batch-count cap:
@@ -317,8 +387,6 @@ class AutomationRunner:
         return until is not None and until > now
 
     def _set_backoff(self, user_id: UUID, seconds: float) -> None:
-        from datetime import timedelta
-
         self.backlog_backoff_until[user_id] = self.clock() + timedelta(seconds=seconds)
 
     async def _unscored_backlog(self, user_id: UUID, *, limit: int) -> list[UUID]:
@@ -329,21 +397,13 @@ class AutomationRunner:
         user who has not ingested it. ``job_scores`` row existence is the
         unscored marker.
         """
-        from app.tables.jobs import UserJobStateRow
-
-        scored_subq = select(JobScoreRow.posting_id).where(JobScoreRow.user_id == user_id)
-        seen_subq = select(UserJobStateRow.posting_id).where(UserJobStateRow.user_id == user_id)
+        statement = (
+            unscored_backlog_query(user_id)
+            .order_by(JobPostingRow.collected_at.desc(), JobPostingRow.id.desc())
+            .limit(limit)
+        )
         async with session_scope(user_id=user_id) as session:
-            rows = (
-                await session.execute(
-                    select(JobPostingRow.id)
-                    .where(~exists(scored_subq.where(JobScoreRow.posting_id == JobPostingRow.id)))
-                    .where(JobPostingRow.id.in_(seen_subq))
-                    .order_by(JobPostingRow.collected_at.desc(), JobPostingRow.id.desc())
-                    .limit(limit)
-                )
-            ).all()
-            return [row[0] for row in rows]
+            return list(await session.scalars(statement))
 
     async def _execute_one(self, *, user_id: UUID | None) -> ExecutionOutcome | None:
         if user_id is not None and not await self._is_eligible(user_id):
@@ -377,7 +437,7 @@ class AutomationRunner:
     # -------------------------------------------------------------- auto-match
 
     async def _auto_match(self, outcome: ExecutionOutcome) -> None:
-        """Score only postings this run ingested, still unscored for this user."""
+        """Score eligible postings in the order this run ingested them."""
 
         user_id = outcome.run.user_id
         candidates = await self._unscored_among(outcome.posting_ids, user_id)
@@ -386,6 +446,10 @@ class AutomationRunner:
             return
 
         stored = self.llm_store.read(user_id)
+        if awaiting_background_consent(stored):
+            logger.info("auto-match skipped for user %s: remote model not confirmed", user_id)
+            self._set_last_match(user_id, None)
+            return
         if not is_free_model(stored.provider, stored.model):
             logger.info(
                 "auto-match skipped for user %s: provider/model is not free",
@@ -440,6 +504,8 @@ class AutomationRunner:
         if not candidates:
             return empty
         stored = self.llm_store.read(user_id)
+        if awaiting_background_consent(stored):
+            return empty
         if not is_free_model(stored.provider, stored.model):
             logger.info(
                 "backlog sweep skipped for user %s: provider/model is not free",
@@ -510,24 +576,17 @@ class AutomationRunner:
                     await aclose()
 
     async def _unscored_among(self, posting_ids: tuple[UUID, ...], user_id: UUID) -> list[UUID]:
-        """Filter provenance IDs to those with no score row for this user.
+        """Preserve run order when filtering to eligible unscored postings.
 
         Empty provenance yields no query and no scoring.
         """
 
         if not posting_ids:
             return []
+        statement = _unscored_postings(user_id).where(JobPostingRow.id.in_(posting_ids))
         async with session_scope(user_id=user_id) as session:
-            rows = (
-                await session.execute(
-                    select(JobScoreRow.posting_id).where(
-                        JobScoreRow.user_id == user_id,
-                        JobScoreRow.posting_id.in_(list(dict.fromkeys(posting_ids))),
-                    )
-                )
-            ).all()
-            scored = {row[0] for row in rows}
-        return [pid for pid in posting_ids if pid not in scored]
+            eligible = set(await session.scalars(statement))
+        return [pid for pid in posting_ids if pid in eligible]
 
 
 def runner_for(request: object) -> AutomationRunner | None:  # pragma: no cover - helper
@@ -542,6 +601,7 @@ __all__ = [
     "FAILURE_BACKOFF_SECONDS",
     "NO_PROGRESS_BACKOFF_SECONDS",
     "AutomationRunner",
+    "awaiting_background_consent",
     "is_free_local_provider",
     "is_free_model",
     "runner_for",

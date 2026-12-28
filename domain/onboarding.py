@@ -26,8 +26,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
+from domain.llm import REMOTE_PROVIDER_NAMES, RemoteCvConsentTarget
 from domain.profile import CandidateProfile
 
 OnboardingStep = Literal["profile", "sources", "ai"]
@@ -38,11 +39,10 @@ ExtractionStatus = Literal["none", "ok", "recovery"]
 # Stored Task 30 provider names (``domain.llm.ProviderName``) whose CV
 # extraction sends the document text to a remote endpoint. ``local`` and
 # ``apple_local`` stay on the device and never need remote consent.
-REMOTE_CV_PROVIDERS: frozenset[str] = frozenset(
-    {"own_key", "openai_compatible", "anthropic_compatible", "huggingface", "cloudflare_workers_ai"}
-)
+REMOTE_CV_PROVIDERS: frozenset[str] = REMOTE_PROVIDER_NAMES
 LOCAL_CV_PROVIDERS: frozenset[str] = frozenset({"local", "apple_local"})
 REMOTE_CV_CONSENT_ERROR = "remote_cv_consent_required"
+REMOTE_CV_CONSENT_CHANGED = "remote_cv_destination_changed"
 RecoveryOption = Literal["paste", "manual"]
 
 MAX_FILES = 6
@@ -201,16 +201,22 @@ class ExtractionEmpty(ExtractionError):
     code = "empty"
 
 
-def remote_cv_consent_required(provider: str | None, *, confirm_remote_cv: bool) -> bool:
-    """Whether a remote model call must be refused for lack of explicit consent.
+class RemoteCvConsent(BaseModel):
+    """One extraction only. The caller echoes the destination they were shown."""
 
-    Only the resolved stored provider counts: remote providers
-    (``REMOTE_CV_PROVIDERS``) need ``confirm_remote_cv is True``;
-    local providers, ``none``, onboarding-style names, and unknown values
-    never block here (they keep their existing unavailable/recovery paths).
-    """
+    model_config = ConfigDict(extra="forbid")
 
-    return provider in REMOTE_CV_PROVIDERS and confirm_remote_cv is not True
+    confirm_remote_cv: StrictBool = False
+    remote_cv_consent_for: RemoteCvConsentTarget | None = None
+
+    def consent_error(self, provider: str, target: RemoteCvConsentTarget | None) -> str | None:
+        if provider in REMOTE_CV_PROVIDERS and (
+            not self.confirm_remote_cv or self.remote_cv_consent_for is None
+        ):
+            return REMOTE_CV_CONSENT_ERROR
+        if self.remote_cv_consent_for is not None and self.remote_cv_consent_for != target:
+            return REMOTE_CV_CONSENT_CHANGED
+        return None
 
 
 def ordered_steps(steps: set[OnboardingStep]) -> list[OnboardingStep]:

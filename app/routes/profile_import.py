@@ -20,7 +20,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
 from app.auth import identity
 from app.demo import require_not_demo
@@ -47,10 +47,10 @@ from domain.extract import (
     decode_uploads,
 )
 from domain.onboarding import (
-    REMOTE_CV_CONSENT_ERROR,
+    REMOTE_CV_CONSENT_CHANGED,
     OnboardingError,
     OnboardingProvider,
-    remote_cv_consent_required,
+    RemoteCvConsent,
 )
 from domain.profile import CandidateProfile, sanitize_profile
 
@@ -73,16 +73,11 @@ class ImportedFile(BaseModel):
     content_base64: str
 
 
-class ProfileExtractRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class ProfileExtractRequest(RemoteCvConsent):
     files: list[ImportedFile] = Field(default_factory=list)
     text: str | None = None
     provider: OnboardingProvider = "none"
     model: str | None = None
-    # Per-request consent for sending CV text to the resolved remote
-    # provider. Never persisted and never inferred from stored settings.
-    confirm_remote_cv: StrictBool = False
 
 
 class ProfileCommitRequest(BaseModel):
@@ -143,6 +138,26 @@ def selected_for_request(request: Request, user_id: UUID) -> SelectedExtractor |
         transport=transport if isinstance(transport, httpx.AsyncBaseTransport) else None,
         resolver=resolver if callable(resolver) else None,
     )
+
+
+def require_cv_consent(
+    body: RemoteCvConsent, provider: str, selection: SelectedExtractor | None
+) -> None:
+    # The target and client come from the same settings read. Never re-resolve
+    # the destination after checking consent or trust the draft's provider.
+    error = body.consent_error(provider, selection.consent_target if selection else None)
+    if error:
+        raise HTTPException(
+            status_code=409 if error == REMOTE_CV_CONSENT_CHANGED else 422,
+            detail={
+                "error": error,
+                "detail": (
+                    "Review the saved model and confirm its destination for this extraction. "
+                    "Send confirm_remote_cv and the current remote_cv_consent_for together."
+                ),
+            },
+            headers=CACHE_HEADERS,
+        )
 
 
 def _store(request: Request) -> ProfileStore:
@@ -225,21 +240,8 @@ async def extract_profile(
         model = body.model
     if "provider" in body.model_fields_set and body.provider == "none":
         provider, model = "none", None
-    # The resolved stored provider governs consent — the body provider field
-    # is a draft choice and never selects a remote endpoint on its own.
-    if remote_cv_consent_required(provider, confirm_remote_cv=body.confirm_remote_cv):
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error": REMOTE_CV_CONSENT_ERROR,
-                "detail": (
-                    "The selected model sends the CV to an outside provider. "
-                    "Retry this extraction with confirm_remote_cv set to true to "
-                    "agree, or choose a local model."
-                ),
-            },
-            headers=CACHE_HEADERS,
-        )
+    if provider != "none":
+        require_cv_consent(body, provider, selection)
     pasted = body.text or ""
     if len(pasted.encode("utf-8")) > chain.limits.max_text_bytes:
         raise _limit_response(

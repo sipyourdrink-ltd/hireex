@@ -1,7 +1,7 @@
 """The one-tap onboarding path: free-model recommendation and key honesty.
 
-The catalog comes from the external harness binary, so these tests install a
-small executable script instead of running the real tool. The key check goes
+Tests use a synthetic public catalog for Lite and a small executable script
+for installations with an external catalog tool. The key check goes
 through the same async transport seam the rest of the LLM routes use.
 """
 
@@ -21,8 +21,10 @@ from sqlalchemy.pool import NullPool
 from app.config import Settings
 from app.main import create_app
 from app.routes import llm as llm_routes
+from domain.llm import LlmSettingsPatch, LlmSettingsStore
 from test_identity_db import identity_database as identity_database
 from test_identity_db import postgres_database as postgres_database
+from test_llm_local_options import application
 from test_settings import settings_database as settings_database
 
 SECRET_KEY = "sk-or-v1-onboarding-path-secret"
@@ -105,6 +107,103 @@ async def recommend_api(
     transport = httpx.ASGITransport(app=app)  # type: ignore[arg-type]
     async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
         yield app, client
+
+
+def test_free_catalog_excludes_paid_ids_even_when_the_harness_calls_them_free() -> None:
+    output = "\n".join([
+        "example/paid ctx= 4096 tools=True free",
+        "example/model:free:paid ctx= 4096 tools=True free",
+        "example/model:paid:free ctx= 4096 tools=True free",
+        "example/no-tools:free ctx= 4096 tools=False free",
+        "example/eligible:free ctx= 4096 tools=True free",
+    ])
+    models = llm_routes.parse_harness_catalog(output, limit=1)
+    assert [model.id for model in models] == ["example/eligible:free"]
+
+
+@pytest.mark.parametrize("status", [200, 401, 503])
+async def test_free_model_preview_checks_only_the_supplied_key_without_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    transport = KeyTransport(
+        lambda request: _key_response(request=request)
+        if status == 200 else httpx.Response(status, request=request)
+    )
+    app, user = application(tmp_path, transport)
+    store = LlmSettingsStore(tmp_path)
+    store.write(user.id, LlmSettingsPatch(
+        provider="own_key", model="example/previous", api_key="synthetic-previous-key"
+    ))
+    before = store.path(user.id).read_bytes()
+    monkeypatch.setenv(llm_routes.HARNESS_BIN_ENV, str(_catalog_harness(tmp_path)))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        result = await client.post("/api/llm/recommend", json={"api_key": SECRET_KEY})
+        assert result.status_code == 200
+        assert result.headers["cache-control"] == "no-store"
+        assert SECRET_KEY not in result.text and "synthetic-previous-key" not in result.text
+        expected = {200: "ok", 401: "unauthorized", 503: "unreachable"}
+        assert result.json()["key"]["status"] == expected[status]
+        assert result.json()["recommended_model"].endswith(":free")
+        assert len(transport.requests) == 1
+        assert transport.requests[0].url == httpx.URL(AUTH_KEY_URL)
+        assert transport.requests[0].headers["authorization"] == f"Bearer {SECRET_KEY}"
+
+        monkeypatch.setenv(llm_routes.HARNESS_BIN_ENV, str(tmp_path / "missing"))
+        unavailable = await client.post("/api/llm/recommend", json={"api_key": SECRET_KEY})
+        assert unavailable.status_code == 503
+        assert SECRET_KEY not in unavailable.text
+        assert len(transport.requests) == 1
+        assert store.path(user.id).read_bytes() == before
+
+
+@pytest.mark.parametrize("mode", ["valid", "paid", "no-tools", "malformed", "redirect", "outage"])
+async def test_stock_lite_checks_the_public_catalog_without_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    monkeypatch.delenv(llm_routes.HARNESS_BIN_ENV, raising=False)
+    monkeypatch.setattr(llm_routes, "_harness_path", lambda: None)
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_KEY_URL:
+            assert mode == "valid"
+            assert request.headers["authorization"] == f"Bearer {SECRET_KEY}"
+            return _key_response(request=request)
+        assert request.method == "GET"
+        assert str(request.url) == "https://openrouter.ai/api/v1/models?supported_parameters=tools"
+        assert "authorization" not in request.headers and not request.content
+        if mode == "redirect":
+            return httpx.Response(302, headers={"location": "https://example.invalid"})
+        if mode == "outage":
+            return httpx.Response(503)
+        if mode == "malformed":
+            return httpx.Response(200, content=b"not JSON")
+        model = {
+            "id": "test/lite:free",
+            "context_length": 8192,
+            "supported_parameters": [] if mode == "no-tools" else ["tools"],
+            "pricing": {
+                "prompt": "0", "completion": "0.0", "request": "1" if mode == "paid" else "0"
+            },
+        }
+        return httpx.Response(200, json={"data": [dict(model, id="test/paid"), model, model]})
+
+    transport = KeyTransport(reply)
+    app, user = application(tmp_path, transport)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post("/api/llm/recommend", json={"api_key": SECRET_KEY})
+    assert SECRET_KEY not in response.text
+    assert response.headers["cache-control"] == "no-store"
+    assert not LlmSettingsStore(tmp_path).path(user.id).exists()
+    if mode == "valid":
+        assert response.status_code == 200 and len(transport.requests) == 2
+        assert response.json()["recommended_model"] == "test/lite:free"
+        assert len(response.json()["models"]) == 1
+    else:
+        assert response.status_code == 503 and len(transport.requests) == 1
 
 
 async def test_recommend_returns_tool_models_while_no_key_is_configured(

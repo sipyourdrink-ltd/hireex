@@ -234,16 +234,16 @@ def test_review_only_stdio_subprocess(tmp_path: Path, modern: bool) -> None:
             server.shutdown()
             thread.join(timeout=5)
 
-    assert seen == [
-        ("GET", "/api/jobs?page=1&page_size=50&action=open&archived=false&sort=adjusted")
-    ]
+    query = "page=1&page_size=50&action=open&archived=false&sort=adjusted&closed=false"
+    assert seen == [("GET", f"/api/jobs?{query}")]
     assert "never-export" not in process.stdout + process.stderr
     replies = [json.loads(line) for line in process.stdout.splitlines()]
     assert [r["id"] for r in replies] == [1, 2, 3, 4, 5]
     hello, listing, call, denied, ping = replies
     assert [t["name"] for t in listing["result"]["tools"]] == [REVIEW_TOOL]
     brief = json.loads(call["result"]["content"][0]["text"])
-    assert brief["items"][0]["title"] == row["title"] and brief["items"][0]["url"] is None
+    assert brief["items"][0]["title"] == row["title"]
+    assert brief["items"][0]["url"] == "https://jobs.example.test/j1"
     assert brief["next_action"] == {"kind": "verify_location", "job_id": "j1"}
     if modern:
         assert hello["result"]["supportedVersions"] == ["2026-07-28"]

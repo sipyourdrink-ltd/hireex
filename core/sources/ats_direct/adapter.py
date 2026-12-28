@@ -38,6 +38,7 @@ from core.sources.base import SourceAdapter, raise_if_refused
 from core.sources.registry import register_source
 from core.sources.robots import ensure_allowed
 from core.utils.user_agent import user_agent
+from domain.sources.removed import removal_list
 
 log = logging.getLogger(__name__)
 
@@ -76,7 +77,12 @@ class _ATSBase(SourceAdapter):
         DB seed slugs; TOML still wins on collision so per-deploy
         overrides remain authoritative.
         """
-        self._slugs = await load_companies_with_seed(self.ats_key)
+        removed = removal_list()
+        self._slugs = [
+            slug
+            for slug in await load_companies_with_seed(self.ats_key)
+            if not removed.board(self.ats_key, slug)
+        ]
         self._client = httpx.AsyncClient(
             timeout=_TIMEOUT,
             headers={

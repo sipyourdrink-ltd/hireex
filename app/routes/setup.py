@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from app.auth import identity
 from app.settings_store import SettingsStore, UserSettings
+from domain.sources.registry import list_adapters
 
 AVAILABLE_SOURCES: tuple[tuple[str, str], ...] = (
     ("greenhouse", "Greenhouse"),
@@ -97,12 +98,13 @@ class SetupState:
                 state = "pending"
             steps.append(SetupStep(id=step_id, title=title, status=state, required=False))
 
+        available = {entry.name for entry in list_adapters() if entry.available}
         sources = [
             SetupSource(
                 id=source_id,
                 label=label,
-                available=True,
-                enabled=source_id in self.enabled_sources,
+                available=source_id in available,
+                enabled=source_id in available and source_id in self.enabled_sources,
             )
             for source_id, label in AVAILABLE_SOURCES
         ]

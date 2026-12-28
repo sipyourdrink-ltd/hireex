@@ -439,6 +439,11 @@ async def test_verify_sweep_archives_enabled_source_postings_only(
             {"u": deleted},
         )
         await s.commit()
+    monkeypatch.setenv("HIREEX_REMOVED_BOARDS", "greenhouse:excluded remoteok:*")
+    await _listing(
+        maker, source="greenhouse", url="https://boards.greenhouse.io/excluded/jobs/0"
+    )
+    await _listing(maker, source="greenhouse", url="https://remoteok.com/jobs/7")
     gone = await _listing(
         maker, source="greenhouse", url="https://boards.greenhouse.io/acme/jobs/1"
     )
@@ -486,6 +491,7 @@ async def test_verify_sweep_archives_enabled_source_postings_only(
     assert await run_periodic_task(maker, task) == 2
 
     assert {r.url.host for r in seen} == {"boards.greenhouse.io"}
+    assert not any("excluded" in r.url.path for r in seen)
     async with maker() as s:
         state = {
             r[0]: (r[1], r[2] is not None)

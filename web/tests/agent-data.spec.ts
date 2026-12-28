@@ -720,7 +720,7 @@ describe("agent data", () => {
       name: "Open posting 78787878",
     });
     expect(link).toHaveAttribute("href", "https://boards.greenhouse.io/acme/jobs/1");
-    expect(screen.getByText("greenhouse")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Greenhouse" })).toBeInTheDocument();
   });
 
   it("test_russian_and_hebrew_copy_render_from_the_lane", async () => {

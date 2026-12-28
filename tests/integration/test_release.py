@@ -260,6 +260,8 @@ def test_installer_success_prints_the_ready_url_for_the_selected_platform(
 ) -> None:
     environment, state = stub_environment
     environment["HIREEX_PLATFORM"] = "arm64"
+    environment["HIREEX_REMOVED_BOARDS"] = "greenhouse:sample, lever:another"
+    environment["HIREEX_CONTACT"] = "ops@example.org"
     result = _install(environment)
     assert result.returncode == 0, result.stderr
     assert "Open http://localhost:8080" in result.stdout
@@ -271,6 +273,9 @@ def test_installer_success_prints_the_ready_url_for_the_selected_platform(
     assert "docker volume create hireex-lite-data" in calls
     assert "docker run -d --pull=never " in calls
     assert "-p 127.0.0.1:8080:8080" in calls
+    assert "-e HIREEX_REMOVED_BOARDS " in calls
+    assert "-e HIREEX_CONTACT " in calls
+    assert "ops@example.org" not in calls
     # A successful install is never torn down.
     assert "docker rm -f" not in calls
     assert "docker volume rm" not in calls

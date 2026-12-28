@@ -15,6 +15,7 @@ import re
 import stat
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -629,3 +630,17 @@ def test_personal_lite_override_replaces_ports_without_touching_storage() -> Non
     assert yaml.load(raw, Loader=OverrideLoader) == {
         "services": {"hireex": {"ports": ("127.0.0.1:51075:8080",)}}
     }
+
+
+def test_every_top_level_test_file_is_collected() -> None:
+    """``python_files`` names files one by one, so an unlisted file never runs in CI."""
+
+    known_unlisted = {
+        "test_config_centralization.py",
+        "test_dedupe_across_both_tables.py",
+        "test_ingest_prefilter_routing.py",
+    }
+    config = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    listed = set(config["tool"]["pytest"]["ini_options"]["python_files"])
+    present = {path.name for path in (ROOT / "tests").glob("test_*.py")}
+    assert present - listed == known_unlisted

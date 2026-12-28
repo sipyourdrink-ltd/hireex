@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.settings_store import MAX_NAME_LENGTH, SettingsStore, UserSettings
 from app.tables.jobs import JobPostingRow
+from domain.job_query import listed_conditions
 from domain.jobs import JobAction
 from domain.undo import UndoConflict
 
@@ -198,7 +199,9 @@ def _state_from_row(row: Mapping[Any, Any]) -> JobState:
 
 async def _posting_exists(session: AsyncSession, posting_id: UUID) -> bool:
     found = await session.scalar(
-        select(JobPostingRow.id).where(JobPostingRow.id == posting_id)
+        select(JobPostingRow.id).where(
+            JobPostingRow.id == posting_id, *listed_conditions(JobPostingRow)
+        )
     )
     return found is not None
 
@@ -375,7 +378,9 @@ async def _require_all_exist(session: AsyncSession, job_ids: Sequence[UUID]) -> 
     if not job_ids:
         return
     rows = await session.execute(
-        select(JobPostingRow.id).where(JobPostingRow.id.in_(job_ids))
+        select(JobPostingRow.id).where(
+            JobPostingRow.id.in_(job_ids), *listed_conditions(JobPostingRow)
+        )
     )
     existing = set(rows.scalars())
     for identifier in job_ids:

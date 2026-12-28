@@ -68,6 +68,17 @@ class MemorySession:
         assert entity in {JobScoreRow, JobPostingRow}
         return self.row if entity is JobScoreRow else self.posting
 
+    async def scalar(self, statement):
+        # This fixture models a visible, current vacancy. Database tests cover both guards.
+        assert isinstance(statement, Select)
+        assert self.posting.id in statement.compile().params.values()
+        sql = str(statement)
+        if "posting_closures" in sql:
+            assert "jobicy_status" in sql
+            return False
+        assert "job_postings.source" in sql and "job_postings.url" in sql
+        return self.posting.id
+
     async def execute(self, statement, params=None):
         if isinstance(statement, Insert):
             values = statement.compile().params

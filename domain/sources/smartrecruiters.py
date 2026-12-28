@@ -86,6 +86,8 @@ class SmartRecruitersAdapter:
         if job_id is None or title is None:
             return None
         detail_url = f"{BASE}/{slug}/postings/{job_id}"
+        if not await self.runtime.robots.allows(detail_url, self.source):
+            raise SourceRefused(self.source, "robots.txt disallows the requested path")
         response = await self.runtime.fetcher.get(detail_url, self.source)
         require_ok(self.source, response)
         detail = load_json(self.source, response.body)

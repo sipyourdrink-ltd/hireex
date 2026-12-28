@@ -32,27 +32,30 @@ describe("legal pages", () => {
     );
 
     expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(
-      /Privacy Policy|Terms of Use/,
+      /Privacy Policy|Terms of Use|Demo Privacy Notice/,
     );
     expect(screen.getAllByRole("heading", { level: 2 }).length).toBeGreaterThan(0);
-    expect(screen.getByText(/self-hosted/i)).toBeTruthy();
+    expect(screen.getAllByText(document === "demo" ? /fictional/i : /self-hosted/i).length).toBeGreaterThan(0);
     expect(screen.queryByText(/@example\./)).toBeNull();
   });
 
-  it("serves both documents in the English export", () => {
+  it("serves every document in the English export", () => {
     expect(englishLegalParams().map((params) => params.document)).toEqual([
       "privacy",
       "terms",
+      "demo",
     ]);
   });
 
-  it("serves both documents for ru and he, with English covered by the (en) group", () => {
+  it("serves every document for ru and he, with English covered by the (en) group", () => {
     const params = localizedLegalParams();
     expect(params).toEqual([
       { lang: "ru", document: "privacy" },
       { lang: "ru", document: "terms" },
+      { lang: "ru", document: "demo" },
       { lang: "he", document: "privacy" },
       { lang: "he", document: "terms" },
+      { lang: "he", document: "demo" },
     ]);
 
     const english = englishLegalParams().map((entry) => ({

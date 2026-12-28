@@ -53,12 +53,21 @@ from domain.extract import (
     build_selected_extractor,
 )
 from domain.job_card import JobCheck, Observation, resolve
-from domain.job_query import JobFilter, RunResults, query_job_detail, query_jobs
-from domain.llm import LlmSettingsStore
+from domain.job_query import JobFilter, JobSort, RunResults, query_job_detail, query_jobs
+from domain.llm import LlmSettingsStore, LlmSettingsView, RemoteCvConsentTarget
 from domain.local_models import _hardware, _recommendation
-from domain.onboarding import MAX_FILE_BYTES, MAX_TEXT_BYTES, SUPPORTED_MEDIA_TYPES
+from domain.onboarding import (
+    LOCAL_CV_PROVIDERS,
+    MAX_FILE_BYTES,
+    MAX_TEXT_BYTES,
+    REMOTE_CV_CONSENT_CHANGED,
+    REMOTE_CV_CONSENT_ERROR,
+    REMOTE_CV_PROVIDERS,
+    SUPPORTED_MEDIA_TYPES,
+    RemoteCvConsent,
+)
 from domain.profile import CandidateProfile
-from domain.search_brief import MAX_EXAMINED, build_search_brief
+from domain.search_brief import MAX_EXAMINED, build_search_brief, shown_credit, shown_link
 from domain.sources.registry import adapter_names
 
 if TYPE_CHECKING:
@@ -155,12 +164,9 @@ class _SetupCv(BaseModel):
     expected_version: int | None = None
 
 
-class _ExtractCv(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class _ExtractCv(RemoteCvConsent):
     path: str | None = Field(default=None, max_length=1024)
     text: str | None = None
-    confirm_remote_cv: bool = Field(default=False, strict=True)
 
 
 class _ChooseSources(BaseModel):
@@ -290,11 +296,13 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "description": (
             "Extract a sanitized CV profile for review from one local file path OR pasted "
             "text (exactly one of path/text). Files are parsed locally only; the profile "
-            "is returned for review and stored only via setup_cv. The current user's "
+            "is returned for review. stored: false means it has not been committed to "
+            "the profile. The loopback app saves a temporary onboarding draft, which "
+            "can retain CV text for recovery. The current user's "
             "stored model is used: local/apple_local use the configured local service; "
-            "remote providers send the CV to the stored provider and require "
-            "confirm_remote_cv=true. No URL, no arbitrary directory, no symlink, and no "
-            "raw CV is returned."
+            "remote providers require confirm_remote_cv=true and the remote_cv_consent_for "
+            "destination from read_settings, confirmed for this request. No URL, no "
+            "arbitrary directory, no symlink, and no raw CV in the tool result."
         ),
         "inputSchema": {
             "type": "object",
@@ -302,13 +310,17 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "path": {"type": "string", "maxLength": 1024},
                 "text": {"type": "string", "maxLength": MAX_TEXT_BYTES},
                 "confirm_remote_cv": {"type": "boolean", "default": False},
+                "remote_cv_consent_for": RemoteCvConsentTarget.model_json_schema(),
             },
             "additionalProperties": False,
         },
     },
     {
         "name": "read_settings",
-        "description": "Read the caller's settings and enabled sources; never returns keys.",
+        "description": (
+            "Read settings, enabled sources and the remote CV destination if configured. "
+            "Never returns keys."
+        ),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -347,7 +359,8 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "description": (
             "Read the local owner's open, unarchived jobs, ordered by saved adjusted "
             "score with unscored jobs last. Respects blocked companies; null scores "
-            "mean not scored. Without run_id, all_saved covers jobs across searches. "
+            "mean not scored. Closed postings retained in history have closed=true. "
+            "Without run_id, all_saved covers jobs across searches. "
             "Supply run_id to read only that run’s observed postings and progress."
         ),
         "inputSchema": _ReadShortlist.model_json_schema(),
@@ -424,6 +437,8 @@ async def _app_call(awaitable: Awaitable[Any]) -> Any:
             "start the app and retry",
         ) from error
     except AppApiError as error:
+        if error.code in {REMOTE_CV_CONSENT_ERROR, REMOTE_CV_CONSENT_CHANGED}:
+            raise ToolError(error.code, _CV_CONFIRMATION_MESSAGE) from error
         if error.code == "run_not_found":
             raise ToolError("run_not_found", "Discovery run not found.") from error
         if error.code == "profile_version_conflict":
@@ -545,12 +560,27 @@ async def _status(context: McpContext) -> dict[str, Any]:
     }
 
 
+def _cv_target(settings: dict[str, Any]) -> RemoteCvConsentTarget | None:
+    if settings.get("provider") not in REMOTE_CV_PROVIDERS:
+        return None
+    try:
+        view = LlmSettingsView.model_validate(settings)
+    except ValidationError:
+        return None
+    return RemoteCvConsentTarget.from_settings(view) if view.api_key_configured else None
+
+
 async def _read_settings(context: McpContext) -> dict[str, Any]:
     if context.client is not None:
         return _settings_document(await _app_call(context.client.read_settings()))
     _, settings_store, _ = context._require_direct()
     user = await _owner(context)
-    return _settings_view(await settings_store.get(user.id))
+    document = _settings_view(await settings_store.get(user.id))
+    view = LlmSettingsStore(settings_store.data_dir).view(user.id)
+    target = RemoteCvConsentTarget.from_settings(view) if view.api_key_configured else None
+    if target is not None:
+        document["remote_cv_consent_for"] = target.model_dump(mode="json")
+    return document
 
 
 async def _choose_sources(context: McpContext, args: _ChooseSources) -> dict[str, Any]:
@@ -630,10 +660,10 @@ async def _recommend_model(context: McpContext) -> dict[str, Any]:
     return _recommendation()
 
 
-REMOTE_CV_PROVIDERS = frozenset(
-    {"own_key", "openai_compatible", "anthropic_compatible", "huggingface", "cloudflare_workers_ai"}
+_CV_CONFIRMATION_MESSAGE = (
+    "Use read_settings to show the current destination and ask for fresh permission. "
+    "Send confirm_remote_cv=true with the confirmed remote_cv_consent_for, or choose a local model."
 )
-LOCAL_CV_PROVIDERS = frozenset({"local", "apple_local"})
 
 
 def _read_cv_file(context: McpContext, raw_path: str) -> UploadedDocument:
@@ -710,12 +740,11 @@ async def _extract_cv_via_app(
     files: list[UploadedDocument],
     pasted: str,
 ) -> dict[str, Any]:
-    """Extract through the app's profile-import endpoint; sanitized profile only.
+    """Extract through the app's onboarding endpoint; sanitized profile only.
 
-    The file bytes are read under the same path bounds as the direct seam and
-    sent base64-encoded; raw CV text is never read back here. Remote-provider
-    consent (``confirm_remote_cv``, default false) is enforced before anything
-    is sent and forwarded to the app only when the caller confirmed it.
+    Files are sent base64-encoded. The temporary onboarding draft can contain
+    recovery text in the loopback response. Only the review result reaches
+    the tool caller. Check remote consent before forwarding it to the app.
     """
 
     client = context.client
@@ -730,12 +759,9 @@ async def _extract_cv_via_app(
             "model_not_configured",
             "no model is configured; nothing was sent. Configure or pull a model first.",
         )
-    if provider in REMOTE_CV_PROVIDERS and not args.confirm_remote_cv:
-        raise ToolError(
-            "remote_cv_consent_required",
-            "this model sends the CV to the stored remote provider; "
-            "call again with confirm_remote_cv=true to agree, or select a local model",
-        )
+    error = args.consent_error(provider, _cv_target(model_settings))
+    if error:
+        raise ToolError(error, _CV_CONFIRMATION_MESSAGE)
     if args.path is not None:
         encoded_files: list[dict[str, Any]] | None = [
             {
@@ -752,7 +778,11 @@ async def _extract_cv_via_app(
         client.extract_profile(
             files=encoded_files,
             text=encoded_text,
-            confirm_remote_cv=bool(args.confirm_remote_cv),
+            confirm_remote_cv=args.confirm_remote_cv,
+            remote_cv_consent_for=(
+                args.remote_cv_consent_for.model_dump(mode="json", exclude_unset=True)
+                if args.remote_cv_consent_for is not None else None
+            ),
         )
     )
     if not isinstance(outcome, dict):
@@ -788,7 +818,7 @@ async def _extract_cv_via_app(
             if isinstance(item, dict)
         ],
         "stored": False,
-        "note": "profile is for review only; call setup_cv with this profile to store it",
+        "note": "Temporary onboarding draft saved. The profile has not been committed.",
     }
 
 
@@ -847,12 +877,9 @@ async def _extract_cv(context: McpContext, args: _ExtractCv) -> dict[str, Any]:
     provider = selected.provider
     if provider not in {*LOCAL_CV_PROVIDERS, *REMOTE_CV_PROVIDERS}:
         raise ToolError("model_not_configured", "the configured provider cannot extract a CV")
-    if provider in REMOTE_CV_PROVIDERS and not args.confirm_remote_cv:
-        raise ToolError(
-            "remote_cv_consent_required",
-            "this model sends the CV to the stored remote provider; "
-            "call again with confirm_remote_cv=true to agree, or select a local model",
-        )
+    error = args.consent_error(provider, selected.consent_target)
+    if error:
+        raise ToolError(error, _CV_CONFIRMATION_MESSAGE)
     chain = selected.extractor
     chain.limits = ExtractionLimits(
         max_files=1,
@@ -890,7 +917,7 @@ async def _extract_cv(context: McpContext, args: _ExtractCv) -> dict[str, Any]:
             for item in outcome.files
         ],
         "stored": False,
-        "note": "profile is for review only; call setup_cv with this profile to store it",
+        "note": "The profile is for review and has not been committed.",
     }
 
 
@@ -994,6 +1021,7 @@ _SHORTLIST_FIELDS = {
     "raw_score",
     "action",
     "archived",
+    "closed",
     "posted_at",
     "collected_at",
     "attribution",
@@ -1045,13 +1073,36 @@ def _api_result_page(
     )
 
 
+def _public_shortlist_item(item: dict[str, Any]) -> None:
+    """Apply the same public link and credit rules to both shortlist readers."""
+    if "url" not in item and "attribution" not in item:
+        return
+    source = item.get("source")
+    company = item.get("company")
+    url = item.get("url")
+    attribution = item.get("attribution")
+    if (
+        not isinstance(source, str)
+        or not isinstance(company, str)
+        or (url is not None and not isinstance(url, str))
+        or (attribution is not None and not isinstance(attribution, str))
+    ):
+        raise ToolError("results_unavailable", "Cannot verify the collected job data.")
+    link = shown_link(source, url)
+    if "url" in item:
+        item["url"] = link
+    if "attribution" in item:
+        item["attribution"] = shown_credit(source, attribution, company, link)
+
+
 async def _read_shortlist(
-    context: McpContext, args: _ReadShortlist, *, company_exact: str | None = None
+    context: McpContext, args: _ReadShortlist, *, company_exact: str | None = None,
+    sort: JobSort = "adjusted", closed: bool | None = None,
 ) -> dict[str, Any]:
     try:
         query = JobFilter(
-            q=args.q, company_exact=company_exact, action="open", archived=False, sort="adjusted",
-            page=args.page, page_size=args.page_size,
+            q=args.q, company_exact=company_exact, action="open", archived=False, sort=sort,
+            closed=closed, page=args.page, page_size=args.page_size,
         )
     except ValidationError as error:
         raise ToolError("invalid_params", "shortlist query is invalid") from error
@@ -1063,7 +1114,9 @@ async def _read_shortlist(
                 page_size=args.page_size,
                 q=query.q,
                 company_exact=query.company_exact,
+                closed=query.closed,
                 run_id=str(args.run_id) if args.run_id is not None else None,
+                sort=sort,
             )
         )
         result = _api_result_page(payload, args, _SHORTLIST_FIELDS)
@@ -1114,7 +1167,9 @@ async def _read_shortlist(
             [item.model_dump(mode="json", include=_SHORTLIST_FIELDS) for item in found.items],
             total=found.total, page=found.page, page_size=found.page_size,
         )
-    result["sort"] = "adjusted"
+    for item in result["items"]:
+        _public_shortlist_item(item)
+    result["sort"] = sort
     result["scope"] = "run" if run else "all_saved"
     if run is not None:
         result["run"] = run.model_dump(mode="json")
@@ -1130,10 +1185,15 @@ async def _read_shortlist(
 
 
 async def _review(context: McpContext, args: _Review) -> dict[str, Any]:
-    page = await _read_shortlist(
-        context, _ReadShortlist(q=args.q, page=1, page_size=MAX_EXAMINED),
-        company_exact=args.company,
-    )
+    request = _ReadShortlist(q=args.q, page=1, page_size=MAX_EXAMINED)
+    page = await _read_shortlist(context, request, company_exact=args.company, closed=False)
+    # Scored rows come first, so an unscored first row means nothing is scored.
+    # Score order is then only an id order: read the newest postings instead.
+    first = next(iter(page["items"]), None)
+    if page["total"] > MAX_EXAMINED and first and first.get("score") is None:
+        page = await _read_shortlist(
+            context, request, company_exact=args.company, sort="posted", closed=False
+        )
     try:
         return build_search_brief(page, work_type=args.work_type)
     except ValueError:
@@ -1190,6 +1250,7 @@ async def _read_history(context: McpContext, args: _ResultPage) -> dict[str, Any
 async def _check_job(context: McpContext, args: JobCheck) -> dict[str, Any]:
     canonical = args.canonical_url
     observations = list(args.observations)
+    saved: dict[str, Any] = {}
     try:
         if args.posting_id is not None:
             from domain.job_query import JobItem
@@ -1229,6 +1290,12 @@ async def _check_job(context: McpContext, args: JobCheck) -> dict[str, Any]:
             if item.id != args.posting_id or item.archived or item.action not in {"open", "saved"}:
                 raise ToolError("not_found", "saved job unavailable")
             canonical = public_card.get("canonical_url") or item.url
+            link = shown_link(item.source, item.url)
+            saved = {
+                "source": item.source,
+                "attribution": shown_credit(item.source, item.attribution, item.company, link),
+                "url": link,
+            }
             from domain.job_card import listing_observations
 
             observations.extend(history or listing_observations(item))
@@ -1236,7 +1303,7 @@ async def _check_job(context: McpContext, args: JobCheck) -> dict[str, Any]:
             raise ToolError("invalid_params", "missing role")
         return resolve(
             canonical, observations, at=datetime.now(UTC), claim_fingerprint=args.claim_fingerprint,
-        )
+        ) | saved
     except (ValueError, AttributeError, OverflowError) as exc:
         raise ToolError("invalid_params", "invalid public job observations") from exc
 

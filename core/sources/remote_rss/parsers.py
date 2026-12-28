@@ -16,6 +16,8 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
 
+from domain.remoteok import posting_url
+
 
 def _to_utc_datetime(value: Any) -> Any:
     """Best-effort coerce a date-ish value to a tz-aware ``datetime``.
@@ -67,17 +69,18 @@ def strip_html(html: str) -> str:
     return _shared(html)
 
 
-def parse_remoteok_item(row: dict[str, Any]) -> dict[str, Any]:
+def parse_remoteok_item(row: dict[str, Any]) -> dict[str, Any] | None:
     """Map one RemoteOK JSON row to the canonical job dict.
 
     RemoteOK uses ``id``/``position``/``company``/``location``/``tags``/
     ``description``/``url``/``apply_url``/``date`` keys. ``description``
-    is HTML and is stripped with ``strip_html``. ``job_posting_url``
-    prefers ``url`` (the job's own remoteok.com page) over ``apply_url``
-    so each listing links back to Remote OK, as its API terms require.
+    is HTML and is stripped with ``strip_html``. Skip rows without a Remote OK
+    posting link, even when the employer supplies an application URL.
     """
+    url = posting_url(row.get("url"))
+    if url is None:
+        return None
     rid = row.get("id")
-    url = row.get("url") or row.get("apply_url") or ""
     posting_date = _to_utc_datetime(row.get("date") or row.get("epoch"))
     return {
         "external_id": f"remoteok:{rid}",

@@ -26,6 +26,8 @@ import httpx
 import mcp.__main__ as mcp_main
 import mcp.tools as tools
 import pytest
+from fastapi import Depends, FastAPI
+from fastapi.routing import iter_route_contexts
 from mcp.client import AppApiError, HireexApiClient, validate_api_url
 from mcp.fixture_review import fixture_run_reader
 from mcp.remote_review import (
@@ -44,6 +46,8 @@ from mcp.tools import McpContext, ToolError
 from app.config import Settings
 from app.db import Database, session_scope
 from app.main import create_app
+from app.profile_store import ProfileStore
+from app.routes.jobs import job_filter
 from app.settings_store import OnboardingPatch, SettingsPatch, SettingsStore, UserSettings
 from app.tables.discovery import DiscoveryRunRow, RunEventRow, RunNotFound
 from app.tables.identity import get_or_create_owner
@@ -498,10 +502,18 @@ async def test_extract_forwards_confirm_remote_cv() -> None:
                         "num_ctx": 8192,
                         "reasoning": "off",
                         "api_key_configured": True,
-                        "updated_at": None,
+                        "updated_at": "2026-12-08T08:00:00Z",
                     },
                     request=request,
                 )
+            if request.url.path == "/api/settings":
+                assert request.url.params["include_cv_target"] == "true"
+                return httpx.Response(200, json={
+                    "sources": {},
+                    "remote_cv_consent_for": {
+                        "provider": "own_key", "model": "m", "updated_at": "2026-12-08T08:00:00Z",
+                    },
+                }, request=request)
             if request.url.path == "/api/onboarding/extract":
                 return httpx.Response(
                     200, json=_extraction_outcome(SAMPLE_PROFILE), request=request
@@ -513,8 +525,14 @@ async def test_extract_forwards_confirm_remote_cv() -> None:
             "http://127.0.0.1:8080/api", transport=RecordingTransport()
         )
     )
+    settings = await tools.call_tool(context, "read_settings", {})
+    assert len(bodies) == 1
+    target = settings["remote_cv_consent_for"]
+    assert target == {"provider": "own_key", "model": "m", "updated_at": "2026-12-08T08:00:00Z"}
     result = await tools.call_tool(
-        context, "extract_cv", {"text": SAMPLE_TEXT, "confirm_remote_cv": True}
+        context, "extract_cv", {
+            "text": SAMPLE_TEXT, "confirm_remote_cv": True, "remote_cv_consent_for": target,
+        }
     )
     assert result["ok"] is True
     assert result["profile"]["full_name"] == "Synthetic Candidate"
@@ -522,6 +540,7 @@ async def test_extract_forwards_confirm_remote_cv() -> None:
         body for body in bodies if "text" in body or "files" in body
     )
     assert extract_body["confirm_remote_cv"] is True
+    assert extract_body["remote_cv_consent_for"] == target
     await context.client.close()
 
 
@@ -661,10 +680,14 @@ async def test_pull_and_recommend_use_saved_endpoint_without_saving_settings() -
 ])
 async def test_every_remote_provider_requires_explicit_cv_consent(provider: str) -> None:
     sent: list[dict[str, Any]] = []
+    target = {"provider": provider, "model": "synthetic", "updated_at": "2026-12-08T08:00:00Z"}
 
     def responder(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/llm/settings":
-            return httpx.Response(200, json={"provider": provider, "model": "synthetic"})
+            return httpx.Response(200, json={
+                **target, "local_base_url": None, "num_ctx": 4096, "reasoning": "off",
+                "api_key_configured": True,
+            })
         assert request.url.path == "/api/onboarding/extract"
         sent.append(json.loads(request.content))
         return httpx.Response(200, json=_extraction_outcome(SAMPLE_PROFILE))
@@ -676,11 +699,20 @@ async def test_every_remote_provider_requires_explicit_cv_consent(provider: str)
             await tools.call_tool(context, "extract_cv", {"text": SAMPLE_TEXT})
         assert caught.value.code == "remote_cv_consent_required"
         assert sent == []
-        result = await tools.call_tool(context, "extract_cv", {
-            "text": SAMPLE_TEXT, "confirm_remote_cv": True,
-        })
+        request = {"text": SAMPLE_TEXT, "confirm_remote_cv": True}
+        with pytest.raises(ToolError) as caught:
+            await tools.call_tool(context, "extract_cv", request)
+        assert caught.value.code == "remote_cv_consent_required"
+        with pytest.raises(ToolError) as caught:
+            await tools.call_tool(context, "extract_cv", {
+                **request, "remote_cv_consent_for": {**target, "model": "other-model"},
+            })
+        assert caught.value.code == "remote_cv_destination_changed"
+        assert sent == []
+        confirmed = {**request, "remote_cv_consent_for": target}
+        result = await tools.call_tool(context, "extract_cv", confirmed)
         assert result["provider"] == provider
-        assert sent == [{"text": SAMPLE_TEXT, "confirm_remote_cv": True}]
+        assert sent == [confirmed]
     finally:
         await client.close()
 
@@ -1289,6 +1321,7 @@ async def test_remote_review_isolated_inline_calls_and_bounded_projection() -> N
     for _, query in fixture.reads:
         assert query.q == "Engineer" and query.company_exact == "Synthetic"
         assert (query.action, query.archived, query.page, query.page_size) == ("open", False, 1, 50)
+        assert query.closed is False
     for i, response in enumerate(responses, 1):
         assert response.status_code == 200 and "mcp-session-id" not in response.headers
         assert "private-" not in response.text and str(UUID(int=i)) not in response.text
@@ -1435,16 +1468,18 @@ async def test_remote_review_not_mounted_on_hireex_apps(tmp_path: Path) -> None:
     from test_demo_mcp import _default_settings, _demo_settings
 
     settings = Settings(data_dir=tmp_path / "local")
-    for config, endpoint in (
-        (settings, "http://localhost"),
-        (_default_settings(tmp_path), "https://hireex.ai"),
-        (_demo_settings(tmp_path), "https://demo.hireex.ai"),
+    # The demo refuses every unlisted write before routing, mounted or not.
+    for config, endpoint, refused in (
+        (settings, "http://localhost", 404),
+        (_default_settings(tmp_path), "https://hireex.ai", 404),
+        (_demo_settings(tmp_path), "https://demo.hireex.ai", 403),
     ):
         app = create_app(config, require_web=False)
+        assert REVIEW_PATH not in {route.path for route in iter_route_contexts(app.routes)}
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url=endpoint
         ) as client:
-            assert (await client.post(REVIEW_PATH, **_remote_call())).status_code == 404
+            assert (await client.post(REVIEW_PATH, **_remote_call())).status_code == refused
             assert (await client.get(METADATA_PATH)).status_code == 404
 
 
@@ -1544,12 +1579,13 @@ async def test_fixture_review_refuses_unscoped_reads_before_connecting() -> None
         fixture_run_reader(database=database, approved_runs={owner: run})
     database.runtime_role = "hireex_app"
     read = fixture_run_reader(database=database, approved_runs={owner: run})
-    query = JobFilter(action="open", archived=False, page_size=50)
+    query = JobFilter(action="open", archived=False, closed=False, page_size=50)
     with pytest.raises(ValueError):
         await read(UUID(int=3), query)
     for change in (
         {"page": 2}, {"page_size": 51}, {"action": None}, {"action": "saved"},
-        {"archived": True}, {"sort": "recent"}, {"blocked_companies": ("Other",)},
+        {"archived": True}, {"closed": None}, {"closed": True}, {"sort": "recent"},
+        {"blocked_companies": ("Other",)},
     ):
         with pytest.raises(ValueError):
             await read(owner, query.model_copy(update=change))
@@ -1564,6 +1600,77 @@ def _review_posting(name: str, company: str) -> dict[str, Any]:
         location=None, work_type="remote", posted_at=None, collected_at=datetime.now(UTC),
         description="private-description",
     )
+
+
+async def test_both_shortlist_readers_filter_before_paging_and_protect_source_details(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    owner = uuid4()
+    base = JobItem(
+        **_review_posting("external", "Synthetic"), id=uuid4(), action="open",
+        archived=False, score=90, raw_score=90, duplicate=None,
+    ).model_copy(update={
+        "source": "airtable", "url": "https://example.test/roles?view=private",
+        "attribution": "Airtable shared view private",
+    })
+    closed = base.model_copy(update={"id": uuid4(), "closed": True, "score": 99})
+    public = base.model_copy(update={
+        "id": uuid4(), "source": "greenhouse", "score": 85,
+        "url": "https://example.test/roles?id=42&utm_source=private",
+        "attribution": "Greenhouse board Synthetic",
+    })
+    jobs = [closed, base, public] + [
+        public.model_copy(update={"id": uuid4(), "score": 70}) for _ in range(48)
+    ]
+
+    def page(query: JobFilter) -> JobPage:
+        assert query.action == "open" and query.archived is False
+        visible = [job for job in jobs if query.closed is None or job.closed == query.closed]
+        end = query.offset + query.page_size
+        return JobPage(
+            state="ok", items=visible[query.offset:end], total=len(visible),
+            page=query.page, page_size=query.page_size, has_next=end < len(visible),
+        )
+
+    async def read_direct(
+        session: Any, *, user_id: UUID, filter: JobFilter, **kwargs: Any,
+    ) -> JobPage:
+        assert user_id == owner and filter.blocked_companies == ("Blocked", "blocked")
+        return page(filter)
+
+    monkeypatch.setattr(tools, "_owner", AsyncMock(return_value=Mock(id=owner)))
+    monkeypatch.setattr(tools, "session_scope", MagicMock())
+    monkeypatch.setattr(tools, "query_jobs", read_direct)
+    settings = Mock(spec=SettingsStore)
+    settings.get = AsyncMock(return_value=UserSettings(blocked_companies=["Blocked"]))
+    direct = McpContext(
+        settings=Settings(), settings_store=settings, profile_store=ProfileStore(tmp_path),
+    )
+    app = FastAPI()
+
+    @app.get("/api/jobs")
+    async def read_loopback(query: JobFilter = Depends(job_filter)) -> JobPage:
+        return page(query)
+
+    http = _context_for(app)
+    try:
+        for name, args in (("read_shortlist", {"page_size": 3}), ("find_jobs_to_review", {})):
+            result = await tools.call_tool(direct, name, args)
+            assert result == await tools.call_tool(http, name, args)
+            assert "private" not in json.dumps(result)
+            items = result["items"]
+            if name == "read_shortlist":
+                assert result["total"] == 51
+                assert items[0]["closed"] is True and items[0]["id"] == str(closed.id)
+                items = items[1:]
+            else:
+                assert (result["total"], result["examined"], result["remaining"]) == (50, 50, 0)
+                assert result["next_action"]["job_id"] == str(base.id)
+            assert items[0]["url"] is None and items[0]["attribution"] == "Airtable shared view"
+            assert items[1]["url"] == "https://example.test/roles?id=42"
+            assert items[1]["attribution"] == "Greenhouse board Synthetic"
+    finally:
+        await http.client.close()
 
 
 async def test_fixture_review_binds_the_query_and_projects_a_shortlist(
@@ -1594,7 +1701,8 @@ async def test_fixture_review_binds_the_query_and_projects_a_shortlist(
     read = fixture_run_reader(database=db, approved_runs=mapping)
     mapping.clear()
     query = JobFilter(
-        action="open", archived=False, page_size=50, q="Engineer", company_exact="Synthetic",
+        action="open", archived=False, closed=False, page_size=50,
+        q="Engineer", company_exact="Synthetic",
     )
     result = await read(user, query)
     db.session_scope.assert_called_once_with(user_id=user)
@@ -1608,7 +1716,7 @@ async def test_fixture_review_binds_the_query_and_projects_a_shortlist(
     assert set(row) == {
         "id", "title", "company", "source", "attribution", "url", "collected_at",
         "location", "work_type", "salary_min", "salary_max", "salary_currency",
-        "salary_period", "score", "action", "archived",
+        "salary_period", "score", "action", "archived", "closed",
     }
     assert "private-" not in json.dumps(result.page)
     for update in (
@@ -1669,7 +1777,8 @@ async def test_fixture_review_database_rejects_unavailable_runs_but_accepts_empt
 
     async def read(run_id: UUID) -> ReviewPage:
         reader = fixture_run_reader(database=review_database, approved_runs={user: run_id})
-        return await reader(user, JobFilter(action="open", archived=False, page_size=50))
+        query = JobFilter(action="open", archived=False, closed=False, page_size=50)
+        return await reader(user, query)
 
     with pytest.raises(ValueError, match="settings"):
         await read(empty)
@@ -1739,7 +1848,7 @@ async def test_fixture_review_database_isolates_counts_cards_and_withdrawal(
             await score(owner, ids[name], value)
 
     read = fixture_run_reader(database=review_database, approved_runs=approved)
-    query = JobFilter(action="open", archived=False, page_size=50)
+    query = JobFilter(action="open", archived=False, closed=False, page_size=50)
     left, right = await asyncio.gather(read(alpha, query), read(bravo, query))
     assert (left.user_id, right.user_id) == (alpha, bravo)
     assert left.page["total"] == 2
